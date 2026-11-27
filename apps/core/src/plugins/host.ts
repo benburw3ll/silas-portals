@@ -19,6 +19,7 @@ import {
   type OwnerProfile,
   type PluginAi,
   type PluginContext,
+  type PluginMemory,
   type PluginNudges,
   type PluginProposals,
   type PluginDb,
@@ -43,6 +44,7 @@ import type { Subscriber } from '../events/delivery.ts'
 import type { ScheduledJob } from '../jobs/scheduler.ts'
 import { errFields, type Logger } from '../log.ts'
 import { cleanValues, coreActionMay, mayOf, wantsOf } from '../masters/masters.ts'
+import { NO_MEMORY } from '../memory/portal.ts'
 import type { NudgeEngine } from '../nudges/engine.ts'
 import { ProposalError, type ProposalService } from '../proposals/service.ts'
 import type { SecretStore } from '../secrets/store.ts'
@@ -408,6 +410,7 @@ export class PluginHost {
   readonly #browser: BrowserSource | null
   readonly #alerts: AlertService | null
   readonly #proposals: Pick<ProposalService, 'propose'> | null
+  readonly #memory: ((portal: string) => PluginMemory) | null
   readonly #nudges: (() => Pick<NudgeEngine, 'startRun' | 'switchedOn'> | undefined) | null
   readonly #extra: readonly ActionSource[]
   readonly #audit: CallAudit | null
@@ -447,6 +450,8 @@ export class PluginHost {
       alerts?: AlertService
       /** The proposals inbox (#148); ctx.proposals is unavailable when not given. */
       proposals?: Pick<ProposalService, 'propose'>
+      /** A portal's own memory facts (#151), read-only; ctx.memory reads none when not given. */
+      memory?: (portal: string) => PluginMemory
       /** The nudge engine (#525), made after the host; ctx.nudges is unavailable when not given. */
       nudges?: () => Pick<NudgeEngine, 'startRun' | 'switchedOn'> | undefined
       /** Actions from outside the compiled-in plugins: the v0.1 bridge and the assistant. */
@@ -480,6 +485,7 @@ export class PluginHost {
     this.#browser = deps.browser ?? null
     this.#alerts = deps.alerts ?? null
     this.#proposals = deps.proposals ?? null
+    this.#memory = deps.memory ?? null
     this.#nudges = deps.nudges ?? null
     this.#extra = deps.extraActions ?? []
     this.#audit = deps.audit ?? null
@@ -629,6 +635,8 @@ export class PluginHost {
         this.#proposals === null
           ? unavailable('proposals')
           : portalProposals(this.#proposals, pluginId),
+      // Its own facts only: the id is the context's, never the caller's to choose.
+      memory: this.#memory?.(pluginId) ?? NO_MEMORY,
       nudges:
         this.#nudges === null ? unavailable('nudges') : portalNudges(this.#nudges, pluginId, chain),
       dataHome: this.#home,

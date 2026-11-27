@@ -1,18 +1,49 @@
 // The payload of each proposal kind (#148), checked before a proposal is stored and again
 // before it applies. What is stored is the parsed payload, so what the owner sees in the change
 // line is what applies.
-import { AutomationSpec, EventId, MAX_NAME_LENGTH, QUALIFIED_NAME, squash } from '@silas/sdk'
+import {
+  AutomationSpec,
+  EventId,
+  MAX_NAME_LENGTH,
+  PLUGIN_ID,
+  QUALIFIED_NAME,
+  secretShapeIn,
+  squash,
+} from '@silas/sdk'
 import { z } from 'zod'
 import { MAX_RULE_LEN } from '../assistant/settings.ts'
 import { OWNER_SLUG } from '../automations/engine.ts'
+import { MEMORY_CLASSES, MEMORY_RULES } from '../memory/fact.ts'
 import { HHMM } from '../nudges/lock-rules.ts'
 
 /**
- * The kinds v1 has, `nudge` (ADR-0037), `checkin` (#513, core's quiet check) and `may`
- * (#515); the table is open for `memory` and `goal`.
+ * The kinds v1 has, `nudge` (ADR-0037), `checkin` (#513, core's quiet check), `may` (#515) and
+ * `memory` (#151); the table is open for `goal`.
  */
-export const PROPOSAL_KINDS = ['automation', 'rule', 'nudge', 'checkin', 'may'] as const
+export const PROPOSAL_KINDS = ['automation', 'rule', 'nudge', 'checkin', 'may', 'memory'] as const
 export type ProposalKind = (typeof PROPOSAL_KINDS)[number]
+
+/**
+ * A memory fact (#151): its line, cleaned as the store cleans it, the portal it is filed under
+ * (a plugin id or `general`) and, when not the portal's default, its class. `source` is the
+ * fact's (a chat's when not given: Silas noticed it), never the owner's own; a stats fact carries
+ * its strength as `confidence` and its finding's key. The store checks the rest on Approve (a
+ * secret, the class, the portal, the caps); the owner's Edit may change the text, portal or class.
+ */
+export const MemoryPayload = z.strictObject({
+  // A secret shape is refused before it ever waits in the inbox; the store checks again.
+  text: z
+    .string()
+    .transform((s) => squash(s))
+    .pipe(z.string().min(1).max(MEMORY_RULES.maxText))
+    .refine((t) => secretShapeIn(t) === null, 'a fact never holds a secret'),
+  portal: z.string().regex(PLUGIN_ID).max(MAX_NAME_LENGTH),
+  sensitivity: z.enum(MEMORY_CLASSES).optional(),
+  source: z.enum(['chat', 'nudge-stats', 'weekly-review']).optional(),
+  confidence: z.number().min(0).max(1).optional(),
+  finding: z.string().min(1).max(100).optional(),
+})
+export type MemoryPayload = z.output<typeof MemoryPayload>
 
 const NudgeName = z.string().regex(QUALIFIED_NAME).max(MAX_NAME_LENGTH)
 

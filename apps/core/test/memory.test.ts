@@ -1,0 +1,348 @@
+// Silas's memory (#151), with synthetic facts only: the admin routes add, edit, pin, confirm,
+// search and forget a fact; secrets, the secret class and card numbers are refused; the caps of
+// 1,000 facts and 30 pinned hold; facts age on read; ctx.memory reads only its own portal's
+// facts, and none while its memory is off; a memory proposal saves on Approve (as edited) and
+// nothing on Reject; export and forget-all, over HTTP and the CLI, on a database opened again.
+import { randomUUIDv7 } from 'node:crypto'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { defineManifest, definePlugin, SDK_API_VERSION } from '@silas/sdk'
+import { pino } from 'pino'
+import { describe, expect, it } from 'vitest'
+import { openDatabase } from '../src/db/client.ts'
+import { migrate } from '../src/db/migrate.ts'
+import { memoryFacts } from '../src/db/schema/core.ts'
+import { CORE_MIGRATIONS } from '../src/db/sources.ts'
+import { aged, MEMORY_RULES, type FactRow, type MemoryFact } from '../src/memory/fact.ts'
+import { MemoryStore } from '../src/memory/store.ts'
+import { exportMemory, forgetMemory, parseForgetArgs } from '../src/ops/memory.ts'
+import { ensureDirs, resolvePaths } from '../src/paths.ts'
+import { Scrubber } from '../src/secrets/scrubber.ts'
+import { examplePlugin, silentLogger, tempHome, testApp, testConfig } from './helpers.ts'
+
+// Assembled at runtime, so this file never holds a secret-shaped literal.
+const FAKE_KEY = 'sk-' + 'ant-' + 'z'.repeat(40)
+const TEXT = 'Zorbulon practice usually runs before the evening glow'
+
+type Json = Record<string, unknown>
+const json = async (res: Response): Promise<Json> => (await res.json()) as Json
+
+describe('/v1/memory (#151)', () => {
+  it('adds, edits, pins, confirms, searches and forgets a fact, logging no text', async () => {
+    const lines: string[] = []
+    const log = pino({ level: 'debug' }, { write: (s: string) => void lines.push(s) })
+    const t = await testApp({ log })
+    const call = (method: string, path: string, body?: unknown) =>
+      t.call(method, path, { token: t.admin, ...(body === undefined ? {} : { body }) })
+
+    const add = await call('POST', '/v1/memory', { text: `  ${TEXT}\n`, portal: 'example' })
+    expect(add.status).toBe(201)
+    const fact = (await json(add)).fact as MemoryFact
+    expect(fact).toMatchObject({
+      text: TEXT,
+      portal: 'example',
+      source: 'owner',
+      confidence: 1,
+      sensitivity: 'general',
+      pinned: false,
+      proposal: null,
+      stale: false,
+    })
+
+    const edit = await call('PATCH', `/v1/memory/${fact.id}`, {
+      text: 'Zorbulon practice runs before the glow',
+      sensitivity: 'health',
+    })
+    expect((await json(edit)).fact).toMatchObject({
+      text: 'Zorbulon practice runs before the glow',
+      sensitivity: 'health',
+    })
+    expect((await json(await call('POST', `/v1/memory/${fact.id}/pin`))).fact).toMatchObject({
+      pinned: true,
+    })
+    expect((await call('POST', `/v1/memory/${fact.id}/confirm`)).status).toBe(200)
+    await call('POST', '/v1/memory', { text: 'Quux hums at noon' })
+
+    const pinned = (await json(await call('GET', '/v1/memory?pinned=true'))).facts as MemoryFact[]
+    expect(pinned.map((f) => f.id)).toEqual([fact.id])
+    const found = (await json(await call('GET', '/v1/memory?q=GLOW%20nothing'))).facts as Json[]
+    expect(found.map((f) => f.id)).toEqual([fact.id])
+    expect((await json(await call('GET', '/v1/memory?portal=general'))).facts).toHaveLength(1)
+
+    // A portal that isn't on, and an unknown id.
+    const off = await call('POST', '/v1/memory', { text: 'Quux', portal: 'zorbulon' })
+    expect(off.status).toBe(400)
+    expect((await json(off)).error).toBe('unknown_portal')
+    expect((await call('POST', `/v1/memory/${randomUUIDv7()}/pin`)).status).toBe(404)
+
+    expect((await call('DELETE', `/v1/memory/${fact.id}`)).status).toBe(200)
+    expect((await call('DELETE', `/v1/memory/${fact.id}`)).status).toBe(404)
+    expect(await t.memory.count()).toBe(1)
+    expect(lines.join('\n')).not.toContain('Zorbulon practice')
+    expect(lines.join('\n')).toContain('memory fact added')
+  })
+
+  it('refuses secret-shaped text, a stored secret, a card number and the secret class', async () => {
+    const t = await testApp()
+    await t.secrets.set('example.zorbulon-code', 'quux-glow-7731')
+    const tries = [
+      { text: `The zorbulon key is ${FAKE_KEY}` },
+      { text: 'The quux door code is quux-glow-7731' },
+      { text: 'The zorbulon card is 4111 1111 1111 1111' },
+      { text: 'Quux likes the evening', sensitivity: 'secret' },
+    ]
+    for (const body of tries) {
+      const res = await t.call('POST', '/v1/memory', { token: t.admin, body })
+      expect(res.status).toBe(400)
+      const answer = await res.text()
+      expect(JSON.parse(answer)).toMatchObject({ error: 'secret' })
+      expect(answer).not.toContain(FAKE_KEY)
+      expect(answer).not.toContain('quux-glow-7731')
+    }
+    expect(await t.memory.count()).toBe(0)
+  })
+
+  it('exports every fact with all its fields, and forget-all leaves none', async () => {
+    const t = await testApp()
+    await t.memory.add({ text: 'Example glows in the evening', portal: 'example', source: 'owner' })
+    await t.memory.add({ text: 'Quux hums at noon', portal: 'general', source: 'owner' })
+    const exp = await json(await t.call('GET', '/v1/memory/export', { token: t.admin }))
+    expect(exp.count).toBe(2)
+    expect(Object.keys((exp.facts as Json[])[0] ?? {}).sort()).toEqual(
+      [
+        'confidence',
+        'createdAt',
+        'finding',
+        'id',
+        'lastConfirmedAt',
+        'pinned',
+        'portal',
+        'proposal',
+        'sensitivity',
+        'source',
+        'text',
+        'updatedAt',
+      ].sort(),
+    )
+    const one = await t.call('POST', '/v1/memory/forget-all', {
+      token: t.admin,
+      body: { portal: 'example' },
+    })
+    expect(await json(one)).toEqual({ forgot: 1 })
+    const all = await t.call('POST', '/v1/memory/forget-all', { token: t.admin, body: {} })
+    expect(await json(all)).toEqual({ forgot: 1 })
+    expect(await t.memory.count()).toBe(0)
+  })
+})
+
+describe('the memory store (#151)', () => {
+  it('keeps at most 30 pinned and 1,000 facts', async () => {
+    const t = await testApp()
+    for (let i = 0; i < MEMORY_RULES.maxPinned; i++) {
+      await t.memory.add({
+        text: `Pinned quux ${String(i)}`,
+        portal: 'general',
+        source: 'owner',
+        pinned: true,
+      })
+    }
+    const extra = { text: 'One pin too many', portal: 'general', source: 'owner' as const }
+    await expect(t.memory.add({ ...extra, pinned: true })).rejects.toMatchObject({
+      code: 'too_many_pinned',
+    })
+    const loose = await t.memory.add(extra)
+    await expect(t.memory.pin(loose.id, true)).rejects.toMatchObject({ code: 'too_many_pinned' })
+    const at = new Date().toISOString()
+    const rest = MEMORY_RULES.maxFacts - MEMORY_RULES.maxPinned - 1
+    await t.db.orm.insert(memoryFacts).values(
+      Array.from({ length: rest }, (_, i) => ({
+        id: randomUUIDv7(),
+        text: `Zorbulon filler ${String(i)}`,
+        portal: 'general',
+        source: 'owner' as const,
+        confidence: 1,
+        sensitivity: 'general' as const,
+        createdAt: at,
+        lastConfirmedAt: at,
+        updatedAt: at,
+        pinned: false,
+      })),
+    )
+    expect(await t.memory.count()).toBe(MEMORY_RULES.maxFacts)
+    await expect(t.memory.add(extra)).rejects.toMatchObject({ code: 'too_many_facts' })
+  })
+
+  it('ages a fact on read: halved at its half-life, stale below the floor unless pinned', () => {
+    const now = new Date('2026-06-01T00:00:00Z')
+    const daysAgo = (d: number) => new Date(now.getTime() - d * 86_400_000).toISOString()
+    const row = (over: Partial<FactRow>): FactRow => ({
+      id: randomUUIDv7(),
+      text: 'Quux',
+      portal: 'general',
+      source: 'owner',
+      confidence: 1,
+      sensitivity: 'general',
+      createdAt: daysAgo(400),
+      lastConfirmedAt: daysAgo(180),
+      updatedAt: daysAgo(180),
+      pinned: false,
+      proposal: null,
+      finding: null,
+      ...over,
+    })
+    expect(aged(row({}), now)).toMatchObject({ effectiveConfidence: 0.5, stale: false })
+    const stats = row({ source: 'nudge-stats', confidence: 0.8, lastConfirmedAt: daysAgo(120) })
+    expect(aged(stats, now)).toMatchObject({ effectiveConfidence: 0.2, stale: true })
+    expect(aged({ ...stats, pinned: true }, now).stale).toBe(false)
+  })
+
+  it("gives ctx.memory only its own portal's facts, and none while its memory is off", async () => {
+    const zorbulon = definePlugin({
+      manifest: defineManifest({
+        id: 'zorbulon',
+        name: 'Zorbulon',
+        version: '0.1.0',
+        description: 'A test portal with no master.',
+        apiVersion: SDK_API_VERSION,
+      }),
+    })
+    const t = await testApp({ plugins: [examplePlugin, zorbulon] })
+    await t.memory.add({
+      text: 'Example glows best in the evening',
+      portal: 'example',
+      source: 'owner',
+    })
+    await t.memory.add({
+      text: 'Zorbulon hums in the evening',
+      portal: 'zorbulon',
+      source: 'owner',
+    })
+    await t.memory.add({ text: 'Quux evening fact', portal: 'general', source: 'owner' })
+    const memoryOf = (id: string) => t.host.context(id, new AbortController().signal).memory
+
+    // The example's master ships learns.memory off; zorbulon has no master at all.
+    expect(await memoryOf('example').list()).toEqual([])
+    expect(await memoryOf('zorbulon').search('evening')).toEqual([])
+
+    await t.masters.update(examplePlugin, { memory: true })
+    const own = await memoryOf('example').list()
+    expect(own.map((f) => f.text)).toEqual(['Example glows best in the evening'])
+    expect(Object.keys(own[0] ?? {}).sort()).toEqual(
+      ['confidence', 'id', 'lastConfirmedAt', 'pinned', 'stale', 'text'].sort(),
+    )
+    expect((await memoryOf('example').search('EVENING hums')).map((f) => f.text)).toEqual([
+      'Example glows best in the evening',
+    ])
+    expect(await memoryOf('zorbulon').list()).toEqual([])
+  })
+
+  it('saves an approved memory proposal as edited, and nothing for a rejected one', async () => {
+    const t = await testApp()
+    const propose = (text: string) =>
+      t.proposals.propose(
+        {
+          kind: 'memory',
+          from: 'silas',
+          portal: 'example',
+          title: 'Remember this about the glow',
+          why: 'The owner said it twice this week',
+          payload: { text, portal: 'example' },
+        },
+        'silas',
+      )
+    const declined = await propose('Quux hums at noon')
+    await t.proposals.reject(declined.id, 'hub')
+    expect(await t.memory.count()).toBe(0)
+
+    const first = await propose('Example glows best in the evening')
+    const edited = await t.proposals.edit(
+      first.id,
+      {
+        payload: {
+          text: 'Example glows best after dusk',
+          portal: 'general',
+          sensitivity: 'health',
+        },
+      },
+      'hub',
+    )
+    expect(t.proposals.changeLine(edited)).toBe(
+      'Remember (general, class health): "Example glows best after dusk"',
+    )
+    expect((await t.proposals.approve(edited.id, 'hub')).state).toBe('approved')
+    expect(await t.memory.list()).toEqual([
+      expect.objectContaining({
+        text: 'Example glows best after dusk',
+        portal: 'general',
+        sensitivity: 'health',
+        source: 'chat',
+        confidence: 1,
+        proposal: edited.id,
+      }),
+    ])
+    // A secret shape never waits in the inbox.
+    await expect(propose(`The zorbulon key is ${FAKE_KEY}`)).rejects.toMatchObject({
+      code: 'invalid_proposal',
+    })
+  })
+})
+
+describe('cli memory export and forget (#151)', () => {
+  it('exports to a file outside the home, then forgets after the typed word only', async () => {
+    const { home, cleanup } = await tempHome()
+    const out = await mkdtemp(join(tmpdir(), 'silas-memory-out-'))
+    try {
+      const config = testConfig(home)
+      const paths = resolvePaths(home)
+      await ensureDirs(paths)
+      const db = openDatabase(paths.db)
+      await migrate(db.sqlite, [CORE_MIGRATIONS])
+      const store = new MemoryStore({
+        db,
+        log: silentLogger(),
+        secrets: new Scrubber(),
+        portals: () => ['example'],
+      })
+      await store.add({ text: 'Example glows in the evening', portal: 'example', source: 'owner' })
+      await store.add({ text: 'Quux hums at noon', portal: 'general', source: 'owner' })
+      await store.add({
+        text: 'Zorbulon is pinned',
+        portal: 'general',
+        source: 'owner',
+        pinned: true,
+      })
+      db.close()
+
+      // A fresh connection, as after a restart, sees all three.
+      const file = join(out, 'memory.json')
+      expect(await exportMemory(config, file)).toEqual({ file, count: 3 })
+      const saved = JSON.parse(await readFile(file, 'utf8')) as { facts: FactRow[] }
+      expect(saved.facts.map((f) => f.text).sort()).toEqual([
+        'Example glows in the evening',
+        'Quux hums at noon',
+        'Zorbulon is pinned',
+      ])
+      await expect(exportMemory(config, join(home, 'memory.json'))).rejects.toThrow(
+        /inside the data home/,
+      )
+
+      expect(parseForgetArgs(['--all', '--portal', 'example'])).toEqual({ portal: 'example' })
+      expect(() => parseForgetArgs(['--portal', 'example'])).toThrow(/--all/)
+      expect(await forgetMemory(config, { portal: null }, () => Promise.resolve('no'))).toBeNull()
+      const ask = (answer: string) => () => Promise.resolve(answer)
+      expect(await forgetMemory(config, { portal: 'example' }, ask('forget'))).toBe(1)
+      expect(await forgetMemory(config, { portal: null }, ask(' forget\n'))).toBe(2)
+      let asked = false
+      const never = () => {
+        asked = true
+        return Promise.resolve('forget')
+      }
+      expect(await forgetMemory(config, { portal: null }, never)).toBe(0)
+      expect(asked).toBe(false)
+    } finally {
+      await rm(out, { recursive: true, force: true })
+      await cleanup()
+    }
+  })
+})

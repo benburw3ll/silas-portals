@@ -52,7 +52,10 @@ import {
 } from '../src/automations/engine.ts'
 import { createApp, type AppDeps } from '../src/http/app.ts'
 import { QuietSwitch } from '../src/coach/quiet.ts'
-import { automationKind, checkinKind, ruleKind } from '../src/proposals/appliers.ts'
+import { memoryOn } from '../src/masters/masters.ts'
+import { portalMemory } from '../src/memory/portal.ts'
+import { MemoryStore } from '../src/memory/store.ts'
+import { automationKind, checkinKind, memoryKind, ruleKind } from '../src/proposals/appliers.ts'
 import { ProposalService } from '../src/proposals/service.ts'
 import { registerRuleChange, rulePlanHooks } from '../src/assistant/rule-change.ts'
 import { ConfirmService } from '../src/confirm/service.ts'
@@ -246,6 +249,8 @@ export interface TestApp {
   findings: FindingsStore
   /** The proposals inbox (#148) on the test's clock: rules always, automations with the engine. */
   proposals: ProposalService
+  /** Silas's memory (#151) on the test's clock, scrubbing with the secret store's scrubber. */
+  memory: MemoryStore
   /** The Telegram fake every test app talks to; its mode is off until a test switches it on. */
   fakeTelegram: FakeTelegramClient
   /** An admin token, like the shell's bootstrap token. */
@@ -372,6 +377,14 @@ export async function testApp(
     ...(opts.now === undefined ? {} : { now: opts.now }),
     actionLabel: (name) => registry.action(name)?.contract.label,
   })
+  // Silas's memory (#151), as core builds it.
+  const memory = new MemoryStore({
+    db,
+    log,
+    secrets: scrubber,
+    portals: () => registry.plugins.map((p) => p.manifest.id),
+    ...(opts.now === undefined ? {} : { now: opts.now }),
+  })
   // Silas's desktop tools (#977), as core builds them; the layout store is made below.
   const desktop = desktopTools({
     store: () => layout,
@@ -391,6 +404,19 @@ export async function testApp(
     secrets,
     alerts,
     proposals,
+    // ctx.memory (#151): a portal's own facts while its memory is on, read afresh as core does.
+    memory: (portal) =>
+      portalMemory(
+        {
+          store: memory,
+          learns: async (id) => {
+            await masters.refresh()
+            const master = registry.plugins.find((p) => p.manifest.id === id)?.manifest.master
+            return memoryOn(master, masters.values(id))
+          },
+        },
+        portal,
+      ),
     ...(opts.nudges === true ? { nudges: () => nudges } : {}),
     ...(opts.blobsDir === undefined ? {} : { blobs: new BlobService({ dir: opts.blobsDir, log }) }),
     extraActions: [
@@ -516,6 +542,7 @@ export async function testApp(
   }
   proposals.register('rule', ruleKind(assistantStore))
   proposals.register('checkin', checkinKind({ plugins: () => registry.plugins, masters }))
+  proposals.register('memory', memoryKind(memory))
   if (automations !== undefined) {
     proposals.register(
       'automation',
@@ -589,6 +616,7 @@ export async function testApp(
     quiet: new QuietSwitch(db),
     confirms,
     findings,
+    memory,
     // Every test plugin is on, as if the owner had switched each one on.
     switches: new PortalSwitches(db, opts.plugins ?? [examplePlugin], true),
     allowedOrigins: [...APP_ORIGINS, ...(opts.extraOrigins ?? [])],
@@ -631,6 +659,7 @@ export async function testApp(
     ...(nudgeSettings === undefined ? {} : { nudgeSettings }),
     masters,
     proposals,
+    memory,
     confirms,
     plans,
     findings,

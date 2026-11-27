@@ -51,6 +51,8 @@ import { dailyRoutes } from './routes/daily.ts'
 import { eventRoutes } from './routes/events.ts'
 import { findingRoutes } from './routes/findings.ts'
 import type { FindingsStore } from '../findings/store.ts'
+import { memoryRoutes } from './routes/memory.ts'
+import type { MemoryStore } from '../memory/store.ts'
 import { jobRoutes } from './routes/jobs.ts'
 import { layoutRoutes } from './routes/layout.ts'
 import { scenePortals } from '../layout/scene.ts'
@@ -94,6 +96,8 @@ export interface AppDeps {
   confirms?: ConfirmService
   /** The owner's findings about the app (#505); without them, no /v1/findings. */
   findings?: FindingsStore
+  /** Silas's memory facts (#151); without them, no /v1/memory. */
+  memory?: MemoryStore
   assistant: Assistant
   /** The portals' commands, shared with the bot: the command bar runs them (#504). */
   commands: PluginCommands
@@ -259,6 +263,7 @@ export function createApp(deps: AppDeps): Hono {
   if (deps.quiet !== undefined) v1.route('/coach', coachRoutes(deps.quiet))
   if (deps.confirms !== undefined) v1.route('/confirms', confirmRoutes(deps.confirms))
   if (deps.findings !== undefined) v1.route('/findings', findingRoutes(deps.findings))
+  if (deps.memory !== undefined) v1.route('/memory', memoryRoutes(deps.memory))
   const masters = deps.masters
   if (masters !== undefined) {
     v1.route(

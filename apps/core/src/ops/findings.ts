@@ -92,7 +92,7 @@ const idOf = (path: string): string | null => {
 }
 
 /** Whether `path`, or the nearest part of it that exists, is one of `homes` or inside one. */
-function landsIn(path: string, homes: readonly string[]): boolean {
+export function landsIn(path: string, homes: readonly string[]): boolean {
   if (homes.some((h) => within(path, h))) return true
   // The same folder by another name (a mapped or substituted drive): compare what's on disk.
   const ids = new Set(homes.map(idOf).filter((id) => id !== null))
@@ -104,7 +104,7 @@ function landsIn(path: string, homes: readonly string[]): boolean {
 }
 
 /** Writes beside `file` and renames over it: a link already there is replaced, not followed. */
-async function writeOver(file: string, data: Uint8Array | string): Promise<void> {
+export async function writeOver(file: string, data: Uint8Array | string): Promise<void> {
   const tmp = `${file}.${randomUUID()}.tmp`
   try {
     await writeFile(tmp, data, { flag: 'wx' })
@@ -116,7 +116,7 @@ async function writeOver(file: string, data: Uint8Array | string): Promise<void>
 }
 
 /** A UNC or device path (two slashes first), which can name the home's disk another way. */
-const NETWORK = /^[\\/]{2}/
+export const NETWORK = /^[\\/]{2}/
 
 /**
  * Writes `findings-<day>.md` and `captures/<id>.png` into `folder` (made if needed), refusing a

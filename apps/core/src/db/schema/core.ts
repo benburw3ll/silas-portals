@@ -684,3 +684,37 @@ export const mayAnswers = sqliteTable(
   },
   (t) => [index('may_answers_action_at').on(t.action, t.at), index('may_answers_at').on(t.at)],
 )
+
+/**
+ * Silas's memory (#150, #151, memory/store.ts): facts kept long term, each filed under one portal
+ * or `general`, until the owner forgets them. `confidence` is the stored one; how it ages and
+ * whether a fact is stale are worked out on read, never stored. `proposal` is the #148 proposal
+ * whose Approve saved it, and `finding` the stats finding's key (#154, #110); both null for the
+ * owner's own. The class is per row (`sensitivity`); `secret` is never stored. A fact's text is
+ * the owner's and never goes into a log.
+ */
+export const MEMORY_SOURCES = ['owner', 'chat', 'nudge-stats', 'weekly-review'] as const
+export const MEMORY_CLASSES = ['general', 'health', 'finance', 'media'] as const
+
+export const memoryFacts = sqliteTable(
+  'memory_facts',
+  {
+    /** A UUIDv7. */
+    id: text('id').primaryKey(),
+    /** One line, 1 to 300 characters. */
+    text: text('text').notNull(),
+    /** A plugin id, or `general`. */
+    portal: text('portal').notNull(),
+    source: text('source', { enum: MEMORY_SOURCES }).notNull(),
+    /** From 0 to 1, as it was set or confirmed. */
+    confidence: real('confidence').notNull(),
+    sensitivity: text('sensitivity', { enum: MEMORY_CLASSES }).notNull(),
+    createdAt: text('created_at').notNull(),
+    lastConfirmedAt: text('last_confirmed_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+    pinned: integer('pinned', { mode: 'boolean' }).notNull(),
+    proposal: integer('proposal'),
+    finding: text('finding'),
+  },
+  (t) => [index('memory_facts_portal').on(t.portal), index('memory_facts_pinned').on(t.pinned)],
+)

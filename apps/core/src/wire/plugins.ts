@@ -3,7 +3,7 @@
 // The registry is needed first, for the migrations, and the host only once the alerts and the
 // inbox exist, so wirePlugins() returns its later steps for core.ts to call in their place. A
 // new job, or a new thing the host hands a portal's code (ctx), is wired here.
-import { ownerOf, type PluginDef } from '@silas/sdk'
+import { ownerOf, type PluginDef, type PluginMemory } from '@silas/sdk'
 import type { AiService } from '../ai/service.ts'
 import { alertsJob, type AlertService } from '../alerts/service.ts'
 import type { MayTrust } from '../coach/trust.ts'
@@ -37,6 +37,8 @@ export interface HostDeps {
   browser: BrowserSource
   alerts: AlertService
   proposals: Pick<ProposalService, 'propose'>
+  /** ctx.memory (#151): a portal's own facts, read-only. */
+  memory: (portal: string) => PluginMemory
   /** ctx.nudges (#525): the one engine, made after the host, read when a portal starts a nudge. */
   nudges: () => Pick<NudgeEngine, 'startRun' | 'switchedOn'> | undefined
   /** The actions that are no portal's, in this order: Silas's own, then the owner's lock rules. */
@@ -161,6 +163,7 @@ function wireHost(
     browser: deps.browser,
     alerts: deps.alerts,
     proposals: deps.proposals,
+    memory: deps.memory,
     nudges: deps.nudges,
     extraActions: deps.extraActions,
     audit,

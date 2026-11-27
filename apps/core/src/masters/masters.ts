@@ -186,6 +186,13 @@ export function cleanValues(raw: unknown): MasterValues {
 }
 
 /** The master's wants: the owner's values over the shipped "no goal", keeping those that fit. */
+/**
+ * Whether facts may be filed under the portal and its ctx.memory reads them (#150, #151): the
+ * owner's switch, else the master's `learns.memory`, else off.
+ */
+export const memoryOn = (master: PortalMaster | undefined, values: MasterValues): boolean =>
+  values.memory ?? master?.learns?.memory ?? false
+
 export function wantsOf(
   master: PortalMaster | undefined,
   values: MasterValues,
@@ -373,7 +380,7 @@ export class MasterStore {
           lockStep: !isCheckIn(n) && hasLockStep(n),
         }
       }),
-      memory: values.memory ?? master.learns?.memory ?? false,
+      memory: memoryOn(master, values),
       catalog: master.knows?.catalog ?? [],
     }
   }

@@ -31,6 +31,7 @@ import { checkPayload, PayloadError } from '../event.ts'
 import { exportPathSegments, type PluginExports } from '../exports.ts'
 import type { ListenerEvent } from '../listener.ts'
 import type { PluginLoopback } from '../loopback.ts'
+import type { PortalFact } from '../memory.ts'
 import { MAX_NUDGE_KEY_CHARS, type NudgeStartAnswer } from '../nudge.ts'
 import type { OwnerInfo } from '../profile.ts'
 import type { ProposalInput } from '../proposals.ts'
@@ -98,6 +99,12 @@ export interface FakeContextOptions {
   nudges?: (nudge: string, key: string) => NudgeStartAnswer
   /** The portal's nudges ctx.nudges.on answers true for (#1127); none by default. */
   nudgesOn?: readonly string[]
+  /**
+   * The portal's own memory facts ctx.memory reads (#151), as core would hand them over: none by
+   * default, as for a portal whose master doesn't learn memory. `search` keeps the facts whose
+   * text holds any of the words, ignoring case.
+   */
+  memory?: readonly PortalFact[]
   /**
    * Plays the owner's browser for ctx.browser (ADR-0051): `state` is what `state()` answers
    * (not linked by default), and `page` answers each URL `get()` and `getDrawn()` ask for, with a
@@ -619,6 +626,18 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
         return Promise.resolve(answer)
       },
       on: (nudge) => Promise.resolve(opts.nudgesOn?.includes(nudge) ?? false),
+    },
+    memory: {
+      list: () => Promise.resolve([...(opts.memory ?? [])]),
+      search: (words) => {
+        const wanted = words
+          .toLowerCase()
+          .split(/\s+/)
+          .filter((w) => w !== '')
+        return Promise.resolve(
+          (opts.memory ?? []).filter((f) => wanted.some((w) => f.text.toLowerCase().includes(w))),
+        )
+      },
     },
     dataHome: opts.dataHome ?? null,
     automation: opts.automation ?? null,
