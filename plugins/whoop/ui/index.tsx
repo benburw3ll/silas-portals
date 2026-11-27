@@ -1,11 +1,14 @@
 // WHOOP's widget in the glass family (#360, docs/design/v1-screens.md section 2): the status line,
 // the recovery, strain and sleep dials with one sub each, the recovery bars of the last 7 days,
-// and a folded "More" line with resting heart rate, SpO2, skin temperature and Refresh now. The
-// compact line is the recovery, with strain and sleep. Without a WHOOP sign-in it shows Connect.
-// The dials are one row of three equal columns, each dial centred in its own, and the bars are
-// drawn at the row's measured width, so both share their left and right edges at any width
-// (#1302). In the grown console (ADR-0069) the bars stand taller and what "More" holds lies open
-// as a grid of small stat tiles.
+// and "More": resting heart rate, SpO2, skin temperature and Refresh now. The compact line is the
+// recovery, with strain and sleep. Without a WHOOP sign-in it shows Connect. The dials are one row
+// of three equal columns, each dial centred in its own, and the bars are drawn at the row's
+// measured width, so both share their left and right edges at any width (#1302). Wherever the
+// body has the room (ROOMY: the console's pane, a kept body at full size) it shows everything at
+// once: the bars stand taller and "More" lies open as a grid of small stat tiles. Only a narrow
+// body (the widget's own column, a kept body on a small screen) folds "More" into one line. The
+// whole view fits the pane, so the manifest asks for no more (`sizes.wide` is the pane's own 656
+// by 632) and the console offers no Expand for it (apps/ui/src/widget/focus.ts, `expands`).
 import { useAction, useConnection, useOwner, useQuery } from '@silas/sdk/react'
 import {
   Button,
@@ -16,7 +19,6 @@ import {
   formatAge,
   StaleBadge,
   Stat,
-  useWidgetPage,
   WidgetFrame,
   type CompactLine,
   type Tone,
@@ -32,6 +34,13 @@ type Good = Extract<Snap, { status: 'ok' }>
 
 /** The widget's content width: the column's, as most widgets. */
 export const WIDTH = 340
+
+/**
+ * The least content width that shows the whole body: three stat tiles a row under the taller
+ * bars. The pane's 615 (655 less its 20 px sides) and a kept body at full size (546) have it; the
+ * widget's own 340 and a kept body on a small screen fold "More" into one line.
+ */
+export const ROOMY = 480
 
 /** v0.1's recovery zones (scores.ts, which the console tile's rings share). */
 export { recoveryTone }
@@ -124,7 +133,7 @@ const row: CSSProperties = {
   gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
   justifyItems: 'center',
 }
-/** The grown console's stat tiles: as many columns as the room holds. */
+/** The open "More"'s stat tiles: as many columns as the room holds. */
 const tiles: CSSProperties = {
   display: 'grid',
   gridTemplateColumns: 'repeat(auto-fill, minmax(132px, 1fr))',
@@ -162,9 +171,11 @@ export default function Widget() {
   const query = useQuery(dashboard, {}, { refreshOn: [updated] })
   const offline = useConnection() === 'offline'
   const owner = useOwner()
-  const { page } = useWidgetPage()
   const view = query.data
   const now = useNow()
+  // The body's own width, not where it is: the pane, a kept body and the grown console alike.
+  const [width, measure] = useWidth()
+  const roomy = width >= ROOMY
   const status = view === undefined ? null : statusLine(view, now, owner?.timeZone)
   const data = view === undefined ? null : shown(view.snapshot)
   const signIn = view !== undefined && needsSignIn(view)
@@ -173,7 +184,6 @@ export default function Widget() {
       family="glass"
       title="WHOOP"
       width={WIDTH}
-      page={page ? 'wide' : undefined}
       compact={compactLine(view, offline)}
       subtitle={
         status === null ? (
@@ -195,10 +205,12 @@ export default function Widget() {
         )
       }
     >
-      {query.error !== null && <p role="alert">{query.error.message}</p>}
-      {signIn && <ConnectCard />}
-      {data !== null && !signIn && <Body data={data} tall={page} />}
-      {view !== undefined && !signIn && (page ? <Numbers data={data} /> : <More data={data} />)}
+      <div ref={measure}>
+        {query.error !== null && <p role="alert">{query.error.message}</p>}
+        {signIn && <ConnectCard />}
+        {data !== null && !signIn && <Body data={data} tall={roomy} />}
+        {view !== undefined && !signIn && (roomy ? <Numbers data={data} /> : <More data={data} />)}
+      </div>
     </WidgetFrame>
   )
 }
@@ -235,7 +247,7 @@ function Body({ data, tall }: { data: Good; tall: boolean }) {
       <p style={heading}>Recovery, last 7 days</p>
       <WidthBox>
         {(width) => (
-          <RecoveryBars days={data.history} width={width} height={tall ? BARS_H_GROWN : BARS_H} />
+          <RecoveryBars days={data.history} width={width} height={tall ? BARS_H_TALL : BARS_H} />
         )}
       </WidthBox>
     </>
@@ -243,12 +255,11 @@ function Body({ data, tall }: { data: Good; tall: boolean }) {
 }
 
 /**
- * A box as wide as its row, whose child draws at that width (#1302): the bars then share the dials'
- * left and right edges in the pane, the grown console and the widget's own column alike.
- * `contain: inline-size` keeps the drawing from widening the box, or the body's narrowest width
- * the pane reports to the shell. WIDTH until it is measured (a test without layout).
+ * A box's width in whole px, and the ref that watches it: WIDTH until it is measured (a test
+ * without layout). The first reading is taken as the box mounts, so a roomy body is drawn open
+ * from its first paint.
  */
-function WidthBox({ children }: { children: (width: number) => ReactNode }) {
+function useWidth(): [number, (el: HTMLDivElement | null) => void] {
   const [width, setWidth] = useState(WIDTH)
   const observer = useRef<ResizeObserver | null>(null)
   // One function for the box's life, so the observer isn't made again on every render.
@@ -266,6 +277,17 @@ function WidthBox({ children }: { children: (width: number) => ReactNode }) {
     o.observe(el)
     observer.current = o
   }, [])
+  return [width, watch]
+}
+
+/**
+ * A box as wide as its row, whose child draws at that width (#1302): the bars then share the dials'
+ * left and right edges in the pane, a kept body and the widget's own column alike.
+ * `contain: inline-size` keeps the drawing from widening the box, or the body's narrowest width
+ * the pane reports to the shell.
+ */
+function WidthBox({ children }: { children: (width: number) => ReactNode }) {
+  const [width, watch] = useWidth()
   return (
     <div ref={watch} style={{ minWidth: 0, contain: 'inline-size' }}>
       {children(width)}
@@ -275,8 +297,8 @@ function WidthBox({ children }: { children: (width: number) => ReactNode }) {
 
 const SLOTS = 7
 const BARS_H = 86
-/** The bars in the grown console: taller, at the same type size. */
-const BARS_H_GROWN = 150
+/** The bars where the body has the room (ROOMY): taller, at the same type size. */
+const BARS_H_TALL = 150
 const VALUE_H = 12
 const LETTER_H = 13
 
@@ -378,7 +400,7 @@ function RefreshNow() {
   )
 }
 
-/** One small stat tile of the grown console: a name over a number and its unit. */
+/** One small stat tile of the open "More": a name over a number and its unit. */
 function Tile({ title, value, unit }: { title: string; value: string; unit: string }) {
   return (
     // Each in its own cell, so the cards' stacking margin never applies.
@@ -391,8 +413,9 @@ function Tile({ title, value, unit }: { title: string; value: string; unit: stri
 }
 
 /**
- * What "More" holds, laid open in the grown console (#1302): the night's and the day's other
- * numbers as a grid of stat tiles, then Refresh now. No new data: the snapshot's own fields.
+ * What "More" holds, laid open wherever the body has the room (#1302, ROOMY): the night's and the
+ * day's other numbers as a grid of stat tiles, then Refresh now. No new data: the snapshot's own
+ * fields.
  */
 function Numbers({ data }: { data: Good | null }) {
   return (
@@ -415,7 +438,7 @@ function Numbers({ data }: { data: Good | null }) {
   )
 }
 
-/** The folded line: the rest of the night's numbers and Refresh now. */
+/** A narrow body's folded line: the rest of the night's numbers and Refresh now. */
 function More({ data }: { data: Good | null }) {
   const rec = data?.recovery
   return (

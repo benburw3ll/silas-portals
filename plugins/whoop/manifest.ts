@@ -7,7 +7,9 @@ export const manifest = defineManifest({
   description:
     "Recovery, strain and sleep from WHOOP's developer API (v2), with HRV, resting heart rate and a 7-day chart.",
   apiVersion: SDK_API_VERSION,
-  sizes: { compact: { width: 380 }, wide: { width: 656, height: 640 }, tile: 1 },
+  // Its whole view fits the pane (ui/index.tsx, ROOMY), so `wide` asks for no more than the
+  // pane's own 656 by 632: the console grows nothing and offers no Expand for it.
+  sizes: { compact: { width: 380 }, wide: { width: 656, height: 632 }, tile: 1 },
   // The console tile's rings (ADR-0048): sleep, recovery and strain from the stored snapshot.
   scene: {
     glyph: 'band',

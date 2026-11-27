@@ -6,14 +6,13 @@ import { userEvent } from '@testing-library/user-event'
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
-import { WidgetPageContext } from '@silas/ui'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
 import { connect, dashboard, refresh, updated, type Dashboard, type Data } from '../contract.ts'
-import Widget, { hoursText, recoveryTone, WIDTH } from '../ui/index.tsx'
+import Widget, { hoursText, recoveryTone, ROOMY, WIDTH } from '../ui/index.tsx'
 import { normalized } from './golden/normalized.ts'
 
 let client: CoreClient | undefined
@@ -67,16 +66,13 @@ function view(over: Partial<z.input<typeof Dashboard>> = {}): z.input<typeof Das
   return { snapshot: typical(), source: 'core', connected: true, ...over }
 }
 
-function show(mock: MockCore, { grown = false }: { grown?: boolean } = {}) {
+function show(mock: MockCore) {
   client = mock.client({ plugin: 'whoop' })
-  const widget = (
+  return render(
     <CoreProvider client={client}>
-      <WidgetPageContext.Provider value={{ page: grown }}>
-        <Widget />
-      </WidgetPageContext.Provider>
-    </CoreProvider>
+      <Widget />
+    </CoreProvider>,
   )
-  return render(widget)
 }
 
 /** A ResizeObserver that reports every box it watches as this wide, at once. */
@@ -170,7 +166,7 @@ describe('the WHOOP widget', () => {
     // The bars draw at the measured row: a wider pane spreads them to its edges.
     cleanup()
     boxesAre(615)
-    const { container } = show(new MockCore().handle(dashboard, () => view({ snapshot: design() })))
+    show(new MockCore().handle(dashboard, () => view({ snapshot: design() })))
     const chart = await screen.findByRole('img', { name: 'Recovery over the last 7 days' })
     expect(chart.getAttribute('width')).toBe('615')
     const centres = [...chart.querySelectorAll('rect')].map(
@@ -178,17 +174,13 @@ describe('the WHOOP widget', () => {
     )
     // Seven slots of 615 / 7: the last day's bar centred in the last slot.
     expect(centres.at(-1)).toBeCloseTo(615 - 615 / 14, 5)
-    // In the pane, More stays folded under the chart.
-    expect(container.querySelector('details')).not.toBeNull()
   })
 
-  it('grown, lays what More holds open as stat tiles, with taller bars', async () => {
-    const { container } = show(
-      new MockCore().handle(dashboard, () => view({ snapshot: design() })),
-      { grown: true },
-    )
+  it('in the pane, shows everything with no press: More as stat tiles, under taller bars', async () => {
+    // The pane's content: 655 less its 20 px sides. No Expand and no grown console needed.
+    boxesAre(615)
+    const { container } = show(new MockCore().handle(dashboard, () => view({ snapshot: design() })))
     const more = await screen.findByRole('region', { name: 'More' })
-    expect(container.querySelector('[data-wb-page="wide"]')).not.toBeNull()
     expect(container.querySelector('details')).toBeNull()
     const tile = (name: string) => within(more).getByRole('region', { name }).textContent
     expect(tile('Resting HR')).toBe('Resting HR50bpm')
@@ -199,16 +191,22 @@ describe('the WHOOP widget', () => {
     expect(within(more).getAllByRole('region')).toHaveLength(8)
     expect(within(more).getByRole('button', { name: 'Refresh now' })).toBeTruthy()
     const chart = screen.getByRole('img', { name: 'Recovery over the last 7 days' })
-    expect(Number(chart.getAttribute('height'))).toBeGreaterThan(86)
+    expect(Number(chart.getAttribute('height'))).toBe(150)
   })
 
-  it('folds resting heart rate, SpO2, skin and Refresh now under More', async () => {
+  it('a narrow body folds resting heart rate, SpO2, skin and Refresh now under More', async () => {
+    // A kept body on a small screen: two columns of a 640 px console, about 390 px inside.
+    boxesAre(390)
+    expect(390).toBeLessThan(ROOMY)
     show(new MockCore().handle(dashboard, () => view({ snapshot: design() })))
     const more = (await screen.findByText('More')).closest('details')
     expect(more).not.toBeNull()
     expect(more?.open).toBe(false)
     expect(more?.textContent).toContain('RHR 50 bpm · SpO2 97% · Skin 33.1°C')
     expect(more?.querySelector('button')?.textContent).toBe('Refresh now')
+    expect(screen.queryByRole('region', { name: 'More' })).toBeNull()
+    const chart = screen.getByRole('img', { name: 'Recovery over the last 7 days' })
+    expect(Number(chart.getAttribute('height'))).toBe(86)
   })
 
   it('keeps showing the last good data while WHOOP is down', async () => {

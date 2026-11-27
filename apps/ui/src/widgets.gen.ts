@@ -78,5 +78,5 @@ export const WIDE: Readonly<Record<string, { width: number; height: number }>> =
   'ring': { width: 680, height: 800 },
   'todo': { width: 1247, height: 800 },
   'weight': { width: 656, height: 760 },
-  'whoop': { width: 656, height: 640 },
+  'whoop': { width: 656, height: 632 },
 }
