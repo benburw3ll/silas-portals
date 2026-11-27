@@ -1,6 +1,6 @@
 // The brain fixture's second half (#1149): the six everyday portals' rows, read back through each
 // portal's own actions, so a row in the wrong shape fails here and not in a paid eval run. The
-// proof of the brain (brain-proof.test.ts) keeps its four portals and never loads these.
+// proof of the brain (brain-proof.test.ts) never seeds these.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PLUGINS } from '../src/plugins/plugins.gen.ts'
 import {
@@ -22,7 +22,7 @@ import {
 } from './fixtures/brain-home.ts'
 import { testApp } from './helpers.ts'
 
-const IDS = new Set<string>([...TOUCHED.map((p) => p.id), 'gratitude', ...EVERYDAY_PORTALS])
+const IDS = new Set<string>([...TOUCHED.map((p) => p.id), ...EVERYDAY_PORTALS])
 
 afterEach(() => {
   vi.useRealTimers()
@@ -114,12 +114,12 @@ describe("the fixture home's everyday portals (#1149)", () => {
     const light = await read<{ recent: object[] }>('red-light.score')
     expect(light).toMatchObject({
       period: { to: TODAY },
-      last7: { dodged: 4, late: 0, failed: 2, lateSeconds: null },
-      previous7: { dodged: 5, late: 0, failed: 2 },
+      last7: { dodged: 5, late: 0, failed: 1, lateSeconds: null },
+      previous7: { dodged: 6, late: 0, failed: 1 },
       red: null,
     })
     expect(light.recent).toContainEqual({
-      day: '2030-03-13',
+      day: '2030-03-12',
       nudge: LIGHT_RULE.nudge,
       outcome: 'failed',
       redSeconds: LIGHT_RULE.redMinutes * 60,

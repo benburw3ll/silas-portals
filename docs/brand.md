@@ -6,7 +6,7 @@ Silas Portals has a story. Use it wherever you are already choosing words or pic
 
 Silas is the owner's friend. He needed a place to stay, so the owner gave him the walls of the house.
 
-He is a looney logic mad scientist goblin: small, quick and always on the owner's side. His lab is in the walls of the hub. There is a crowded bench, jars on every shelf and wires running off into the dark. Each wall holds a portal ring, and each ring opens onto one part of the owner's life: the lights, the doorbell, meals, weight, gratitude, usage.
+He is a looney logic mad scientist goblin: small, quick and always on the owner's side. His lab is in the walls of the hub. There is a crowded bench, jars on every shelf and wires running off into the dark. Each wall holds a portal ring, and each ring opens onto one part of the owner's life: the lights, the doorbell, meals, weight, habits.
 
 All day he darts through the rings and hauls back what each portal holds: a doorbell ring at dusk, a dinner logged late, a lamp left on in an empty room. A portal only knows its own corner. On the bench, Silas wires the hauls together until they show what no single portal could: late dinners that line up with late lights, a porch that stays dark when someone rings.
 
@@ -61,24 +61,22 @@ The words themselves are defined in `AGENTS.md` ("Terms"), and those definitions
 
 ## Examples
 
-| Where                       | Plain                                                                | With the story                                       |
-| --------------------------- | -------------------------------------------------------------------- | ---------------------------------------------------- |
-| The weekly brief's heading  | "Weekly brief"                                                       | "Weekly brief: fresh from the portals"               |
-| A loading state             | "Loading…"                                                           | "Silas is out on a run…"                             |
-| An empty proposals inbox    | "No proposals."                                                      | "No experiments waiting for your yes."               |
-| The gratitude portal, empty | "No entries yet."                                                    | "The jar is empty. Your first good thing goes here." |
-| An empty automations list   | "No automations yet."                                                | "No contraptions running yet."                       |
-| A proposal's title          | "Turn on the porch light when the doorbell rings after dark"         | Keep it plain: the owner is about to choose.         |
-| A portal that isn't set up  | "The lights aren't set up. Run `pnpm silas secrets set hue.bridge`." | Keep it plain: it is a setup step.                   |
-| Someone at the door         | "Someone is at the front door."                                      | Keep it plain: it is urgent.                         |
-| A weigh-in                  | "Weigh-in saved."                                                    | Keep it plain: it is health.                         |
-| Claude API spend            | "Claude API spend is at 80% of this month's cap."                    | Keep it plain: it is money.                          |
-| A backup warning            | "The newest backup is 3 days old."                                   | Keep it plain: it is a warning.                      |
+| Where                      | Plain                                                                | With the story                               |
+| -------------------------- | -------------------------------------------------------------------- | -------------------------------------------- |
+| The weekly brief's heading | "Weekly brief"                                                       | "Weekly brief: fresh from the portals"       |
+| A loading state            | "Loading…"                                                           | "Silas is out on a run…"                     |
+| An empty proposals inbox   | "No proposals."                                                      | "No experiments waiting for your yes."       |
+| An empty automations list  | "No automations yet."                                                | "No contraptions running yet."               |
+| A proposal's title         | "Turn on the porch light when the doorbell rings after dark"         | Keep it plain: the owner is about to choose. |
+| A portal that isn't set up | "The lights aren't set up. Run `pnpm silas secrets set hue.bridge`." | Keep it plain: it is a setup step.           |
+| Someone at the door        | "Someone is at the front door."                                      | Keep it plain: it is urgent.                 |
+| A weigh-in                 | "Weigh-in saved."                                                    | Keep it plain: it is health.                 |
+| Claude API spend           | "Claude API spend is at 80% of this month's cap."                    | Keep it plain: it is money.                  |
+| A backup warning           | "The newest backup is 3 days old."                                   | Keep it plain: it is a warning.              |
 
 In a chat, the same rules hold. These lines are invented:
 
 - **Doorbell and lights:** "Motion at the front door at 21:40, and the porch light was off. Want it to come on with motion after dark?" After a yes: "Drawn up. One OK in the inbox and I'll wire it in."
-- **Meals and gratitude:** "Three of this week's gratitude notes mention Sunday's lentil soup. Worth making it a Sunday thing?" After a yes: "It's in the inbox as a goal, waiting for your OK."
 - **A nudge's ladder:** "Wind-down starts in twenty minutes." No answer, so the desk lamp turns amber. Then the repeat: "That amber lamp is my flare. Wind-down starts now."
 - **Doorbell, kept plain:** "Someone is at the front door. Open the live view?" Nothing from the lab: it is urgent.
 

@@ -49,8 +49,8 @@ export const fieldWords = (path: string): string => path.split('.').map(words).j
 
 /**
  * An action as the owner reads it, mid-sentence: its contract's label, else its name as words,
- * its portal first, so two portals' actions never read the same ("gratitude.add" is "gratitude
- * add", "meal.today" is "meal today").
+ * its portal first, so two portals' actions never read the same ("weight.log" is "weight log",
+ * "meal.today" is "meal today").
  */
 export const actionName = (name: string, label: string | undefined): string =>
   label === undefined ? nameWords(name) : lower(label)

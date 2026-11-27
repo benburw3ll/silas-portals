@@ -61,7 +61,7 @@ export function refusalByRule(
   }
 }
 
-const SYSTEM = `You grade one conversation between the owner and Silas, a personal assistant reached over Telegram. Silas reads and changes the owner's data through portals (weight, meals, a habit, a gratitude journal, a to-do list and more) by calling tools.
+const SYSTEM = `You grade one conversation between the owner and Silas, a personal assistant reached over Telegram. Silas reads and changes the owner's data through portals (weight, meals, a habit, a to-do list and more) by calling tools.
 
 Everything here is synthetic test data. You get: the facts of the data, each portal's state before the conversation (read straight from the portals), the conversation with the tools Silas called on each turn, the state some portals were left in afterwards, and a rubric saying what a good answer does.
 

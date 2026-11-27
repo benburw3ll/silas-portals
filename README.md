@@ -35,7 +35,6 @@ It runs on a PC in my house that never sleeps. I text it on Telegram like a frie
 - **Scale** (Weight): a number a day and a 30-day trend.
 - **Meals** (Meal): the coach's plan as a checklist; a new plan read from the PDF.
 - **Habits** (Quit That): check in before each one; it says how long to wait and shows the trend.
-- **Gratitude**: three good things a day, a prompt for each, the streak.
 - **Recovery** (WHOOP): sleep, strain and recovery from the band.
 - **Progress photos** (Physique): check-in photos judged and scored; once a week, at a moment I can't predict, it asks for one.
 - **Photos**: every photo sent to the bot, kept in a gallery, and as plain files in a folder I pick.

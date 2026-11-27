@@ -40,7 +40,6 @@ One line, 40 px tall, the full widget's width: a tone dot for the portal's state
 | WHOOP     | recovery, as "78%"                            | strain and sleep, as "12.4 · 7h 42m"              |
 | Physique  | the latest score, as "7.8"                    | "Check-in #14" and its day                        |
 | Quit That | the longest streak, as "28 days"              | the first habit's amount today                    |
-| Gratitude | entries today, as "1 of 3"                    | the day streak                                    |
 | Usage     | the 5-hour window left, as "34%"              | "Resets 10:15 PM"                                 |
 | Amazon    | the state alone ([amazon.md](amazon.md))      | attention, arriving today, the cart, last order   |
 

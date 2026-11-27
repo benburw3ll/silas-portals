@@ -144,7 +144,7 @@ export default function Widget() {
       page={page ? 'wide' : undefined}
       actions={
         <>
-          {/* No streak, no chip: "0 days" says nothing (#1076), as in Gratitude (#836). */}
+          {/* No streak, no chip: "0 days" says nothing (#1076). */}
           {data?.failed === true && (
             <span title={`You counted ${WEEKDAY[data.cur]} as a fail day (More takes it back)`}>
               <Chip tone="bad">Fail day</Chip>

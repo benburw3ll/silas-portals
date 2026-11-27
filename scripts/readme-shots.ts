@@ -1,6 +1,6 @@
 // `pnpm readme:shots` (or `node scripts/readme-shots.ts`): the README's pictures, every one of them
 // from made-up data (#787). It makes a throwaway dev home under the repo, loads the fixture home
-// into it (two weeks of synthetic Meal, Quit That, Weight and Gratitude data, as `pnpm dev:fixture`
+// into it (two weeks of synthetic Meal, Quit That and Weight data, as `pnpm dev:fixture`
 // does), switches off the portals that would read "Set up" on a dev home, puts Weight's 30-day
 // trend and Meal's next check on the desktop at a glance, starts a dev core that serves the built
 // UI (scripts/dev.ts) and shoots in the installed Edge with Playwright, at 2x:
@@ -89,7 +89,7 @@ async function backdrop(page: Page, color: typeof BACKDROP): Promise<void> {
  * "No data yet". The example is the dev-only fixture portal, on in every dev run and never in a
  * picture.
  */
-const QUIET_ON = new Set(['meal', 'quit-that', 'weight', 'gratitude'])
+const QUIET_ON = new Set(['meal', 'quit-that', 'weight'])
 
 interface Box {
   x: number
