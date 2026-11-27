@@ -126,6 +126,36 @@ describe('the weight plugin', () => {
     )
   })
 
+  it('sets, changes and clears the goal weight, and says a held one in words', async () => {
+    const t = setup()
+    const f = t.make()
+    const a = t.action('weight.setGoal')
+    const line = async (weight: number | null) =>
+      await a.describe?.(a.contract.input.parse({ weight }), f.ctx)
+    const board = async () => Dashboard.parse(await t.action('weight.dashboard').run({}, f.ctx))
+    expect((await board()).goal).toBeNull()
+    expect(await line(180)).toBe('Set the goal weight to 180 lb')
+    await expect(a.run({ weight: 20 }, f.ctx)).rejects.toThrow('50 and 700 lbs')
+
+    await t.action('weight.log').run({ weight: 190 }, f.ctx)
+    expect(await a.run({ weight: 180 }, f.ctx)).toEqual({ unit: 'lb', goal: 180 })
+    // The widget and the tile are told: the goal rides on weight.updated, with no weight in it.
+    expect(f.emitted.at(-1)?.topic).toBe('weight.updated')
+    expect(JSON.stringify(f.emitted.at(-1)?.payload)).not.toContain('180')
+    const d = await board()
+    expect([d.avg7, d.goal]).toEqual([
+      { weight: 190, n: 1 },
+      { weight: 180, toGo: 10, reached: false },
+    ])
+    expect(History.parse(await t.action('weight.history').run({}, f.ctx)).goal?.toGo).toBe(10)
+
+    expect(await line(175)).toBe('Set the goal weight to 175 lb, in place of 180 lb')
+    expect(await a.run({ weight: 175 }, f.ctx)).toEqual({ unit: 'lb', goal: 175, replaced: 180 })
+    expect(await line(null)).toBe('Clear the goal weight (175 lb)')
+    expect(await a.run({ weight: null }, f.ctx)).toEqual({ unit: 'lb', goal: null, replaced: 175 })
+    expect((await board()).goal).toBeNull()
+  })
+
   it('exports nightly', async () => {
     const t = setup()
     await t.action('weight.log').run({ weight: 180 }, t.make().ctx)

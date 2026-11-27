@@ -2,10 +2,15 @@
 // weightHistory() for weight.history, and the widget's Refresh/DrawStats/DrawWeeks/DrawHeat for
 // the dashboard. Rows are stored in lbs (v0.1's file); values are shown in the owner's unit.
 import type { z } from 'zod'
-import type { Dashboard, History } from '../contract.ts'
+import type { Dashboard, Goal, History } from '../contract.ts'
 import type { WeightRow } from './csv.ts'
 
 export type Unit = 'kg' | 'lb'
+/** The goal as stored: in lbs, with the latest weigh-in when it was set (null with none). */
+export interface GoalRow {
+  lbs: number
+  fromLbs: number | null
+}
 
 const KG_PER_LB = 0.45359237
 /** One decimal, the way v0.1's hub rounds (JavaScript's Math.round). */
@@ -30,13 +35,66 @@ export const weekOf = (day: string): string =>
 const point = (r: WeightRow, unit: Unit) => ({ date: r.day, weight: toUnit(r.lbs, unit) })
 const mean = (vs: readonly number[]) => vs.reduce((a, b) => a + b, 0) / vs.length
 
+/**
+ * The 7-day rolling average: the mean of the weigh-ins in the 7 days ending `today`, in the
+ * owner's unit to one decimal, and how many there are. Null when those days have none.
+ */
+export function average7(
+  rows: readonly WeightRow[],
+  today: string,
+  unit: Unit,
+): { weight: number; n: number } | null {
+  const from = addDays(today, -6)
+  const vs = rows.filter((r) => r.day >= from && r.day <= today).map((r) => r.lbs)
+  return vs.length === 0 ? null : { weight: r1(toUnit(mean(vs), unit)), n: vs.length }
+}
+
+/**
+ * The goal in the owner's unit and how far the 7-day average is from it (the latest weigh-in
+ * when the last 7 days have none). It is reached once the measure is at the goal or past it,
+ * on the side the goal was set from: down from a higher weight, up from a lower one. A goal set
+ * before any weigh-in has no side, and is reached only at the goal itself.
+ */
+export function goalOf(
+  goal: GoalRow | null,
+  rows: readonly WeightRow[],
+  today: string,
+  unit: Unit,
+): z.input<typeof Goal> | null {
+  if (goal === null) return null
+  const weight = toUnit(goal.lbs, unit)
+  const last = rows.at(-1)
+  const measured =
+    average7(rows, today, unit)?.weight ?? (last === undefined ? null : toUnit(last.lbs, unit))
+  if (measured === null) return { weight, toGo: null, reached: false }
+  const diff = r1(measured - weight)
+  const reached =
+    goal.fromLbs === null ? diff === 0 : goal.fromLbs >= goal.lbs ? diff <= 0 : diff >= 0
+  return { weight, toGo: reached ? 0 : Math.abs(diff), reached }
+}
+
 /** weight.history: the hub's weightHistory(), with the owner's unit for its lbs. */
 export function history(
   all: readonly WeightRow[],
-  opts: { from?: string | undefined; to?: string | undefined; today: string; unit: Unit },
+  opts: {
+    from?: string | undefined
+    to?: string | undefined
+    today: string
+    unit: Unit
+    goal?: GoalRow | null
+  },
 ): z.input<typeof History> {
   const { unit } = opts
-  if (all.length === 0) return { unit, count: 0, message: 'No weigh-ins logged yet.' }
+  const goal = goalOf(opts.goal ?? null, all, opts.today, unit)
+  if (all.length === 0) {
+    return {
+      unit,
+      count: 0,
+      message: 'No weigh-ins logged yet.',
+      ...(goal === null ? {} : { goal }),
+    }
+  }
+  const avg7 = average7(all, opts.today, unit)
   const to = opts.to ?? opts.today
   const from = opts.from ?? addDays(to, -30)
   const sel = all.filter((r) => r.day >= from && r.day <= to)
@@ -47,6 +105,8 @@ export function history(
     unit,
     range: { from, to },
     count: sel.length,
+    ...(avg7 === null ? {} : { avg7: avg7.weight }),
+    ...(goal === null ? {} : { goal }),
     ...(first !== undefined && latest !== undefined
       ? {
           wholeLog: { entries: all.length, first: point(first, unit), latest: point(latest, unit) },
@@ -107,7 +167,12 @@ type DashboardData = Omit<z.input<typeof Dashboard>, 'updatedAt'>
 /** Everything the widget draws; the plugin adds updatedAt. */
 export function dashboard(
   rows: readonly WeightRow[],
-  opts: { today: string; unit: Unit; loggedAtUtc: (row: WeightRow) => string | null },
+  opts: {
+    today: string
+    unit: Unit
+    loggedAtUtc: (row: WeightRow) => string | null
+    goal?: GoalRow | null
+  },
 ): DashboardData {
   const { today, unit } = opts
   const avg = trailingAverage(rows)
@@ -145,6 +210,8 @@ export function dashboard(
         : { weight: toUnit(todayRow.lbs, unit), loggedAt: opts.loggedAtUtc(todayRow) },
     series: rows.map((r, i) => ({ ...point(r, unit), avg7: toUnit(avg[i] ?? r.lbs, unit) })),
     current: last === undefined ? null : point(last, unit),
+    avg7: average7(rows, today, unit),
+    goal: goalOf(opts.goal ?? null, rows, today, unit),
     change7: last === undefined ? null : delta(atOrBefore(rows, addDays(last.day, -7))),
     change30: last === undefined ? null : delta(atOrBefore(rows, addDays(last.day, -30))),
     sinceStart: delta(rows[0]),

@@ -188,9 +188,10 @@ What each portal keeps, one entry per table (#106, [ADR-0020](adr/0020-data-and-
 
 ## Weight (`weight`)
 
-| Name             | Kind  | About                                   | Unit | Granularity | Class  | Read by                                            |
-| ---------------- | ----- | --------------------------------------- | ---- | ----------- | ------ | -------------------------------------------------- |
-| `weight_entries` | table | Weigh-ins, one per owner day, in pounds |      | day         | health | `weight.history`, `weight.log`, `weight.dashboard` |
+| Name             | Kind  | About                                                                | Unit | Granularity | Class  | Read by                                                |
+| ---------------- | ----- | -------------------------------------------------------------------- | ---- | ----------- | ------ | ------------------------------------------------------ |
+| `weight_entries` | table | Weigh-ins, one per owner day, in pounds                              |      | day         | health | `weight.history`, `weight.log`, `weight.dashboard`     |
+| `weight_goal`    | table | The goal weight, in pounds, with the latest weigh-in when it was set |      | latest      | health | `weight.history`, `weight.setGoal`, `weight.dashboard` |
 
 ## WHOOP (`whoop`)
 

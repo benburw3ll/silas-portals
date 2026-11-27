@@ -7,8 +7,10 @@ import type { Dashboard } from './contract.ts'
 
 type Data = z.output<typeof Dashboard>
 
-/** Weight's one glance view. */
+/** Weight's graph view. */
 export const WEIGHT_TREND_VIEW = 'trend'
+/** Its card (ADR-0032): the Weigh-in and goal tile, which the widget's module draws. */
+export const WEIGHT_GOAL_VIEW = 'goal'
 /** The days the sparkline and the view cover, today included. */
 export const TREND_DAYS = 30
 

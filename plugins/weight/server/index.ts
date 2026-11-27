@@ -1,13 +1,24 @@
 // Weight on the server. weight.log saves weigh-ins into the database, which is the only copy
 // (ADR-0013). Only if the owner set export folders is the log also written there, in v0.1's
 // CSV format, after each log and nightly. /weight (#680) saves today's from Telegram through the
-// same saveWeighIn. Logs carry counts and states only, never weights.
+// same saveWeighIn. weight.setGoal keeps the goal weight, which the widget and the `goal` card
+// measure the 7-day average against. Logs carry counts and states only, never weights.
 import { defineJob, definePlugin, implement, READY } from '@silas/sdk'
-import { dashboard, history, log, logged, updated } from '../contract.ts'
+import { dashboard, history, log, logged, setGoal, updated } from '../contract.ts'
 import { WEIGHT_TREND_VIEW, weightTrend } from '../glance.ts'
 import { manifest } from '../manifest.ts'
 import { active, dailyLine, met } from './daily.ts'
-import { dashboardOf, exportLog, readRows, saveWeighIn, unitOf, weighInLine } from './save.ts'
+import {
+  dashboardOf,
+  exportLog,
+  goalLine,
+  readGoal,
+  readRows,
+  saveGoal,
+  saveWeighIn,
+  unitOf,
+  weighInLine,
+} from './save.ts'
 import * as stats from './stats.ts'
 import { weightCommand } from './telegram.ts'
 
@@ -24,12 +35,23 @@ export function weightPlugin() {
     status: () => READY,
     actions: [
       implement(history, async ({ from, to }, ctx) =>
-        stats.history(await readRows(ctx), { from, to, today: ctx.dayOf(), unit: unitOf(ctx) }),
+        stats.history(await readRows(ctx), {
+          from,
+          to,
+          today: ctx.dayOf(),
+          unit: unitOf(ctx),
+          goal: await readGoal(ctx),
+        }),
       ),
 
       implement(log, async ({ weight, date }, ctx) => await saveWeighIn(ctx, { weight, date }), {
         // A held weigh-in in words (#1117): "Log 180.4 lb for today", in the owner's unit.
         describe: async (input, ctx) => await weighInLine(ctx, input),
+      }),
+
+      implement(setGoal, async ({ weight }, ctx) => await saveGoal(ctx, { weight }), {
+        // A held goal in words: "Set the goal weight to 190 lb", in the owner's unit.
+        describe: async (input, ctx) => await goalLine(ctx, input),
       }),
 
       implement(dashboard, async (_input, ctx) => await dashboardOf(ctx)),
