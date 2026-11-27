@@ -53,6 +53,8 @@ import { findingRoutes } from './routes/findings.ts'
 import type { FindingsStore } from '../findings/store.ts'
 import { memoryRoutes } from './routes/memory.ts'
 import type { MemoryStore } from '../memory/store.ts'
+import { consentRoutes } from './routes/consent.ts'
+import type { ConsentStore } from '../consent/store.ts'
 import { jobRoutes } from './routes/jobs.ts'
 import { layoutRoutes } from './routes/layout.ts'
 import { scenePortals } from '../layout/scene.ts'
@@ -98,6 +100,8 @@ export interface AppDeps {
   findings?: FindingsStore
   /** Silas's memory facts (#151); without them, no /v1/memory. */
   memory?: MemoryStore
+  /** The owner's consent grid (#112), which only admins change; without it, no /v1/consent. */
+  consent?: ConsentStore
   assistant: Assistant
   /** The portals' commands, shared with the bot: the command bar runs them (#504). */
   commands: PluginCommands
@@ -264,6 +268,7 @@ export function createApp(deps: AppDeps): Hono {
   if (deps.confirms !== undefined) v1.route('/confirms', confirmRoutes(deps.confirms))
   if (deps.findings !== undefined) v1.route('/findings', findingRoutes(deps.findings))
   if (deps.memory !== undefined) v1.route('/memory', memoryRoutes(deps.memory))
+  if (deps.consent !== undefined) v1.route('/consent', consentRoutes(deps.consent, deps.log))
   const masters = deps.masters
   if (masters !== undefined) {
     v1.route(

@@ -7,6 +7,8 @@ import { TokenRegistry } from '../auth/tokens.ts'
 import { keyIdOf } from '../backup/format.ts'
 import { premigrateSnapshot } from '../backup/run.ts'
 import { recordKeyId } from '../backup/settings.ts'
+import { Consent } from '../consent/consent.ts'
+import { ConsentStore } from '../consent/store.ts'
 import type { CoreBase } from '../core.ts'
 import { backupDatabase, pruneBackups, verifiedSnapshotAt } from '../db/backup.ts'
 import { migrate } from '../db/migrate.ts'
@@ -38,6 +40,8 @@ export interface Stores {
   masterKey: Buffer
   secrets: SecretStore
   tokens: TokenRegistry
+  /** The owner's consent by class (#112): read here once, and every reader asks it. */
+  consent: Consent
 }
 
 /**
@@ -98,5 +102,22 @@ export async function wireStorage(base: CoreBase, registry: PluginRegistry): Pro
   if (config.bootstrapToken !== null) tokens.addEphemeral(config.bootstrapToken, 'shell', [ADMIN])
 
   const layout = new LayoutStore(db)
-  return { profile, timeZone, logs, assistantStore, masters, layout, masterKey, secrets, tokens }
+  // Which class of data may go where (#112), against the running portals' data catalog (#106).
+  const consent = new Consent({
+    store: await ConsentStore.open(db),
+    plugins: () => registry.plugins,
+    log,
+  })
+  return {
+    profile,
+    timeZone,
+    logs,
+    assistantStore,
+    masters,
+    layout,
+    masterKey,
+    secrets,
+    tokens,
+    consent,
+  }
 }

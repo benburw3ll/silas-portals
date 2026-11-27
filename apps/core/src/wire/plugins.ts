@@ -31,7 +31,7 @@ import type { Stores } from './storage.ts'
 
 /** What the host is built from, besides what wirePlugins() already has. */
 export interface HostDeps {
-  stores: Pick<Stores, 'profile' | 'secrets' | 'masters' | 'timeZone'>
+  stores: Pick<Stores, 'profile' | 'secrets' | 'masters' | 'timeZone' | 'consent'>
   ai: AiService
   /** ctx.browser's source (wire/browser.ts). */
   browser: BrowserSource
@@ -144,7 +144,7 @@ function wireHost(
   deps: HostDeps,
 ): { host: PluginHost; daily: DailySummary } {
   const { config, opts, paths, db, log, bus } = base
-  const { profile, secrets, masters, timeZone } = deps.stores
+  const { profile, secrets, masters, timeZone, consent } = deps.stores
   const host = new PluginHost(registry, {
     bus,
     log,
@@ -186,7 +186,8 @@ function wireHost(
       return memoryOn(master, masters.values(portal))
     },
   })
-  const daily = new DailySummary({ db, host, log, timeZone, bus })
+  // A line goes to the model only while the owner's consent lets its class go (#112).
+  const daily = new DailySummary({ db, host, log, timeZone, bus, consent })
   return { host, daily }
 }
 

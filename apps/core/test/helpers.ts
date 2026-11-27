@@ -29,6 +29,8 @@ import { CatalogService, type Catalog } from '../src/catalog/service.ts'
 import { ownOf, Plans } from '../src/confirm/plan.ts'
 import { Assistant, type Channel } from '../src/assistant/assistant.ts'
 import { ChatMemory } from '../src/assistant/memory.ts'
+import { Consent } from '../src/consent/consent.ts'
+import { ConsentStore } from '../src/consent/store.ts'
 import { DailySummary } from '../src/daily/summary.ts'
 import { memoryClassDefault } from '../src/data-catalog/read.ts'
 import { AssistantStore } from '../src/assistant/store.ts'
@@ -253,6 +255,8 @@ export interface TestApp {
   proposals: ProposalService
   /** Silas's memory (#151) on the test's clock, scrubbing with the secret store's scrubber. */
   memory: MemoryStore
+  /** The owner's consent by class (#112), at its defaults until a test changes a cell. */
+  consent: Consent
   /** The Telegram fake every test app talks to; its mode is off until a test switches it on. */
   fakeTelegram: FakeTelegramClient
   /** An admin token, like the shell's bootstrap token. */
@@ -308,6 +312,12 @@ export async function testApp(
   const profile = await ProfileStore.open(db, log)
   await profile.update({ timeZone: 'UTC' })
   const timeZone = () => profile.timeZone()
+  // The owner's consent by class (#112), as core reads it when it starts: the defaults here.
+  const consent = new Consent({
+    store: await ConsentStore.open(db),
+    plugins: () => registry.plugins,
+    log,
+  })
   const fakeAi = new FakeAiClient(opts.respond)
   const caps = new CapsStore(db)
   const budget = new Budget({ ledger: new SqliteLedger(db), log, timeZone, caps: () => caps.get() })
@@ -386,6 +396,7 @@ export async function testApp(
     secrets: scrubber,
     portals: () => registry.plugins.map((p) => p.manifest.id),
     classOf: (portal) => memoryClassDefault(registry.plugins, portal),
+    policy: consent.memoryPolicy,
     ...(opts.now === undefined ? {} : { now: opts.now }),
   })
   // Forgetting a fact through Silas waits for the owner's Confirm (#152), as core wires it.
@@ -478,7 +489,7 @@ export async function testApp(
       ? { now: opts.now }
       : {}),
   })
-  const daily: DailySummary = new DailySummary({ db, host, log, timeZone, bus })
+  const daily: DailySummary = new DailySummary({ db, host, log, timeZone, bus, consent })
   const nudgeSettings = opts.nudges === true ? new NudgeSettingsStore(db) : undefined
   if (nudgeSettings !== undefined) {
     nudges = new NudgeEngine({
@@ -632,6 +643,7 @@ export async function testApp(
     confirms,
     findings,
     memory,
+    consent: consent.store,
     // Every test plugin is on, as if the owner had switched each one on.
     switches: new PortalSwitches(db, opts.plugins ?? [examplePlugin], true),
     allowedOrigins: [...APP_ORIGINS, ...(opts.extraOrigins ?? [])],
@@ -675,6 +687,7 @@ export async function testApp(
     masters,
     proposals,
     memory,
+    consent,
     confirms,
     plans,
     findings,

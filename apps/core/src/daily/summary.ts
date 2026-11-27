@@ -6,6 +6,7 @@
 import { MASTER_HOOK_TIMEOUT_MS, type PluginDef } from '@silas/sdk'
 import { and, asc, gte, lte } from 'drizzle-orm'
 import { abortable } from '../abort.ts'
+import type { Consent } from '../consent/consent.ts'
 import type { Db } from '../db/client.ts'
 import { dailySummary, type DailyLine } from '../db/schema/core.ts'
 import type { EventBus } from '../events/bus.ts'
@@ -39,7 +40,7 @@ export interface DailyRow {
 /**
  * A line from outside the portals' masters, such as core's own line for nudges (#146), which
  * every summary has. It runs under the same time limit as a portal's, and one that fails is left
- * out. A source with a class (#112) keeps its line out of AI context.
+ * out. A source's class (#112) is its line's: the owner's consent decides whether it goes to AI.
  */
 export interface DailySource {
   id: string
@@ -48,12 +49,20 @@ export interface DailySource {
   line: (day: string, signal: AbortSignal) => Promise<string | null>
 }
 
+/** What the daily lines ask of the owner's consent (#112, consent/consent.ts). */
+export type LineConsent = Pick<Consent, 'forPortal' | 'model'>
+
 /**
- * Whether a line may go to AI context (#112). #112 decides it per sensitivity class; until it
- * lands no portal declares a class, and an unclassified line may, as the portals' tools may.
- * A classed line stays out until #112 says which classes may go.
+ * Whether portal `id`'s line may go to the model (#112): by the owner's consent for what the
+ * model reads now (the AI, and the turn's door), the line's own class when it has one, else its
+ * portal's classes in the data catalog (none: it goes). Without consent, as before #112: a
+ * classed line stays out and an unclassed one goes.
  */
-export const mayGoToAi = (line: DailyLine): boolean => line.class === null
+export const mayGoToAi = (id: string, line: DailyLine, consent?: LineConsent): boolean =>
+  consent === undefined
+    ? line.class === null
+    : consent.forPortal(id, consent.model(), line.class === null ? undefined : [line.class]) ===
+      null
 
 export interface DailySummaryDeps {
   db: Db
@@ -70,6 +79,8 @@ export interface DailySummaryDeps {
   now?: () => Date
   /** Each line's limit when a day is built; DAILY_LINE_TIMEOUT_MS unless a test says. */
   timeoutMs?: number
+  /** Which lines may go to the model (#112); without it, only unclassed ones. */
+  consent?: LineConsent
 }
 
 /** Who gives a line, and the line for a day within a limit: '' for none, late or failing. */
@@ -97,6 +108,7 @@ export class DailySummary {
   readonly #sources: readonly DailySource[]
   readonly #now: () => Date
   readonly #timeoutMs: number
+  readonly #consent: LineConsent | undefined
   /** Today's lines, per portal: the day and time each was asked, and its answer. */
   readonly #live = new Map<string, { day: string; at: number; line: Promise<string> }>()
 
@@ -109,6 +121,7 @@ export class DailySummary {
     this.#sources = [nudgesLine(deps.db), ...(deps.sources ?? [])]
     this.#now = deps.now ?? (() => new Date())
     this.#timeoutMs = deps.timeoutMs ?? DAILY_LINE_TIMEOUT_MS
+    this.#consent = deps.consent
     // Only that portal's line is asked again, so a chatty one (usage sends one a minute) never
     // makes a turn wait for the others.
     for (const { id } of this.#makers()) {
@@ -155,6 +168,11 @@ export class DailySummary {
       },
     }))
     return [...portals, ...others]
+  }
+
+  /** Whether portal `id`'s line may go to the model now (#112, `mayGoToAi`). */
+  mayGoToAi(id: string, line: DailyLine): boolean {
+    return mayGoToAi(id, line, this.#consent)
   }
 
   /** Each line's owner and the name the owner knows it by. */
@@ -298,7 +316,7 @@ export class DailySummary {
   async forTurn(ids: readonly string[], day: string): Promise<DayLines> {
     if (ids.length === 0) return { today: new Map(), past: new Map() }
     const touched = new Set(ids)
-    const fits = ([id, l]: [string, DailyLine]) => touched.has(id) && mayGoToAi(l)
+    const fits = ([id, l]: [string, DailyLine]) => touched.has(id) && this.mayGoToAi(id, l)
     const today = Object.entries(await this.#today(day, touched)).filter(fits)
     const past = new Map<string, { day: string; line: string }[]>()
     const rows = await this.rows(addDays(day, -TURN_DAYS), addDays(day, -1))

@@ -89,7 +89,10 @@ export function wireAssistant(
   base: CoreBase,
   deps: {
     portals: Pick<PluginsWiring, 'compiled' | 'registry' | 'widgets'>
-    stores: Pick<Stores, 'profile' | 'timeZone' | 'assistantStore' | 'masters' | 'layout'>
+    stores: Pick<
+      Stores,
+      'profile' | 'timeZone' | 'assistantStore' | 'masters' | 'layout' | 'consent'
+    >
     ai: AiService
     doors: Pick<DoorsWiring, 'telegramClient' | 'telegramStore'>
     /** What a light's lock rule reads (wire/automations.ts). */
@@ -103,7 +106,7 @@ export function wireAssistant(
 ): AssistantWiring {
   const { paths, db, log, bus, scrubber } = base
   const { compiled, registry, widgets } = deps.portals
-  const { profile, timeZone, assistantStore, masters, layout } = deps.stores
+  const { profile, timeZone, assistantStore, masters, layout, consent } = deps.stores
   const { telegramClient, telegramStore } = deps.doors
   const { lights } = deps
 
@@ -145,14 +148,15 @@ export function wireAssistant(
     log,
   })
   // Silas's memory (#151): filed under a running portal or `general`. A fact's class defaults to
-  // its portal's most sensitive text class in the data catalog (#106); the class policy (#112) is
-  // the store's default until it lands.
+  // its portal's most sensitive text class in the data catalog (#106); where each class may go is
+  // the owner's consent (#112).
   const memory = new MemoryStore({
     db,
     log,
     secrets: scrubber,
     portals: () => registry.plugins.map((p) => p.manifest.id),
     classOf: (portal) => memoryClassDefault(registry.plugins, portal),
+    policy: consent.memoryPolicy,
   })
   // A portal reads its own facts while its memory is on, read afresh as `may` and wants are.
   const portalMemoryOf = (portal: string): PluginMemory =>

@@ -2,15 +2,16 @@
 // daily summary (#108). For a stretch of days it answers each portal's daily line per day, and
 // per portal how many of those days have a line; with `compare`, the same number of days before
 // as counts only. It reads the stored lines and today's live ones: never a portal's tables, and
-// no AI. A line goes to the model only when `mayGoToAi()` lets it (#112); a portal that is off,
-// or whose class is refused, is left out and named as left out. One call covers at most
+// no AI. A line goes to the model only when the summary's `mayGoToAi()` lets it (#112: the owner's
+// consent, for the AI and the turn's door); a portal that is off, or whose class is refused, is
+// left out and named as left out. One call covers at most
 // DAYS_LIMIT days, and its result at most DAYS_RESULT_CHARS: a longer one loses its oldest days
 // and says so.
 //
 // Logs hold the day count, the portal count and the size: never a line's text.
 import { ActionError, defineAction, implement, type ActionImpl } from '@silas/sdk'
 import { z } from 'zod'
-import { mayGoToAi, type DailyRow, type DailySummary } from '../daily/summary.ts'
+import type { DailyRow, DailySummary } from '../daily/summary.ts'
 import type { Logger } from '../log.ts'
 import { addDays, isDayKey } from '../time.ts'
 import { DAYS_ACTION } from './prompt.ts'
@@ -72,7 +73,7 @@ export const daysAction = defineAction({
 
 export interface DaysReads {
   /** The daily summary, read at call time (it is made after core's own actions). */
-  daily: () => Pick<DailySummary, 'range' | 'rows' | 'todayKey' | 'names'>
+  daily: () => Pick<DailySummary, 'range' | 'rows' | 'todayKey' | 'names' | 'mayGoToAi'>
   /** The portals compiled in but switched off in this home, id to name: to name one left out. */
   off?: () => ReadonlyMap<string, string>
   log: Logger
@@ -143,7 +144,7 @@ export function daysTool(deps: DaysReads): ActionImpl {
         const name = names.get(id)
         if (name === undefined) {
           left.set(id, `${off.get(id) ?? id} (switched off)`)
-        } else if (!mayGoToAi(line)) {
+        } else if (!daily.mayGoToAi(id, line)) {
           left.set(id, `${name} (not shared with AI)`)
         } else {
           out[name] = line.line

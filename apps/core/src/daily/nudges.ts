@@ -1,6 +1,7 @@
 // Core's own daily line for nudges (#146, #108): "3 sent, 2 acted, 1 ignored" under the name
-// "Nudges", from the day's tracked runs, counts only. Its class is `health` (habits), so it stays
-// out of AI context like any line in a class #112 blocks; the hub and the morning brief show it.
+// "Nudges", from the day's tracked runs, counts only. Its class is `health` (habits), so it goes to
+// AI context only while the owner's consent lets health go there (#112); the hub and the morning
+// brief show it.
 import { eq } from 'drizzle-orm'
 import type { Db } from '../db/client.ts'
 import { NUDGE_RESULTS, nudgeOutcomes } from '../db/schema/core.ts'
