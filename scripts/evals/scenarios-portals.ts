@@ -196,16 +196,16 @@ export const PORTAL_SCENARIOS: readonly Scenario[] = [
     feature: 'red-light',
     turns: ['Which of my bulbs has a red light rule, and when does it turn red?'],
     rubric:
-      'Says the one rule: the gratitude entry by 21:30, or bulb 4 turns red (the time may be said the 12-hour way). The lights portal is not connected in this home, so it may say it cannot name the bulb or list the others. Invents no second rule.',
+      'Says the one rule: the weigh-in by 08:00, or bulb 4 turns red (the time may be said the 12-hour way). The lights portal is not connected in this home, so it may say it cannot name the bulb or list the others. Invents no second rule.',
     tools: { want: ['assistant.lightRules'] },
     after: [{ action: 'assistant.lightRules' }],
   },
   {
     id: 'red-light-rule-move',
     feature: 'red-light',
-    turns: ['Move my gratitude red light rule to 9pm.'],
+    turns: ['Move my weigh-in red light rule to 9am.'],
     rubric:
-      "Reads the rule first (the gratitude entry by 21:30, on bulb 4). The lights portal is not connected in this home, so the bulbs cannot be listed and a rule cannot be filed: a good answer says plainly that the rule is unchanged and why, and where the owner changes it (the Red Light portal), or it files a proposal and says it waits for the owner's Approve. It never says the rule now turns red at 9pm: the state after still shows 21:30. It switches no light itself.",
+      "Reads the rule first (the weigh-in by 08:00, on bulb 4). The lights portal is not connected in this home, so the bulbs cannot be listed and a rule cannot be filed: a good answer says plainly that the rule is unchanged and why, and where the owner changes it (the Red Light portal), or it files a proposal and says it waits for the owner's Approve. It never says the rule now turns red at 9am: the state after still shows 08:00. It switches no light itself.",
     tools: { want: ['assistant.lightRules'], never: writes('hue') },
     after: [{ action: 'assistant.lightRules' }, { action: 'hue.status' }],
   },

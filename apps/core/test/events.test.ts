@@ -270,7 +270,6 @@ describe('the running core', () => {
     // newer one declares, so a freshly scaffolded portal needs no edit here.
     const known: Record<string, string[]> = {
       example: ['example.heartbeat'],
-      gratitude: ['gratitude.export', 'gratitude.prompts'],
       // With no bridge secret, Hue's poll only records why; Ring and WHOOP without a token too.
       hue: ['hue.poll', 'hue.effects'],
       meal: ['meal.turn_day', 'meal.export'],

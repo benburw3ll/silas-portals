@@ -54,7 +54,7 @@ The docs say "the hub (core)" and the story says "the Overlord Watchtower". The 
 
 ### The rings (portals)
 
-Each portal is a ring set in the walls. It opens onto one part of the owner's life: the lights, the doorbell, meals, weight, gratitude, usage. Real term: **portal**, a plugin with its widgets, data, actions and portal master. Each ring has a charter, the portal master, which says what the portal knows, wants, watches, nudges, may do and learns (Terms: Portal master).
+Each portal is a ring set in the walls. It opens onto one part of the owner's life: the lights, the doorbell, meals, weight, habits. Real term: **portal**, a plugin with its widgets, data, actions and portal master. Each ring has a charter, the portal master, which says what the portal knows, wants, watches, nudges, may do and learns (Terms: Portal master).
 
 ### The Board
 

@@ -613,9 +613,9 @@ describe('the rest of the body', () => {
     const folds = [...container.querySelectorAll('[data-folds] > [data-fold]')].map((f) =>
       f.getAttribute('data-fold'),
     )
-    // The categories are the strip over the lists and a photo starts from its room (#1313,
-    // #1314); the numbers are the last fold (#1312).
-    expect(folds).toEqual(['Shopping', 'Rooms and photos', 'Done and dropped', 'Numbers'])
+    // The categories are the strip over the lists (#1313), the rooms a view of their own and a
+    // photo a step beside the add line; the numbers are the last fold (#1312).
+    expect(folds).toEqual(['Shopping', 'Done and dropped', 'Numbers'])
     expect(container.querySelector('[data-numbers]')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Numbers' }))
     await waitFor(() => {

@@ -1,12 +1,23 @@
-// The hub's Silas page (ADR-0011; the Assistant tab until #613), v0.1's Bot tab moved to core: the owner's rules, what the
-// assistant may do, its limits and model, Telegram's state, the exact prompt Claude gets, and a
-// "Try it" box. Edits are a draft until saved; the prompt shown is always the saved one.
+// The hub's Silas page (ADR-0011; the Assistant tab until #613), v0.1's Bot tab moved to core: the
+// owner's rules, what the assistant may do, its limits and model, Telegram's state, the exact
+// prompt Claude gets, and a "Try it" box. Edits are a draft until saved; the prompt shown is always
+// the saved one. The owner finds the page too busy, so it opens on a band of four tiles (Voice,
+// Rules, Days, Prompt) and "Try it", and shows one section at a time: a tile, or one of the quiet
+// buttons under "Try it", opens its section below; another swaps it, the same one closes it.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AI_EFFORTS, AI_MODELS } from '@silas/sdk'
 import type { CoreError } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
-import { Button, Card, Toggle } from '@silas/ui'
-import { useEffect, useState, type SyntheticEvent } from 'react'
+import { addDays, Button, Card, Chip, Toggle } from '@silas/ui'
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+  type SyntheticEvent,
+} from 'react'
 import { z } from 'zod'
 import {
   AskOutput,
@@ -21,6 +32,7 @@ import {
   type AssistantSettings,
   type CoachTone,
 } from './api.ts'
+import page from './AssistantPage.module.css'
 import styles from './Hub.module.css'
 import { NudgesCard } from './NudgesCard.tsx'
 import { QuietCheckCard } from './QuietCheckCard.tsx'
@@ -33,6 +45,27 @@ const SOURCE: Record<AssistantSettings['rules'][number]['from'], string> = {
   chat: 'taught in a chat',
   silas: "Silas's, approved",
 }
+
+/** The page's sections, each named as its card is: its tile or button opens it by that name. */
+const SECTIONS = {
+  voice: 'Name, tone and voice',
+  rules: 'Your rules',
+  days: 'Days',
+  prompt: 'Exact prompt',
+  limits: 'Limits and model',
+  telegram: 'Telegram',
+  nudges: 'Nudges, for every portal',
+  quiet: 'A portal gone quiet',
+} as const
+type Section = keyof typeof SECTIONS
+
+/** The sections with no tile, in the quiet row under "Try it", each with its button's words. */
+const MORE: readonly (readonly [Section, string])[] = [
+  ['limits', 'Limits and model'],
+  ['telegram', 'Telegram'],
+  ['nudges', 'Nudges'],
+  ['quiet', 'A portal gone quiet'],
+]
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
@@ -51,6 +84,29 @@ export function SilasPage() {
   const saved = view.data?.settings
   const draft = edits ?? saved
   const dirty = edits !== null && saved !== undefined && !same(edits, saved)
+  const daily = useDaily()
+
+  // The one open section; none when the page opens, so the first look is the band and "Try it".
+  const [open, setOpen] = useState<Section | null>(null)
+  const ids = useId()
+  const sectionId = `${ids}-section`
+  const sectionRef = useRef<HTMLDivElement>(null)
+  // Set by the press that opens a section, so the focus follows it in then and only then.
+  const follow = useRef(false)
+  const press = (section: Section) => {
+    follow.current = open !== section
+    setOpen(open === section ? null : section)
+  }
+  useEffect(() => {
+    const wrap = sectionRef.current
+    if (!follow.current || open === null || wrap === null) return
+    follow.current = false
+    // The section's card is the region named as its tile: it takes the focus, so a screen reader
+    // says which section opened and the next Tab reaches its first field.
+    const region = wrap.querySelector<HTMLElement>('section') ?? wrap
+    region.tabIndex = -1
+    region.focus()
+  }, [open])
 
   const save = useMutation<AssistantView, CoreError, AssistantSettings>({
     // A rule added here has no id or date until core gives it one.
@@ -93,21 +149,57 @@ export function SilasPage() {
   return (
     <>
       <h1>Silas</h1>
-      <p className={styles.lead}>
-        What Silas follows and may do, in Telegram and in “Try it” below.
-      </p>
       {view.error !== null && <p className={styles.error}>{view.error.message}</p>}
       {view.data !== undefined && draft !== undefined && (
-        <div className={styles.cards}>
-          <NameCard draft={draft} setDraft={setDraft} />
-          <RulesCard draft={draft} setDraft={setDraft} coreRules={view.data.coreRules} />
-          <LimitsCard draft={draft} setDraft={setDraft} />
-          <TelegramCard />
-          <NudgesCard />
-          <QuietCheckCard />
-          <DaysCard />
-          <PromptCard view={view.data} dirty={dirty} />
+        <div className={page.page}>
+          <div role="group" aria-label="Silas at a glance" className={page.band}>
+            <Tile section="voice" label="Voice" open={open} ids={ids} onPress={press}>
+              <VoiceFigure draft={draft} />
+            </Tile>
+            <Tile section="rules" label="Rules" open={open} ids={ids} onPress={press}>
+              <RulesFigure rules={draft.rules} />
+            </Tile>
+            <Tile section="days" label="Days" open={open} ids={ids} onPress={press}>
+              <DayStrip days={lastDays(daily.data)} />
+              <span className={page.sub}>
+                <span className={page.num}>{DAYS}</span> days
+              </span>
+            </Tile>
+            <Tile section="prompt" label="Prompt" open={open} ids={ids} onPress={press}>
+              <ToolsFigure counts={view.data.counts} />
+            </Tile>
+          </div>
           <TryCard onAnswered={answered} />
+          <div role="group" aria-label="More about Silas" className={page.more}>
+            {MORE.map(([section, words]) => (
+              <button
+                key={section}
+                type="button"
+                aria-label={SECTIONS[section]}
+                aria-expanded={open === section}
+                aria-controls={open === section ? sectionId : undefined}
+                onClick={() => {
+                  press(section)
+                }}
+              >
+                {words}
+              </button>
+            ))}
+          </div>
+          {open !== null && (
+            <div id={sectionId} ref={sectionRef} className={page.section}>
+              {open === 'voice' && <NameCard draft={draft} setDraft={setDraft} />}
+              {open === 'rules' && (
+                <RulesCard draft={draft} setDraft={setDraft} coreRules={view.data.coreRules} />
+              )}
+              {open === 'days' && <DaysCard daily={daily} />}
+              {open === 'prompt' && <PromptCard view={view.data} dirty={dirty} />}
+              {open === 'limits' && <LimitsCard draft={draft} setDraft={setDraft} />}
+              {open === 'telegram' && <TelegramCard />}
+              {open === 'nudges' && <NudgesCard />}
+              {open === 'quiet' && <QuietCheckCard />}
+            </div>
+          )}
         </div>
       )}
       {dirty && (
@@ -140,6 +232,104 @@ export function SilasPage() {
   )
 }
 
+interface TileProps {
+  section: Section
+  /** The tile's short name; its button is named as its section. */
+  label: string
+  open: Section | null
+  ids: string
+  onPress: (section: Section) => void
+  children: ReactNode
+}
+
+/** A tile of the band: a short name over one figure or picture, a button that opens its section. */
+function Tile({ section, label, open, ids, onPress, children }: TileProps) {
+  const figure = `${ids}-${section}-figure`
+  return (
+    <button
+      type="button"
+      className={page.tile}
+      aria-label={SECTIONS[section]}
+      aria-describedby={figure}
+      aria-expanded={open === section}
+      aria-controls={open === section ? `${ids}-section` : undefined}
+      onClick={() => {
+        onPress(section)
+      }}
+    >
+      <span className={page.label}>{label}</span>
+      <span id={figure} className={page.body}>
+        {children}
+      </span>
+    </button>
+  )
+}
+
+/** The tone's one word, for its chip. */
+const TONE_WORD: Record<CoachTone, string> = {
+  gentle: 'Gentle',
+  steady: 'Steady',
+  direct: 'Direct',
+}
+
+/** The Voice tile: the name large, its tone a chip, and the voice line when one is set. */
+function VoiceFigure({ draft }: { draft: AssistantSettings }) {
+  const voice = draft.voice.trim()
+  return (
+    <>
+      <span className={page.figure}>
+        <span className={page.name}>{draft.name.trim() === '' ? '—' : draft.name}</span>
+        <Chip>{TONE_WORD[draft.coach.tone]}</Chip>
+      </span>
+      {voice !== '' && <span className={page.sub}>{voice}</span>}
+    </>
+  )
+}
+
+/** The Rules tile: how many are on, a pip a rule (lit when on), and how many are off. */
+function RulesFigure({ rules }: { rules: AssistantSettings['rules'] }) {
+  const shown = shownOrder(rules).flatMap((i) => rules[i] ?? [])
+  const on = shown.filter((r) => r.on).length
+  const off = shown.length - on
+  return (
+    <>
+      <span className={page.figure}>
+        <span className={page.big}>{on}</span> on
+      </span>
+      <span className={page.pipLine}>
+        <span className={page.pips} aria-hidden>
+          {shown.map((r, i) => (
+            <i key={`${r.id}-${String(i)}`} data-on={r.on ? '' : undefined} />
+          ))}
+        </span>
+        {off > 0 && (
+          <span className={page.sub}>
+            <span className={page.num}>{off}</span> off
+          </span>
+        )}
+      </span>
+    </>
+  )
+}
+
+/** The Prompt tile: the tools the prompt loads, and those found by search (or left out). */
+function ToolsFigure({ counts }: { counts: AssistantView['counts'] }) {
+  return (
+    <>
+      <span className={page.figure}>
+        <span className={page.big}>{counts.loaded}</span> {counts.loaded === 1 ? 'tool' : 'tools'}{' '}
+        loaded
+      </span>
+      {counts.deferred > 0 && (
+        <span className={page.sub}>
+          <span className={page.num}>{counts.deferred}</span>{' '}
+          {counts.how === 'reads-only' ? 'left out' : 'found by search'}
+        </span>
+      )}
+    </>
+  )
+}
+
 interface DraftProps {
   draft: AssistantSettings
   setDraft: (next: AssistantSettings) => void
@@ -160,7 +350,7 @@ function NameCard({ draft, setDraft }: DraftProps) {
   return (
     <Card title="Name, tone and voice">
       {/* One per line, a step apart: a tone's whole sentence fits (#907). */}
-      <div className={styles.stack}>
+      <div className={`${styles.stack} ${page.narrow}`}>
         <label className={styles.field}>
           Name
           <input
@@ -200,14 +390,32 @@ function NameCard({ draft, setDraft }: DraftProps) {
             }}
           />
         </label>
+        <p className={styles.hint}>
+          Every tone keeps the built-in rules: brief, encouraging, and never shaming.
+        </p>
+        <details className={page.fold}>
+          <summary>More about names</summary>
+          <p>
+            The name opens its prompt and its Telegram replies. To show a new name in Telegram’s bot
+            profile too, run <code>cli telegram profile</code> once it’s saved.
+          </p>
+        </details>
       </div>
-      <p className={styles.muted}>
-        The name opens its prompt and its Telegram replies. To show a new name in Telegram’s bot
-        profile too, run <code>cli telegram profile</code> once it’s saved. Every tone keeps the
-        built-in rules: brief, encouraging, and never shaming.
-      </p>
     </Card>
   )
+}
+
+/**
+ * The rules in the order the page shows them, as places in the saved list: the owner's own first,
+ * then the built-in ones.
+ */
+function shownOrder(rules: AssistantSettings['rules']): number[] {
+  const own: number[] = []
+  const builtIn: number[] = []
+  rules.forEach((r, i) => {
+    ;(r.from === 'default' ? builtIn : own).push(i)
+  })
+  return [...own, ...builtIn]
 }
 
 function RulesCard({ draft, setDraft, coreRules }: DraftProps & { coreRules: string[] }) {
@@ -225,24 +433,33 @@ function RulesCard({ draft, setDraft, coreRules }: DraftProps & { coreRules: str
     setText('')
   }
   return (
-    <>
-      <Card title="Your rules">
-        <p className={styles.muted}>
-          Standing instructions it follows on every message. In a chat, say “from now on …” to teach
-          it a new one; it shows up here.
-        </p>
-        <ul className={styles.rules}>
-          {rules.map((r, i) => (
-            // The rule's text gets the card's width; its switch, where it came from and Delete sit
-            // on the line under it, so a long rule isn't squeezed into a narrow strip (#1274).
-            <li key={`${r.id}-${String(i)}`} className={styles.rule}>
+    <Card title="Your rules">
+      <p className={styles.hint}>Followed on every message. In a chat, “from now on …” adds one.</p>
+      <ul className={page.rules}>
+        {shownOrder(rules).map((i) => {
+          const r = rules[i]
+          if (r === undefined) return null
+          // A rule's number is its place in the saved list, as core's own words count it ("rule 3").
+          const n = String(i + 1)
+          return (
+            // One compact row: the switch, the words, where it came from, and × (#1274's text
+            // still gets the row's width: the rest are a few words and a mark).
+            <li key={`${r.id}-${String(i)}`} className={page.rule}>
+              <Toggle
+                checked={r.on}
+                label={`Rule ${n} on`}
+                onChange={(on) => {
+                  setRule(i, { on })
+                }}
+              />
               {/* A textarea that grows with its rule, so a long rule is read whole (#898). */}
               <textarea
-                aria-label={`Rule ${String(i + 1)}`}
+                aria-label={`Rule ${n}`}
                 rows={1}
                 value={r.text}
                 maxLength={300}
-                className={r.on ? undefined : styles.off}
+                className={page.ruleText}
+                data-off={r.on ? undefined : ''}
                 onChange={(e) => {
                   setRule(i, { text: e.currentTarget.value.replace(/[\r\n]+/g, ' ') })
                 }}
@@ -251,58 +468,52 @@ function RulesCard({ draft, setDraft, coreRules }: DraftProps & { coreRules: str
                   if (e.key === 'Enter') e.preventDefault()
                 }}
               />
-              <div className={styles.ruleFoot}>
-                <Toggle
-                  checked={r.on}
-                  label={`Rule ${String(i + 1)} on`}
-                  onChange={(on) => {
-                    setRule(i, { on })
+              <span className={page.tag}>{SOURCE[r.from]}</span>
+              {/* Core never removes a built-in rule, only switches it off: its switch is how it
+                  goes, so it has no ×. */}
+              {r.from !== 'default' && (
+                <button
+                  type="button"
+                  className={page.remove}
+                  aria-label={`Delete rule ${n}`}
+                  title="Delete"
+                  onClick={() => {
+                    setDraft({ ...draft, rules: rules.filter((_, j) => j !== i) })
                   }}
-                />
-                <span className={styles.badge}>{SOURCE[r.from]}</span>
-                {/* Core never removes a built-in rule, only switches it off: its switch is how
-                    it goes, so it has no Delete. */}
-                {r.from !== 'default' && (
-                  <Button
-                    aria-label={`Delete rule ${String(i + 1)}`}
-                    onClick={() => {
-                      setDraft({ ...draft, rules: rules.filter((_, j) => j !== i) })
-                    }}
-                  >
-                    Delete
-                  </Button>
-                )}
-              </div>
+                >
+                  ×
+                </button>
+              )}
             </li>
+          )
+        })}
+      </ul>
+      <form className={styles.actions} onSubmit={add}>
+        <input
+          aria-label="New rule"
+          className={styles.grow}
+          value={text}
+          maxLength={300}
+          placeholder="Add a rule, such as: Keep answers to one sentence unless I ask for more"
+          onChange={(e) => {
+            setText(e.currentTarget.value)
+          }}
+        />
+        <Button type="submit">Add</Button>
+      </form>
+      {/* Folded: a list the owner reads once, not every visit. */}
+      <details className={page.fold}>
+        <summary>
+          Always follows (<span className={page.num}>{coreRules.length}</span>)
+        </summary>
+        <p>Built in, so it stays reliable. These can’t be switched off.</p>
+        <ul className={styles.plain}>
+          {coreRules.map((r) => (
+            <li key={r}>{r}</li>
           ))}
         </ul>
-        <form className={styles.actions} onSubmit={add}>
-          <input
-            aria-label="New rule"
-            className={styles.grow}
-            value={text}
-            maxLength={300}
-            placeholder="Add a rule, such as: Keep answers to one sentence unless I ask for more"
-            onChange={(e) => {
-              setText(e.currentTarget.value)
-            }}
-          />
-          <Button type="submit">Add</Button>
-        </form>
-      </Card>
-      <Card title="Always follows">
-        <p className={styles.muted}>Built in, so it stays reliable. These can’t be switched off.</p>
-        {/* Folded: a long list the owner reads once, not every visit. */}
-        <details>
-          <summary>Show the {coreRules.length} built-in rules</summary>
-          <ul className={styles.plain}>
-            {coreRules.map((r) => (
-              <li key={r}>{r}</li>
-            ))}
-          </ul>
-        </details>
-      </Card>
-    </>
+      </details>
+    </Card>
   )
 }
 
@@ -622,6 +833,40 @@ function TelegramCard() {
   )
 }
 
+/** The days the strip shows: the last 14, today included. */
+const DAYS = 14
+
+/** Today on this screen, as a day key: only to ask core for enough days; core's today decides. */
+const screenDay = (): string => {
+  const d = new Date()
+  const two = (n: number) => String(n).padStart(2, '0')
+  return `${String(d.getFullYear())}-${two(d.getMonth() + 1)}-${two(d.getDate())}`
+}
+
+/**
+ * The daily summary (#108) for the strip. Core sends the last 7 days by default, so the page asks
+ * from 14 days before this screen's today, a day to spare should core's today differ, and keeps
+ * the 14 that end at core's.
+ */
+function useDaily() {
+  return useCoreGet(`/v1/daily?from=${addDays(screenDay(), -DAYS)}`, DailyView, {
+    refetchMs: 5 * 60_000,
+  })
+}
+
+type Daily = z.output<typeof DailyView>
+type Day = Daily['days'][number]
+
+/** The 14 days ending at core's today, oldest first; a day core sent nothing for is not built. */
+function lastDays(data: Daily | undefined): Day[] {
+  if (data === undefined) return []
+  const byDay = new Map(data.days.map((d) => [d.day, d]))
+  return Array.from({ length: DAYS }, (_, i) => {
+    const day = addDays(data.today, i - DAYS + 1)
+    return byDay.get(day) ?? { day, live: day === data.today, builtAt: null, lines: [] }
+  })
+}
+
 /** The weekday of a day key, short: "Tue". */
 const weekday = (day: string) =>
   new Date(`${day}T12:00:00Z`).toLocaleDateString(undefined, {
@@ -631,46 +876,141 @@ const weekday = (day: string) =>
     timeZone: 'UTC',
   })
 
+/** A day in words for a screen reader: "Today: 3 portals", "Mon, 2 Nov: not built". */
+function dayWords(d: Day): string {
+  const n = d.lines.length
+  const what =
+    n > 0
+      ? `${String(n)} ${n === 1 ? 'portal' : 'portals'}`
+      : d.live || d.builtAt !== null
+        ? 'no lines'
+        : 'not built'
+  return `${d.live ? 'Today' : weekday(d.day)}: ${what}`
+}
+
+/** The most lines any of the days had, at least 1: a bar's full height. */
+const mostLines = (days: Day[]) => Math.max(1, ...days.map((d) => d.lines.length))
+
+/** A day's bar: as tall as the portals that had a line; a flat mark for none; today an outline. */
+function Bar({ day, most }: { day: Day; most: number }) {
+  const n = day.lines.length
+  return (
+    <i
+      className={page.bar}
+      data-empty={n === 0 ? '' : undefined}
+      data-today={day.live ? '' : undefined}
+      style={{ height: `${String(Math.round((n / most) * 100))}%` }}
+    />
+  )
+}
+
+/** The Days tile's strip: 14 small bars, flat marks until the days arrive. */
+function DayStrip({ days }: { days: Day[] }) {
+  const most = mostLines(days)
+  return (
+    <span className={page.strip} aria-hidden>
+      {days.length === 0
+        ? Array.from({ length: DAYS }, (_, i) => (
+            <span key={i} className={page.well}>
+              <i className={page.bar} data-empty="" />
+            </span>
+          ))
+        : days.map((d) => (
+            <span key={d.day} className={page.well}>
+              <Bar day={d} most={most} />
+            </span>
+          ))}
+    </span>
+  )
+}
+
 /**
- * The daily summary (#108): the last 7 days, today's so far, each a line from every portal that
- * had one. Silas reads the same lines for the portals a message touches.
+ * The daily summary (#108): the last 14 days as the strip, larger, a day a button; the picked day's
+ * lines under it, today's first. Silas reads the same lines for the portals a message touches.
  */
-function DaysCard() {
-  const daily = useCoreGet('/v1/daily', DailyView, { refetchMs: 5 * 60_000 })
+function DaysCard({ daily }: { daily: ReturnType<typeof useDaily> }) {
+  const days = lastDays(daily.data)
+  const [picked, setPicked] = useState<string | null>(null)
+  const day = days.find((d) => d.day === picked) ?? days.at(-1)
+  const strip = useRef<HTMLDivElement>(null)
+  const most = mostLines(days)
+  // The arrows, Home and End move the pick, as in every radio group.
+  const move = (e: KeyboardEvent) => {
+    const at = days.findIndex((d) => d.day === day?.day)
+    const keys: Record<string, number> = {
+      ArrowLeft: at - 1,
+      ArrowRight: at + 1,
+      Home: 0,
+      End: days.length - 1,
+    }
+    const to = keys[e.key]
+    if (to === undefined) return
+    e.preventDefault()
+    const i = Math.max(0, Math.min(days.length - 1, to))
+    const next = days[i]
+    if (next === undefined) return
+    setPicked(next.day)
+    strip.current?.querySelectorAll<HTMLElement>('[role="radio"]')[i]?.focus()
+  }
   return (
     <Card title="Days">
-      <p className={styles.muted}>
-        A line a day from each portal, stored after midnight. Silas reads them for the portals a
-        message is about; <code>/day</code> in Telegram shows one day.
-      </p>
       {daily.error !== null && <p className={styles.error}>{daily.error.message}</p>}
-      {daily.data?.days.map((d) => (
-        <div key={d.day} className={styles.group} role="group" aria-label={d.day}>
-          <div className={styles.groupHead}>
-            <b>{d.live ? 'Today' : weekday(d.day)}</b>
-            {d.live && <span className={styles.muted}>so far</span>}
+      {day !== undefined && (
+        <>
+          <div
+            ref={strip}
+            role="radiogroup"
+            aria-label="Day"
+            className={page.picker}
+            onKeyDown={move}
+          >
+            {days.map((d) => (
+              <button
+                key={d.day}
+                type="button"
+                role="radio"
+                aria-checked={d.day === day.day}
+                aria-label={dayWords(d)}
+                tabIndex={d.day === day.day ? 0 : -1}
+                className={page.pick}
+                onClick={() => {
+                  setPicked(d.day)
+                }}
+              >
+                <span className={page.well}>
+                  <Bar day={d} most={most} />
+                </span>
+                {Number(d.day.slice(8))}
+              </button>
+            ))}
           </div>
-          {d.lines.length > 0 ? (
-            <ul className={styles.list}>
-              {d.lines.map((l) => (
-                <li key={l.id}>
-                  <span>{l.name}</span>
-                  <span>{l.line}</span>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className={styles.muted}>
-              {d.live || d.builtAt !== null ? 'No portal had a line.' : 'Not built.'}
+          <div role="group" aria-label={day.day}>
+            <div className={page.dayHead}>
+              <b>{day.live ? 'Today' : weekday(day.day)}</b>
+              {day.live && <span className={styles.muted}>so far</span>}
+            </div>
+            {day.lines.length > 0 ? (
+              <ul className={styles.list}>
+                {day.lines.map((l) => (
+                  <li key={l.id}>
+                    <span>{l.name}</span>
+                    <span>{l.line}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className={styles.muted}>
+                {day.live || day.builtAt !== null ? 'No portal had a line.' : 'Not built.'}
+              </p>
+            )}
+          </div>
+          {days.some((d) => !d.live && d.builtAt === null) && (
+            <p className={styles.hint}>
+              Days before the summary started aren’t built. <code>cli daily backfill</code> builds
+              them from the portals’ own data.
             </p>
           )}
-        </div>
-      ))}
-      {daily.data?.days.some((d) => !d.live && d.builtAt === null) === true && (
-        <p className={styles.muted}>
-          Days before the summary started aren’t built. <code>cli daily backfill</code> builds them
-          from the portals’ own data.
-        </p>
+        </>
       )}
     </Card>
   )
@@ -695,7 +1035,7 @@ function PromptCard({ view, dirty }: { view: AssistantView; dirty: boolean }) {
       <p className={styles.muted}>
         {dirty
           ? 'This is the saved version. Save to see your changes here.'
-          : 'Exactly what the assistant is told before every message, built from the settings above.'}
+          : 'Exactly what the assistant is told before every message, built from its settings.'}
       </p>
       <pre className={styles.pre} aria-label="System prompt">
         {view.system}
@@ -754,7 +1094,10 @@ function portalLine(out: z.output<typeof AskOutput>['output']): string | null {
   return `Portals: ${which} (${PORTAL_REASON_TEXT[why] ?? why})`
 }
 
-/** `onAnswered`: after each answer, which may have changed the rules. */
+/**
+ * "Try it", always in reach under the band: asks the assistant as a Telegram message would, with
+ * the same tools. `onAnswered`: after each answer, which may have changed the rules.
+ */
 function TryCard({ onAnswered }: { onAnswered: () => void }) {
   const client = useCore()
   const [text, setText] = useState('')
@@ -781,11 +1124,7 @@ function TryCard({ onAnswered }: { onAnswered: () => void }) {
     if (text.trim() !== '') ask.mutate({ text: text.trim(), ...(model === '' ? {} : { model }) })
   }
   return (
-    <Card title="Try it">
-      <p className={styles.muted}>
-        Asks the assistant as a Telegram message would, with the same tools. These are real AI
-        calls, counted against your caps.
-      </p>
+    <Card title="Try it" aside="Real AI calls, counted against your caps.">
       <form className={`${styles.actions} ${styles.ask}`} onSubmit={submit}>
         <input
           aria-label="Message to the assistant"
@@ -812,14 +1151,16 @@ function TryCard({ onAnswered }: { onAnswered: () => void }) {
         <Button type="submit" disabled={ask.isPending}>
           {ask.isPending ? 'Asking…' : 'Ask'}
         </Button>
-        <Button
+        <button
+          type="button"
+          className={page.quiet}
           disabled={reset.isPending}
           onClick={() => {
             reset.mutate()
           }}
         >
           Forget the chat
-        </Button>
+        </button>
       </form>
       {ask.error !== null && (
         <p className={styles.error} role="alert">

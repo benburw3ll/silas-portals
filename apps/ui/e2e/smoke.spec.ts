@@ -334,10 +334,15 @@ test('the built hub has no Design page', async ({ page }) => {
 test('the Silas page shows the exact prompt, and “Try it” answers through core', async ({
   page,
 }) => {
-  // The Assistant tab's old address lands on the Silas page (#613).
+  // The Assistant tab's old address lands on the Silas page (#613), which opens on its band of
+  // tiles and "Try it", a section at a time.
   await page.goto('/hub.html#/assistant')
+  const band = page.getByRole('group', { name: 'Silas at a glance' })
+  await band.getByRole('button', { name: 'Exact prompt' }).click()
   await expect(page.getByLabel('System prompt')).toContainText('You are Silas, ')
   expect(new URL(page.url()).hash).toBe('#/silas')
+  await page.getByRole('button', { name: 'Telegram', exact: true }).click()
+  await expect(page.getByLabel('System prompt')).toHaveCount(0)
   await expect(page.getByRole('region', { name: 'Telegram' })).toContainText(
     'Switched with cli telegram enable and disable.',
   )
@@ -369,7 +374,7 @@ test('the Alerts page reads core’s delivery settings and lists the alerts by p
   await expect(page.getByRole('region', { name: 'From portals' })).toBeVisible()
   // The Silas page has no Alerts card any more (#937).
   await nav.getByRole('link', { name: 'Silas' }).click()
-  await expect(page.getByLabel('System prompt')).toBeVisible()
+  await expect(page.getByRole('group', { name: 'Silas at a glance' })).toBeVisible()
   await expect(page.getByLabel('Most alerts an hour')).toHaveCount(0)
 })
 

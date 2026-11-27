@@ -9,13 +9,11 @@ export interface WidgetModule {
 }
 
 export const WIDGETS: Readonly<Record<string, () => Promise<WidgetModule>>> = {
-  'activity': () => import('../../../plugins/activity/ui/index.tsx'),
   'amazon': () => import('../../../plugins/amazon/ui/index.tsx'),
   'deals': () => import('../../../plugins/deals/ui/index.tsx'),
   'echo': () => import('../../../plugins/echo/ui/index.tsx'),
   'example': () => import('../../../plugins/example/ui/index.tsx'),
   'github': () => import('../../../plugins/github/ui/index.tsx'),
-  'gratitude': () => import('../../../plugins/gratitude/ui/index.tsx'),
   'hue': () => import('../../../plugins/hue/ui/index.tsx'),
   'meal': () => import('../../../plugins/meal/ui/index.tsx'),
   'people': () => import('../../../plugins/people/ui/index.tsx'),
@@ -34,13 +32,11 @@ export const WIDGETS: Readonly<Record<string, () => Promise<WidgetModule>>> = {
 export const SCENES: Readonly<
   Record<string, { glyph: string; glance: readonly { id: string; label: string; shape: string }[] }>
 > = {
-  'activity': {"glyph":"monitor","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
   'amazon': {"glyph":"parcel","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
   'deals': {"glyph":"tag","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
   'echo': {"glyph":"speaker","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
   'example': {"glyph":"generic","glance":[{"id":"today","label":"Notes today","shape":"line"},{"id":"picture","label":"An invented picture","shape":"still"},{"id":"week","label":"Notes this week","shape":"graph"},{"id":"next","label":"Next chore","shape":"due"},{"id":"tally","label":"Tally","shape":"card"}]},
   'github': {"glyph":"branch","glance":[{"id":"pulls","label":"Pull requests","shape":"line"}]},
-  'gratitude': {"glyph":"jar","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
   'hue': {"glyph":"lamp","glance":[{"id":"line","label":"At a glance","shape":"line"},{"id":"rooms","label":"Room switches","shape":"card"}]},
   'meal': {"glyph":"dish","glance":[{"id":"line","label":"At a glance","shape":"line"},{"id":"next","label":"Next check","shape":"due"},{"id":"fails","label":"Fail days","shape":"card"}]},
   'people': {"glyph":"people","glance":[{"id":"line","label":"At a glance","shape":"line"},{"id":"next","label":"Next birthday","shape":"due"},{"id":"coming","label":"Coming up","shape":"card"}]},
@@ -60,13 +56,11 @@ export const SCENES: Readonly<
  * for one larger than the console's pane (apps/ui/src/widget/focus.ts, `expands`).
  */
 export const WIDE: Readonly<Record<string, { width: number; height: number }>> = {
-  'activity': { width: 656, height: 760 },
   'amazon': { width: 732, height: 800 },
   'deals': { width: 784, height: 800 },
   'echo': { width: 656, height: 760 },
   'example': { width: 656, height: 760 },
   'github': { width: 1024, height: 1000 },
-  'gratitude': { width: 656, height: 760 },
   'hue': { width: 680, height: 800 },
   'meal': { width: 920, height: 800 },
   'people': { width: 788, height: 800 },

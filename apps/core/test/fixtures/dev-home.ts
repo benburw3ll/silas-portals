@@ -13,7 +13,6 @@ import { pino } from 'pino'
 import { history, state } from '../../../../plugins/meal/server/schema.ts'
 import { habits } from '../../../../plugins/quit-that/server/schema.ts'
 import { entries as weighIns } from '../../../../plugins/weight/server/schema.ts'
-import { entries as gratitude } from '../../../../plugins/gratitude/server/schema.ts'
 import { DAYS, seedBrainHome, TOUCHED } from './brain-home.ts'
 import type { Config } from '../../src/config.ts'
 import { openDatabase, type Db } from '../../src/db/client.ts'
@@ -30,8 +29,8 @@ import { ProfileStore } from '../../src/profile/store.ts'
 import { fileProvider } from '../../src/secrets/key-provider.ts'
 import { dayKey } from '../../src/time.ts'
 
-/** The portals the fixture writes: the three its question touches, and Gratitude. */
-const PORTALS = [...TOUCHED.map((p) => p.id), 'gratitude']
+/** The portals the fixture writes: the three its question touches. */
+const PORTALS = TOUCHED.map((p) => p.id)
 
 /** Whether any of the fixture's tables already holds a row. */
 async function taken(db: Db): Promise<boolean> {
@@ -41,7 +40,6 @@ async function taken(db: Db): Promise<boolean> {
     p.select({ date: history.date }).from(history).limit(1),
     p.select({ id: habits.id }).from(habits).limit(1),
     p.select({ day: weighIns.day }).from(weighIns).limit(1),
-    p.select({ day: gratitude.day }).from(gratitude).limit(1),
   ])
   return rows.some((r) => r.length > 0)
 }
@@ -86,7 +84,7 @@ export async function loadFixtureHome(config: Config): Promise<FixtureLoaded> {
     await migrate(db.sqlite, [CORE_MIGRATIONS, ...new PluginRegistry(on).migrationSources()])
     if (await taken(db)) {
       throw new CliError(
-        `${config.home} already has data in Meal, Quit That, Weight or Gratitude, and the fixture ` +
+        `${config.home} already has data in Meal, Quit That or Weight, and the fixture ` +
           'never mixes with it. Set SILAS_HOME to a new folder.',
       )
     }

@@ -22,7 +22,6 @@
     <symbol id="scale" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="4"/><path d="M8 10a4 4 0 0 1 8 0"/></g></symbol>
     <symbol id="dish" viewBox="0 0 24 24"><g fill="currentColor"><path d="M3 16c0-5 4-9 9-9s9 4 9 9z"/><rect x="2" y="17.5" width="20" height="3" rx="1.5"/></g></symbol>
     <symbol id="chain" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 9 8.5 7.5a3.5 3.5 0 0 0-5 5l3.5 3.5a3.5 3.5 0 0 0 5 0"/><path d="m14 15 1.5 1.5a3.5 3.5 0 0 0 5-5L17 8a3.5 3.5 0 0 0-5 0"/></g></symbol>
-    <symbol id="jar" viewBox="0 0 24 24"><path d="M6 4h12M7 7h10v12a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="14" r="2.5" fill="currentColor"/></symbol>
   </defs>
 
   <rect width="960" height="440" rx="12" fill="#0a0a0d"/>
@@ -32,7 +31,7 @@
   <text class="cap" x="368" y="30">SILAS · CORE</text>
   <text class="cap" x="688" y="30">DOORS</text>
 
-  <!-- Portals: six chips and the rest -->
+  <!-- Portals: five chips and the rest -->
   <g>
     <rect class="chip" x="32" y="40" width="240" height="36" rx="8"/>
     <use class="g" href="#lamp" x="44" y="50" width="16" height="16"/>
@@ -54,12 +53,8 @@
     <use class="g" href="#chain" x="44" y="234" width="16" height="16"/>
     <text class="t" x="70" y="247">Habits</text>
 
-    <rect class="chip" x="32" y="270" width="240" height="36" rx="8"/>
-    <use class="g" href="#jar" x="44" y="280" width="16" height="16"/>
-    <text class="t" x="70" y="293">Gratitude</text>
-
-    <rect class="chip" x="32" y="316" width="240" height="36" rx="8" stroke-dasharray="3 3"/>
-    <text class="t mute" x="70" y="339">+ 8 more</text>
+    <rect class="chip" x="32" y="270" width="240" height="36" rx="8" stroke-dasharray="3 3"/>
+    <text class="t mute" x="70" y="293">+ 11 more</text>
   </g>
 
   <!-- Hairlines from the portals into core -->

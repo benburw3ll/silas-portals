@@ -20,7 +20,6 @@ import { API_VERSION, APP_VERSION, BUILD, type BuildInfo } from '../version.ts'
 import { requireToken, type AuthVariables } from './middleware/auth.ts'
 import { hostOriginGuard } from './middleware/host-origin.ts'
 import { actionRoutes } from './routes/actions.ts'
-import { activityRoutes } from './routes/activity.ts'
 import { browserLinkRoutes, browserOnly, browserSocketRoutes } from './routes/browser.ts'
 import type { BrowserLinkView, BrowserService, BrowserSource } from '../plugins/browser.ts'
 import type { BrowserLinkOps } from '../ops/browser-link.ts'
@@ -201,8 +200,6 @@ export function createApp(deps: AppDeps): Hono {
     pluginRoutes(deps.host.registry.plugins, deps.widgets, deps.switches, deps.standIns),
   )
   v1.route('/actions', actionRoutes(deps.host))
-  // The shell's PC activity samples, under their own scope (#510).
-  v1.route('/activity', activityRoutes(deps.host, deps.switches))
   v1.route('/events', eventRoutes(deps.bus, deps.log, deps.host.registry))
   v1.route('/jobs', jobRoutes(deps.scheduler))
   v1.route('/ai', aiRoutes(deps.budget, deps.caps))

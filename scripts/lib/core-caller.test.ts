@@ -35,7 +35,7 @@ describe('scanCoreCaller', () => {
     expect(scanCoreCaller('apps/core/src/zorbulon.ts', text)).toEqual([])
     const caller = "{ kind: 'core', id: 'shell' }"
     for (const file of [
-      'apps/core/src/http/routes/activity.ts',
+      'apps/core/src/telegram/location.ts',
       'apps/core/test/zorbulon.test.ts',
       'plugins/zorbulon/test/zorbulon.test.ts',
       'docs/zorbulon.md',

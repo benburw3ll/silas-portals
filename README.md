@@ -13,13 +13,13 @@ It runs on a PC in my house that never sleeps. I text it on Telegram like a frie
 
 ## What it looks like
 
-<p align="center"><img src="docs/readme/shots/console-open.png" width="960" alt="The console open on a dark desk: two glance tiles above it (Meal's next check, Meal 2, 0 of 2; Weight 81.9 kg with a falling 30-day line), a strip reading ALL CLEAR with the date and time, a rail with Meal, Quit That, Weight and Gratitude and their lines, and an Overview pane counting four portals, all ready" /></p>
+<p align="center"><img src="docs/readme/shots/console-open.png" width="960" alt="The console open on a dark desk: two glance tiles above it (Meal's next check, Meal 2: Chicken, 2 of 6; Weight 81.9 kg with a falling 30-day line), a strip reading ALL CLEAR with the date and time, a rail with Meal, Quit That and Weight, and an Overview pane counting three portals, all ready" /></p>
 <p align="center"><sub>The desk. One quiet strip at the bottom of the screen; it only gets loud when something is overdue. Captured from a dev build with made-up data.</sub></p>
 
-<p align="center"><img src="docs/readme/telegram.svg" width="440" alt="An illustrated Telegram chat: Silas asks whether to turn off the basement lights, on for three hours; I say please; Silas says done; then I send /day and Silas answers with one line per portal: the scale at 81.9 kg, meals 5 of 6, habits 1 slip under the limit, gratitude 3 of 3" /></p>
+<p align="center"><img src="docs/readme/telegram.svg" width="440" alt="An illustrated Telegram chat: Silas asks whether to turn off the basement lights, on for three hours; I say please; Silas says done; then I send /day and Silas answers with one line per portal: the scale at 81.9 kg, meals 5 of 6, habits 1 slip under the limit" /></p>
 <p align="center"><sub>The phone. Silas asks before he acts; one word back and it's done. Illustrated sample conversation.</sub></p>
 
-<p align="center"><img src="docs/readme/shots/hub-portals.png" width="960" alt="The hub's Portals page: fifteen rows in three groups, Home, Body and Mind, each with its glyph, its name, its state and a switch; Hue, Ring, PC activity, Presence and WHOOP read Set up in the hub in amber, Meal reads 2 of 6 meal items checked off, Quit That reads 1 had, 1 waited out, Gratitude reads 1 entry, and Echo and the dev-only Example are switched off" /></p>
+<p align="center"><img src="docs/readme/shots/hub-portals.png" width="960" alt="The hub's Portals page: seventeen rows in two groups, Home and Body, each with its glyph, its name, its state and a switch; Hue, Ring, Amazon, GitHub, Presence and WHOOP read Needs setup in amber, Meal reads 2 of 6 meal items checked off, Quit That reads 1 had, 1 waited out, Weight reads Weighed in, and Echo and the dev-only Example are switched off" /></p>
 <p align="center"><sub>The hub. Every portal on one page, on or off, with what it knows right now. Captured from a dev build with made-up data; the portals that need a bridge or an account say so.</sub></p>
 
 <p align="center"><img src="docs/readme/shots/pane-weight.png" width="655" alt="Weight's body as the console's pane shows it: the current weight 81.9 kg as of today, the 7-day change of minus 0.4 kg, the 30-day change still needing more days, minus 0.8 kg since the start, a 30-day line from 82.8 to 81.9, and the weigh-in box with its Log button, all synthetic numbers" /></p>
@@ -27,7 +27,7 @@ It runs on a PC in my house that never sleeps. I text it on Telegram like a frie
 
 ## The portals
 
-<p align="center"><img src="docs/readme/portals.svg" width="960" alt="Fourteen portal tiles: Lights (hue), Doorbell (ring), Echo, Home or away (presence), Screen time (activity), Red light, AI budget (usage), Scale (weight), Meals (meal), Habits (quit-that), Gratitude, Recovery (whoop), Progress photos (physique) and Photos" /></p>
+<p align="center"><img src="docs/readme/portals.svg" width="960" alt="Twelve portal tiles: Lights (hue), Doorbell (ring), Echo, Home or away (presence), Red light, To-do (todo), Scale (weight), Meals (meal), Habits (quit-that), Recovery (whoop), Progress photos (physique) and Photos" /></p>
 <p align="center"><sub>Illustration. The real name of each portal is under its glyph.</sub></p>
 
 - **Lights** (Hue): rooms, scenes, a colour picker, and a question on Telegram when a room has been on too long.
@@ -35,12 +35,10 @@ It runs on a PC in my house that never sleeps. I text it on Telegram like a frie
 - **Scale** (Weight): a number a day and a 30-day trend.
 - **Meals** (Meal): the coach's plan as a checklist; a new plan read from the PDF.
 - **Habits** (Quit That): check in before each one; it says how long to wait and shows the trend.
-- **Gratitude**: three good things a day, a prompt for each, the streak.
 - **Recovery** (WHOOP): sleep, strain and recovery from the band.
 - **Progress photos** (Physique): check-in photos judged and scored; once a week, at a moment I can't predict, it asks for one.
 - **Photos**: every photo sent to the bot, kept in a gallery, and as plain files in a folder I pick.
 - **Home or away** (Presence): from the phone being on the home network. Off until switched on.
-- **Screen time** (PC activity): what the PC is used for, as events. Off until switched on.
 - **Echo**: "Alexa, turn on Focus mode" lands in the hub as a switch, and the hub can make the Echo speak. Off until switched on.
 - **Red light**: the score of every goal that turned the lights red, and how fast it was fixed.
 - **To-do**: one task at a time on a timer, rotating across today's few areas; a photo of a space turned into a short list.
@@ -50,7 +48,7 @@ There is no last portal.
 
 ## How it works, in one picture
 
-<p align="center"><img src="docs/readme/how-it-works.svg" width="960" alt="Diagram: six portal chips on the left (Lights, Doorbell, Scale, Meals, Habits, Gratitude, and eight more) feed Silas in the middle, one brain for the house that notices, remembers and asks first, with automations under it and an inbox where one item waits for OK in amber; three doors on the right, the console on the desk, the hub on the PC and Telegram on the phone, and a fourth, MCP, marked planned; one red line runs from Habits through Silas back to Lights, a missed goal turning the room red" /></p>
+<p align="center"><img src="docs/readme/how-it-works.svg" width="960" alt="Diagram: five portal chips on the left (Lights, Doorbell, Scale, Meals, Habits, and eleven more) feed Silas in the middle, one brain for the house that notices, remembers and asks first, with automations under it and an inbox where one item waits for OK in amber; three doors on the right, the console on the desk, the hub on the PC and Telegram on the phone, and a fourth, MCP, marked planned; one red line runs from Habits through Silas back to Lights, a missed goal turning the room red" /></p>
 <p align="center"><sub>Illustration.</sub></p>
 
 Each portal knows one corner of my life and can do a few things there. Silas sits in the middle and reads them all. The doors are how I reach him: the strip on my desk, the hub window, and Telegram on my phone. When one portal's news should move another (the doorbell after dark, the porch light), that's an automation: a plain rule, run with no AI, that I switched on myself.

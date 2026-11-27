@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
-// The body's Rooms fold against a mock core (#1097): the set-up step with no rooms, then every
+// The body's Rooms view against a mock core (#1097): the set-up step with no rooms, then every
 // open task grouped by room in the rooms' order with "No room" last, a quiet room's plain line,
-// and a row's Room select; a room's kept photos with their dates (ADR-0057). A made-up house only.
+// and a row's Room select; a room's kept photos with their dates (ADR-0057). Then a photo's loose
+// list in the List view: nothing is a task until a row is placed or dragged onto today, a day, the
+// Backlog or a room, and Discard adds nothing. A made-up house only.
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
@@ -13,6 +15,7 @@ import {
   add,
   board,
   days,
+  fromPhoto,
   history,
   placeRoomPhoto,
   removeRoomPhoto,
@@ -20,8 +23,11 @@ import {
   roomPhotos,
   setRooms,
   suggestion,
+  suggestionAdd,
+  suggestionEdit,
   update,
   type Board,
+  type PhotoAdvice,
   type RoomPhoto,
   type Task,
 } from '../contract.ts'
@@ -150,15 +156,18 @@ function show(over: Partial<z.input<typeof Board>> = {}) {
   return core
 }
 
+/** The Rooms view, from its tab in the header, once the board is read. */
 const openRooms = async () => {
-  fireEvent.click(await screen.findByRole('button', { name: /^Rooms/ }))
-  return screen.getByRole('region', { name: 'Rooms and photos' })
+  fireEvent.click(await screen.findByRole('tab', { name: 'Rooms' }))
+  const view = screen.getByRole('tabpanel', { name: 'Rooms' })
+  await within(view).findByRole('textbox', { name: 'New room name' })
+  return view
 }
 
 const callsOf = (core: MockCore, action: string) =>
   core.calls.filter((c) => c.action === action).map((c) => c.input)
 
-describe('the Rooms fold', () => {
+describe('the Rooms view', () => {
   it("groups every open task by room in the rooms' order, No room last, with a quiet room's plain line", async () => {
     const core = show()
     const fold = await openRooms()
@@ -339,8 +348,8 @@ describe('the Rooms fold', () => {
     const fold = await openRooms()
     expect(within(fold).queryByRole('heading', { level: 3 })).toBeNull()
     expect(within(fold).queryByRole('textbox', { name: 'Rooms, one per line' })).toBeNull()
-    // With no room yet a photo still makes a list.
-    expect(within(fold).getByRole('button', { name: 'Photo to list' })).toBeTruthy()
+    // A photo is no room's: Photo to list is the List view's, not this one's.
+    expect(within(fold).queryByRole('button', { name: 'Photo to list' })).toBeNull()
     const field = within(fold).getByRole('textbox', { name: 'New room name' })
     fireEvent.change(field, { target: { value: '  Example   Hall ' } })
     fireEvent.submit(field)
@@ -382,23 +391,17 @@ describe('the Rooms fold', () => {
     })
   })
 
-  it('starts a photo from its room with that room chosen, and Remove asks once (#1314)', async () => {
+  it('is a view of its own: the List view has no rooms fold, a room no photo, and Remove asks once', async () => {
     const core = show()
+    // The List view first: its folds hold no rooms, and Photo to list sits beside Add.
+    await screen.findByText('Loose example')
+    expect(screen.getByRole('tab', { name: 'List' }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.queryByRole('region', { name: 'Rooms and photos' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Example Hall' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Photo to list' })).toBeTruthy()
     const fold = await openRooms()
-    // The photo step has no fold of its own: it starts from a room.
-    expect(screen.queryByRole('button', { name: 'Photo to list' })).toBeNull()
-    const region = within(fold).getByRole('region', { name: 'Example Hall' })
-    const hall = within(region)
-    fireEvent.click(hall.getByRole('button', { name: 'Photo to list for Example Hall' }))
-    await hall.findByRole('button', { name: 'Take or choose a photo' })
-    const input = region.querySelector<HTMLInputElement>('input[type="file"]')
-    if (input === null) throw new Error('no file input')
-    const photo = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])], 'example.png', {
-      type: 'image/png',
-    })
-    fireEvent.change(input, { target: { files: [photo] } })
-    const pick = await hall.findByRole('combobox', { name: 'Which room is this?' })
-    expect((pick as HTMLSelectElement).value).toBe('room-hall')
+    const hall = within(within(fold).getByRole('region', { name: 'Example Hall' }))
+    expect(hall.queryByRole('button', { name: /Photo to list/ })).toBeNull()
 
     fireEvent.click(hall.getByRole('button', { name: 'Remove Example Hall' }))
     expect(
@@ -409,5 +412,181 @@ describe('the Rooms fold', () => {
     await waitFor(() => {
       expect(callsOf(core, 'todo.setRooms')).toEqual([{ rooms: ['Example Room'] }])
     })
+  })
+})
+
+describe("a photo's loose list", () => {
+  const LIST: PhotoAdvice = {
+    id: 's1',
+    at: iso(NOW),
+    summary: 'A desk under a few piles of paper.',
+    tips: ['Start with the pile nearest the chair.'],
+    tasks: [
+      { n: 1, title: 'Bin the junk mail', minutes: 5, areaId: 'area-a' },
+      { n: 2, title: 'Stack the books', minutes: 10, areaId: null },
+      { n: 3, title: 'File the letters', minutes: null, areaId: null },
+    ],
+    photoId: null,
+    roomId: null,
+    roomName: null,
+    addedAt: null,
+  }
+  const MOUSE = { clientX: 80, clientY: 80, pointerType: 'mouse' }
+  const press = (on: Element) => {
+    fireEvent.pointerDown(on, { button: 0, clientX: 10, clientY: 10, pointerType: 'mouse' })
+  }
+
+  /** The body on a mock core that keeps one photo's list, as core does: none until one is sent. */
+  function withList(start: PhotoAdvice | null) {
+    let open = start
+    return show()
+      .handle(suggestion, () => ({ suggestion: open }))
+      .handle(fromPhoto, () => {
+        open = LIST
+        return LIST
+      })
+      .handle(suggestionAdd, ({ only }) => {
+        const tasks = open?.tasks ?? []
+        const placed = tasks.filter((t) => only === undefined || only.includes(t.n))
+        const rest = tasks.filter((t) => !placed.includes(t))
+        open = open === null || rest.length === 0 ? null : { ...open, tasks: rest }
+        return {
+          added: placed.map((t) => task(`p${String(t.n)}`, t.title, { source: 'photo' })),
+          already: [],
+        }
+      })
+      .handle(suggestionEdit, ({ drop, discard }) => {
+        const left = {
+          ...LIST,
+          ...open,
+          tasks: (open?.tasks ?? []).filter((t) => !(drop ?? []).includes(t.n)),
+        }
+        open = discard === true ? null : left
+        return left
+      })
+  }
+  const rowsOf = (loose: HTMLElement) =>
+    [...loose.querySelectorAll('[data-n]')].map((li) => li.getAttribute('data-n'))
+
+  it('makes no task of a photo until a row is placed or dragged: onto today, then a room', async () => {
+    const core = withList(null)
+    await screen.findByText('Loose example')
+    fireEvent.click(screen.getByRole('button', { name: 'Photo to list' }))
+    const step = await screen.findByRole('region', { name: 'Photo to list' })
+    const input = step.querySelector<HTMLInputElement>('input[type="file"]')
+    if (input === null) throw new Error('no file input')
+    const photo = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])], 'example.png', {
+      type: 'image/png',
+    })
+    fireEvent.change(input, { target: { files: [photo] } })
+    fireEvent.click(await within(step).findByRole('button', { name: 'Get tips and tasks' }))
+    // The list waits loose at the top, tied to no room; the step is done; nothing is a task.
+    const loose = await screen.findByRole('region', { name: 'From your photo' })
+    await waitFor(() => {
+      expect(rowsOf(loose)).toEqual(['1', '2', '3'])
+    })
+    expect(screen.queryByRole('region', { name: 'Photo to list' })).toBeNull()
+    expect(callsOf(core, 'todo.fromPhoto')[0]).not.toHaveProperty('room')
+    const adds = () =>
+      core.calls.filter((c) =>
+        ['todo.add', 'todo.addMany', 'todo.suggestionAdd'].includes(c.action),
+      )
+    expect(adds()).toEqual([])
+
+    // Placed from its ⋯ without a drag: Today. It leaves the list.
+    fireEvent.click(within(loose).getByRole('button', { name: 'Place Bin the junk mail' }))
+    const places = within(within(loose).getByRole('group', { name: 'Place Bin the junk mail' }))
+    expect(places.getByRole('button', { name: 'Example Hall' })).toBeTruthy()
+    fireEvent.click(places.getByRole('button', { name: 'Today' }))
+    await waitFor(() => {
+      expect(rowsOf(loose)).toEqual(['2', '3'])
+    })
+
+    // Dragged onto today's list.
+    const today = document.querySelector('[data-day]')
+    if (today === null) throw new Error('no day')
+    press(within(loose).getByText('Stack the books'))
+    fireEvent.pointerMove(today, MOUSE)
+    fireEvent.pointerUp(today, MOUSE)
+    await waitFor(() => {
+      expect(rowsOf(loose)).toEqual(['3'])
+    })
+
+    // Held, the rooms' chips take the buttons' place; let go on one: that room's Backlog.
+    press(within(loose).getByText('File the letters'))
+    fireEvent.pointerMove(today, MOUSE)
+    const chip = loose.querySelector('[data-room-chip="room-hall"]')
+    if (chip === null) throw new Error('no room chip')
+    expect(within(loose).queryByRole('button', { name: 'Add all to today' })).toBeNull()
+    fireEvent.pointerMove(chip, MOUSE)
+    fireEvent.pointerUp(chip, MOUSE)
+    await waitFor(() => {
+      expect(callsOf(core, 'todo.suggestionAdd')).toEqual([
+        { id: 's1', only: [1] },
+        { id: 's1', only: [2], day: DAY },
+        { id: 's1', only: [3], day: null, room: 'room-hall' },
+      ])
+    })
+    // Its last row placed, the list is gone.
+    await waitFor(() => {
+      expect(screen.queryByRole('region', { name: 'From your photo' })).toBeNull()
+    })
+  })
+
+  it('holds the buttons while a dropped row is being placed, so nothing is added twice', async () => {
+    let answer: () => void = () => undefined
+    const core = withList(LIST).handle(
+      suggestionAdd,
+      () =>
+        new Promise<z.input<typeof suggestionAdd.output>>((resolve) => {
+          answer = () => {
+            resolve({ added: [task('p1', 'Bin the junk mail', { source: 'photo' })], already: [] })
+          }
+        }),
+    )
+    const loose = await screen.findByRole('region', { name: 'From your photo' })
+    const today = document.querySelector('[data-day]')
+    if (today === null) throw new Error('no day')
+    press(within(loose).getByText('Bin the junk mail'))
+    fireEvent.pointerMove(today, MOUSE)
+    fireEvent.pointerUp(today, MOUSE)
+    // In flight: Add all waits, and a second drop sends nothing.
+    const all = within(loose).getByRole('button', { name: 'Add all to today' })
+    await waitFor(() => {
+      expect(all.hasAttribute('disabled')).toBe(true)
+    })
+    press(within(loose).getByText('Stack the books'))
+    fireEvent.pointerMove(today, MOUSE)
+    fireEvent.pointerUp(today, MOUSE)
+    expect(callsOf(core, 'todo.suggestionAdd')).toEqual([{ id: 's1', only: [1], day: DAY }])
+    answer()
+    await waitFor(() => {
+      expect(all.hasAttribute('disabled')).toBe(false)
+    })
+  })
+
+  it('takes a row off with ×, and Discard the rest puts the list away adding nothing', async () => {
+    const core = withList(LIST)
+    const loose = await screen.findByRole('region', { name: 'From your photo' })
+    // The tips are folded under one line.
+    expect(within(loose).queryByText('Start with the pile nearest the chair.')).toBeNull()
+    fireEvent.click(within(loose).getByRole('button', { name: 'A tip' }))
+    expect(within(loose).getByText('Start with the pile nearest the chair.')).toBeTruthy()
+
+    fireEvent.click(
+      within(loose).getByRole('button', { name: 'Take Stack the books off the list' }),
+    )
+    await waitFor(() => {
+      expect(rowsOf(loose)).toEqual(['1', '3'])
+    })
+    fireEvent.click(within(loose).getByRole('button', { name: 'Discard the rest' }))
+    await waitFor(() => {
+      expect(screen.queryByRole('region', { name: 'From your photo' })).toBeNull()
+    })
+    expect(callsOf(core, 'todo.suggestionEdit')).toEqual([
+      { id: 's1', drop: [2] },
+      { id: 's1', discard: true },
+    ])
+    expect(callsOf(core, 'todo.suggestionAdd')).toEqual([])
   })
 })

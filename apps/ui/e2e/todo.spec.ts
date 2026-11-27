@@ -2,12 +2,17 @@
 // e2e home. One line adds a task to today; its gold Start timer runs core's timer, shown in the
 // strip; Done ticks it and it stays on today's list, ticked. The quick line sets a length and a
 // category, and the same title again adds nothing; Stop here keeps a task; a task moved to the
-// Backlog starts from there, by the timer in its moves; the arrows step to tomorrow and back. The tests run in order: each
-// reads the one before's day, and a fresh home has no to-do yet.
+// Backlog starts from there, by the timer in its moves; the arrows step to tomorrow and back. The
+// rooms are a view of their own, where a room and a task in it are added; Photo to list beside
+// the add line leaves a loose list (the fake AI's, empty) that adds nothing by itself. The tests
+// run in order: each reads the one before's day, and a fresh home has no to-do yet.
 import { expect, test } from './fixtures.ts'
 
 /** The timer's end, "until 14:35" (some locales write 14.35). */
 const UNTIL = /^until \d{1,2}[:.]\d{2}$/
+/** A synthetic 1×1 PNG, the photo of the photo test. */
+const PNG =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='
 
 test.describe.configure({ mode: 'serial' })
 
@@ -104,5 +109,45 @@ test('the arrows step to tomorrow and back to today', async ({ page }) => {
   await expect(widget).toContainText('Nothing planned.')
   await widget.getByRole('button', { name: 'Back to today' }).click()
   await expect(title).toHaveText(/^Today/)
+  await expect(widget.locator('[data-task]', { hasText: 'water the plants' })).toBeVisible()
+})
+
+test('the rooms are a view of their own; a photo leaves a loose list that adds nothing', async ({
+  page,
+}) => {
+  await page.goto('/widget.html#/todo')
+  const widget = page.getByRole('region', { name: 'To-do' })
+  // The List view: no rooms fold under the lists, and Photo to list beside the add line.
+  await expect(widget.locator('[data-day-title]')).toHaveText(/^Today/)
+  await expect(widget.locator('[data-fold="Rooms and photos"]')).toHaveCount(0)
+
+  // Rooms: a room from its one field, then a task added in it.
+  await widget.getByRole('tab', { name: 'Rooms' }).click()
+  const rooms = widget.getByRole('tabpanel', { name: 'Rooms' })
+  const name = rooms.getByRole('textbox', { name: 'New room name' })
+  await name.fill('Example Hall')
+  await name.press('Enter')
+  const hall = rooms.getByRole('region', { name: 'Example Hall' })
+  await hall.getByRole('button', { name: 'Add a task in Example Hall' }).click()
+  const line = hall.getByRole('textbox', { name: 'New task in Example Hall' })
+  await line.fill('sweep the hall')
+  await line.press('Enter')
+  await expect(hall.locator('[data-task]', { hasText: 'sweep the hall' })).toBeVisible()
+
+  // Back on the List: a photo, tied to no room; its list waits loose and is put away unadded.
+  await widget.getByRole('tab', { name: 'List' }).click()
+  await widget.getByRole('button', { name: 'Photo to list' }).click()
+  const step = widget.getByRole('region', { name: 'Photo to list' })
+  await step.locator('input[type="file"]').setInputFiles({
+    name: 'example.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(PNG, 'base64'),
+  })
+  await step.getByRole('button', { name: 'Get tips and tasks' }).click()
+  const loose = widget.getByRole('region', { name: 'From your photo' })
+  await expect(loose).toBeVisible()
+  await expect(step).toHaveCount(0)
+  await loose.getByRole('button', { name: /^(Discard the rest|Put it away)$/ }).click()
+  await expect(loose).toHaveCount(0)
   await expect(widget.locator('[data-task]', { hasText: 'water the plants' })).toBeVisible()
 })

@@ -47,7 +47,7 @@ const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString
 /**
  * Invented data for the room check (wide.spec.ts, #1271), through each portal's own actions, so
  * a body draws its layout with something in it rather than its empty state: people in circles
- * with birthdays, a gratitude entry, two weeks of weigh-ins, a habit with two uses and two
+ * with birthdays, two weeks of weigh-ins, a habit with two uses and two
  * check-ins. Every name and value is made up. The tests that need a fresh home run before it
  * (the files run in order), and it adds to what they left.
  */
@@ -60,7 +60,6 @@ export async function seedRoom(baseURL: string): Promise<void> {
     { name: 'Esme Lintwhistle', circle: 'Family', birthday: { month: 1, day: 9 } },
   ]
   for (const person of people) await act(baseURL, 'people.add', person)
-  await act(baseURL, 'gratitude.add', { text: 'The bread rose on the first try.' })
   for (let n = 14; n >= 1; n--) {
     await act(baseURL, 'weight.log', { weight: 180 - n * 0.3 + (n % 3) * 0.4, date: daysAgo(n) })
   }

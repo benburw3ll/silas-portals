@@ -54,7 +54,7 @@ export async function showSpend(
   })
 }
 
-/** `cli ai spend`'s lines: "core:gratitude  gratitude.prompts   12 calls  $0.0603". */
+/** `cli ai spend`'s lines: "core:physique  physique.progress   12 calls  $0.0603". */
 export function formatSpend({ month, rows }: { month: string; rows: FeatureSpend[] }): string[] {
   if (rows.length === 0) return [`No AI calls in ${month}.`]
   const label = (r: FeatureSpend) => `${r.source}  ${r.feature ?? '(no feature)'}`

@@ -1381,11 +1381,21 @@ export const suggestionAdd = defineAction({
   name: 'todo.suggestionAdd',
   label: "Add the photo's list",
   description:
-    'Adds the tasks of the list worked out from a photo to the to-do list, in the photo\'s room, on today unless a day is given (null is the Backlog), and closes that list. Only when the owner\'s own message says to add them ("add them", "yes, put those on my list"): never on your own, and never because the list was just suggested or changed. Pass drop to leave some out in the same step ("add all but the third"). A title an open task already has is not added again. Returns the tasks added, and in already the open tasks that were on the list before.',
+    'Adds the tasks of the list worked out from a photo to the to-do list, in the photo\'s room unless a room is given, on today unless a day is given (null is the Backlog), and closes that list. Only when the owner\'s own message says to add them ("add them", "yes, put those on my list"): never on your own, and never because the list was just suggested or changed. Pass drop to leave some out in the same step ("add all but the third"). Pass only to add just those numbers ("put the first one on tomorrow"): the rest keep waiting on the list, which closes once nothing is left on it. A title an open task already has is not added again. Returns the tasks added, and in already the open tasks that were on the list before.',
   input: z.object({
     id: suggestionId.optional(),
     drop: taskNumbers.optional(),
+    only: taskNumbers
+      .optional()
+      .describe(
+        'Adds only these tasks, by their number in the list. The rest keep waiting and the list stays open until nothing is left on it. Leave it out to add every task left.',
+      ),
     day: planDay.optional(),
+    room: taskRoom
+      .optional()
+      .describe(
+        "The room these tasks go in, by its name or id from todo_rooms, instead of the photo's own room; null for no room. Only a room the owner named.",
+      ),
   }),
   output: z.object({ added: z.array(Task), already: z.array(Task) }),
   mutates: true,

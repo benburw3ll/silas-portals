@@ -7,6 +7,8 @@
 - Deciders: Benny (owner: asked to make a lock rule by typing it in Red Light's body and to change or delete rules from a list there; on 2026-11-17, after using it, asked for every bulb listed, one picked, and one rule per bulb); drafted by Claude from #581, #641 and the runs' designs
 - Amends: [0025](0025-portal-masters.md) (who changes a nudge's values) and [0033](0033-nudges-and-the-light-lock.md) (decision 3, where the owner sets a lock and what it may target; decision 6, what the lights portal snapshots and puts back)
 
+> **Since ADR-0074 (2026-11-27):** the Gratitude portal is retired, and its want `entryBy` and its lock nudge `gratitude.entry` went with it, so the weigh-in is the one goal a rule can use today. The rest stands.
+
 ## Context
 
 The owner wants to make a lock rule where the score is kept: a box in the Red Light body to type a line such as "Weigh in by 10:00, or the Example Room turns red", and under it the list of the rules that are on, each with a way to delete it and a way to change its time. Today the same rule takes four values set in the hub's portal masters.
