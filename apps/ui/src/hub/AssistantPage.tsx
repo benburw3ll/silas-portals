@@ -517,6 +517,9 @@ function RulesCard({ draft, setDraft, coreRules }: DraftProps & { coreRules: str
   )
 }
 
+/** The recall budget core accepts (settings.ts, #153). */
+const MEMORY_TOKENS = { min: 0, max: 2000 } as const
+
 function LimitsCard({ draft, setDraft }: DraftProps) {
   const num = (v: string) => Number.parseInt(v, 10) || 0
   return (
@@ -552,7 +555,27 @@ function LimitsCard({ draft, setDraft }: DraftProps) {
             }}
           />
         </label>
+        <label className={styles.field}>
+          Memory per message (tokens)
+          <input
+            type="number"
+            min={MEMORY_TOKENS.min}
+            max={MEMORY_TOKENS.max}
+            step={50}
+            value={draft.limits.memoryTokens}
+            onChange={(e) => {
+              setDraft({
+                ...draft,
+                limits: { ...draft.limits, memoryTokens: num(e.currentTarget.value) },
+              })
+            }}
+          />
+        </label>
       </div>
+      <p className={styles.muted}>
+        Memory per message: the most the facts recalled from memory may add to each message, 0 to{' '}
+        {MEMORY_TOKENS.max}. 0 sends none.
+      </p>
       <div className={styles.row}>
         <label className={styles.field}>
           Chat model
@@ -1044,6 +1067,21 @@ function PromptCard({ view, dirty }: { view: AssistantView; dirty: boolean }) {
       <pre className={styles.pre} aria-label="Message format">
         {view.userTurn}
       </pre>
+      {view.recall === null ? (
+        <p className={styles.muted}>
+          No facts from memory have gone with a message since core started.
+        </p>
+      ) : (
+        <>
+          <p className={styles.muted}>
+            The facts from memory the last message carried, after its date line (
+            {view.recall.ids.length} {view.recall.ids.length === 1 ? 'fact' : 'facts'}):
+          </p>
+          <pre className={styles.pre} aria-label="Last memory block">
+            {view.recall.block}
+          </pre>
+        </>
+      )}
       <p className={styles.muted} aria-label="Tools on this prompt">
         {toolLine(view.counts)}
       </p>

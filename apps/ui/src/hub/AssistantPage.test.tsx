@@ -12,7 +12,7 @@ const SETTINGS: AssistantSettings = {
   coach: { tone: 'gentle' },
   rules: [{ id: 'r1', text: 'Keep it short.', on: true, from: 'chat', added: '2026-11-01' }],
   tools: {},
-  limits: { asksPerDay: 50, memoryTurns: 6 },
+  limits: { asksPerDay: 50, memoryTurns: 6, memoryTokens: 600 },
   model: {
     chat: 'claude-haiku-5-5',
     escalation: 'claude-sonnet-5-5',
@@ -32,6 +32,10 @@ const systemFor = (s: AssistantSettings) =>
     "Sam's own rules:",
     ...s.rules.filter((r) => r.on).map((r) => `- ${r.text}`),
   ].join('\n')
+
+/** The last block of facts a message carried (#153), synthetic. */
+const MEMORY_BLOCK =
+  '<memory>\nFacts from your memory.\n- [General] Zorbulon evenings are quiet (2026-11-01)\n- [Lights] The den lamp is for reading (2026-11-02)\n</memory>'
 
 const viewFor = (s: AssistantSettings): AssistantView => ({
   settings: s,
@@ -66,6 +70,7 @@ const viewFor = (s: AssistantSettings): AssistantView => ({
   // As core counts them (ADR-0058): two loaded, and five more that a search would find.
   counts: { loaded: 2, deferred: 5, how: 'search' },
   userTurn: '[Tuesday, November 3, 2026 at 12:00 PM]\n<the message>',
+  recall: { block: MEMORY_BLOCK, at: '2026-11-03T11:00:00.000Z', ids: ['f1', 'f2'] },
 })
 
 /** core's routes the page uses, in memory. */
@@ -354,6 +359,26 @@ describe('the Assistant tab', () => {
     await open('Telegram')
     const bot = await screen.findByText('State')
     expect(bot.nextElementSibling?.textContent).toBe('Off')
+  })
+
+  it('sets the memory budget beside the other limits, and shows the last memory block (#153)', async () => {
+    const core = show()
+    const limits = await open('Limits and model')
+    const budget = within(limits).getByLabelText('Memory per message (tokens)')
+    expect((budget as HTMLInputElement).value).toBe('600')
+    fireEvent.change(budget, { target: { value: '0' } })
+    const bar = screen.getByRole('region', { name: 'Unsaved changes' })
+    fireEvent.click(within(bar).getByRole('button', { name: 'Save' }))
+    await waitFor(() => {
+      expect(core.patches).toEqual([
+        { ...SETTINGS, limits: { ...SETTINGS.limits, memoryTokens: 0 } },
+      ])
+    })
+    await open('Exact prompt')
+    expect(screen.getByLabelText('Last memory block').textContent).toBe(MEMORY_BLOCK)
+    expect(
+      screen.getByText(/the last message carried, after its date line \(2 facts\)/),
+    ).toBeTruthy()
   })
 
   it('saves edited and new rules, and shows the prompt core sends back', async () => {

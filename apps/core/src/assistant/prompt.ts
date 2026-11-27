@@ -514,7 +514,11 @@ export function buildSystem(
     : []
   const core = [...coreRules(owner, offered), ...setupRule, ...noToolsRule]
   const mine = settings.rules.filter((r) => r.on).map((r) => r.text)
-  const about = settings.aboutMe ? ownerSection({ name: owner.name, aboutMe: owner.aboutMe }) : null
+  // Once "about me" is turned into pinned facts (#153), recall sends them in the user turn instead.
+  const about =
+    settings.aboutMe && !settings.aboutMeConverted
+      ? ownerSection({ name: owner.name, aboutMe: owner.aboutMe })
+      : null
   return (
     `You are ${settings.name}, ${o}'s coach for focus, routines and habits. ${TONES[settings.coach.tone]}
 

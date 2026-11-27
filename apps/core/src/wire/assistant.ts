@@ -33,6 +33,7 @@ import { BlobService } from '../plugins/blobs.ts'
 import type { PluginHost } from '../plugins/host.ts'
 import { memoryOn } from '../masters/masters.ts'
 import { portalMemory } from '../memory/portal.ts'
+import { aboutOwnerFacts } from '../memory/recall.ts'
 import { MemoryStore } from '../memory/store.ts'
 import {
   automationKind,
@@ -162,6 +163,11 @@ export function wireAssistant(
       },
       portal,
     )
+  // Recall (#153): once the owner has turned "about me" into facts, ctx.ai's `aboutOwner` sends
+  // their name and the pinned general facts the AI may see instead of the text.
+  deps.ai.useOwnerFacts(async () =>
+    assistantStore.get().aboutMeConverted ? await aboutOwnerFacts(memory) : null,
+  )
   // Silas's desktop tools (#977) and the plan's picture of them.
   const desktop = desktopTools({
     store: () => layout,
@@ -283,6 +289,8 @@ export function wireAssistant(
       masters,
       daily,
       memory: new ChatMemory(db),
+      // Recall (#153): each message carries the facts picked for it.
+      facts: memory,
       turns,
       marks,
       plans,

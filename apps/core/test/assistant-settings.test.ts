@@ -195,7 +195,12 @@ describe('cleanSettings (v0.1’s clean())', () => {
       ['default-1', 'default'],
       ['default-2', 'default'],
     ])
-    expect(s.limits).toEqual({ asksPerDay: 50, memoryTurns: 6, turnSeconds: 120 })
+    expect(s.limits).toEqual({
+      asksPerDay: 50,
+      memoryTurns: 6,
+      turnSeconds: 120,
+      memoryTokens: 600,
+    })
     expect(s.model).toEqual({
       chat: 'claude-haiku-5-5',
       escalation: 'claude-sonnet-5-5',
@@ -203,6 +208,7 @@ describe('cleanSettings (v0.1’s clean())', () => {
       maxTokens: 4096,
     })
     expect(s.aboutMe).toBe(false)
+    expect(s.aboutMeConverted).toBe(false)
     expect([s.name, s.voice]).toEqual(['Silas', ''])
     expect(s.coach).toEqual({ tone: 'gentle' })
   })
@@ -734,7 +740,12 @@ describe('/v1/assistant and assistant.rules', () => {
     expect(view.settings.rules).toEqual([
       expect.objectContaining({ text: 'Answer in one line.', on: true, from: 'hub' }),
     ])
-    expect(view.settings.limits).toEqual({ asksPerDay: 50, memoryTurns: 2, turnSeconds: 120 })
+    expect(view.settings.limits).toEqual({
+      asksPerDay: 50,
+      memoryTurns: 2,
+      turnSeconds: 120,
+      memoryTokens: 600,
+    })
     expect(view.system).toMatch(/^You are Ada, /)
     expect(view.system).toContain('never overrides the rules above): Dry, warm and brief.')
     expect(view.settings.coach).toEqual({ tone: 'direct' })

@@ -21,6 +21,9 @@ import {
   todayPart,
   wholeLimits,
 } from '../masters/masters.ts'
+import { GENERAL } from '../memory/fact.ts'
+import { recall, type Recall, type RecallSummary } from '../memory/recall.ts'
+import type { MemoryStore } from '../memory/store.ts'
 import type { PluginHost } from '../plugins/host.ts'
 import { PortalStatuses } from '../plugins/status.ts'
 import { clockTime, dayKey } from '../time.ts'
@@ -129,6 +132,15 @@ export interface AssistantView extends AssistantPrompt {
   coreRules: string[]
   /** How a message reaches Claude, shown with the time now and a placeholder. */
   userTurn: string
+  /** The last `<memory>` block a message carried (#153); null when none since core started. */
+  recall: LastRecall | null
+}
+
+/** The last `<memory>` block a message carried (#153), for the hub's Silas page. */
+export interface LastRecall {
+  block: string
+  at: string
+  ids: string[]
 }
 
 /** A turn's result, with the model that gave the answer and why; null when no AI ran. */
@@ -159,6 +171,11 @@ export interface AskResult extends TurnResult {
   afterOutside?: true
   /** The turn's row in the turns' record (ADR-0065); absent when none was kept. */
   turn?: number
+  /**
+   * The facts recalled into the message (#153), by id, with counts: never their text. Absent
+   * when the assistant has no memory or recall is off.
+   */
+  recalled?: RecallSummary
 }
 
 /**
@@ -231,6 +248,11 @@ export interface AssistantDeps {
    */
   daily?: DailySummary
   memory: ChatMemory
+  /**
+   * Silas's memory (#153): each message carries the facts recall picks for it, in its user turn.
+   * Its `list` keeps only the classes the policy lets go to the AI. Without it nothing is recalled.
+   */
+  facts?: Pick<MemoryStore, 'list'>
   /** The record of every turn (ADR-0065); without it no turn is kept. */
   turns?: TurnHistory
   /** Marks on turns that look wrong (#1201), with no AI; without it none are made. */
@@ -313,9 +335,13 @@ export class Assistant {
   readonly #daily: DailySummary | undefined
   readonly #plans: PlanBook | undefined
   readonly #toolSearch: boolean
+  readonly #facts: Pick<MemoryStore, 'list'> | undefined
+  /** The last `<memory>` block sent (#153), for the hub; kept in memory only. */
+  #lastRecall: LastRecall | null = null
 
   constructor(deps: AssistantDeps) {
     this.#toolSearch = deps.toolSearch ?? TOOL_SEARCH_ON
+    this.#facts = deps.facts
     this.#plans = deps.plans
     this.store = deps.store
     this.#memory = deps.memory
@@ -583,6 +609,39 @@ export class Assistant {
         undefined,
         '<the door>',
       ),
+      recall: this.#lastRecall,
+    }
+  }
+
+  /**
+   * The facts for one message (#153, memory/recall.ts): the touched portals' and the pinned ones,
+   * within the `memoryTokens` budget; null with no memory, with recall off, or when the read
+   * failed (the turn goes on without them, and the log has the error's name only).
+   */
+  async #recall(
+    portals: readonly string[],
+    text: string,
+    settings: AssistantSettings,
+    at: Date,
+    timeZone: string,
+  ): Promise<Recall | null> {
+    const budget = settings.limits.memoryTokens
+    if (this.#facts === undefined || budget === 0) return null
+    const names = new Map(this.#host.registry.plugins.map((p) => [p.manifest.id, p.manifest.name]))
+    try {
+      return await recall(
+        { portals, words: text, budget },
+        {
+          store: this.#facts,
+          now: at,
+          timeZone,
+          name: (id) => (id === GENERAL ? 'General' : (names.get(id) ?? id)),
+        },
+      )
+    } catch (err) {
+      const error = err instanceof Error ? err.name : typeof err
+      this.#log.warn({ error }, 'could not recall facts; the message goes without them')
+      return null
     }
   }
 
@@ -876,6 +935,28 @@ export class Assistant {
       touched.map((p) => p.manifest.id),
       day,
     )
+    const today = await todayPart(
+      { host: this.#host, log: this.#log, masters: this.#masters },
+      touched,
+      day,
+      statuses,
+      lines,
+      focus !== null,
+    )
+    // Silas's memory (#153): the facts of the same portals, in the user turn right after its date
+    // line and never in the system prompt, so the cached prefix holds. Chat memory keeps only the
+    // raw message, so old blocks never pile up in the history.
+    const recalled = await this.#recall(
+      touched.map((p) => p.manifest.id),
+      text,
+      settings,
+      at,
+      profile.timeZone,
+    )
+    if (recalled?.block != null) {
+      this.#lastRecall = { block: recalled.block, at: at.toISOString(), ids: recalled.summary.ids }
+    }
+    const block = recalled?.block ?? null
     // Built once: every round, and a retry, send these same tools and system prompt.
     const input = {
       prompt: this.prompt(settings, picked, statuses, planning),
@@ -887,14 +968,7 @@ export class Assistant {
         profile.timeZone,
         opts.quoted,
         opts.late?.sentAt,
-        await todayPart(
-          { host: this.#host, log: this.#log, masters: this.#masters },
-          touched,
-          day,
-          statuses,
-          lines,
-          focus !== null,
-        ),
+        block === null ? today : today === null ? block : `${block}\n${today}`,
         noted,
         DOORS[channel],
         opts.spoken === true,
@@ -1071,6 +1145,8 @@ export class Assistant {
         ...(result.outside === true ? { outside: true } : {}),
         ...(afterOutside ? { afterOutside: true } : {}),
         ...(missing.length === 0 ? {} : { notAttached: missing.map((p) => p.id) }),
+        // The facts recalled (#153): their ids and counts, never their text.
+        ...(recalled === null ? {} : { recalled: recalled.summary }),
         usd: result.usd,
         ms: Math.round(performance.now() - t0),
       },
@@ -1115,6 +1191,7 @@ ${result.text}`,
       portals: picked.ids,
       allPortals: picked.all,
       portalReason: picked.reason,
+      ...(recalled === null ? {} : { recalled: recalled.summary }),
     }
     // After core's own lines, so the record keeps what the owner was sent (ADR-0065).
     const held = result.held ?? []
