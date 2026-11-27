@@ -253,6 +253,11 @@ async function shootConsole(context: BrowserContext): Promise<string> {
   await page.getByRole('region', { name: 'Overview' }).waitFor()
   await page.waitForLoadState('networkidle')
   await sleep(1200)
+  // With no shell the scene draws the prompt's window's place under the console, a dashed outline
+  // (#974); in the shell the window itself sits there, and it is not part of the picture.
+  await page.evaluate(`(() => {
+    for (const p of document.querySelectorAll('[class*="promptPlace"]')) p.style.visibility = 'hidden'
+  })()`)
   const tiles = await Promise.all(
     (await page.locator('[data-slot]').all()).map((t) => t.boundingBox()),
   )
