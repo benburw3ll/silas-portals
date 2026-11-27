@@ -1,5 +1,5 @@
 // Red Light on the server (#491), with synthetic nudges of an invented portal and synthetic days.
-import { DuePayload, LinePayload } from '@silas/sdk'
+import { DuePayload, GLANCE_TIMEOUT_MS, LinePayload } from '@silas/sdk'
 import { fakeContext, fakeEvent } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
@@ -425,6 +425,42 @@ describe('red-light on the server', () => {
       at: '2026-11-19T11:40:00.000Z',
       state: 'Red',
     })
+  })
+
+  it('answers without the lights portal when it is slow, and takes its answer when it lands', async () => {
+    const lamp = { id: '11', label: 'Example Lamp', room: null, kind: 'color', reachable: true }
+    // A bridge slower than a glance view's whole second: the read lands only when let go.
+    let land = (): void => undefined
+    let asked = 0
+    const t = setup({
+      'hue.lights': async () => {
+        asked++
+        await new Promise<void>((resolve) => {
+          land = resolve
+        })
+        return { choices: [{ ...lamp, locked: true }] }
+      },
+    })
+    await t.start(B, '2026-11-19', '11:40:00')
+    const f = t.at(THU)
+    const started = Date.now()
+    // The line and the due view together share one read, and neither waits it out: the open run
+    // stands in, so the rail says red, never "Not responding".
+    const [line, due] = await Promise.all([
+      t.plugin.glance?.('line', f.ctx),
+      t.plugin.glance?.('next', f.ctx),
+    ])
+    expect(Date.now() - started).toBeLessThan(GLANCE_TIMEOUT_MS)
+    expect(asked).toBe(1)
+    expect(LinePayload.parse(line)).toMatchObject({ tone: 'bad' })
+    expect(DuePayload.parse(due).title).toBe('A light is red')
+    // The answer lands: the next view names the lamp with no second read.
+    land()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(DuePayload.parse(await t.plugin.glance?.('next', f.ctx)).title).toBe(
+      'Example Lamp is red',
+    )
+    expect(asked).toBe(1)
   })
 
   it('marks a day red only while a light is held, and a run whose end was lost as failed (#685)', async () => {
