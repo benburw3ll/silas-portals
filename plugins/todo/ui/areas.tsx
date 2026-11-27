@@ -1,4 +1,6 @@
-// The categories editor (an area, in the contract's word): one row per area (its square, name, open count and block length), an inline
+// The categories (an area, in the contract's word). The strip over the lists (#1313): a chip per
+// category that narrows the lists to it, and "Edit", which opens the editor under it. The editor:
+// one row per area (its square, name, open count and block length), an inline
 // swatch picker over AREA_COLORS under the row (the pane is its own window and would clip a
 // popover), rename, a block length, delete with a confirm step, and a field to add one. Colours
 // are saved as keys, never hex; a new area takes a free colour the server picks.
@@ -34,6 +36,7 @@ import {
   text,
   useFocusRing,
 } from './panel-shared.tsx'
+import { chip } from './styles.ts'
 
 const REFRESH = { invalidates: [board, areasAction, patterns] }
 /** A swatch row holds this many: the arrows move up and down by it. */
@@ -58,7 +61,7 @@ export function AreasPanel({ areas }: { areas: Area[] }): ReactElement {
     )
   }
   return (
-    <section aria-label="Categories" style={{ minWidth: 0 }}>
+    <div data-category-editor="" style={{ minWidth: 0 }}>
       {areas.length === 0 ? (
         <p style={muted}>No categories yet. Name one below, such as Home or Work.</p>
       ) : (
@@ -114,6 +117,60 @@ export function AreasPanel({ areas }: { areas: Area[] }): ReactElement {
           {messageOf(add.error)}
         </p>
       )}
+    </div>
+  )
+}
+
+/**
+ * The categories, over the lists (#1313): one chip per category in the owner's order, with its
+ * 8 px square, its name and what is open in it. It is the legend for the rows' colour bars, and a
+ * press narrows the day, the Backlog and the week to that category; a second press shows the rest
+ * again. The choice is the screen's only: nothing is saved or sent. "Edit" opens the editor under
+ * the strip, where a category is added, renamed, recoloured, timed and deleted.
+ */
+export function CategoryStrip(props: {
+  areas: Area[]
+  /** The pressed chip's category, or null for every task. */
+  only: string | null
+  onOnly: (id: string | null) => void
+}): ReactElement {
+  const { areas, only, onOnly } = props
+  const [editing, setEditing] = useState(false)
+  const sorted = [...areas].sort((a, b) => a.sort - b.sort)
+  return (
+    <section aria-label="Categories" data-categories="" style={{ display: 'grid', gap: 8 }}>
+      <div style={{ ...row, gap: 6 }}>
+        {sorted.map((a) => {
+          const on = only === a.id
+          return (
+            <Button
+              key={a.id}
+              aria-pressed={on}
+              data-category={a.id}
+              title={on ? 'Show every category' : `Show only ${a.name}`}
+              // The pressed chip keeps the chip's fill and takes a brighter hairline.
+              style={{ ...chip(on), ...(on ? { borderColor: 'var(--wb-text-secondary)' } : {}) }}
+              onClick={() => {
+                onOnly(on ? null : a.id)
+              }}
+            >
+              <Square color={AREA_HEX[a.color]} />
+              <span style={cut}>{a.name}</span>
+              <Num>{a.open}</Num>
+            </Button>
+          )
+        })}
+        <Button
+          style={{ ...quiet, marginLeft: 'auto' }}
+          aria-expanded={editing}
+          onClick={() => {
+            setEditing(!editing)
+          }}
+        >
+          {editing ? 'Done' : areas.length === 0 ? 'Add a category' : 'Edit'}
+        </Button>
+      </div>
+      {editing && <AreasPanel areas={areas} />}
     </section>
   )
 }
@@ -168,7 +225,9 @@ function AreaRow(props: {
   const error = save.error ?? drop.error
   return (
     <li ref={item} style={{ minWidth: 0 }}>
-      <div style={{ ...row, flexWrap: 'nowrap' }}>
+      {/* One line where it fits: the colour, the name, what is open, then the timer and the
+          two moves; in a narrow body the controls wrap under the name. */}
+      <div style={{ ...row, rowGap: 0 }}>
         {/* The colour opens the picker: a 28 px target around the area's 8 px square. */}
         <button
           ref={trigger}
@@ -223,10 +282,50 @@ function AreaRow(props: {
           </form>
         ) : (
           <>
-            <span style={{ ...cut, flex: 1, fontSize: 13 }}>{area.name}</span>
+            <span style={{ ...cut, flex: '1 1 96px', fontSize: 13 }}>{area.name}</span>
             <span style={{ ...muted, flex: 'none' }}>
               <Num>{area.open}</Num> open
             </span>
+            {!confirming && (
+              <span style={{ ...row, flex: 'none', gap: 2 }}>
+                <select
+                  aria-label={`Timer length for ${area.name}`}
+                  title="How long a timer runs for a task in this category"
+                  value={area.minutes === null ? '' : String(area.minutes)}
+                  disabled={save.isPending}
+                  onChange={(e) => {
+                    const v = e.currentTarget.value
+                    save.mutate({ area: area.id, minutes: v === '' ? null : Number(v) })
+                  }}
+                  style={{ ...choose, padding: '3px 6px', marginRight: 4 }}
+                >
+                  <option value="">Default timer</option>
+                  {presets.map((m) => (
+                    <option key={m} value={String(m)}>
+                      {m} min
+                    </option>
+                  ))}
+                </select>
+                <Button
+                  style={quiet}
+                  data-focus-back=""
+                  onClick={() => {
+                    setTyped(area.name)
+                    setRenaming(true)
+                  }}
+                >
+                  Rename
+                </Button>
+                <Button
+                  style={quiet}
+                  onClick={() => {
+                    setConfirming(true)
+                  }}
+                >
+                  Delete
+                </Button>
+              </span>
+            )}
           </>
         )}
       </div>
@@ -253,47 +352,7 @@ function AreaRow(props: {
             Keep
           </Button>
         </div>
-      ) : (
-        !renaming && (
-          <div style={{ ...row, paddingLeft: 34 }}>
-            <select
-              aria-label={`Timer length for ${area.name}`}
-              value={area.minutes === null ? '' : String(area.minutes)}
-              disabled={save.isPending}
-              onChange={(e) => {
-                const v = e.currentTarget.value
-                save.mutate({ area: area.id, minutes: v === '' ? null : Number(v) })
-              }}
-              style={{ ...choose, padding: '3px 6px' }}
-            >
-              <option value="">Default timer</option>
-              {presets.map((m) => (
-                <option key={m} value={String(m)}>
-                  {m} min
-                </option>
-              ))}
-            </select>
-            <Button
-              style={quiet}
-              data-focus-back=""
-              onClick={() => {
-                setTyped(area.name)
-                setRenaming(true)
-              }}
-            >
-              Rename
-            </Button>
-            <Button
-              style={quiet}
-              onClick={() => {
-                setConfirming(true)
-              }}
-            >
-              Delete
-            </Button>
-          </div>
-        )
-      )}
+      ) : null}
       {error !== null && (
         <p role="alert" style={{ ...failure, marginLeft: 34 }}>
           {messageOf(error)}
