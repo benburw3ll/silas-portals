@@ -9,6 +9,7 @@ import {
   boards,
   boardsUpdated,
   checksFailed,
+  issueSummaries,
   moveCard,
   moveIssue,
   pullMerged,
@@ -17,6 +18,7 @@ import {
   runnersChanged,
   setSettings,
   status,
+  summarizeIssues,
   updated,
   type Snapshot,
 } from '../contract.ts'
@@ -41,6 +43,7 @@ import {
   saveSettings,
   type Stored,
 } from './store.ts'
+import { readSummaries, summarizeCard } from './summaries.ts'
 
 /** Below this many calls left this hour, the poll looks only every PACED_MS. */
 const FEW_CALLS = 300
@@ -183,6 +186,17 @@ export function githubPlugin(opts: { fetch?: Fetch } = {}) {
         },
         { describe: describeIssueMove },
       ),
+
+      // The issues' summaries (#1308): the panel's alone. Only the owner's press asks AI.
+      implement(issueSummaries, async (input, ctx) => {
+        await needToken(ctx)
+        return await readSummaries(ctx, input)
+      }),
+
+      implement(summarizeIssues, async (input, ctx) => {
+        await needToken(ctx)
+        return await summarizeCard(ctx, http, input)
+      }),
     ],
     events: [updated, checksFailed, pullMerged, runnersChanged, boardsUpdated],
     jobs: [

@@ -1,7 +1,7 @@
 // A fake GitHub for the portal's tests (no network): the token's account and scopes, one
 // repository's pull requests, with ETags, 304s and the hourly limit as GitHub sends them.
 // Synthetic data only: made-up accounts, repositories and titles.
-import type { ActionImpl, StartedBy } from '@silas/sdk'
+import type { ActionImpl, AiRequest, StartedBy } from '@silas/sdk'
 import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { createHash } from 'node:crypto'
@@ -121,8 +121,17 @@ export function fakeGitHub<W extends World>(
   return { http, calls }
 }
 
+/** The fake ctx.ai: what askJson answers, or throws as core's AI service refuses a call. */
+export interface FakeAi {
+  json?: (request: AiRequest) => unknown
+}
+
 /** The plugin on a fake GitHub with a test database, and ways to call it. */
-export function harness<W extends World>(gh: { http: Fetch; calls: Call[] }, w: W) {
+export function harness<W extends World>(
+  gh: { http: Fetch; calls: Call[] },
+  w: W,
+  ai: FakeAi = {},
+) {
   const plugin = githubPlugin({ fetch: gh.http })
   const db = testDb(plugin.migrations)
   const secrets = new Map<string, string>([['token', TOKEN]])
@@ -130,6 +139,8 @@ export function harness<W extends World>(gh: { http: Fetch; calls: Call[] }, w: 
   const log = (obj: object, msg?: string) => {
     lines.push(JSON.stringify({ obj, msg }))
   }
+  /** Every AI call any of its contexts made, in order. */
+  const asked: AiRequest[] = []
   const make = (opts: { now?: Date; startedBy?: StartedBy } = {}) =>
     fakeContext({
       now: opts.now ?? NOW,
@@ -137,6 +148,15 @@ export function harness<W extends World>(gh: { http: Fetch; calls: Call[] }, w: 
       secrets,
       startedBy: opts.startedBy ?? 'owner',
       log: { debug: log, info: log, warn: log, error: log },
+      reply: (request) => {
+        asked.push(request)
+        return {}
+      },
+      json: (request) => {
+        asked.push(request)
+        if (ai.json === undefined) throw new Error('fake GitHub harness: no AI call expected')
+        return ai.json(request)
+      },
     })
   const action = (name: string): ActionImpl => {
     const found = plugin.actions.find((a) => a.contract.name === name)
@@ -161,5 +181,5 @@ export function harness<W extends World>(gh: { http: Fetch; calls: Call[] }, w: 
     await found.run(fake.job)
     return fake.emitted
   }
-  return { w, gh, plugin, db, secrets, lines, make, action, call, job }
+  return { w, gh, plugin, db, secrets, lines, asked, make, action, call, job }
 }

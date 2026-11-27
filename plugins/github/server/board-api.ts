@@ -2,9 +2,10 @@
 // and items, a repository's open milestones and a card's sub-issues. Every path is built here
 // from names checked first; from a `Link` header only the `after` cursor is taken. Each answer is
 // cut down to what the board reads before it is cached: a card's body is read for its marker and
-// dropped, and no other body is kept.
+// dropped, and no other body is kept. An issue's body is read only for a summary the owner asked
+// for (issueTextsOf), cut, and never cached.
 import { z } from 'zod'
-import { RepoName, TITLE_CHARS } from '../contract.ts'
+import { RepoName, SUMMARY_BODY_CHARS, TITLE_CHARS } from '../contract.ts'
 import { cut, GitHubError, iso, type GitHubClient } from './api.ts'
 
 /** A GitHub login as it may sit in a path. */
@@ -349,4 +350,20 @@ export const subIssuesPath = (repo: string, card: number): string =>
 /** A card's issues in the card's order (one page of 100). */
 export async function subIssuesOf(client: GitHubClient, repo: string, card: number) {
   return await client.read(subIssuesPath(repo, card), z.array(RawSubIssue), z.array(StoredSubIssue))
+}
+
+/** A card's issue with its body cut to SUMMARY_BODY_CHARS: what a summary is written from. */
+export const IssueText = StoredSubIssue.extend({ body: z.string() })
+export type IssueText = z.infer<typeof IssueText>
+const RawIssueText = RawSubIssueFields.extend({ body: z.string().nullish() }).transform(
+  (i): IssueText => ({ ...storedSubIssue(i), body: cut(i.body ?? '', SUMMARY_BODY_CHARS) }),
+)
+
+/**
+ * A card's issues with their bodies, in the card's order (one page of 100): the read behind a
+ * summary the owner asked for. The caller's client holds no cache and nothing it got is stored,
+ * so GitHub answers in full and no body is kept.
+ */
+export async function issueTextsOf(client: GitHubClient, repo: string, card: number) {
+  return await client.read(subIssuesPath(repo, card), z.array(RawIssueText), z.array(IssueText))
 }

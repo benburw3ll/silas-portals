@@ -2,7 +2,7 @@
 // their fields, items, milestones and sub-issues as GitHub's REST API answers them, and the four
 // writes a move makes (ADR-0067), applied to the world so a re-read sees them.
 // Synthetic data only.
-import { ALPHA, fakeGitHub, harness, LOGIN, world } from './fake-github.ts'
+import { ALPHA, fakeGitHub, harness, LOGIN, world, type FakeAi } from './fake-github.ts'
 
 export const BETA = `${LOGIN}/beta`
 export const GAMMA = `${LOGIN}/gamma`
@@ -379,7 +379,7 @@ export function boardFetch(w = boardWorld()) {
   return fakeGitHub(w, { route, link, write })
 }
 
-/** The plugin on the board's fake GitHub, its token able to read boards. */
-export function boardHarness(w = boardWorld()) {
-  return harness(boardFetch(w), w)
+/** The plugin on the board's fake GitHub, its token able to read boards, and the fake ctx.ai. */
+export function boardHarness(w = boardWorld(), ai: FakeAi = {}) {
+  return harness(boardFetch(w), w, ai)
 }

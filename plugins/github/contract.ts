@@ -443,6 +443,82 @@ export const moveIssue = defineAction({
   output: Moved,
 })
 
+// ---------------------------------------------------------------------------------------------
+// The issues' summaries (#1308): one or two plain sentences an issue, written by AI only when the
+// owner presses Summarize in the board's issues panel, and kept. A summary is model text made
+// from an issue's title and body, which are outside text: it never rides on BoardIssue or
+// github.board, never reaches Silas, GitHub or Telegram, and both actions are the panel's alone.
+
+/** The most issues one AI call sends, the most of each body it sends, and a summary's length. */
+export const SUMMARY_BATCH = 20
+export const SUMMARY_BODY_CHARS = 4_000
+export const SUMMARY_CHARS = 400
+
+/** One kept summary, as plain text on one line. */
+export const IssueSummary = z.object({
+  number: z.int().min(1),
+  summary: z.string().min(1).max(SUMMARY_CHARS),
+  /**
+   * The issue's `updatedAt` when the summary was written: a later `updatedAt` on the board's
+   * issue means the summary was written before its last change.
+   */
+  issueUpdatedAt: z.iso.datetime(),
+})
+export type IssueSummary = z.infer<typeof IssueSummary>
+
+export const issueSummaries = defineAction({
+  name: 'github.issueSummaries',
+  label: 'Show the issues’ summaries',
+  description:
+    "The summaries kept for some of a repository's issues, for the board's issues panel: one or two plain sentences an issue, with the issue's last change when each was written. Reads the portal's table only: no call to GitHub and no AI. The panel calls it.",
+  outside: true,
+  input: z.object({
+    repo: RepoName.describe('The repository the issues are in, as "<account>/<name>".'),
+    numbers: z
+      .array(z.int().min(1))
+      .min(1)
+      .max(MAX_ISSUES)
+      .describe("The issues' numbers, as the panel lists them under a card."),
+  }),
+  output: z.object({
+    /** The kept ones among `numbers`, in their order; an issue with none is left out. */
+    summaries: z.array(IssueSummary).max(MAX_ISSUES),
+  }),
+  tool: false,
+})
+
+export const summarizeIssues = defineAction({
+  name: 'github.summarizeIssues',
+  label: 'Summarize the issues with AI',
+  description:
+    "Writes one or two plain sentences with AI under each open issue of one milestone card that has no summary, or one written before the issue's last change, and keeps them for the board's issues panel. Reads that card's open issues and their text from GitHub; writes nothing to GitHub. Only the owner's press in the panel: never Silas, an automation or a job.",
+  outside: true,
+  // The owner's press alone (#1308): never an automation, a job, a refresh or the panel opening.
+  automatable: false,
+  mutates: true,
+  // Up to three AI calls of 20 issues each, after GitHub's answer.
+  timeoutMs: 120_000,
+  input: z.object({
+    repo: RepoName.describe('The repository whose board the card is on, as "<account>/<name>".'),
+    card: z
+      .int()
+      .min(1)
+      .describe(
+        "The card whose open issues to summarize: its `number` from the board, not the milestone's.",
+      ),
+  }),
+  output: z.object({
+    /** How many issues went to the model: those with no summary, or one from before a change. */
+    asked: z.int().min(0),
+    /**
+     * The summaries this press wrote, in the card's order. An issue the answer left out keeps
+     * the one it had, which github.issueSummaries still gives.
+     */
+    summaries: z.array(IssueSummary).max(MAX_ISSUES),
+  }),
+  tool: false,
+})
+
 /** For the portal's own widget: the whole snapshot after every look. */
 export const updated = defineEvent({
   topic: 'github.updated',
