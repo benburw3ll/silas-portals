@@ -111,7 +111,7 @@ describe('the token’s set-up', () => {
       refresh.name,
       refreshBoards.name,
     ])
-    expect(await screen.findByRole('navigation', { name: 'Milestones' })).toBeTruthy()
+    expect(await screen.findByRole('group', { name: 'Lanes' })).toBeTruthy()
   })
 
   it('says what the stored token lacks, in amber, above the same steps', async () => {

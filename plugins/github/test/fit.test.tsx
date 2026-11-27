@@ -4,9 +4,9 @@
 // pane hears the body's narrowest width (its min-content), so a line that never wraps and is never
 // cut would hold it wider than the pane. jsdom has no layout, so this holds the styles: every long
 // line wraps, or is cut on one line in a box that may shrink, with the whole text on hover; and
-// grown, Pulls sets its repositories side by side and Board widens its rail. GitHub is off in the
-// e2e home, so the room check never opens it: apps/ui/e2e/github.spec.ts measures both views in a
-// browser on routed answers. Synthetic data only.
+// grown, Pulls sets its repositories side by side and Board's columns narrow so four lanes fit.
+// GitHub is off in the e2e home, so the room check never opens it: apps/ui/e2e/github.spec.ts
+// measures both views in a browser on routed answers. Synthetic data only.
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
 import { WidgetPageContext, type WidgetPage } from '@silas/ui'
@@ -258,6 +258,8 @@ describe("GitHub's body with long titles and names (#1271)", () => {
       else expect(repos).toBeNull()
 
       fireEvent.click(screen.getByRole('tab', { name: /^Board/ }))
+      // A card's issues are in its panel: a press on the card opens it.
+      fireEvent.click(await screen.findByRole('button', { name: /^O40 / }))
       const issue = await screen.findByRole('button', { name: `#1300 ${LONG}` })
       fireEvent.click(issue)
       fireEvent.click(screen.getByRole('button', { name: /^Closed/ }))
@@ -267,11 +269,15 @@ describe("GitHub's body with long titles and names (#1271)", () => {
       const tab = screen.getByRole('tab', { name: `${LONGEST}, waits on you` })
       const word = tab.querySelector<HTMLElement>(`[title="${LONGEST}"]`)
       expect(word?.style.maxWidth).toBe('240px')
-      // Grown, the rail is as wide as kept; in the pane, narrower, beside the issues.
-      const split = container.querySelector<HTMLElement>('nav[aria-label="Milestones"]')
-      expect(split?.parentElement?.style.gridTemplateColumns).toBe(
-        `minmax(0, ${page.page ? '300px' : '236px'}) minmax(0, 1fr)`,
-      )
+      // A column keeps about 220 px in the pane, where the board scrolls by column; grown, 200,
+      // so four lanes sit side by side. A folded lane is a thin column.
+      const board = screen.getByRole('group', { name: 'Lanes' })
+      expect(board.style.overflowX).toBe('auto')
+      expect(board.style.scrollSnapType).toBe('x mandatory')
+      const column = board.querySelector<HTMLElement>('[data-lane="L1"]')
+      expect(column?.style.minWidth).toBe(page.page ? '200px' : '220px')
+      expect(column?.style.scrollSnapAlign).toBe('start')
+      expect(board.querySelector<HTMLElement>('[data-lane="L4"]')?.style.width).toBe('40px')
     })
   }
 })

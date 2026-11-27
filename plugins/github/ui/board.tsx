@@ -1,13 +1,15 @@
-// The GitHub body's Board view (#1246, #1247; docs/design/v1-screens.md section 9): a tab for every
-// repo with a board on the owner's GitHub Projects, and under it the console's own split. The rail
-// lists the milestones by lane, in the board's order, which is the build order; the pane shows the
-// picked milestone with its issues. ↑ ↓ (or j k) pick a row and the pane follows at once; → goes
-// to the pane's issues and ← back to the rail; Home and End jump to the ends; 1–9 switch repos; o
-// opens the picked milestone or issue on GitHub. Shift+↑ ↓ moves the picked row (moves.ts), as do
-// the pane's buttons and a native drag (#1248): a move shows at once, goes back with one red line
-// when it fails, and moves (drags too) are off while one is out. The keys stay out of a field, and Escape is the frame's. Colour
-// carries state only: amber for what waits on the owner, red for a failure and a milestone past
-// its due day, violet for the pick; nothing green and no gold on the board.
+// The GitHub body's Board view (#1246, #1247, #1305; docs/design/v1-screens.md section 9): a tab
+// for every repo with a board on the owner's GitHub Projects, and under it the board as on GitHub
+// Projects: a column per lane in the board's order, a card per milestone in build order. A press on
+// a card opens its issues in a panel over the board's right side. ↑ ↓ (or j k) pick a card in its
+// column and ← → change column; Home and End jump to a column's ends; Enter opens the panel with
+// the keys on its issues, ← takes them back to the board, Escape closes it; 1–9 switch repos; o
+// opens the picked milestone or issue on GitHub. Shift with an arrow moves the picked card (↑ ↓ in
+// the build order, ← → into the next lane) or issue (moves.ts), as does a native drag (#1248): a
+// move shows at once, goes back with one red line when it fails, and moves (drags too) are off
+// while one is out. The keys stay out of a field, and Escape is the frame's while the panel is
+// shut. Colour carries state only: amber for what waits on the owner, red for a failure and a
+// milestone past its due day, violet for the pick and where a drop lands; nothing green and no gold.
 import { NOT_SET_UP } from '@silas/sdk'
 import type { CoreError } from '@silas/sdk/client'
 import { useAction, useQuery } from '@silas/sdk/react'
@@ -27,6 +29,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useRef,
   useState,
   type CSSProperties,
   type DragEvent,
@@ -72,6 +75,7 @@ import {
   movable,
   placeCard,
   placeIssue,
+  sideCard,
   stepCard,
   stepIssue,
   type CardPlan,
@@ -85,7 +89,7 @@ export const REPO_KEY = 'silas.github.repo'
 /** The key a lane of cards without one is grouped under: no lane's id is empty. */
 const NO_LANE = ''
 
-/** A lane of the rail: one of the board's lanes, or the cards with none ("No lane"). */
+/** A column of the board: one of the board's lanes, or the cards with none ("No lane"). */
 export interface Group {
   key: string
   lane: BoardLane | null
@@ -149,20 +153,36 @@ const tabWord = (repo: string, account: string | null) => (
   </span>
 )
 
-/** What is picked on one repo's board, and where the keys are: the rail or the pane's issues. */
+/**
+ * The columns' widths. In the pane a column keeps 220 px and the board scrolls sideways by column;
+ * grown (a 951 px pane on a portrait screen) or kept open, at least 200 px, so four lanes fit side
+ * by side, and they share the room the lanes leave, up to COLUMN_MOST. A folded lane is THIN, its
+ * count and name on end.
+ */
+const COLUMN = 220
+const ROOMY_COLUMN = 200
+const COLUMN_MOST = 340
+const THIN = 40
+const GAP = 10
+/** The panel: about 420 px, and never so wide that no whole column is left beside it to drop on. */
+const PANEL = 420
+const PANEL_LEAVES = COLUMN + 12
+
+/** What is picked on one repo's board, where the keys are, and whether the panel is open. */
 interface Picked {
   card: number | null
   issue: number | null
-  zone: 'rail' | 'issues'
+  zone: 'board' | 'issues'
+  open: boolean
 }
-const NOTHING: Picked = { card: null, issue: null, zone: 'rail' }
+const NOTHING: Picked = { card: null, issue: null, zone: 'board', open: false }
 
-/** Scrolls a row into view, where the window can. */
+/** Scrolls a card or an issue into view, where the window can. */
 function reveal(selector: string): void {
   try {
-    document.querySelector(selector)?.scrollIntoView({ block: 'nearest' })
+    document.querySelector(selector)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   } catch {
-    // No scrolling here (a test's DOM): the row is picked all the same.
+    // No scrolling here (a test's DOM): it is picked all the same.
   }
 }
 
@@ -172,7 +192,7 @@ const plain: CSSProperties = {
   cursor: 'pointer',
   minWidth: 0,
 }
-/** A picked row: a lighter surface, and the violet edge while the keys are on its side. */
+/** A picked issue: a lighter surface, and the violet edge while the keys are on the issues. */
 const pickedRow = (picked: boolean, active: boolean): CSSProperties =>
   picked
     ? {
@@ -181,19 +201,24 @@ const pickedRow = (picked: boolean, active: boolean): CSSProperties =>
       }
     : {}
 
-/** Which half of a row a drag is over: it lands above or below that row. */
+/** Which half of a card or an issue a drag is over: it lands above or below it. */
 type Edge = 'above' | 'below'
 
-/** Where a drop would land: a spot (`card:12`, `lane:L1`, `issue:7`) and its edge. */
+/**
+ * Where a drop would land: a spot (`card:12`, `lane:L1`, `issue:7`) and how: above or below a card
+ * or an issue, into a card (an issue onto a milestone), or at a lane's end.
+ */
 interface Marker {
   spot: string
-  edge: Edge | 'into'
+  edge: Edge | 'into' | 'end'
 }
 
-/** The drag's state and handlers, from the board to its rows. */
+/** The drag's state and handlers, from the board to its cards and issues. */
 interface Dnd {
-  /** Whether a row may be dragged now: not while a move is out. */
+  /** Whether anything may be dragged now: not while a move is out. */
   can: boolean
+  /** The card being dragged, shown faint where it was. */
+  card: number | null
   marker: Marker | null
   start: (kind: 'card' | 'issue', n: number) => void
   end: () => void
@@ -206,21 +231,37 @@ interface Dnd {
   leave: (spot: string) => void
 }
 
-/** The half of the row the pointer is over. */
+/** The half of the card or issue the pointer is over. */
 function edgeOf(e: DragEvent<HTMLElement>): Edge {
   const r = e.currentTarget.getBoundingClientRect()
   return e.clientY < r.top + r.height / 2 ? 'above' : 'below'
 }
 
-/** The drop marker on a spot: the selection's violet as a line above or below, or round it. */
+/** The drop marker on an issue: the selection's violet as a line above or below it. */
 function markerStyle(marker: Marker | null, spot: string): CSSProperties {
-  if (marker?.spot !== spot) return {}
-  if (marker.edge === 'into')
-    return { outline: `1px solid ${PICK}`, outlineOffset: -1, borderRadius: 4 }
+  if (marker?.spot !== spot || (marker.edge !== 'above' && marker.edge !== 'below')) return {}
   return { boxShadow: `inset 0 ${marker.edge === 'above' ? '2px' : '-2px'} 0 ${PICK}` }
 }
 
-/** What a row needs to be dragged and to take a drop. */
+/** Where a drop line sits: in the gap above or below a card (8 px), or under a lane's last card. */
+const LINE_AT: Record<Edge | 'end', CSSProperties> = {
+  above: { position: 'absolute', left: 4, right: 4, top: -5 },
+  below: { position: 'absolute', left: 4, right: 4, bottom: -5 },
+  end: { margin: '6px 4px 0' },
+}
+
+/** The line where a card lands, in the selection's violet. */
+function DropLine({ at }: { at: Edge | 'end' }) {
+  return (
+    <span
+      aria-hidden
+      data-drop-line=""
+      style={{ display: 'block', height: 2, borderRadius: 1, background: PICK, ...LINE_AT[at] }}
+    />
+  )
+}
+
+/** What a card or an issue needs to be dragged. */
 function dragProps(
   dnd: Dnd,
   kind: 'card' | 'issue',
@@ -334,14 +375,7 @@ function LookAgainLine({ words, look }: { words: string; look: BoardBodyProps['l
 /** Whether a lane starts folded, and whether the owner folded or opened it since. */
 const foldKey = (repo: string, group: string) => `${repo}\n${group}`
 
-/** What the pane offers to move the picked milestone: up, down, and a button per lane. */
-export interface CardMoves {
-  up: CardPlan | null
-  down: CardPlan | null
-  lanes: { key: string; name: string; current: boolean; plan: CardPlan | null }[]
-}
-
-/** What the pane offers to move the picked issue: up, down, and the open milestones. */
+/** What the panel offers to move the picked issue: up, down, and the open milestones. */
 export interface IssueMoves {
   up: IssuePlan | null
   down: IssuePlan | null
@@ -350,7 +384,7 @@ export interface IssueMoves {
 
 /**
  * A milestone's code in the text face, so its O never reads as a zero; tabular figures keep the
- * rail's column even. Issue numbers and counts stay in the number face.
+ * codes even. Issue numbers and counts stay in the number face.
  */
 const codeFace: CSSProperties = {
   fontFamily: 'var(--wb-font-ui)',
@@ -379,8 +413,8 @@ function RepoBoard(props: {
 }) {
   const { picked, folds, now, formats } = props
   const repo = props.board.repo
-  // Kept open as the Full body (760 wide), and in the grown console, the rail is wider than in
-  // the pane.
+  // Kept open as the Full body, and in the grown console, the columns may be narrower: four
+  // lanes side by side.
   const kept = useContext(WidgetKeepContext)?.kept === true
   const { page } = useWidgetPage()
   const roomy = kept || page
@@ -399,7 +433,9 @@ function RepoBoard(props: {
   const board = cardsOver === null ? props.board : { ...props.board, cards: cardsOver }
   const groups = groupsOf(board)
   const folded = (g: Group) => folds[foldKey(repo, g.key)] ?? g.lane?.folded ?? false
-  const visible = groups.filter((g) => !folded(g)).flatMap((g) => g.cards)
+  // The columns whose cards show, in order: what ← → move between.
+  const inSight = groups.filter((g) => !folded(g) && g.cards.length > 0)
+  const visible = inSight.flatMap((g) => g.cards)
   // The pick, else the first milestone in sight, else the first card in sight.
   const firstCard = (visible.find((c) => !isFindings(c)) ?? visible[0])?.number ?? null
   const cardNo =
@@ -409,29 +445,45 @@ function RepoBoard(props: {
   const card = board.cards.find((c) => c.number === cardNo)
   const milestone = card?.milestone ?? null
   const findings = card !== undefined && isFindings(card)
-  // The pane reads a card's issues by the card's number: a milestone's, and the findings card's,
-  // which has no milestone. Never `milestone` and `card` together.
+  const panel = picked.open && card !== undefined
+  // The panel reads a card's issues by the card's number: a milestone's, and the findings card's,
+  // which has no milestone. Never `milestone` and `card` together; nothing while it is shut.
   const issuesQ = useQuery(boardAction, cardNo === null ? { repo } : { repo, card: cardNo }, {
     refreshOn: [boardsUpdated],
-    enabled: cardNo !== null,
+    enabled: panel && cardNo !== null,
   })
-  const issues = cardNo === null ? undefined : issuesQ.data
+  const issues = panel ? issuesQ.data : undefined
   const open =
     issuesOver !== null && issuesOver.card === cardNo
       ? issuesOver.open
       : (issues?.issues.filter((i) => i.open) ?? [])
   const closed = issues?.issues.filter((i) => !i.open) ?? []
-  const issueNo =
-    picked.issue !== null && open.some((i) => i.number === picked.issue) ? picked.issue : null
-  const zone = picked.zone === 'issues' && issueNo !== null ? 'issues' : 'rail'
+  // The keys on the issues with none picked yet (Enter): the first one, once they are read.
+  const issueNo = !panel
+    ? null
+    : picked.issue !== null && open.some((i) => i.number === picked.issue)
+      ? picked.issue
+      : picked.zone === 'issues'
+        ? (open[0]?.number ?? null)
+        : null
+  const zone = picked.zone === 'issues' && issueNo !== null ? 'issues' : 'board'
 
-  const pickCard = (n: number | null) => {
-    props.onPicked({ card: n, issue: null, zone: 'rail' })
-    if (n !== null) reveal(`[data-card="${String(n)}"]`)
+  const pickCard = (n: number) => {
+    props.onPicked({ card: n, issue: null, zone: 'board', open: picked.open })
+    reveal(`[data-card="${String(n)}"]`)
+  }
+  /** A press on a card opens its panel; on the card whose panel is open, shuts it. */
+  const pressCard = (n: number) => {
+    if (panel && n === cardNo)
+      props.onPicked({ ...picked, issue: null, zone: 'board', open: false })
+    else props.onPicked({ card: n, issue: null, zone: 'board', open: true })
   }
   const pickIssue = (n: number | null) => {
-    props.onPicked({ card: cardNo, issue: n, zone: n === null ? 'rail' : 'issues' })
+    props.onPicked({ card: cardNo, issue: n, zone: n === null ? 'board' : 'issues', open: true })
     if (n !== null) reveal(`[data-issue="${String(n)}"]`)
+  }
+  const shut = () => {
+    props.onPicked({ card: cardNo, issue: null, zone: 'board', open: false })
   }
 
   /** Sends a card's move; one at a time. A lane folded shut opens to show the card it took. */
@@ -476,21 +528,11 @@ function RepoBoard(props: {
     })
   }
 
-  const cardMoves: CardMoves | null =
-    card === undefined || !movable(groups, card)
-      ? null
-      : {
-          up: stepCard(repo, board.cards, groups, card.number, -1),
-          down: stepCard(repo, board.cards, groups, card.number, 1),
-          lanes: groups
-            .filter((g) => g.lane !== null && !g.lane.done)
-            .map((g) => ({
-              key: g.key,
-              name: g.name,
-              current: g.cards.some((c) => c.number === card.number),
-              plan: cardToLane(repo, board.cards, groups, card.number, g.key),
-            })),
-        }
+  const cardMovable = card !== undefined && movable(groups, card)
+  const cardStep = (dir: -1 | 1) =>
+    cardMovable ? stepCard(repo, board.cards, groups, card.number, dir) : null
+  const cardSide = (dir: -1 | 1) =>
+    cardMovable ? sideCard(repo, board.cards, groups, card.number, dir) : null
   const issueMoves: IssueMoves | null =
     issueNo === null
       ? null
@@ -503,13 +545,15 @@ function RepoBoard(props: {
             .map((m) => ({ number: m.number, label: milestoneLabel(m) })),
         }
 
-  // Drag (#1248): a milestone within its lane or onto another lane's heading, an issue within the
-  // list or onto a milestone in the rail. Each target plans the move it would make; a spot with no
-  // move takes no drop, so a drop elsewhere, or Escape, does nothing.
+  // Drag (#1248, #1305): a milestone above or below any card that can take it, in its own column
+  // or another (the lane and the place in one move), or onto a column's heading or the room under
+  // its cards (that lane's end); an issue within the panel's list, or onto another milestone's
+  // card. Each target plans the move it would make; a spot with no move takes no drop, so a drop
+  // elsewhere, or Escape, does nothing.
   const cardDrop = (target: BoardCard, edge: Edge): CardPlan | null => {
     if (dragging?.kind !== 'card') return null
     const g = groupOf(groups, target.number)
-    if (g === undefined || groupOf(groups, dragging.number)?.key !== g.key) return null
+    if (g === undefined) return null
     const at = g.cards.findIndex((c) => c.number === target.number)
     const after = edge === 'below' ? target.number : (g.cards[at - 1]?.number ?? null)
     return placeCard(repo, board.cards, groups, dragging.number, g.key, after)
@@ -528,8 +572,11 @@ function RepoBoard(props: {
     const after = edge === 'below' ? target.number : (open[at - 1]?.number ?? null)
     return placeIssue(repo, open, dragging.number, after)
   }
+  /** The findings card stays first: a card dropped on it lands under it. */
+  const cardEdge = (e: DragEvent<HTMLElement>, c: BoardCard): Edge =>
+    isFindings(c) ? 'below' : edgeOf(e)
   /** Over a spot: it takes the drop when it plans a move, and shows where it lands. */
-  const over = (e: DragEvent<HTMLElement>, spot: string, edge: Edge | 'into', plan: unknown) => {
+  const over = (e: DragEvent<HTMLElement>, spot: string, edge: Marker['edge'], plan: unknown) => {
     if (plan === null) {
       if (marker?.spot === spot) setMarker(null)
       return
@@ -544,6 +591,7 @@ function RepoBoard(props: {
   }
   const dnd: Dnd = {
     can: !moving,
+    card: dragging?.kind === 'card' ? dragging.number : null,
     marker,
     start: (kind, n) => {
       setDragging({ kind, number: n })
@@ -552,20 +600,26 @@ function RepoBoard(props: {
       setDragging(null)
       setMarker(null)
     },
+    // A card answers for itself: its column never takes a drag that is over a card.
     overCard: (e, c) => {
-      const edge = edgeOf(e)
-      const plan = dragging?.kind === 'issue' ? issueOnto(c) : cardDrop(c, edge)
-      over(e, `card:${String(c.number)}`, dragging?.kind === 'issue' ? 'into' : edge, plan)
+      e.stopPropagation()
+      if (dragging?.kind === 'issue') {
+        over(e, `card:${String(c.number)}`, 'into', issueOnto(c))
+        return
+      }
+      const edge = cardEdge(e, c)
+      over(e, `card:${String(c.number)}`, edge, cardDrop(c, edge))
     },
     dropCard: (e, c) => {
+      e.stopPropagation()
       const issuePlan = issueOnto(c)
-      const cardPlan = cardDrop(c, edgeOf(e))
+      const cardPlan = cardDrop(c, cardEdge(e, c))
       dropped(e)
       if (issuePlan !== null) runIssue(issuePlan)
       else runCard(cardPlan)
     },
     overLane: (e, g) => {
-      over(e, `lane:${g.key}`, 'into', laneDrop(g))
+      over(e, `lane:${g.key}`, 'end', laneDrop(g))
     },
     dropLane: (e, g) => {
       const plan = laneDrop(g)
@@ -598,12 +652,26 @@ function RepoBoard(props: {
       return
     }
     if (e.shiftKey) {
-      // Shift+↑ ↓ moves the picked row: the issue while the keys are on the issues.
-      if (key !== 'ArrowUp' && key !== 'ArrowDown') return
+      // Shift with an arrow moves the pick: the issue while the keys are on the issues.
+      if (zone === 'issues') {
+        if (key !== 'ArrowUp' && key !== 'ArrowDown') return
+        e.preventDefault()
+        runIssue((key === 'ArrowUp' ? issueMoves?.up : issueMoves?.down) ?? null)
+        return
+      }
+      const plan =
+        key === 'ArrowUp'
+          ? cardStep(-1)
+          : key === 'ArrowDown'
+            ? cardStep(1)
+            : key === 'ArrowLeft'
+              ? cardSide(-1)
+              : key === 'ArrowRight'
+                ? cardSide(1)
+                : undefined
+      if (plan === undefined) return
       e.preventDefault()
-      const upward = key === 'ArrowUp'
-      if (zone === 'issues') runIssue((upward ? issueMoves?.up : issueMoves?.down) ?? null)
-      else runCard((upward ? cardMoves?.up : cardMoves?.down) ?? null)
+      runCard(plan)
       return
     }
     const down = key === 'ArrowDown' || key === 'j'
@@ -622,8 +690,9 @@ function RepoBoard(props: {
         e.preventDefault()
         pickIssue(to.number)
       } else if (key === 'ArrowLeft') {
+        // Back to the board: the panel stays, and follows the pick.
         e.preventDefault()
-        props.onPicked({ card: cardNo, issue: issueNo, zone: 'rail' })
+        props.onPicked({ card: cardNo, issue: issueNo, zone: 'board', open: true })
         reveal(`[data-card="${String(cardNo)}"]`)
       } else if (key === 'o') {
         e.preventDefault()
@@ -631,22 +700,32 @@ function RepoBoard(props: {
       }
       return
     }
-    const at = visible.findIndex((c) => c.number === cardNo)
-    const to =
-      down || up
-        ? visible[at < 0 ? 0 : Math.min(visible.length - 1, Math.max(0, at + (down ? 1 : -1)))]
-        : key === 'Home'
-          ? visible[0]
-          : key === 'End'
-            ? visible[visible.length - 1]
-            : undefined
+    const col = inSight.findIndex((g) => g.cards.some((c) => c.number === cardNo))
+    const here = inSight[col]
+    let to: BoardCard | undefined
+    if (here === undefined) {
+      // The pick is in a folded lane, or nowhere: the first card in sight.
+      to = down || up || key === 'Home' || key === 'End' ? visible[0] : undefined
+    } else {
+      const at = here.cards.findIndex((c) => c.number === cardNo)
+      if (down || up)
+        to = here.cards[Math.min(here.cards.length - 1, Math.max(0, at + (down ? 1 : -1)))]
+      else if (key === 'Home') to = here.cards[0]
+      else if (key === 'End') to = here.cards[here.cards.length - 1]
+      else if (key === 'ArrowLeft' || key === 'ArrowRight') {
+        // The next column that way, at the same row or its last card.
+        const next = inSight[col + (key === 'ArrowRight' ? 1 : -1)]
+        to = next?.cards[Math.min(at, next.cards.length - 1)]
+        if (next === undefined) return
+      }
+    }
     if (to !== undefined) {
       e.preventDefault()
       pickCard(to.number)
-    } else if (key === 'ArrowRight' && open.length > 0) {
+    } else if (key === 'Enter' && card !== undefined) {
+      // The panel, with the keys on its issues.
       e.preventDefault()
-      const kept = picked.issue !== null && open.some((i) => i.number === picked.issue)
-      pickIssue(kept ? picked.issue : (open[0]?.number ?? null))
+      props.onPicked({ card: card.number, issue: null, zone: 'issues', open: true })
     } else if (key === 'o' && card !== undefined) {
       e.preventDefault()
       openOnGitHub(cardUrl(repo, card))
@@ -656,6 +735,20 @@ function RepoBoard(props: {
     window.addEventListener('keydown', onKey)
     return () => {
       window.removeEventListener('keydown', onKey)
+    }
+  })
+  // Escape shuts the panel before the frame hears it (the frame closes the body on Escape), so it
+  // listens first, and only while the panel is open.
+  useEffect(() => {
+    if (!panel) return
+    const onEscape = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || typing(e.target)) return
+      e.preventDefault()
+      shut()
+    }
+    window.addEventListener('keydown', onEscape, true)
+    return () => {
+      window.removeEventListener('keydown', onEscape, true)
     }
   })
 
@@ -672,34 +765,39 @@ function RepoBoard(props: {
           This board has no milestone cards yet
         </p>
       ) : (
+        // The board and the panel share one cell: the panel lies over the board's right side,
+        // and the board stays a drop target under it. The cell clips sideways, so the panel
+        // slides in from its edge and never widens the page.
         <div
           aria-busy={moving}
+          data-gh-stage=""
           style={{
             display: 'grid',
-            // Kept open as the Full body, and grown, the rail takes more of the width: names are
-            // cut later.
-            gridTemplateColumns: `minmax(0, ${roomy ? '300px' : '236px'}) minmax(0, 1fr)`,
+            gridTemplateColumns: 'minmax(0, 1fr)',
             minWidth: 0,
-            borderTop: hairline,
+            overflowX: 'clip',
           }}
         >
-          <Rail
+          <Lanes
             groups={groups}
             folded={folded}
             onFold={(g) => {
               props.onFolds({ ...folds, [foldKey(repo, g.key)]: !folded(g) })
             }}
             picked={cardNo}
-            active={zone === 'rail'}
-            onPick={pickCard}
+            panel={panel}
+            onPress={pressCard}
+            onBoard={() => {
+              if (panel) shut()
+            }}
             moving={movingRow?.kind === 'card' ? movingRow.number : null}
             dnd={dnd}
+            roomy={roomy}
             now={now}
+            formats={formats}
           />
-          {card === undefined ? (
-            <div />
-          ) : (
-            <Pane
+          {panel && (
+            <Panel
               repo={repo}
               card={card}
               group={groupOf(groups, card.number)}
@@ -712,18 +810,17 @@ function RepoBoard(props: {
               picked={issueNo}
               active={zone === 'issues'}
               onPick={pickIssue}
-              cardMoves={cardMoves}
               issueMoves={issueMoves}
               busy={moving}
               moving={movingRow?.kind === 'issue' ? movingRow.number : null}
               dnd={dnd}
-              onCard={runCard}
               onIssue={runIssue}
               onIssueTo={(to) => {
                 if (issueNo !== null) {
                   runIssue(issueToMilestone(repo, open, issueNo, to, milestone))
                 }
               }}
+              onClose={shut}
               now={now}
               formats={formats}
             />
@@ -731,62 +828,157 @@ function RepoBoard(props: {
         </div>
       )}
       <p style={{ ...muted, fontSize: 11 }} data-keys="">
-        ↑↓ pick · ⇧↑↓ move · drag · → issues · 1–9 repo · o GitHub
+        ↑↓←→ pick · ⇧ arrows move · drag · Enter issues · Esc close · 1–9 repo · o GitHub
       </p>
     </div>
   )
 }
 
-/** The rail: each lane's heading with its count, then its milestones, a fold for each lane. */
-function Rail(props: {
+/**
+ * The board: a column per lane, side by side, in the board's order. Wider than its box, it scrolls
+ * sideways and stops at a column's edge. A click on it outside a card shuts the panel.
+ */
+function Lanes(props: {
   groups: readonly Group[]
   folded: (g: Group) => boolean
   onFold: (g: Group) => void
   picked: number | null
-  active: boolean
-  onPick: (n: number) => void
+  /** Whether the panel is open: the cards under it are dimmed, the picked one not. */
+  panel: boolean
+  onPress: (n: number) => void
+  onBoard: () => void
   /** The card whose move is out: dimmed until it lands. */
   moving: number | null
   dnd: Dnd
+  roomy: boolean
   now: number
+  formats: Formats
 }) {
   const { dnd } = props
   return (
-    <nav
-      aria-label="Milestones"
-      style={{ borderRight: hairline, padding: '6px 8px 6px 0', minWidth: 0 }}
+    <div
+      role="group"
+      aria-label="Lanes"
+      data-gh-lanes=""
+      onClick={(e) => {
+        if (!(e.target instanceof Element && e.target.closest('[data-card]') !== null)) {
+          props.onBoard()
+        }
+      }}
+      style={{
+        gridArea: '1 / 1',
+        display: 'flex',
+        alignItems: 'flex-start',
+        gap: GAP,
+        minWidth: 0,
+        // The repo tabs' edge is the line above it.
+        padding: '4px 0 8px',
+        overflowX: 'auto',
+        overflowY: 'hidden',
+        scrollSnapType: 'x mandatory',
+        scrollbarWidth: 'thin',
+        scrollbarColor: 'var(--wb-track) transparent',
+      }}
     >
       {props.groups.map((g) => {
-        const shut = props.folded(g)
-        const count = g.cards.filter((c) => !isFindings(c)).length
         const spot = `lane:${g.key}`
+        const count = g.cards.filter((c) => !isFindings(c)).length
+        const marked = dnd.marker?.spot === spot
+        const drops = {
+          onDragOver: (e: DragEvent<HTMLElement>) => {
+            dnd.overLane(e, g)
+          },
+          onDragLeave: () => {
+            dnd.leave(spot)
+          },
+          onDrop: (e: DragEvent<HTMLElement>) => {
+            dnd.dropLane(e, g)
+          },
+          'data-drop': marked ? 'end' : undefined,
+        }
+        const fold = () => {
+          props.onFold(g)
+        }
+        if (props.folded(g)) {
+          return (
+            <section
+              key={g.key}
+              aria-label={g.name}
+              data-lane={g.key}
+              data-folded=""
+              {...drops}
+              style={{
+                flex: 'none',
+                width: THIN,
+                scrollSnapAlign: 'start',
+                borderRadius: 'var(--wb-window-radius)',
+                background: 'var(--wb-card-bg)',
+                ...(marked ? { boxShadow: `inset 0 0 0 1px ${PICK}` } : {}),
+              }}
+            >
+              <button
+                type="button"
+                aria-expanded={false}
+                title={`Open ${g.name}`}
+                onClick={fold}
+                style={{
+                  ...plain,
+                  display: 'grid',
+                  justifyItems: 'center',
+                  alignContent: 'start',
+                  gap: 10,
+                  width: '100%',
+                  minHeight: 132,
+                  padding: '10px 0',
+                }}
+              >
+                <span style={{ ...number, fontSize: 11, color: 'var(--wb-text-muted)' }}>
+                  {count}
+                </span>
+                <span
+                  title={g.name}
+                  style={{ ...cap, ...ellipsis, writingMode: 'vertical-rl', maxHeight: 180 }}
+                >
+                  {g.name}
+                </span>
+              </button>
+            </section>
+          )
+        }
+        // Grown or kept, the columns share the room; in the pane each keeps its 220 px, so the
+        // panel always leaves the first column whole beside it.
+        const width = props.roomy ? ROOMY_COLUMN : COLUMN
         return (
-          <section key={g.key} aria-label={g.name} data-lane={g.key} style={{ minWidth: 0 }}>
+          <section
+            key={g.key}
+            aria-label={g.name}
+            data-lane={g.key}
+            {...drops}
+            style={{
+              flex: props.roomy ? `1 1 ${String(width)}px` : 'none',
+              width,
+              minWidth: width,
+              maxWidth: props.roomy ? COLUMN_MOST : width,
+              boxSizing: 'border-box',
+              padding: '4px 8px 10px',
+              scrollSnapAlign: 'start',
+              borderRadius: 'var(--wb-window-radius)',
+              background: 'var(--wb-card-bg)',
+            }}
+          >
             <button
               type="button"
-              aria-expanded={!shut}
-              onClick={() => {
-                props.onFold(g)
-              }}
-              onDragOver={(e) => {
-                dnd.overLane(e, g)
-              }}
-              onDragLeave={() => {
-                dnd.leave(spot)
-              }}
-              onDrop={(e) => {
-                dnd.dropLane(e, g)
-              }}
-              data-drop={dnd.marker?.spot === spot ? dnd.marker.edge : undefined}
+              aria-expanded
+              title={`Fold ${g.name}`}
+              onClick={fold}
               style={{
                 ...plain,
                 display: 'grid',
-                gridTemplateColumns: 'minmax(0, 1fr) auto 12px',
+                gridTemplateColumns: 'minmax(0, 1fr) auto',
                 alignItems: 'baseline',
-                columnGap: 6,
+                columnGap: 8,
                 width: '100%',
-                padding: '9px 8px 5px 10px',
-                ...markerStyle(dnd.marker, spot),
+                padding: '8px 4px 9px',
               }}
             >
               <span style={{ ...cap, ...ellipsis }} title={g.name}>
@@ -795,37 +987,44 @@ function Rail(props: {
               <span style={{ ...number, fontSize: 11, color: 'var(--wb-text-muted)' }}>
                 {count}
               </span>
-              <span aria-hidden style={{ fontSize: 10, color: 'var(--wb-text-muted)' }}>
-                {shut ? '▸' : '▾'}
-              </span>
             </button>
-            {!shut && (
-              <ul style={list}>
-                {g.cards.map((c) => (
-                  <RailRow
-                    key={c.number}
-                    card={c}
-                    late={pastDue(c, g, props.now)}
-                    picked={c.number === props.picked}
-                    active={props.active}
-                    dim={c.number === props.moving}
-                    draggable={movable(props.groups, c)}
-                    dnd={dnd}
-                    onPick={() => {
-                      props.onPick(c.number)
-                    }}
-                  />
-                ))}
-              </ul>
-            )}
+            <ul style={{ ...list, display: 'grid', gap: 8, minHeight: 40 }}>
+              {g.cards.length === 0 && (
+                <li style={{ ...muted, padding: '10px 4px' }}>No milestones</li>
+              )}
+              {g.cards.map((c) => (
+                <CardTile
+                  key={c.number}
+                  card={c}
+                  late={pastDue(c, g, props.now)}
+                  picked={c.number === props.picked}
+                  dim={
+                    c.number === props.moving
+                      ? 'moving'
+                      : c.number === dnd.card
+                        ? 'dragged'
+                        : props.panel && c.number !== props.picked
+                          ? 'under'
+                          : null
+                  }
+                  draggable={movable(props.groups, c)}
+                  dnd={dnd}
+                  onPress={() => {
+                    props.onPress(c.number)
+                  }}
+                  formats={props.formats}
+                />
+              ))}
+            </ul>
+            {marked && <DropLine at="end" />}
           </section>
         )
       })}
-    </nav>
+    </div>
   )
 }
 
-/** The amber `•` of a row that waits on the owner; an empty cell otherwise. */
+/** The amber `•` of a card or issue that waits on the owner; an empty cell otherwise. */
 function WaitsMark({ on }: { on: boolean }) {
   return (
     <span aria-hidden style={on ? { color: WARN, fontSize: 12 } : { fontSize: 12 }}>
@@ -842,20 +1041,37 @@ function cardLabel(card: BoardCard, late: boolean): string {
   return `${name}${card.waitsOnOwner ? ', waits on you' : ''}${late ? ', past due' : ''}`
 }
 
-/** One milestone in the rail: its code, its name cut to fit, and closed over all. */
-function RailRow(props: {
+/**
+ * One milestone's card: its code, the amber mark when it waits on the owner and its due day in
+ * red once past it, its name on up to two lines, and its bar with closed of all. The findings card:
+ * its name and how many are open.
+ */
+function CardTile(props: {
   card: BoardCard
   late: boolean
   picked: boolean
-  active: boolean
-  dim: boolean
+  /** Faint: its move is out, it is being dragged, or it lies under the open panel. */
+  dim: 'moving' | 'dragged' | 'under' | null
   draggable: boolean
   dnd: Dnd
-  onPick: () => void
+  onPress: () => void
+  formats: Formats
 }) {
   const { card, late, dnd } = props
   const findings = isFindings(card)
   const spot = `card:${String(card.number)}`
+  const marked = dnd.marker?.spot === spot ? dnd.marker.edge : null
+  // Where a drop would land shows whole, under the panel too.
+  const opacity =
+    marked !== null
+      ? 1
+      : props.dim === 'dragged'
+        ? 0.4
+        : props.dim === 'moving'
+          ? 0.5
+          : props.dim === 'under'
+            ? 0.55
+            : 1
   return (
     <li
       {...dragProps(dnd, 'card', card.number, props.draggable)}
@@ -868,124 +1084,90 @@ function RailRow(props: {
       onDrop={(e) => {
         dnd.dropCard(e, card)
       }}
-      data-drop={dnd.marker?.spot === spot ? dnd.marker.edge : undefined}
-      style={markerStyle(dnd.marker, spot)}
+      data-drop={marked ?? undefined}
+      style={{ position: 'relative', minWidth: 0 }}
     >
+      {marked === 'above' && <DropLine at="above" />}
       <button
         type="button"
         data-card={card.number}
-        data-moving={props.dim ? '' : undefined}
+        data-moving={props.dim === 'moving' ? '' : undefined}
         aria-current={props.picked ? 'true' : undefined}
         aria-label={cardLabel(card, late)}
         title={findings ? 'Findings' : card.title}
-        onClick={props.onPick}
+        onClick={props.onPress}
         style={{
           ...plain,
           display: 'grid',
-          gridTemplateColumns: '34px minmax(0, 1fr) 8px auto',
-          alignItems: 'baseline',
-          columnGap: 6,
+          gap: 6,
           width: '100%',
-          padding: '6px 8px 6px 10px',
-          borderRadius: 4,
-          ...(props.dim ? { opacity: 0.5 } : {}),
-          ...pickedRow(props.picked, props.active),
+          padding: '9px 11px 10px',
+          textAlign: 'left',
+          background: 'var(--wb-card-bg)',
+          border: `1px solid ${props.picked || marked === 'into' ? PICK : 'var(--wb-card-border)'}`,
+          borderRadius: 'var(--wb-card-radius)',
+          cursor: props.draggable && dnd.can ? 'grab' : 'pointer',
+          opacity,
         }}
       >
+        <span style={{ display: 'flex', alignItems: 'baseline', gap: 8, minWidth: 0 }}>
+          {findings ? (
+            <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--wb-text)' }}>Findings</span>
+          ) : (
+            <span style={{ ...codeFace, fontSize: 12, color: 'var(--wb-text-muted)' }}>
+              {card.code ?? ''}
+            </span>
+          )}
+          <span style={{ flex: 1 }} />
+          {late && card.dueOn !== null && (
+            <span data-late="" style={{ fontSize: 11, color: BAD, whiteSpace: 'nowrap' }}>
+              Due {props.formats.day.format(Date.parse(card.dueOn))}
+            </span>
+          )}
+          <WaitsMark on={card.waitsOnOwner} />
+        </span>
         {findings ? (
-          <span style={{ ...ellipsis, gridColumn: '1 / 3', fontSize: 13 }}>Findings</span>
+          <span style={{ ...muted }}>
+            <Num>{card.total - card.closed}</Num> open, no milestone
+          </span>
         ) : (
           <>
             <span
-              data-late={late ? '' : undefined}
               style={{
-                ...codeFace,
-                fontSize: 12,
-                color: late ? BAD : 'var(--wb-text-muted)',
+                minWidth: 0,
+                fontSize: 13,
+                lineHeight: 1.35,
+                color: 'var(--wb-text)',
+                overflowWrap: 'anywhere',
+                display: '-webkit-box',
+                WebkitBoxOrient: 'vertical',
+                WebkitLineClamp: 2,
+                overflow: 'hidden',
               }}
             >
-              {card.code ?? ''}
+              {card.title}
             </span>
-            <span style={{ ...ellipsis, fontSize: 13, color: 'var(--wb-text)' }}>{card.title}</span>
+            <ProgressBar
+              value={card.total === 0 ? 0 : (card.closed / card.total) * 100}
+              tone="neutral"
+              label={`${String(card.closed)} of ${String(card.total)} closed`}
+              caption=""
+              valueText={
+                <Num>
+                  {card.closed}/{card.total}
+                </Num>
+              }
+            />
           </>
         )}
-        <WaitsMark on={card.waitsOnOwner} />
-        <span style={{ ...number, fontSize: 12, color: 'var(--wb-text-muted)' }}>
-          {findings ? card.total - card.closed : `${String(card.closed)}/${String(card.total)}`}
-        </span>
       </button>
+      {marked === 'below' && <DropLine at="below" />}
     </li>
   )
 }
 
-/** A small quiet control in the pane's lines of buttons. */
+/** A small quiet control in the panel's lines of buttons. */
 const tool: CSSProperties = { ...quiet, padding: '2px 8px' }
-
-/** The milestone's moves: ↑ ↓, then a button per lane, the one it is in pressed. */
-function CardTools(props: {
-  moves: CardMoves
-  busy: boolean
-  onCard: (plan: CardPlan | null) => void
-}) {
-  const { moves, busy } = props
-  return (
-    <div
-      role="group"
-      aria-label="Move the milestone"
-      style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4 }}
-    >
-      <Button
-        style={tool}
-        aria-label="Move the milestone up"
-        title="Move up (Shift+↑)"
-        disabled={busy || moves.up === null}
-        onClick={() => {
-          props.onCard(moves.up)
-        }}
-      >
-        ↑
-      </Button>
-      <Button
-        style={tool}
-        aria-label="Move the milestone down"
-        title="Move down (Shift+↓)"
-        disabled={busy || moves.down === null}
-        onClick={() => {
-          props.onCard(moves.down)
-        }}
-      >
-        ↓
-      </Button>
-      <span aria-hidden style={{ width: 10 }} />
-      {moves.lanes.map((l) => (
-        <Button
-          key={l.key}
-          style={{
-            ...tool,
-            // Its own lane reads as the current one, as a picked row does; the rest are quiet.
-            ...(l.current
-              ? {
-                  color: 'var(--wb-text)',
-                  background: 'var(--wb-control-bg)',
-                  boxShadow: `inset 2px 0 0 ${PICK}`,
-                  cursor: 'default',
-                }
-              : {}),
-          }}
-          aria-pressed={l.current}
-          aria-disabled={l.current ? true : undefined}
-          title={l.current ? `In ${l.name}` : `Move to the end of ${l.name}`}
-          disabled={!l.current && (busy || l.plan === null)}
-          onClick={() => {
-            if (!l.current) props.onCard(l.plan)
-          }}
-        >
-          {l.name}
-        </Button>
-      ))}
-    </div>
-  )
-}
 
 /** The picked issue's moves: its number, ↑ ↓, "Move to" a milestone, and GitHub ↗. */
 function IssueTools(props: {
@@ -1003,7 +1185,7 @@ function IssueTools(props: {
         style={{ ...muted, minHeight: 26, display: 'flex', alignItems: 'center' }}
         data-issue-tools=""
       >
-        Pick an issue to move it: → or a click.
+        Pick an issue to move it: Enter or a click.
       </p>
     )
   }
@@ -1084,8 +1266,27 @@ function IssueTools(props: {
   )
 }
 
-/** The pane: the picked milestone's name, progress, place and moves, then its issues. */
-function Pane(props: {
+/**
+ * The panel slides in from the board's right edge as it opens, over the family's toggle time;
+ * under reduced motion that time is 0 (tokens.css) and it is simply there.
+ */
+function useSlideIn(ref: { current: HTMLElement | null }): void {
+  useEffect(() => {
+    const el = ref.current
+    if (el === null || typeof el.animate !== 'function') return
+    const style = getComputedStyle(el)
+    const ms = Number.parseFloat(style.getPropertyValue('--wb-motion-toggle'))
+    if (!(ms > 0)) return
+    const easing = style.getPropertyValue('--wb-ease-out').trim()
+    el.animate([{ transform: 'translateX(100%)' }, { transform: 'none' }], {
+      duration: ms,
+      ...(easing === '' ? {} : { easing }),
+    })
+  }, [ref])
+}
+
+/** The panel: the picked milestone's name, progress and place, then its issues. */
+function Panel(props: {
   repo: string
   card: BoardCard
   group: Group | undefined
@@ -1099,20 +1300,21 @@ function Pane(props: {
   picked: number | null
   active: boolean
   onPick: (n: number) => void
-  cardMoves: CardMoves | null
   issueMoves: IssueMoves | null
   busy: boolean
   /** The issue whose move is out: dimmed until it lands. */
   moving: number | null
-  onCard: (plan: CardPlan | null) => void
   onIssue: (plan: IssuePlan | null) => void
   onIssueTo: (milestone: number) => void
+  onClose: () => void
   dnd: Dnd
   now: number
   formats: Formats
 }) {
   const { repo, card, group, open, now, formats } = props
   const [closedOpen, setClosedOpen] = useState(false)
+  const ref = useRef<HTMLElement>(null)
+  useSlideIn(ref)
   const findings = isFindings(card)
   const late = pastDue(card, group, now)
   const caption: ReactNode[] = [group === undefined ? '' : placeOf(group, card)]
@@ -1125,11 +1327,34 @@ function Pane(props: {
   }
   return (
     <section
+      ref={ref}
       aria-label="Picked milestone"
       data-pane=""
-      style={{ display: 'grid', gap: 10, alignContent: 'start', padding: '8px 0 8px 14px' }}
+      style={{
+        gridArea: '1 / 1',
+        justifySelf: 'end',
+        alignSelf: 'start',
+        position: 'sticky',
+        top: 8,
+        zIndex: 1,
+        boxSizing: 'border-box',
+        width: `min(${String(PANEL)}px, calc(100% - ${String(PANEL_LEAVES)}px))`,
+        minWidth: 0,
+        maxHeight: 'calc(100vh - 16px)',
+        overflowY: 'auto',
+        overscrollBehavior: 'contain',
+        display: 'grid',
+        gap: 10,
+        alignContent: 'start',
+        marginTop: 6,
+        padding: '12px 14px 14px',
+        background: 'var(--wb-menu-bg)',
+        border: '1px solid var(--wb-window-border)',
+        borderRadius: 'var(--wb-window-radius)',
+        boxShadow: 'var(--wb-window-shadow)',
+      }}
     >
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, minWidth: 0 }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, minWidth: 0 }}>
         <h2
           style={{
             flex: 1,
@@ -1170,6 +1395,14 @@ function Pane(props: {
         >
           GitHub ↗
         </a>
+        <Button
+          style={{ ...tool, alignSelf: 'flex-start' }}
+          aria-label="Close the panel"
+          title="Close (Esc)"
+          onClick={props.onClose}
+        >
+          ×
+        </Button>
       </div>
       {findings ? (
         <p style={muted}>
@@ -1199,9 +1432,6 @@ function Pane(props: {
             </>
           }
         />
-      )}
-      {props.cardMoves !== null && (
-        <CardTools moves={props.cardMoves} busy={props.busy} onCard={props.onCard} />
       )}
       {!findings && group?.lane?.done === true && (
         <p style={muted}>Done is read-only: a milestone gets there by closing.</p>

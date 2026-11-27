@@ -67,6 +67,15 @@ A move, one at a time and never during a board read:
 6. Reads that Project's cards again (with their ETags; an issue's card's issues too) and sends `github.boardsUpdated`.
 7. Answers one line from the stored names: "O12 now sits after O9 in Advanced.", "#1172 now sits in O27.". A failed write answers `github_failed` with what GitHub answered in plain words ("The move didn't go through: GitHub didn't let the token make this change."); a write before it that went through stays, recorded, and the board is read again.
 
+### The Board view
+
+The body's Board view ([v1-screens.md](../../docs/design/v1-screens.md) section 9) is a board as on GitHub Projects: a tab per repo, a column per lane in the board's order, and a card per milestone in build order. A card shows its code, its name on up to two lines, a bar with closed of all, the amber dot when something on it waits on the owner, and its due date in red once past. A lane that starts folded (Later and Done) is a thin column that a press opens. In the console's pane each column keeps 220 px and the board scrolls sideways by column; grown, four lanes fit side by side in a 951 px pane.
+
+- **Issues:** a press on a card, or Enter, opens its issues in a panel over the board's right side. They are read from GitHub only then.
+- **Moving a card:** drag it within its column or onto another (the lane and the place in one `github.moveCard`), or press Shift with an arrow: ↑ ↓ in the build order, ← → into the lane beside it.
+- **Moving an issue:** drag it within the panel's list, or onto another milestone's card (`github.moveIssue`); or use Shift+↑ ↓ or "Move to".
+- **Plans:** `ui/moves.ts` plans every move before it is sent, so keys and drops call the actions the same way. A move shows at once and goes back with one red line when GitHub refuses it. The findings card stays first in its lane, and Done takes and gives nothing.
+
 ## Actions
 
 | Action                 | Tool | What                                                                                                                                                                                                                                                                                                                                      |

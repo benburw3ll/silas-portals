@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-// Moving milestones and issues on the board with keys and buttons (#1247), on MockCore with two
-// invented boards: Shift+↑ ↓ and the pane's buttons call the same two actions the same way.
+// Moving milestones and issues on the board with keys and buttons (#1247, #1305), on MockCore with
+// two invented boards: Shift with an arrow moves the picked card (↑ ↓ in the build order, ← → into
+// the lane beside it) or issue, and the panel's issue buttons call the same actions the same way.
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { MockActionError, type MockCore } from '@silas/sdk/testing'
 import { describe, expect, it } from 'vitest'
@@ -8,6 +9,9 @@ import { moveCard, moveIssue, type Moved } from '../contract.ts'
 import {
   ALPHA,
   boardCore,
+  lane,
+  lanes,
+  openPanel,
   pane,
   pickedCard,
   pickedIssue,
@@ -18,16 +22,9 @@ import {
 
 useBoardTest()
 
-const shift = (k: 'ArrowUp' | 'ArrowDown') => fireEvent.keyDown(window, { key: k, shiftKey: true })
+const shift = (k: 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight') =>
+  fireEvent.keyDown(window, { key: k, shiftKey: true })
 const key = (k: string) => fireEvent.keyDown(window, { key: k })
-
-/** The cards of a lane in the rail, top to bottom. */
-const lane = (name: string) =>
-  [
-    ...screen
-      .getByRole('navigation', { name: 'Milestones' })
-      .querySelectorAll(`section[aria-label="${name}"] [data-card]`),
-  ].map((e) => Number(e.getAttribute('data-card')))
 
 /** A core whose moves wait for the test to answer them. */
 function waitingCore() {
@@ -44,31 +41,34 @@ function waitingCore() {
 const callsOf = (mock: MockCore, name: string) =>
   mock.calls.filter((c) => c.action === name).map((c) => c.input)
 
-async function ready() {
-  await screen.findByRole('navigation', { name: 'Milestones' })
-  await within(pane()).findByRole('list', { name: 'Open issues' })
+const settle = () => new Promise((r) => setTimeout(r, 20))
+
+/** A lane's thin column, opened. */
+const unfold = (name: string) => {
+  const [head] = within(screen.getByRole('region', { name })).getAllByRole('button')
+  if (head === undefined) throw new Error(`No heading for ${name}`)
+  fireEvent.click(head)
 }
 
 describe('moving a milestone', () => {
   it('moves the picked one down its lane at once, dims it, and takes no other move until it lands', async () => {
     const { mock, answers } = waitingCore()
     show(mock)
-    await ready()
+    await lanes()
     expect(lane('Everyday')).toEqual([900, 101, 102, 103])
     shift('ArrowDown')
     expect(lane('Everyday')).toEqual([900, 102, 101, 103])
     expect(row(101).hasAttribute('data-moving')).toBe(true)
-    // The pick stays on the row that moved.
+    // The pick stays on the card that moved.
     expect(pickedCard()).toBe('101')
     await waitFor(() => {
       expect(callsOf(mock, moveCard.name)).toEqual([{ repo: ALPHA, card: 101, after: 102 }])
     })
-    // One move at a time: the keys and the buttons wait.
+    // One move at a time: the keys wait.
     shift('ArrowDown')
-    expect(within(pane()).getByRole('button', { name: 'Move the milestone down' })).toHaveProperty(
-      'disabled',
-      true,
-    )
+    shift('ArrowRight')
+    await settle()
+    expect(callsOf(mock, moveCard.name)).toHaveLength(1)
     answers[0]?.resolve({ line: 'Moved O12 below O13.' })
     await waitFor(() => {
       expect(row(101).hasAttribute('data-moving')).toBe(false)
@@ -76,10 +76,10 @@ describe('moving a milestone', () => {
     expect(callsOf(mock, moveCard.name)).toHaveLength(1)
   })
 
-  it('moves into the lane above at its end, and into the lane below at its start', async () => {
+  it('moves into the lane before it at its end, and into the lane after it at its start', async () => {
     const { mock, answers } = waitingCore()
     show(mock)
-    await ready()
+    await lanes()
     fireEvent.click(row(110))
     shift('ArrowUp')
     expect(lane('Everyday')).toEqual([900, 101, 102, 103, 110])
@@ -107,87 +107,71 @@ describe('moving a milestone', () => {
     })
   })
 
-  it('never moves into or out of Done, and leaves the findings card where it is', async () => {
-    const { mock } = waitingCore()
-    show(mock)
-    await ready()
-    // Later's last card: below it is Done.
-    fireEvent.click(within(screen.getByRole('region', { name: 'Later' })).getByRole('button'))
-    fireEvent.click(row(120))
-    shift('ArrowDown')
-    expect(within(pane()).getByRole('button', { name: 'Move the milestone down' })).toHaveProperty(
-      'disabled',
-      true,
-    )
-    // A card in Done: read-only.
-    fireEvent.click(within(screen.getByRole('region', { name: 'Done' })).getByRole('button'))
-    fireEvent.click(row(130))
-    shift('ArrowUp')
-    expect(within(pane()).queryByRole('group', { name: 'Move the milestone' })).toBeNull()
-    expect(pane().textContent).toContain('Done is read-only')
-    // The findings card has no moves.
-    fireEvent.click(row(900))
-    shift('ArrowDown')
-    expect(within(pane()).queryByRole('group', { name: 'Move the milestone' })).toBeNull()
-    // No lane button for Done.
-    fireEvent.click(row(101))
-    const tools = within(pane()).getByRole('group', { name: 'Move the milestone' })
-    expect(within(tools).queryByRole('button', { name: 'Done' })).toBeNull()
-    await new Promise((r) => setTimeout(r, 20))
-    expect(callsOf(mock, moveCard.name)).toEqual([])
-  })
-
-  it('does with the pane’s buttons what the keys do, through the same action', async () => {
+  it('moves the picked card into the lane beside it with Shift+← →, at its row, under the findings card', async () => {
     const { mock, answers } = waitingCore()
     show(mock)
-    await ready()
+    await lanes()
     key('ArrowDown')
     expect(pickedCard()).toBe('102')
-    shift('ArrowUp')
+    shift('ArrowRight')
+    // Its row is the third; Advanced has two, so it goes last there.
+    expect(lane('Advanced')).toEqual([110, 111, 102])
+    expect(lane('Everyday')).toEqual([900, 101, 103])
+    expect(pickedCard()).toBe('102')
     await waitFor(() => {
-      expect(callsOf(mock, moveCard.name)).toHaveLength(1)
+      expect(callsOf(mock, moveCard.name)).toEqual([
+        { repo: ALPHA, card: 102, lane: 'Advanced', after: 111 },
+      ])
     })
     answers[0]?.resolve({ line: 'Moved.' })
-    const up = await within(pane()).findByRole('button', { name: 'Move the milestone up' })
     await waitFor(() => {
-      expect(up).toHaveProperty('disabled', false)
+      expect(row(102).hasAttribute('data-moving')).toBe(false)
     })
-    fireEvent.click(up)
+    // The first row of Advanced goes to the first row of Everyday's milestones: the findings
+    // card stays first.
+    fireEvent.click(row(110))
+    shift('ArrowLeft')
+    expect(lane('Everyday')).toEqual([900, 110, 101, 102, 103])
     await waitFor(() => {
-      expect(callsOf(mock, moveCard.name)).toHaveLength(2)
-    })
-    const [byKey, byButton] = callsOf(mock, moveCard.name)
-    expect(byButton).toEqual(byKey)
-    expect(byKey).toEqual({ repo: ALPHA, card: 102, after: 900 })
-    answers[1]?.resolve({ line: 'Moved.' })
-    // A lane button sends it to the end of that lane; its own lane's is pressed.
-    const tools = within(pane()).getByRole('group', { name: 'Move the milestone' })
-    const everyday = within(tools).getByRole('button', { name: 'Everyday' })
-    expect(everyday.getAttribute('aria-pressed')).toBe('true')
-    // It reads as the current lane, bright with the selection's edge, not switched off; a press
-    // moves nothing.
-    expect(everyday).toHaveProperty('disabled', false)
-    expect(everyday.style.color).toBe('var(--wb-text)')
-    expect(everyday.style.boxShadow).toContain('--wb-tone-info')
-    fireEvent.click(everyday)
-    expect(callsOf(mock, moveCard.name)).toHaveLength(2)
-    const advanced = within(tools).getByRole('button', { name: 'Advanced' })
-    await waitFor(() => {
-      expect(advanced).toHaveProperty('disabled', false)
-    })
-    fireEvent.click(advanced)
-    expect(lane('Advanced')).toEqual([110, 111, 102])
-    await waitFor(() => {
-      expect(callsOf(mock, moveCard.name)[2]).toEqual({
+      expect(callsOf(mock, moveCard.name)[1]).toEqual({
         repo: ALPHA,
-        card: 102,
-        lane: 'Advanced',
-        after: 111,
+        card: 110,
+        lane: 'Everyday',
+        after: 900,
       })
     })
   })
 
-  it('puts the row back and shows what GitHub answered in one red line when a move fails', async () => {
+  it('never moves into or out of Done, never above the findings card, and leaves the findings card where it is', async () => {
+    const { mock } = waitingCore()
+    show(mock)
+    await lanes()
+    // Later's last card: below it, and beside it, is Done.
+    unfold('Later')
+    fireEvent.click(row(120))
+    shift('ArrowDown')
+    shift('ArrowRight')
+    // A card in Done: read-only.
+    unfold('Done')
+    fireEvent.click(row(130))
+    shift('ArrowUp')
+    shift('ArrowLeft')
+    expect(pane().textContent).toContain('Done is read-only')
+    // The findings card has no moves.
+    fireEvent.click(row(900))
+    shift('ArrowDown')
+    shift('ArrowRight')
+    // The first milestone under the findings card, with no lane before Everyday.
+    fireEvent.click(row(101))
+    shift('ArrowUp')
+    shift('ArrowLeft')
+    await settle()
+    expect(callsOf(mock, moveCard.name)).toEqual([])
+    expect(lane('Everyday')).toEqual([900, 101, 102, 103])
+    expect(lane('Done')).toEqual([130])
+  })
+
+  it('puts the card back and shows what GitHub answered in one red line when a move fails', async () => {
     const mock = boardCore()
       .handle(moveCard, () => {
         throw new MockActionError('github_refused', 'GitHub answered 422: the card was moved.', 422)
@@ -196,7 +180,7 @@ describe('moving a milestone', () => {
         throw new MockActionError('github_refused', 'GitHub answered 422: the issue moved.', 422)
       })
     show(mock)
-    await ready()
+    await lanes()
     shift('ArrowDown')
     // The line starts with what did not move: the milestone's code.
     const line = await screen.findByRole('alert')
@@ -205,7 +189,8 @@ describe('moving a milestone', () => {
     expect(lane('Everyday')).toEqual([900, 101, 102, 103])
     expect(screen.getAllByRole('alert')).toHaveLength(1)
     // An issue by its number.
-    key('ArrowRight')
+    key('Enter')
+    await within(pane()).findByRole('list', { name: 'Open issues' })
     shift('ArrowDown')
     await waitFor(() => {
       expect(screen.getByRole('alert').textContent).toBe(
@@ -219,9 +204,10 @@ describe('moving an issue', () => {
   it('moves the picked issue within its milestone with Shift+↑ ↓ and the buttons', async () => {
     const { mock, answers } = waitingCore()
     show(mock)
-    await ready()
-    // From the rail to the pane's issues: →.
-    key('ArrowRight')
+    await lanes()
+    // From the board to the panel's issues: Enter.
+    key('Enter')
+    await within(pane()).findByRole('list', { name: 'Open issues' })
     expect(pickedIssue()).toBe('1172')
     shift('ArrowDown')
     const order = () =>
@@ -248,7 +234,7 @@ describe('moving an issue', () => {
   it('moves a finding into a milestone, and gives the findings no order of their own', async () => {
     const { mock } = waitingCore()
     show(mock)
-    await ready()
+    await lanes()
     fireEvent.click(row(900))
     fireEvent.click(await within(pane()).findByRole('button', { name: /^#1202 / }))
     for (const name of ['Move the issue up', 'Move the issue down']) {
@@ -265,7 +251,8 @@ describe('moving an issue', () => {
   it('moves the picked issue to another open milestone with Move to', async () => {
     const { mock, answers } = waitingCore()
     show(mock)
-    await ready()
+    await lanes()
+    await openPanel(101)
     fireEvent.click(within(pane()).getByRole('button', { name: /^#1166 / }))
     const to = within(pane()).getByRole('combobox', { name: 'Move to' })
     const options = within(to)
