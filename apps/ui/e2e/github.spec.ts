@@ -9,7 +9,8 @@
 // hears the body's narrowest width (its min-content), so that is what is measured. GitHub is off
 // in the e2e home and needs a token, so the room check (wide.spec.ts) never opens it: its answers
 // are routed in here, synthetic data only, and nothing reaches GitHub or the dev core's GitHub.
-// With SILAS_E2E_SHOTS set, the board is saved there at both widths and with its panel open.
+// The two deletes (#1309) ask in place and send nothing without Yes. With SILAS_E2E_SHOTS set,
+// the board is saved there at both widths, with its panel open, and with each delete's question.
 import type { Locator, Page } from '@playwright/test'
 import { expect, test } from './fixtures.ts'
 
@@ -505,4 +506,43 @@ test("GitHub's panel shows each open issue's kept summary under its title, and n
   await page.waitForTimeout(400)
   await shoot(page, 'github-summaries-panel')
   expect(presses).toEqual([])
+})
+
+test("GitHub's deletes ask in place, a double click lands on No, and nothing goes without Yes", async ({
+  page,
+}) => {
+  await page.setViewportSize(GROWN)
+  const deletes: string[] = []
+  page.on('request', (r) => {
+    if (r.url().includes('/github.delete')) deletes.push(r.url())
+  })
+  const where = await openBoard(page, 'grown')
+  await where.locator('[data-card="140"]').click()
+  const panel = where.getByRole('region', { name: 'Picked milestone' })
+  await panel.locator('[data-issue="1301"] button').first().click()
+  const issue = panel.locator('[data-confirm="issue"] button')
+  // A double click in the real layout: its second press lands on No, in the button's own spot.
+  await panel.getByRole('button', { name: 'Delete issue' }).dblclick()
+  await expect(panel.getByRole('button', { name: 'Delete issue' })).toBeVisible()
+  await expect(issue).toHaveCount(1)
+  await panel.getByRole('button', { name: 'Delete issue' }).click()
+  await expect(panel.getByRole('group', { name: 'Are you sure?' })).toBeVisible()
+  await expect(page.locator(':focus')).toHaveText('No')
+  await page.waitForTimeout(400)
+  await shoot(page, 'github-delete-issue-confirm')
+  // Escape closes the question, not the panel nor the body.
+  await page.keyboard.press('Escape')
+  await expect(panel.getByRole('button', { name: 'Delete issue' })).toBeVisible()
+  await panel.getByRole('button', { name: 'Delete milestone' }).dblclick()
+  await expect(panel.getByRole('button', { name: 'Delete milestone' })).toBeVisible()
+  await panel.getByRole('button', { name: 'Delete milestone' }).click()
+  await expect(
+    panel.getByRole('group', {
+      name: 'Are you sure? This closes its 9 open issues and removes the milestone from GitHub for good.',
+    }),
+  ).toBeVisible()
+  await shoot(page, 'github-delete-milestone-confirm')
+  await panel.getByRole('button', { name: 'No' }).click()
+  await expect(panel.getByRole('button', { name: 'Delete milestone' })).toBeVisible()
+  expect(deletes).toEqual([])
 })

@@ -11,7 +11,9 @@
 // frame's while the panel is shut. Colour carries state: a card's state on its bar and edge (good
 // complete, info started, neutral untouched, bad past due), amber for what waits on the owner, red
 // for a failure and a bug, violet for the pick and where a drop lands; no gold. A lane's own colour
-// (its heading's square and its cards' codes) only tells the columns apart.
+// (its heading's square and its cards' codes) only tells the columns apart. The picked issue's row
+// carries Delete issue and the panel's foot Delete milestone, each behind an in-place Are you sure?
+// (#1309): only a press of its Yes deletes, and no key does.
 import { NOT_SET_UP } from '@silas/sdk'
 import type { CoreError } from '@silas/sdk/client'
 import { useAction, useQuery } from '@silas/sdk/react'
@@ -45,6 +47,8 @@ import {
   boards,
   boardsUpdated,
   cardUrl,
+  deleteIssue,
+  deleteMilestone,
   issueSummaries,
   issueUrl,
   MAX_ISSUES,
@@ -79,6 +83,8 @@ import {
 } from './shared.tsx'
 import {
   cardToLane,
+  dropCard,
+  dropIssue,
   issueToMilestone,
   movable,
   placeCard,
@@ -488,7 +494,14 @@ function RepoBoard(props: {
   const [marker, setMarker] = useState<Marker | null>(null)
   const moveC = useAction(moveCard, { invalidates: [boards, boardAction] })
   const moveI = useAction(moveIssue, { invalidates: [boards, boardAction] })
-  const moving = moveC.isPending || moveI.isPending
+  const dropI = useAction(deleteIssue, { invalidates: [boards, boardAction] })
+  const dropM = useAction(deleteMilestone, { invalidates: [boards, boardAction] })
+  // One write at a time: a move or a delete out takes no other, nor a drag.
+  const moving = moveC.isPending || moveI.isPending || dropI.isPending || dropM.isPending
+  // The panel's one red line for a delete GitHub refused, on the card it was pressed on.
+  const [panelFailure, setPanelFailure] = useState<{ card: number; words: string } | null>(null)
+  // Whether an "Are you sure?" is open: Escape then closes it, and not the panel.
+  const confirmingRef = useRef(false)
   const board = cardsOver === null ? props.board : { ...props.board, cards: cardsOver }
   const groups = groupsOf(board)
   const folded = (g: Group) => folds[foldKey(repo, g.key)] ?? g.lane?.folded ?? false
@@ -542,7 +555,61 @@ function RepoBoard(props: {
     if (n !== null) reveal(`[data-issue="${String(n)}"]`)
   }
   const shut = () => {
+    setPanelFailure(null)
     props.onPicked({ card: cardNo, issue: null, zone: 'board', open: false })
+  }
+
+  /**
+   * Delete issue's Yes (#1309): the row leaves the open list at once, as a move shows, and comes
+   * back with GitHub's reason in the panel's red line when it refuses.
+   */
+  const runDropIssue = (n: number) => {
+    const plan = dropIssue(repo, open, n)
+    if (plan === null || moving || cardNo === null) return
+    const on = cardNo
+    setFailure(null)
+    setPanelFailure(null)
+    setIssuesOver({ card: on, open: plan.issues })
+    setMovingRow({ kind: 'issue', number: n })
+    dropI.mutate(plan.input, {
+      onSuccess: () => {
+        setIssuesOver(null)
+        setMovingRow(null)
+      },
+      onError: (err) => {
+        setIssuesOver(null)
+        setMovingRow(null)
+        setPanelFailure({ card: on, words: `#${String(n)} wasn't deleted: ${err.message}` })
+      },
+    })
+  }
+  /**
+   * Delete milestone's Yes (#1309): the panel closes and the card leaves the board at once. When
+   * GitHub stops it part way (`finished: false`) or refuses, the card comes back with its panel
+   * open and the reason in its red line; the board read after it shows what GitHub has.
+   */
+  const runDropMilestone = () => {
+    const plan = card === undefined ? null : dropCard(repo, board.cards, groups, card.number)
+    if (plan === null || moving) return
+    const n = plan.input.card
+    setFailure(null)
+    setPanelFailure(null)
+    setCardsOver(plan.cards)
+    props.onPicked({ card: n, issue: null, zone: 'board', open: false })
+    const back = (words: string) => {
+      setCardsOver(null)
+      props.onPicked({ card: n, issue: null, zone: 'board', open: true })
+      setPanelFailure({ card: n, words })
+    }
+    dropM.mutate(plan.input, {
+      onSuccess: (done) => {
+        if (done.finished) setCardsOver(null)
+        else back(done.line)
+      },
+      onError: (err) => {
+        back(err.message)
+      },
+    })
   }
 
   /** Sends a card's move; one at a time. A lane folded shut opens to show the card it took. */
@@ -806,11 +873,14 @@ function RepoBoard(props: {
     }
   })
   // Escape shuts the panel before the frame hears it (the frame closes the body on Escape), so it
-  // listens first, and only while the panel is open.
+  // listens first, and only while the panel is open; while an "Are you sure?" is open, Escape is
+  // that question's, which it puts back.
   useEffect(() => {
     if (!panel) return
     const onEscape = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented || typing(e.target)) return
+      if (e.key !== 'Escape' || e.defaultPrevented || confirmingRef.current || typing(e.target)) {
+        return
+      }
       e.preventDefault()
       shut()
     }
@@ -891,6 +961,11 @@ function RepoBoard(props: {
                 }
               }}
               onClose={shut}
+              onDropIssue={runDropIssue}
+              onDropMilestone={movable(groups, card) ? runDropMilestone : null}
+              openCount={issues?.openIssues ?? open.length}
+              confirmingRef={confirmingRef}
+              failure={panelFailure?.card === cardNo ? panelFailure.words : null}
               now={now}
               formats={formats}
             />
@@ -1262,12 +1337,208 @@ function CardTile(props: {
 /** A small quiet control in the panel's lines of buttons. */
 const tool: CSSProperties = { ...quiet, padding: '2px 8px' }
 
-/** The picked issue's moves, on its row's own line under its title: ↑ ↓ and "Move to". */
+/** How long an "Are you sure?" waits for its answer before it puts the button back. */
+const ASK_MS = 6_000
+
+/**
+ * A delete behind an in-place "Are you sure?" (#1309). Idle, a quiet text button, muted, in the
+ * bad tone under the pointer and the keyboard. A press turns that spot into the question with
+ * "Yes" (the bad tone) and "No": "No" is the same button, kept at least as wide, so a double click
+ * lands on it and never on "Yes"; the keyboard starts on it. "No", Escape (which closes only the
+ * question), a press anywhere else, or six seconds put the button back with nothing sent. Only a
+ * press of "Yes" sends, once, and it is off while a write is out. No key is bound to it.
+ */
+function Confirm(props: {
+  kind: 'issue' | 'milestone'
+  label: string
+  question: string
+  /** Where the button sits on its line: "No" keeps that end, "Yes" goes beside it, inward. */
+  align: 'start' | 'end'
+  /** A write is out: "Yes" is off. */
+  busy: boolean
+  onYes: () => void
+  /** Set while the question is open, so Escape closes the question and not the panel. */
+  confirmingRef: { current: boolean }
+}) {
+  const { confirmingRef } = props
+  const [asking, setAsking] = useState(false)
+  const [hover, setHover] = useState(false)
+  const [focus, setFocus] = useState(false)
+  // The button's width as it was pressed: "No" keeps it, so it covers the same spot.
+  const [width, setWidth] = useState<number | null>(null)
+  const root = useRef<HTMLSpanElement>(null)
+  const spot = useRef<HTMLButtonElement>(null)
+  const sent = useRef(false)
+  useEffect(() => {
+    if (!asking) return
+    confirmingRef.current = true
+    spot.current?.focus()
+    const timer = setTimeout(() => {
+      setAsking(false)
+    }, ASK_MS)
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      setAsking(false)
+    }
+    const onDown = (e: MouseEvent) => {
+      if (!(e.target instanceof Node && root.current?.contains(e.target) === true)) {
+        setAsking(false)
+      }
+    }
+    window.addEventListener('keydown', onKey, true)
+    document.addEventListener('mousedown', onDown, true)
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('keydown', onKey, true)
+      document.removeEventListener('mousedown', onDown, true)
+      confirmingRef.current = false
+    }
+  }, [asking, confirmingRef])
+  const yes = (
+    <button
+      key="yes"
+      type="button"
+      disabled={props.busy}
+      onClick={() => {
+        if (sent.current || props.busy) return
+        sent.current = true
+        setAsking(false)
+        props.onYes()
+      }}
+      style={{
+        ...plain,
+        fontSize: 12,
+        fontWeight: 600,
+        padding: '2px 10px',
+        borderRadius: 'var(--wb-control-radius)',
+        border: `1px solid ${BAD}`,
+        color: BAD,
+        cursor: props.busy ? 'default' : 'pointer',
+        opacity: props.busy ? 0.5 : 1,
+      }}
+    >
+      Yes
+    </button>
+  )
+  const lit = hover || focus
+  const answers = (
+    <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 6, flex: 'none' }}>
+      {asking && props.align === 'end' && yes}
+      <button
+        key="spot"
+        ref={spot}
+        type="button"
+        data-delete={asking ? undefined : props.kind}
+        onClick={() => {
+          if (asking) {
+            setAsking(false)
+            return
+          }
+          setWidth(spot.current?.offsetWidth ?? null)
+          sent.current = false
+          setAsking(true)
+        }}
+        onMouseEnter={() => {
+          setHover(true)
+        }}
+        onMouseLeave={() => {
+          setHover(false)
+        }}
+        onFocus={() => {
+          setFocus(true)
+        }}
+        onBlur={() => {
+          setFocus(false)
+        }}
+        style={
+          asking
+            ? {
+                ...plain,
+                boxSizing: 'border-box',
+                minWidth: width ?? undefined,
+                padding: '2px 10px',
+                fontSize: 12,
+                textAlign: 'center',
+                color: 'var(--wb-text)',
+                background: 'var(--wb-control-bg)',
+                border: '1px solid var(--wb-control-border)',
+                borderRadius: 'var(--wb-control-radius)',
+                ...(focus ? { boxShadow: `0 0 0 1px ${PICK}` } : {}),
+              }
+            : {
+                ...plain,
+                padding: '2px 4px',
+                fontSize: 12,
+                color: lit ? BAD : 'var(--wb-text-muted)',
+                textDecoration: lit ? 'underline' : 'none',
+                textUnderlineOffset: 2,
+              }
+        }
+      >
+        {asking ? 'No' : props.label}
+      </button>
+      {asking && props.align === 'start' && yes}
+    </span>
+  )
+  const question = asking && (
+    <span
+      key="question"
+      data-question=""
+      style={{
+        flex: props.align === 'start' ? '1 1 180px' : '0 1 auto',
+        minWidth: 0,
+        fontSize: 12,
+        lineHeight: 1.4,
+        color: 'var(--wb-text-secondary)',
+      }}
+    >
+      {props.question}
+    </span>
+  )
+  return (
+    <span
+      ref={root}
+      data-confirm={props.kind}
+      data-asking={asking ? '' : undefined}
+      role={asking ? 'group' : undefined}
+      aria-label={asking ? props.question : undefined}
+      style={{
+        display: 'flex',
+        flexWrap: 'wrap',
+        // The first line keeps its place: a question that wraps grows downward, never moving
+        // the answers away from the spot the button was pressed on.
+        alignItems: 'baseline',
+        justifyContent: props.align === 'end' ? 'flex-end' : 'flex-start',
+        gap: '4px 10px',
+        minWidth: 0,
+      }}
+    >
+      {props.align === 'end' && question}
+      {answers}
+      {props.align === 'start' && question}
+    </span>
+  )
+}
+
+/** Delete milestone's question: what goes, with the real count of its open issues. */
+export function milestoneQuestion(open: number): string {
+  if (open === 0) return 'Are you sure? This removes the milestone from GitHub for good.'
+  const issues = open === 1 ? '1 open issue' : `${String(open)} open issues`
+  return `Are you sure? This closes its ${issues} and removes the milestone from GitHub for good.`
+}
+
+/**
+ * The picked issue's tools, on its row's own line under its title: ↑ ↓ and "Move to", and at the
+ * line's right end "Delete issue" behind its "Are you sure?".
+ */
 function IssueTools(props: {
   moves: IssueMoves
   busy: boolean
   onIssue: (plan: IssuePlan | null) => void
   onIssueTo: (milestone: number) => void
+  onDrop: () => void
+  confirmingRef: { current: boolean }
 }) {
   const { moves, busy } = props
   return (
@@ -1335,6 +1606,17 @@ function IssueTools(props: {
           ))}
         </select>
       )}
+      <span style={{ marginLeft: 'auto', minWidth: 0 }}>
+        <Confirm
+          kind="issue"
+          label="Delete issue"
+          question="Are you sure?"
+          align="end"
+          busy={busy}
+          onYes={props.onDrop}
+          confirmingRef={props.confirmingRef}
+        />
+      </span>
     </div>
   )
 }
@@ -1442,7 +1724,7 @@ function useSummaries(repo: string, card: number, open: readonly BoardIssue[]) {
  * The panel: the board's height at its right, on the menu surface. Its head: the code as a chip
  * in the lane's colour, Summarize with AI, GitHub ↗ and ×, the name, then the lane and place over
  * the bar in the card's state colour. Then the open issues, a row each with its summary under its
- * title, and the closed ones folded.
+ * title, the closed ones folded, and at its foot, apart, Delete milestone.
  */
 function Panel(props: {
   repo: string
@@ -1467,6 +1749,15 @@ function Panel(props: {
   onIssue: (plan: IssuePlan | null) => void
   onIssueTo: (milestone: number) => void
   onClose: () => void
+  /** Delete issue's Yes, for the picked issue. */
+  onDropIssue: (issue: number) => void
+  /** Delete milestone's Yes; null for the findings card and a card in Done, which have none. */
+  onDropMilestone: (() => void) | null
+  /** The milestone's open issues, for Delete milestone's question. */
+  openCount: number
+  confirmingRef: { current: boolean }
+  /** A refused delete's reason: the panel's one red line. */
+  failure: string | null
   dnd: Dnd
   now: number
   formats: Formats
@@ -1614,9 +1905,10 @@ function Panel(props: {
         {!findings && group?.lane?.done === true && (
           <p style={muted}>Done is read-only: a milestone gets there by closing.</p>
         )}
-        {summaries.failure !== null && (
-          <div data-summary-failed="">
-            <StateLine tone="bad">{summaries.failure}</StateLine>
+        {/* One red line: a refused delete's reason, else a failed Summarize's words. */}
+        {(props.failure ?? summaries.failure) !== null && (
+          <div data-panel-failed="">
+            <StateLine tone="bad">{props.failure ?? summaries.failure}</StateLine>
           </div>
         )}
         <div style={{ borderTop: hairline, paddingTop: 4, display: 'grid', gap: 4 }}>
@@ -1649,6 +1941,10 @@ function Panel(props: {
                         busy={props.busy}
                         onIssue={props.onIssue}
                         onIssueTo={props.onIssueTo}
+                        onDrop={() => {
+                          props.onDropIssue(i.number)
+                        }}
+                        confirmingRef={props.confirmingRef}
                       />
                     ) : null
                   }
@@ -1692,6 +1988,22 @@ function Panel(props: {
             </div>
           )}
         </div>
+        {/* The milestone's own delete: at the foot, left, apart from everything else. */}
+        {props.onDropMilestone !== null && !props.pending && props.error === null && (
+          <div data-panel-foot="" style={{ borderTop: hairline, paddingTop: 12, marginTop: 4 }}>
+            <Confirm
+              // A question asked about one card never carries over to the next one shown.
+              key={card.number}
+              kind="milestone"
+              label="Delete milestone"
+              question={milestoneQuestion(props.openCount)}
+              align="start"
+              busy={props.busy}
+              onYes={props.onDropMilestone}
+              confirmingRef={props.confirmingRef}
+            />
+          </div>
+        )}
       </div>
     </section>
   )

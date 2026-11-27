@@ -12,6 +12,8 @@ import { afterEach, beforeEach, vi } from 'vitest'
 import {
   board,
   boards,
+  deleteIssue,
+  deleteMilestone,
   issueSummaries,
   refreshBoards,
   Snapshot,
@@ -172,6 +174,9 @@ export const ISSUES_12: BoardIssue[] = [
   issue(1100, { title: 'An old fixed thing', open: false }),
 ]
 
+/** Milestone 20's one open issue (card 110). */
+export const ISSUES_20: BoardIssue[] = [issue(1190, { title: 'Wibble on a slow line' })]
+
 /** The findings card's bugs (card 900): open, with no milestone. */
 export const FINDINGS: BoardIssue[] = [
   issue(1201, { title: 'A tile flickers on wake' }),
@@ -188,7 +193,7 @@ export const MILESTONES: BoardView['milestones'] = [
 export function viewOf(
   b: Board,
   card: number | undefined,
-  issues: Record<number, BoardIssue[]> = { 101: ISSUES_12, 900: FINDINGS },
+  issues: Record<number, BoardIssue[]> = { 101: ISSUES_12, 110: ISSUES_20, 900: FINDINGS },
 ): BoardView {
   const list = card === undefined ? [] : (issues[card] ?? [])
   const cardOf = b.cards.find((c) => c.number === card)
@@ -230,7 +235,8 @@ export function unshow(): void {
 /**
  * A MockCore with the snapshot, the boards and each board's view, Look again, and the issues'
  * summaries: `held` are the ones the table holds, and a press writes nothing unless a test says.
- * Every press is recorded in `calls`, so a test can say none was made.
+ * Every press is recorded in `calls`, so a test can say none was made; so is every delete, which
+ * answers done unless a test says otherwise (the board it reads stays as it was).
  */
 export function boardCore(over: Partial<Boards> = {}, held: IssueSummary[] = []): MockCore {
   const data = { ...BOARDS, ...over }
@@ -249,6 +255,18 @@ export function boardCore(over: Partial<Boards> = {}, held: IssueSummary[] = [])
       summaries: held.filter((s) => input.numbers.includes(s.number)),
     }))
     .handle(summarizeIssues, () => ({ asked: 0, summaries: [] }))
+    .handle(deleteIssue, (input) => ({
+      closed: 1,
+      line: `#${String(input.issue)} is closed as not planned.`,
+    }))
+    .handle(deleteMilestone, () => ({
+      closed: 0,
+      open: 0,
+      milestoneGone: true,
+      cardClosed: true,
+      finished: true,
+      line: 'The milestone is deleted.',
+    }))
 }
 
 /** A kept summary of an issue, written when it was last changed `hours` ago. */
