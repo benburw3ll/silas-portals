@@ -118,6 +118,11 @@ export function compactLine(
 
 export default function Widget() {
   const query = useQuery(dashboard, {}, { refreshOn: [updated] })
+  // The calendar's four weeks, kept warm while the body shows, This week folded or not: the
+  // grown page (ADR-0069) mounts the calendar at once, and with the weeks already read it paints
+  // them in its first frame instead of "Loading…" (the lead's finding on the console,
+  // 2026-11-26). The calendar's own query reads this same cache.
+  useQuery(recent, {}, { refreshOn: [updated] })
   const offline = useConnection() === 'offline'
   // On the hub screen's page (#470) the frame takes the page's full width.
   const { page } = useWidgetPage()

@@ -973,6 +973,35 @@ describe('the calendar under This week', () => {
   })
 })
 
+describe('the body growing to its page', () => {
+  it('paints the calendar in its first frame when the pane grows, never "Loading…"', async () => {
+    const mock = new MockCore().handle(dashboard, () => data()).handle(recent, () => trainedWeeks())
+    const core = mock.client({ plugin: 'meal' })
+    client = core
+    const at = (page: boolean) => (
+      <CoreProvider client={core}>
+        <WidgetPageContext.Provider value={{ page, popIn: () => undefined }}>
+          <Widget />
+        </WidgetPageContext.Provider>
+      </CoreProvider>
+    )
+    const view = render(at(false))
+    await screen.findByRole('region', { name: 'Lunch box' })
+    // In the pane with This week folded, the four weeks are read already, once.
+    await waitFor(() => {
+      expect(inputs(mock, 'meal.recent')).toEqual([{}])
+    })
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 20))
+    })
+    view.rerender(at(true))
+    // The grown page's first frame: the calendar's days, and no loading text.
+    expect(screen.getByTestId('meal-page')).toBeTruthy()
+    expect(screen.queryByText('Loading…')).toBeNull()
+    expect(screen.getByRole('button', { name: /^Wed 4 Mar: / })).toBeTruthy()
+  })
+})
+
 describe('the body figure', () => {
   /** The plates a day's names light, by view, path and side (a twin is a plate of its own). */
   const litPlates = (names: string[]) => {
