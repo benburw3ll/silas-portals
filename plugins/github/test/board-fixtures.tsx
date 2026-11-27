@@ -1,6 +1,7 @@
-// Two invented boards for the Board view's tests (#1246, #1247, #1248, #1305), on MockCore: alpha
-// with four lanes (Later and Done folded), a findings card, a milestone waiting on the owner, one
-// past its due day and a card with no lane; beta with one milestone. Every name here is made up.
+// Two invented boards for the Board view's tests (#1246, #1247, #1248, #1305, #1308), on MockCore:
+// alpha with four lanes (Later and Done folded), a findings card, a milestone waiting on the owner,
+// one past its due day and a card with no lane; beta with one milestone. The issues' kept
+// summaries are none unless a test gives some. Every name here is made up.
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
@@ -11,13 +12,17 @@ import { afterEach, beforeEach, vi } from 'vitest'
 import {
   board,
   boards,
+  issueSummaries,
+  refreshBoards,
   Snapshot,
   status,
+  summarizeIssues,
   type Board,
   type BoardCard,
   type BoardIssue,
   type Boards,
   type BoardView,
+  type IssueSummary,
 } from '../contract.ts'
 import Widget from '../ui/index.tsx'
 
@@ -147,6 +152,7 @@ const issue = (number: number, over: Partial<BoardIssue> = {}): BoardIssue => ({
   open: true,
   openedAt: ago(48),
   waitsOnOwner: false,
+  updatedAt: ago(24),
   ...over,
 })
 
@@ -156,7 +162,12 @@ const issue = (number: number, over: Partial<BoardIssue> = {}): BoardIssue => ({
  */
 export const ISSUES_12: BoardIssue[] = [
   issue(1172, { title: 'Tiles redraw on a display change' }),
-  issue(1166, { title: 'A rail value cut mid-word', openedAt: ago(5), bug: true }),
+  issue(1166, {
+    title: 'A rail value cut mid-word',
+    openedAt: ago(5),
+    updatedAt: ago(4),
+    bug: true,
+  }),
   issue(1140, { title: 'Second monitor at 150%', waitsOnOwner: true, openedAt: ago(40 * 24) }),
   issue(1100, { title: 'An old fixed thing', open: false }),
 ]
@@ -216,12 +227,17 @@ export function unshow(): void {
   client = undefined
 }
 
-/** A MockCore with the snapshot, the boards and each board's view. */
-export function boardCore(over: Partial<Boards> = {}): MockCore {
+/**
+ * A MockCore with the snapshot, the boards and each board's view, Look again, and the issues'
+ * summaries: `held` are the ones the table holds, and a press writes nothing unless a test says.
+ * Every press is recorded in `calls`, so a test can say none was made.
+ */
+export function boardCore(over: Partial<Boards> = {}, held: IssueSummary[] = []): MockCore {
   const data = { ...BOARDS, ...over }
   return new MockCore()
     .handle(status, () => SNAPSHOT)
     .handle(boards, () => data)
+    .handle(refreshBoards, () => data)
     .handle(board, (input) => {
       const b = data.boards.find((x) => x.repo === input.repo)
       if (b === undefined) throw new Error('unknown repo')
@@ -229,7 +245,18 @@ export function boardCore(over: Partial<Boards> = {}): MockCore {
       if (input.milestone !== undefined && input.card !== undefined) throw new Error('both')
       return viewOf(b, input.card)
     })
+    .handle(issueSummaries, (input) => ({
+      summaries: held.filter((s) => input.numbers.includes(s.number)),
+    }))
+    .handle(summarizeIssues, () => ({ asked: 0, summaries: [] }))
 }
+
+/** A kept summary of an issue, written when it was last changed `hours` ago. */
+export const kept = (number: number, summary: string, hours = 24): IssueSummary => ({
+  number,
+  summary,
+  issueUpdatedAt: ago(hours),
+})
 
 /** Renders the body on a mock, on the Board view unless told otherwise. */
 export function show(mock: MockCore, view: 'board' | 'pulls' | null = 'board', extra?: ReactNode) {

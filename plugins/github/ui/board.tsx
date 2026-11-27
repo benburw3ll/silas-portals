@@ -45,14 +45,18 @@ import {
   boards,
   boardsUpdated,
   cardUrl,
+  issueSummaries,
   issueUrl,
+  MAX_ISSUES,
   moveCard,
   moveIssue,
+  summarizeIssues,
   type Board,
   type BoardCard,
   type BoardIssue,
   type BoardLane,
   type Boards,
+  type IssueSummary,
 } from '../contract.ts'
 import {
   age,
@@ -1356,10 +1360,89 @@ function useSlideIn(ref: { current: HTMLElement | null }): void {
   }, [ref])
 }
 
+/** A kept summary as a row shows it: its text, and whether the issue changed since. */
+interface RowSummary {
+  text: string
+  stale: boolean
+}
+
+/**
+ * Written before the issue's last change: the board's issue has an `updatedAt` later than the one
+ * the summary was written at. An issue with no `updatedAt` is never stale.
+ */
+export const staleSummary = (issue: BoardIssue, kept: IssueSummary): boolean =>
+  issue.updatedAt !== undefined && Date.parse(issue.updatedAt) > Date.parse(kept.issueUpdatedAt)
+
+/**
+ * The issues' summaries (#1308) for one panel: the kept ones of the open issues it lists, read
+ * from the portal's table when it opens, when its list changes and after every press; and the
+ * press, the one way AI is asked. The button says what a press would do: "Summarize with AI"
+ * while none is kept, "Summarize N new" for the missing and stale ones, "Summarized" once every
+ * one is fresh, "Summarizing…" while the call runs. A failed press leaves core's own words.
+ */
+function useSummaries(repo: string, card: number, open: readonly BoardIssue[]) {
+  const listed = open.slice(0, MAX_ISSUES)
+  // The set, not its order: a move in the list reads nothing again.
+  const numbers = listed.map((i) => i.number).sort((a, b) => a - b)
+  const read = useQuery(issueSummaries, { repo, numbers }, { enabled: numbers.length > 0 })
+  const press = useAction(summarizeIssues, { invalidates: [issueSummaries] })
+  const [pressing, setPressing] = useState<number | null>(null)
+  const [failed, setFailed] = useState<{ card: number; words: string } | null>(null)
+  const kept = new Map((read.data?.summaries ?? []).map((s) => [s.number, s]))
+  const rows = new Map<number, RowSummary>()
+  let need = 0
+  for (const issue of listed) {
+    const s = kept.get(issue.number)
+    if (s === undefined) {
+      need++
+      continue
+    }
+    const stale = staleSummary(issue, s)
+    if (stale) need++
+    rows.set(issue.number, { text: s.summary, stale })
+  }
+  const running = press.isPending && pressing === card
+  const label = running
+    ? 'Summarizing…'
+    : need === 0
+      ? 'Summarized'
+      : rows.size === 0
+        ? 'Summarize with AI'
+        : null
+  const run = () => {
+    setFailed(null)
+    setPressing(card)
+    press.mutate(
+      { repo, card },
+      {
+        onError: (err) => {
+          setFailed({ card, words: err.message })
+        },
+        // Failed ones too: an earlier batch of the same press may be kept.
+        onSettled: () => {
+          setPressing(null)
+          void read.refetch()
+        },
+      },
+    )
+  }
+  return {
+    rows,
+    need,
+    /** The button's words; null for "Summarize N new". */
+    label,
+    /** Nothing to do, a press out, or the kept ones not read yet. */
+    off: running || press.isPending || need === 0 || read.isPending,
+    failure: failed?.card === card ? failed.words : null,
+    run,
+  }
+}
+
 /**
  * The panel: the board's height at its right, on the menu surface. Its head: the code as a chip
- * in the lane's colour, GitHub ↗ and ×, the name, then the lane and place over the bar in the
- * card's state colour. Then the open issues, a row each, and the closed ones folded.
+ * in the lane's colour, Summarize with AI, GitHub ↗ and ×, the name, then the lane and place over
+ * the bar in the card's state colour. Then the open issues, a row each with its summary under its
+ * title, and the closed ones folded.
  */
 function Panel(props: {
   repo: string
@@ -1392,6 +1475,7 @@ function Panel(props: {
   const [closedOpen, setClosedOpen] = useState(false)
   const ref = useRef<HTMLElement>(null)
   useSlideIn(ref)
+  const summaries = useSummaries(repo, card.number, props.pending ? [] : open)
   const findings = isFindings(card)
   // Its due day shows in red only while it is the card's state: complete wins over a passed date.
   const late = cardState(card, group, now) === 'late'
@@ -1447,6 +1531,21 @@ function Panel(props: {
             </span>
           )}
           <span style={{ flex: 1 }} />
+          {/* AI only on this press: one button for the milestone, none on an issue's row. */}
+          {open.length > 0 && !props.pending && (
+            <Button
+              data-summarize=""
+              style={{ fontSize: 12, padding: '3px 10px', whiteSpace: 'nowrap' }}
+              disabled={summaries.off}
+              onClick={summaries.run}
+            >
+              {summaries.label ?? (
+                <>
+                  Summarize <Num>{summaries.need}</Num> new
+                </>
+              )}
+            </Button>
+          )}
           <a
             href={cardUrl(repo, card)}
             {...out}
@@ -1515,6 +1614,11 @@ function Panel(props: {
         {!findings && group?.lane?.done === true && (
           <p style={muted}>Done is read-only: a milestone gets there by closing.</p>
         )}
+        {summaries.failure !== null && (
+          <div data-summary-failed="">
+            <StateLine tone="bad">{summaries.failure}</StateLine>
+          </div>
+        )}
         <div style={{ borderTop: hairline, paddingTop: 4, display: 'grid', gap: 4 }}>
           {props.error !== null ? (
             <ErrorLine error={props.error} />
@@ -1537,6 +1641,7 @@ function Panel(props: {
                   onPick={() => {
                     props.onPick(i.number)
                   }}
+                  summary={summaries.rows.get(i.number) ?? null}
                   tools={
                     i.number === props.picked && props.issueMoves !== null ? (
                       <IssueTools
@@ -1593,8 +1698,8 @@ function Panel(props: {
 }
 
 /**
- * An issue row's columns: its state mark, its number, its title (with, from #1308, a summary of a
- * few muted lines under it), then its bug chip and age. Lines under the title start at its column.
+ * An issue row's columns: its state mark, its number, its title (its summary under it, #1308),
+ * then its bug chip and age. Lines under the title start at its column.
  */
 const ROW: CSSProperties = {
   display: 'grid',
@@ -1743,9 +1848,43 @@ const issueNumber: CSSProperties = {
 }
 
 /**
+ * An issue's kept summary under its title: up to three lines, muted, and "written before its last
+ * change" when stale. Model text made from outside text, so it is a text node and nothing else:
+ * never markup, a link or a hover title.
+ */
+function SummaryLine({ summary }: { summary: RowSummary }) {
+  return (
+    <div style={{ gridColumn: '3 / -1', minWidth: 0, marginTop: 3 }}>
+      <p
+        data-summary=""
+        style={{
+          margin: 0,
+          fontSize: 12,
+          lineHeight: 1.45,
+          color: 'var(--wb-text-muted)',
+          overflowWrap: 'anywhere',
+          display: '-webkit-box',
+          WebkitBoxOrient: 'vertical',
+          WebkitLineClamp: 3,
+          overflow: 'hidden',
+        }}
+      >
+        {summary.text}
+      </p>
+      {summary.stale && (
+        <p data-stale="" style={{ margin: '2px 0 0', fontSize: 11, color: 'var(--wb-text-faint)' }}>
+          written before its last change
+        </p>
+      )}
+    </div>
+  )
+}
+
+/**
  * One open issue: a row on a hairline with a surface under the pointer. A click on it picks it,
  * but for its title, which opens it on GitHub, and its tools; it drags to another place or onto
- * another milestone's card. Picked, its tools take a line of their own under its title.
+ * another milestone's card. Its kept summary sits under its title; picked, its tools take a line
+ * of their own under that.
  */
 function IssueRow(props: {
   issue: BoardIssue
@@ -1756,6 +1895,7 @@ function IssueRow(props: {
   dim: boolean
   dnd: Dnd
   onPick: () => void
+  summary: RowSummary | null
   tools: ReactNode
   now: number
   formats: Formats
@@ -1811,6 +1951,7 @@ function IssueRow(props: {
       </button>
       <IssueTitle repo={props.repo} issue={issue} />
       <RowEnd issue={issue} now={props.now} formats={props.formats} />
+      {props.summary !== null && <SummaryLine summary={props.summary} />}
       {props.tools}
     </li>
   )

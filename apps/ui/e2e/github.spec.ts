@@ -118,7 +118,7 @@ const boards = {
   checkedAt: ago(0.1),
   error: null,
 }
-// One waits on the owner, one is a bug, and one is 45 days old.
+// One waits on the owner, one is a bug, and one is 45 days old; each last changed 12 hours ago.
 const issues = [
   ...Array.from({ length: 6 }, (_, i) => ({
     number: 1300 + i,
@@ -127,8 +127,28 @@ const issues = [
     openedAt: ago(24 * (i === 4 ? 45 : i + 1)),
     waitsOnOwner: i === 1,
     bug: i === 3,
+    updatedAt: ago(12),
   })),
   { number: 1200, title: LONG, open: false, openedAt: ago(400), waitsOnOwner: false, bug: true },
+]
+// Three kept summaries (#1308): #1301's written before its issue's last change.
+const summaries = [
+  {
+    number: 1300,
+    summary:
+      'The gadget reads each zorb twice and keeps the frobnicator in step; what is left is the wibble check before the owner says so.',
+    issueUpdatedAt: ago(12),
+  },
+  {
+    number: 1301,
+    summary: 'Waits on the owner to pick how the quillet varnish dries.',
+    issueUpdatedAt: ago(48),
+  },
+  {
+    number: 1302,
+    summary: 'The refill code branch lands the family size; nothing is left.',
+    issueUpdatedAt: ago(12),
+  },
 ]
 const view = (input: { repo: string; card?: number }) => ({
   repo: input.repo,
@@ -194,7 +214,12 @@ async function answer(page: Page, token: boolean) {
       await route.fulfill({ status: 503, json: { error: 'not_set_up', message } })
       return
     }
-    const input = (route.request().postDataJSON() ?? {}) as { repo: string; card?: number }
+    const input = (route.request().postDataJSON() ?? {}) as {
+      repo: string
+      card?: number
+      numbers?: number[]
+    }
+    // The summaries' read answers from the kept ones; a press writes nothing here.
     const output =
       name === 'github.status'
         ? status
@@ -202,7 +227,11 @@ async function answer(page: Page, token: boolean) {
           ? boards
           : name === 'github.board'
             ? view(input)
-            : undefined
+            : name === 'github.issueSummaries'
+              ? { summaries: summaries.filter((s) => input.numbers?.includes(s.number) === true) }
+              : name === 'github.summarizeIssues'
+                ? { asked: 0, summaries: [] }
+                : undefined
     await (output === undefined ? route.continue() : route.fulfill({ json: { output } }))
   })
 }
@@ -454,3 +483,26 @@ for (const [place, size] of [
     await expect(panel).toHaveCount(0)
   })
 }
+
+test("GitHub's panel shows each open issue's kept summary under its title, and no AI without the button", async ({
+  page,
+}) => {
+  await page.setViewportSize(GROWN)
+  const presses: string[] = []
+  page.on('request', (r) => {
+    if (r.url().endsWith('/github.summarizeIssues')) presses.push(r.url())
+  })
+  const where = await openBoard(page, 'grown')
+  await where.locator('[data-card="140"]').click()
+  const panel = where.getByRole('region', { name: 'Picked milestone' })
+  await expect(panel.locator('[data-issue="1300"] [data-summary]')).toBeVisible()
+  await expect(panel.locator('[data-issue="1301"] [data-stale]')).toHaveText(
+    'written before its last change',
+  )
+  await expect(panel.locator('[data-issue="1303"] [data-summary]')).toHaveCount(0)
+  // One stale and three missing.
+  await expect(panel.locator('[data-summarize]')).toHaveText('Summarize 4 new')
+  await page.waitForTimeout(400)
+  await shoot(page, 'github-summaries-panel')
+  expect(presses).toEqual([])
+})
