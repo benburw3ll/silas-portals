@@ -1,5 +1,6 @@
 // The command line, configured from the same environment as core: `pnpm silas <command>` (or
 // `node src/cli.ts <command>`) in dev, `node dist/cli.mjs <command>` from a bundle.
+import { createInterface } from 'node:readline'
 import { formatUsd } from './ai/budget.ts'
 import { everyPortalLoad, formatToolLoad } from './assistant/budget.ts'
 import { raisesCaps } from './ai/caps.ts'
@@ -27,6 +28,7 @@ import {
 import { automationsCommand } from './ops/automations.ts'
 import { quietCommand } from './ops/coach.ts'
 import { exportFindings, formatFinding, listFindings } from './ops/findings.ts'
+import { exportMemory, forgetMemory, parseForgetArgs as parseMemoryForget } from './ops/memory.ts'
 import {
   closeMark,
   forgetTurns,
@@ -162,6 +164,10 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
   findings export <folder>             Write them as findings-<date>.md, with the captures in
                                        captures\\, into a folder you name outside the data home.
                                        Deletes nothing.
+  memory export <file>                 Write every memory fact Silas keeps, with all its fields,
+                                       as JSON to a file you name outside the data home.
+  memory forget --all [--portal <id>]  Delete every memory fact, or one portal's (general for
+                                       the ones under none), after you type "forget" to confirm.
   daily backfill [--days N]            Build the daily summary for the N days before today
                                        (30 by default) from the portals' own data, each
                                        day replacing its row. Safe while core runs.
@@ -458,6 +464,22 @@ async function run(args: readonly string[]): Promise<number> {
     )
     return 0
   }
+  if (command === 'memory' && sub === 'export' && rest.length === 1 && rest[0] !== undefined) {
+    const r = await exportMemory(config, rest[0])
+    console.log(
+      `${String(r.count)} memory ${r.count === 1 ? 'fact' : 'facts'} written to ${r.file}`,
+    )
+    return 0
+  }
+  if (command === 'memory' && sub === 'forget') {
+    const forgot = await forgetMemory(config, parseMemoryForget(rest), readLine)
+    if (forgot === null) {
+      console.log('Nothing forgotten.')
+      return 1
+    }
+    console.log(`Forgot ${String(forgot)} memory ${forgot === 1 ? 'fact' : 'facts'}.`)
+    return 0
+  }
   if (command === 'nudges' && sub === 'list' && rest.length === 0) {
     const views = await listNudges(config)
     if (views.length === 0) console.log('No portal has a nudge.')
@@ -676,6 +698,19 @@ async function readSecretLine(prompt: string): Promise<string> {
     }
     stdin.on('data', onData)
   })
+}
+
+/** One line: typed at a prompt on a terminal, or the first line of stdin when it is a pipe. */
+async function readLine(prompt: string): Promise<string> {
+  process.stderr.write(prompt)
+  if (!process.stdin.isTTY) return (await readStdin()).split(/\r?\n/)[0] ?? ''
+  const rl = createInterface({ input: process.stdin, terminal: false })
+  try {
+    for await (const line of rl) return line
+    return ''
+  } finally {
+    rl.close()
+  }
 }
 
 /** All of stdin: a pipe, or what is typed up to Ctrl+Z (Windows) or Ctrl+D. */

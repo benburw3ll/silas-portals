@@ -72,6 +72,16 @@ describe('the /v1 route walk', () => {
         'GET /v1/findings',
         'GET /v1/findings/:id/capture',
         'DELETE /v1/findings/:id',
+        // #151: Silas's memory is the admin's alone.
+        'GET /v1/memory',
+        'POST /v1/memory',
+        'GET /v1/memory/export',
+        'POST /v1/memory/forget-all',
+        'PATCH /v1/memory/:id',
+        'POST /v1/memory/:id/pin',
+        'POST /v1/memory/:id/unpin',
+        'POST /v1/memory/:id/confirm',
+        'DELETE /v1/memory/:id',
       ]),
     )
     for (const key of Object.keys(TOKEN_ONLY)) {

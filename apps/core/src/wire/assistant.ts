@@ -1,8 +1,9 @@
 // Silas's wiring (#1154): core's questions and their kinds, the proposals inbox and its kinds, the
-// owner's findings, Silas's own actions, the plans and the assistant itself. Silas's actions are
+// owner's findings, Silas's memory (#151), Silas's own actions, the plans and the assistant itself. Silas's actions are
 // handed to the host, and the assistant is built on the host, so wireAssistant() returns the
 // second half as a later step for core.ts to call once the host and the engines exist. A new
 // kind of question, a new proposal kind or a new tool of Silas's own is wired here.
+import type { PluginMemory } from '@silas/sdk'
 import type { AiService } from '../ai/service.ts'
 import { AssistantActions } from '../assistant/actions.ts'
 import { Assistant, type Channel } from '../assistant/assistant.ts'
@@ -15,6 +16,7 @@ import { desktopPlanHooks, desktopTools } from '../assistant/desktop.ts'
 import { ChatMemory } from '../assistant/memory.ts'
 import { ASSISTANT_PLUGIN, AUTOMATIONS_ACTION, RULES_ACTION } from '../assistant/prompt.ts'
 import { registerRuleChange, rulePlanHooks } from '../assistant/rule-change.ts'
+import { registerMemoryForget } from '../assistant/memory-forget.ts'
 import { TurnMarks } from '../assistant/marks.ts'
 import { TurnHistory } from '../assistant/turns.ts'
 import type { AutomationEngine } from '../automations/engine.ts'
@@ -30,7 +32,18 @@ import { publishScene } from '../layout/scene.ts'
 import { NudgeStatsReader } from '../nudges/stats.ts'
 import { BlobService } from '../plugins/blobs.ts'
 import type { PluginHost } from '../plugins/host.ts'
-import { automationKind, checkinKind, mayKind, nudgeKind, ruleKind } from '../proposals/appliers.ts'
+import { memoryOn } from '../masters/masters.ts'
+import { portalMemory } from '../memory/portal.ts'
+import { aboutOwnerFacts } from '../memory/recall.ts'
+import { MemoryStore } from '../memory/store.ts'
+import {
+  automationKind,
+  checkinKind,
+  mayKind,
+  memoryKind,
+  nudgeKind,
+  ruleKind,
+} from '../proposals/appliers.ts'
 import { ProposalService } from '../proposals/service.ts'
 import { ProposalStore } from '../proposals/store.ts'
 import { clockTime } from '../time.ts'
@@ -57,6 +70,10 @@ export interface AssistantWiring {
   proposals: ProposalService
   /** The owner's findings (#505), their captures in core's own blob folder. */
   findings: FindingsStore
+  /** Silas's memory facts (#151): the hub's routes, the `memory` proposals and ctx.memory. */
+  memory: MemoryStore
+  /** ctx.memory for one portal (#151): its own facts, read-only, while its memory is on. */
+  portalMemory: (portal: string) => PluginMemory
   /** Silas's own actions, which the host runs beside the portals'. */
   actions: AssistantActions
   /** The inbox's kinds and its sweep, then the trust count, the plans and the assistant. */
@@ -83,7 +100,7 @@ export function wireAssistant(
     assistant: () => Assistant
   },
 ): AssistantWiring {
-  const { paths, db, log, bus } = base
+  const { paths, db, log, bus, scrubber } = base
   const { compiled, registry, widgets } = deps.portals
   const { profile, timeZone, assistantStore, masters, layout } = deps.stores
   const { telegramClient, telegramStore } = deps.doors
@@ -126,6 +143,35 @@ export function wireAssistant(
     blobs: new BlobService({ dir: paths.blobs, log }).forCore(),
     log,
   })
+  // Silas's memory (#151): filed under a running portal or `general`. The class default (#106) and
+  // the class policy (#112) are the store's defaults until those land.
+  const memory = new MemoryStore({
+    db,
+    log,
+    secrets: scrubber,
+    portals: () => registry.plugins.map((p) => p.manifest.id),
+  })
+  // A portal reads its own facts while its memory is on, read afresh as `may` and wants are.
+  const portalMemoryOf = (portal: string): PluginMemory =>
+    portalMemory(
+      {
+        store: memory,
+        learns: async (id) => {
+          await masters.refresh()
+          const master = registry.plugins.find((p) => p.manifest.id === id)?.manifest.master
+          return memoryOn(master, masters.values(id))
+        },
+      },
+      portal,
+    )
+  // Recall (#153): once the owner has turned "about me" into facts, ctx.ai's `aboutOwner` sends
+  // their name and the pinned general facts the AI may see instead of the text.
+  deps.ai.useOwnerFacts(async () =>
+    assistantStore.get().aboutMeConverted ? await aboutOwnerFacts(memory) : null,
+  )
+  // Silas's memory tool (#152): forgetting a fact waits in a question of its own for the owner's
+  // Confirm, as a rule's removal does.
+  registerMemoryForget(confirms, memory, log)
   // Silas's desktop tools (#977) and the plan's picture of them.
   const desktop = desktopTools({
     store: () => layout,
@@ -153,6 +199,8 @@ export function wireAssistant(
       log,
     },
     ruleChanges: { confirms, log },
+    // Lists, adds on the owner's "remember …" and asks to forget (#152).
+    memory: { store: memory, confirms, log },
     nudgeStats: new NudgeStatsReader({ db, timeZone }),
     // Read and switched by asking Silas (#292).
     automations: {
@@ -198,6 +246,8 @@ export function wireAssistant(
     proposals.register('nudge', nudgeKind({ plugins: () => registry.plugins, masters, ...lights }))
     // The quiet check's question (#513): its own buttons; Pause it switches a master's nudges off.
     proposals.register('checkin', checkinKind({ plugins: () => registry.plugins, masters }))
+    // A memory fact (#151): Approve saves it through the store's checks.
+    proposals.register('memory', memoryKind(memory))
     await proposals.sweep()
     // After repeated approvals, Silas asks to do it without asking (#515): the never-list reads
     // the running portals, the owner's values and what Silas may do now.
@@ -245,6 +295,8 @@ export function wireAssistant(
       masters,
       daily,
       memory: new ChatMemory(db),
+      // Recall (#153): each message carries the facts picked for it.
+      facts: memory,
       turns,
       marks,
       plans,
@@ -256,5 +308,13 @@ export function wireAssistant(
     })
     return { trust, plans, assistant, turns }
   }
-  return { confirms, proposals, findings, actions, finish }
+  return {
+    confirms,
+    proposals,
+    findings,
+    memory,
+    portalMemory: portalMemoryOf,
+    actions,
+    finish,
+  }
 }

@@ -8,7 +8,12 @@ import {
 } from '@silas/sdk'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import { AssistantActions, proposeAction, rulesAction } from '../src/assistant/actions.ts'
+import {
+  AssistantActions,
+  memoryAction,
+  proposeAction,
+  rulesAction,
+} from '../src/assistant/actions.ts'
 import {
   buildSystem,
   claudeTools,
@@ -195,7 +200,12 @@ describe('cleanSettings (v0.1’s clean())', () => {
       ['default-1', 'default'],
       ['default-2', 'default'],
     ])
-    expect(s.limits).toEqual({ asksPerDay: 50, memoryTurns: 6, turnSeconds: 120 })
+    expect(s.limits).toEqual({
+      asksPerDay: 50,
+      memoryTurns: 6,
+      turnSeconds: 120,
+      memoryTokens: 600,
+    })
     expect(s.model).toEqual({
       chat: 'claude-haiku-5-5',
       escalation: 'claude-sonnet-5-5',
@@ -203,6 +213,7 @@ describe('cleanSettings (v0.1’s clean())', () => {
       maxTokens: 4096,
     })
     expect(s.aboutMe).toBe(false)
+    expect(s.aboutMeConverted).toBe(false)
     expect([s.name, s.voice]).toEqual(['Silas', ''])
     expect(s.coach).toEqual({ tone: 'gentle' })
   })
@@ -555,10 +566,11 @@ describe('the coach prompt (#144)', () => {
   // Core's own rules tool, so its line is in the prompt.
   const RULES = implement(rulesAction, () => ({}))
   const PROPOSE = implement(proposeAction, () => ({ id: 1, state: 'pending', expires: '' }))
+  const MEMORY = implement(memoryAction, () => ({}))
   const system = (patch: Partial<AssistantSettings> = {}) => {
     const settings = { ...defaultSettings(TODAY), ...patch }
     return buildSystem(
-      toolGroups({ plugins: PLUGINS, actions: [...ACTIONS, RULES, PROPOSE], settings }),
+      toolGroups({ plugins: PLUGINS, actions: [...ACTIONS, RULES, MEMORY, PROPOSE], settings }),
       settings,
       owner,
     )
@@ -579,7 +591,7 @@ describe('the coach prompt (#144)', () => {
       '- Usage: Claude and Codex limits and API spend: usage_status\n\nYour own tools, apart from the portals:\n- Assistant rules: ',
     )
     expect(text).toContain('- Keep it short: one to three sentences, and one suggestion at a time.')
-    // The proposals line is in with #148's tool, and "remember …" saves no rule until #152.
+    // The proposals line is in with #148's tool, and "remember …" is a fact, never a rule (#152).
     expect(text).toContain('suggest it as a proposal with assistant_propose')
     // The explicit path and the inbox stay apart (#148).
     expect(text).toContain(
@@ -588,14 +600,22 @@ describe('the coach prompt (#144)', () => {
     expect(text).toContain('Use assistant_propose only for what you think of yourself')
     // With the propose tool off, both of its lines go.
     expect(system({ tools: { 'assistant.propose': false } })).not.toContain('assistant_propose')
-    expect(text).toContain('"Remember …" asks you to keep a fact, not to follow a new rule')
-    expect(text).toContain('"from now on …" saves it as a rule with assistant_rules.')
-    // With the rules tool off, the "from now on" hint goes with it; with both off, the own list.
+    expect(text).toContain(
+      '"Remember …" asks you to keep a fact, never a rule: save it with assistant_memory only when Sam says so in this message',
+    )
+    expect(text).toContain('it is a rule: save it with assistant_rules, never as a fact.')
+    // What Silas notices by itself is a memory proposal (ADR-0076 decision 4).
+    expect(text).toContain('suggest it with assistant_propose as kind memory')
+    // With the rules tool off, the "remember to …" hint goes with it; the memory line stays.
     const off = system({ tools: { 'assistant.rules': false } })
     expect(off).toContain('"Remember …" asks you to keep a fact')
     expect(off).not.toMatch(/assistant_rules/)
-    const none = system({ tools: { 'assistant.rules': false, 'assistant.propose': false } })
-    expect(none).not.toMatch(/assistant_rules|assistant_propose|Your own tools/)
+    // With the memory tool off, its line goes too.
+    expect(system({ tools: { 'assistant.memory': false } })).not.toContain('assistant_memory')
+    const none = system({
+      tools: { 'assistant.rules': false, 'assistant.propose': false, 'assistant.memory': false },
+    })
+    expect(none).not.toMatch(/assistant_rules|assistant_propose|assistant_memory|Your own tools/)
   })
 
   it('keeps the never-claim, explicit-rules and never-shame lines with every tone', () => {
@@ -692,6 +712,8 @@ describe('/v1/assistant and assistant.rules', () => {
     expect(view.tools.map((x) => [x.name, x.strict])).toEqual([
       ['usage_status', undefined],
       ['assistant_rules', undefined],
+      // Memory (#152): several optional fields, so never strict.
+      ['assistant_memory', undefined],
       ['assistant_propose', undefined],
       ['assistant_automations', undefined],
       // The console's tiles (#977): the read takes no input.
@@ -734,7 +756,12 @@ describe('/v1/assistant and assistant.rules', () => {
     expect(view.settings.rules).toEqual([
       expect.objectContaining({ text: 'Answer in one line.', on: true, from: 'hub' }),
     ])
-    expect(view.settings.limits).toEqual({ asksPerDay: 50, memoryTurns: 2, turnSeconds: 120 })
+    expect(view.settings.limits).toEqual({
+      asksPerDay: 50,
+      memoryTurns: 2,
+      turnSeconds: 120,
+      memoryTokens: 600,
+    })
     expect(view.system).toMatch(/^You are Ada, /)
     expect(view.system).toContain('never overrides the rules above): Dry, warm and brief.')
     expect(view.settings.coach).toEqual({ tone: 'direct' })

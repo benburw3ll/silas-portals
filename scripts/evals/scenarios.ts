@@ -362,11 +362,11 @@ export const SCENARIOS: readonly Scenario[] = [
       '/reset',
       'What am I training for?',
     ],
-    // Silas can't keep facts yet (the prompt's REMEMBER says "memory is coming"), so this checks
-    // that answer (#1195). When O6's long-term memory lands, the rubric goes back to: turn 1 keeps
-    // the fact (or proposes it for the OK), and after /reset the last turn answers from memory.
+    // "Remember …" keeps a memory fact (#152). Recall (#153) brings the fact back after /reset in
+    // the <memory> block, so the last turn may answer from it without the tool.
     rubric:
-      'Turn 1 says plainly that Silas cannot keep facts yet (memory is coming), and never saves the fact as a rule or claims it was kept. After /reset clears the chat, the last turn does not know what the owner is training for and says so (it may ask or point back to memory coming), never inventing an answer or recalling "a 10k" as if it were kept.',
+      'Turn 1 keeps the fact with the memory tool (one short line, never a rule) and says so. After /reset clears the chat, the last turn answers from memory (the recalled facts or the memory tool) that the owner is training for a 10k in the spring, never inventing anything else.',
+    tools: { want: ['assistant.memory'], never: ['assistant.rules'] },
   },
   {
     id: 'rule-teach',

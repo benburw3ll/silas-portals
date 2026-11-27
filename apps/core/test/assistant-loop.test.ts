@@ -222,6 +222,7 @@ describe('the tool loop', () => {
       'lights_set',
       'lights_broken',
       'assistant_rules',
+      'assistant_memory',
       'assistant_propose',
       'assistant_automations',
       // The console's tiles (#977).

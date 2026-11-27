@@ -251,7 +251,8 @@ export const AssistantSettings = z.object({
     }),
   ),
   tools: z.record(z.string(), z.literal(false)),
-  limits: z.object({ asksPerDay: z.number(), memoryTurns: z.number() }),
+  // `memoryTokens`: the most recalled facts may add to a message (#153); 0 turns recall off.
+  limits: z.object({ asksPerDay: z.number(), memoryTurns: z.number(), memoryTokens: z.number() }),
   model: z.object({
     chat: z.string(),
     escalation: z.string(),
@@ -303,6 +304,11 @@ export const AssistantView = z.object({
     how: z.enum(['search', 'reads-only']).nullable(),
   }),
   userTurn: z.string(),
+  /** The last `<memory>` block a message carried (#153); null when none since core started. */
+  recall: z
+    .object({ block: z.string(), at: z.string(), ids: z.array(z.string()) })
+    .nullable()
+    .default(null),
 })
 export type AssistantView = z.output<typeof AssistantView>
 

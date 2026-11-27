@@ -55,9 +55,10 @@ export interface AssistantSettings {
   tools: Record<string, false>
   /**
    * `turnSeconds`: how long one Telegram turn may run before it is stopped and the owner is told
-   * what already ran (#194).
+   * what already ran (#194). `memoryTokens`: the most the facts recalled from memory may add to a
+   * message, in tokens estimated as characters ÷ 4 (#153); 0 turns recall off.
    */
-  limits: { asksPerDay: number; memoryTurns: number; turnSeconds: number }
+  limits: { asksPerDay: number; memoryTurns: number; turnSeconds: number; memoryTokens: number }
   /**
    * The chat model for a plain message, the one a message escalates to (#139), and the effort
    * and length both run with. Effort is always sent: Haiku 5.5's API default is `medium`.
@@ -75,11 +76,18 @@ export interface AssistantSettings {
   }
   /** Send the profile's "about me" text with every message. */
   aboutMe: boolean
+  /**
+   * The owner has turned "about me" into pinned facts (#152, ADR-0076): the system prompt no
+   * longer carries the text (recall sends the pinned facts), and `ctx.ai({ aboutOwner })` sends
+   * the owner's name and the pinned general facts instead. False: "about me" works as before.
+   */
+  aboutMeConverted: boolean
 }
 
 export const LIMITS = {
   asksPerDay: { min: 1, max: 500, default: 50 },
   memoryTurns: { min: 0, max: 20, default: 6 },
+  memoryTokens: { min: 0, max: 2000, default: 600 },
   turnSeconds: { min: 15, max: 600, default: 120 },
   maxTokens: { min: 1024, max: 16_000, default: 4096 },
   longChars: { min: 50, max: 4000, default: 600 },
@@ -207,7 +215,7 @@ export function cleanSettings(raw: unknown, today: string): AssistantSettings {
   const limits = obj(s.limits)
   const model = obj(s.model)
   const escalation = obj(s.escalation)
-  const { asksPerDay, memoryTurns, turnSeconds, maxTokens, longChars } = LIMITS
+  const { asksPerDay, memoryTurns, turnSeconds, memoryTokens, maxTokens, longChars } = LIMITS
   return {
     name: lineOf(s.name).slice(0, MAX_NAME_LEN) || DEFAULT_NAME,
     voice: lineOf(s.voice).slice(0, MAX_VOICE_LEN),
@@ -228,6 +236,10 @@ export function cleanSettings(raw: unknown, today: string): AssistantSettings {
       turnSeconds: Math.round(
         clampOr(limits.turnSeconds, turnSeconds.min, turnSeconds.max, turnSeconds.default),
       ),
+      // A row from before recall (#153) has none: the default.
+      memoryTokens: Math.round(
+        clampOr(limits.memoryTokens, memoryTokens.min, memoryTokens.max, memoryTokens.default),
+      ),
     },
     model: {
       chat: oneOf(AI_MODELS, model.chat, DEFAULT_MODEL.chat),
@@ -247,6 +259,7 @@ export function cleanSettings(raw: unknown, today: string): AssistantSettings {
       sticky: escalation.sticky !== false,
     },
     aboutMe: s.aboutMe === true,
+    aboutMeConverted: s.aboutMeConverted === true,
   }
 }
 
@@ -294,6 +307,7 @@ export const SettingsPatch = z
         asksPerDay: z.int().min(LIMITS.asksPerDay.min).max(LIMITS.asksPerDay.max),
         memoryTurns: z.int().min(LIMITS.memoryTurns.min).max(LIMITS.memoryTurns.max),
         turnSeconds: z.int().min(LIMITS.turnSeconds.min).max(LIMITS.turnSeconds.max),
+        memoryTokens: z.int().min(LIMITS.memoryTokens.min).max(LIMITS.memoryTokens.max),
       })
       .partial(),
     model: z
@@ -313,6 +327,7 @@ export const SettingsPatch = z
       })
       .partial(),
     aboutMe: z.boolean(),
+    aboutMeConverted: z.boolean(),
   })
   .partial()
 export type SettingsPatch = z.output<typeof SettingsPatch>

@@ -189,6 +189,8 @@ async function wireAll(base: CoreBase, compiled: readonly PluginDef[]) {
     browser: browser.source,
     alerts,
     proposals,
+    // ctx.memory (#151): a portal's own facts, read-only.
+    memory: brain.portalMemory,
     // ctx.nudges (#525): the one engine, read when a portal starts a nudge.
     nudges: () => late.nudges,
     // The actions that are no portal's: Silas's own, then the owner's lock rules and light rules.

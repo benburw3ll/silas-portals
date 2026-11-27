@@ -8,6 +8,7 @@ import type { PluginBrowser } from './browser.ts'
 import type { EventContract } from './event.ts'
 import type { PluginExports } from './exports.ts'
 import type { PluginLoopback } from './loopback.ts'
+import type { PluginMemory } from './memory.ts'
 import type { PluginNudges } from './nudge.ts'
 import type { OwnerInfo } from './profile.ts'
 import type { PluginProposals } from './proposals.ts'
@@ -121,6 +122,11 @@ export interface PluginContext {
   readonly alerts: PluginAlerts
   /** Suggestions for the owner's inbox (#148): nothing applies until the owner approves. */
   readonly proposals: PluginProposals
+  /**
+   * The portal's own memory facts (#151), read-only; empty unless its master learns memory. A
+   * fact is suggested through `proposals` (kind `memory`), never written here.
+   */
+  readonly memory: PluginMemory
   /** Starts the portal's own nudges when something happens (#525, ADR-0033). */
   readonly nudges: PluginNudges
   /**

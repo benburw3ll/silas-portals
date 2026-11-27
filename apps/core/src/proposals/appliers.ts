@@ -7,11 +7,12 @@ import { AutomationError } from '../automations/checks.ts'
 import type { AutomationEngine } from '../automations/engine.ts'
 import { CheckinPayload } from '../coach/quiet.ts'
 import type { MasterStore } from '../masters/masters.ts'
+import type { MemoryStore } from '../memory/store.ts'
 import { applyLightRule, type LockState } from '../nudges/light-rule.ts'
 import { findLockNudge, timeProblem } from '../nudges/lock-rules.ts'
 import { onCoreAllowList } from '../plugins/registry.ts'
 import { neverReason, MAY_FROM, type TrustChecks } from '../coach/trust.ts'
-import { AutomationPayload, MayPayload, NudgePayload, RulePayload } from './kinds.ts'
+import { AutomationPayload, MayPayload, MemoryPayload, NudgePayload, RulePayload } from './kinds.ts'
 import type { ProposalButton, ProposalKindDef } from './service.ts'
 
 /**
@@ -158,6 +159,35 @@ export function automationKind(deps: {
         source: 'proposal',
       })
       return { reason }
+    },
+  }
+}
+
+/**
+ * A memory fact (#151): Approve saves the payload (as the owner left it after any Edit) with its
+ * source and the proposal's id, through the store's every check; one that fails (a portal that is
+ * off, the 1,000 facts) fails with the store's reason and saves nothing. Reject saves nothing: the
+ * applier never runs. The store's secret check is part of the schema, so text holding a stored
+ * secret is refused at propose and at edit too, and never waits in the inbox or reaches a door.
+ */
+export function memoryKind(store: Pick<MemoryStore, 'add' | 'secretIn'>): ProposalKindDef {
+  return {
+    schema: MemoryPayload.superRefine((p, ctx) => {
+      const secret = store.secretIn(p.text)
+      if (secret !== null) ctx.addIssue({ code: 'custom', path: ['text'], message: secret })
+    }),
+    apply: async (payload, { proposal }) => {
+      const p = payload as MemoryPayload
+      const fact = await store.add({
+        text: p.text,
+        portal: p.portal,
+        source: p.source ?? 'chat',
+        ...(p.sensitivity === undefined ? {} : { sensitivity: p.sensitivity }),
+        ...(p.confidence === undefined ? {} : { confidence: p.confidence }),
+        finding: p.finding ?? null,
+        proposal: proposal.id,
+      })
+      return { reason: `saved to memory under ${fact.portal}` }
     },
   }
 }

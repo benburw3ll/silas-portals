@@ -22,6 +22,7 @@ const CORE_MENU: readonly BotCommand[] = [
   { command: 'think', description: 'Ask with the larger model' },
   { command: 'hold', description: 'Tell me your day: I list what I would save first' },
   { command: 'rules', description: 'The rules I follow' },
+  { command: 'memory', description: 'What I keep about you, and forgetting it' },
   { command: 'proposals', description: 'What I suggest, waiting for your yes' },
   { command: 'day', description: 'How a day went: a line from each portal' },
   { command: 'automations', description: 'Your automations: see and switch them' },

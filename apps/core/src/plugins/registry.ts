@@ -49,6 +49,8 @@ export const RESERVED_IDS: ReadonlySet<string> = new Set([
   'masters',
   'nudges',
   'automations',
+  // A memory fact filed under no portal (#151): no portal may take the name.
+  'general',
 ])
 
 /**
@@ -93,6 +95,7 @@ export const CORE_COMMANDS: ReadonlySet<string> = new Set([
   'hold',
   'reset',
   'rules',
+  'memory',
   'day',
   'proposals',
   'automations',

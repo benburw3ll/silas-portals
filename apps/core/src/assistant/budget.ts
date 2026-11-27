@@ -8,6 +8,7 @@ import type Anthropic from '@anthropic-ai/sdk'
 import type { ActionImpl, PluginDef } from '@silas/sdk'
 import { pino } from 'pino'
 import type { ConfirmService } from '../confirm/service.ts'
+import type { MemoryStore } from '../memory/store.ts'
 import { AssistantActions } from './actions.ts'
 import type { AutomationChanges } from './automation-change.ts'
 import {
@@ -152,6 +153,7 @@ export function coreActions(): readonly ActionImpl[] {
     },
     desktop: { store: notRun, portals: notRun, views: notRun, publish: notRun, log },
     days: { daily: notRun, off: notRun, log },
+    memory: { store: {} as MemoryStore, confirms, log },
   }).actions
 }
 

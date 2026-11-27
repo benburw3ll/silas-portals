@@ -300,6 +300,8 @@ describe("Silas's propose tool (#148)", () => {
       tools.filter((a) => a.contract.name.startsWith('assistant.')).map((a) => a.contract.name),
     ).toEqual([
       'assistant.rules',
+      // Memory (#152): adds only on the owner's "remember …"; a fact Silas notices is proposed.
+      'assistant.memory',
       'assistant.propose',
       // A waiting list's items out (#999): refused outside a plan turn, nothing of the inbox's.
       'assistant.planEdit',

@@ -1,7 +1,8 @@
 // The assistant's own actions (ADR-0011), served beside the plugins' through the plugin host, so
 // they are checked, timed and logged like any action. Their scope is plugin:assistant, which only
 // admin tokens hold. assistant.rules is v0.1's bot_rules tool: the owner teaches the assistant
-// standing rules in a chat ("from now on ..."). assistant.ask and assistant.reset are the hub's
+// standing rules in a chat ("from now on ..."), and assistant.memory keeps the facts "remember ..."
+// asks for (#152). assistant.ask and assistant.reset are the hub's
 // "Try it" box, and assistant.plan is the desktop prompt's turn (ADR-0049); they are not tools, so
 // the assistant can't call itself.
 import {
@@ -33,10 +34,14 @@ import {
   AUTOMATIONS_ACTION,
   LIGHT_RULE_ACTION,
   LIGHT_RULES_ACTION,
+  MEMORY_ACTION,
   PLAN_EDIT_ACTION,
   PROPOSE_ACTION,
   RULES_ACTION,
 } from './prompt.ts'
+import { GENERAL, MEMORY_CLASSES, MemoryError, type MemoryFact } from '../memory/fact.ts'
+import type { MemoryStore } from '../memory/store.ts'
+import { askMemoryForget } from './memory-forget.ts'
 import { AutomationError } from '../automations/checks.ts'
 import {
   NotAllowed,
@@ -82,7 +87,8 @@ export const rulesAction = defineAction({
     'or remove one. Add only ' +
     'when the owner explicitly asks you to behave differently from now on ("from now on ...", ' +
     '"always ...", "never ...", "stop ..."), written as one short instruction in their words. ' +
-    'Never for "remember ...": that is a fact to keep, not a rule. For on, off, edit and ' +
+    `Never for "remember ...": a fact to keep goes to ${toolName(MEMORY_ACTION)}, unless it ` +
+    'says how you should behave ("remember to keep it short"). For on, off, edit and ' +
     "remove, pass the rule's number or id from the list. Edit and remove change nothing yet: " +
     'the change applies only on the owner’s press, the list’s Save when it is held for a ' +
     'list, and otherwise Confirm on the preview they are shown. Tell the owner which to press.',
@@ -117,15 +123,17 @@ export const proposeAction = defineAction({
   name: PROPOSE_ACTION,
   label: 'Suggest a change',
   description:
-    "Suggests a rule or an automation you thought of yourself, for the owner's inbox. It " +
-    'changes nothing until the owner approves it in the inbox. Never use it for what the ' +
-    'owner asks for: a "from now on …" goes to assistant_rules. A rule’s payload is ' +
-    '{ "text": "…" }; an automation’s is { "title": "…", "spec": { trigger, conditions?, ' +
+    "Suggests a rule, an automation or a memory fact you thought of yourself, for the owner's " +
+    'inbox. It changes nothing until the owner approves it in the inbox. Never use it for what ' +
+    'the owner asks for: a "from now on …" goes to assistant_rules, a "remember …" to ' +
+    `${toolName(MEMORY_ACTION)}. A rule’s payload is { "text": "…" }; a memory fact’s is ` +
+    '{ "text": "…", "portal": "<portal id or general>", "sensitivity"?: "health" | "finance" | ' +
+    '"media" }; an automation’s is { "title": "…", "spec": { trigger, conditions?, ' +
     'actions, params? }, "params"?: { … } }, as an automation is made. Pass "replaces" with a ' +
     "pending proposal's id only when the owner asked you to change that one. At most 3 new ones " +
     'a day.',
   input: z.object({
-    kind: z.enum(['automation', 'rule']).describe('What it changes'),
+    kind: z.enum(['automation', 'rule', 'memory']).describe('What it changes'),
     portal: z.string().optional().describe('The portal it is about, if one'),
     title: z.string().describe('One short line the owner sees first'),
     why: z.string().describe('One line: why you suggest it'),
@@ -136,6 +144,127 @@ export const proposeAction = defineAction({
   output: z.object({ id: z.int(), state: z.string(), expires: z.string() }),
   mutates: true,
 })
+
+/** A fact as Silas reads it (#152): its words, where it is filed, its class and its age. */
+const FactOut = z.object({
+  id: z.string(),
+  text: z.string(),
+  portal: z.string(),
+  class: z.enum(MEMORY_CLASSES),
+  pinned: z.boolean(),
+  stale: z.boolean(),
+})
+
+/** The most facts one list hands Silas: up to 1,000 lines would crowd the turn. */
+export const MAX_MEMORY_LISTED = 40
+
+/**
+ * Silas's memory tool (#152, ADR-0076): reads the facts it may see, adds one the owner asks it to
+ * remember (source `chat`, saved at once, as a rule is), and asks to forget one, which deletes
+ * nothing until the owner's press. What Silas notices by itself is a proposal, never an add.
+ */
+export const memoryAction = defineAction({
+  name: MEMORY_ACTION,
+  label: 'Keep facts in memory',
+  description:
+    'Facts you keep about the owner across chats, each filed under a portal or general. list ' +
+    'reads them (query: words they hold; portal: one portal only); hidden counts facts you may ' +
+    'not see. add saves one only when the owner asks you to remember it in this message: one ' +
+    'short line in their words, under the portal it is about (its id, the first word of its ' +
+    'tools) or "general", with class health, finance or media when it is one. forget, with an ' +
+    'id from list, only asks: the fact goes when the owner presses Confirm. Never for "from now ' +
+    'on …", which is a rule, or for what you notice yourself, which you propose.',
+  input: z.object({
+    action: z.enum(['list', 'add', 'forget']).describe('What to do with memory'),
+    text: z.string().max(1000).optional().describe('For add: the fact, one short line'),
+    portal: z
+      .string()
+      .max(MAX_NAME_LENGTH)
+      .optional()
+      .describe('For add: the portal id it is filed under, or "general"; for list: one portal'),
+    class: z
+      .enum(MEMORY_CLASSES)
+      .optional()
+      .describe('For add: the fact’s class; the portal’s default when left out'),
+    id: z.string().max(64).optional().describe('For forget: the fact’s id from list'),
+    query: z.string().max(200).optional().describe('For list: words the facts hold'),
+  }),
+  output: z.object({
+    facts: z.array(FactOut).optional(),
+    /** How many more the list matched than it shows. */
+    more: z.int().optional(),
+    /** Facts whose class may not go to the AI (#112): counted, never shown. */
+    hidden: z.int().optional(),
+    fact: FactOut.optional(),
+    /** Forget: nothing changed yet; the owner confirms. */
+    pending: z.literal(true).optional(),
+    preview: z.string().optional(),
+    confirm: TurnConfirm.optional(),
+  }),
+  mutates: true,
+  // A fact comes from the owner's words or the owner's Approve, never from an automation.
+  automatable: false,
+  // The list changes nothing, and forget only asks one of core's questions (#290's way).
+  reads: ({ action }) => action !== 'add',
+})
+
+/** What the memory tool reads, adds and asks to forget (#152). */
+export interface MemoryTools {
+  store: Pick<MemoryStore, 'add' | 'get' | 'list' | 'search' | 'forget'>
+  /** Core's questions: a forget waits in one for the owner's Confirm. */
+  confirms: ConfirmService
+  log: Logger
+}
+
+const factOut = (f: MemoryFact): z.output<typeof FactOut> => ({
+  id: f.id,
+  text: f.text,
+  portal: f.portal,
+  class: f.sensitivity,
+  pinned: f.pinned,
+  stale: f.stale,
+})
+
+function memoryTool(deps: MemoryTools): ActionImpl {
+  const { store } = deps
+  return implement(memoryAction, async (input) => {
+    try {
+      if (input.action === 'list') {
+        const portal = input.portal === undefined ? {} : { portal: input.portal }
+        const query = input.query?.trim() ?? ''
+        // Only what may go to the AI (#112); the rest is counted.
+        const read = (filter: { to?: 'ai' }) =>
+          query === ''
+            ? store.list({ ...portal, ...filter })
+            : store.search(query, { ...portal, ...filter })
+        const every = await read({})
+        const seen = await read({ to: 'ai' })
+        const facts = seen.slice(0, MAX_MEMORY_LISTED).map(factOut)
+        const more = seen.length - facts.length
+        const hidden = every.length - seen.length
+        return { facts, ...(more > 0 ? { more } : {}), ...(hidden > 0 ? { hidden } : {}) }
+      }
+      if (input.action === 'add') {
+        const fact = await store.add({
+          text: input.text ?? '',
+          portal: input.portal ?? GENERAL,
+          source: 'chat',
+          ...(input.class === undefined ? {} : { sensitivity: input.class }),
+        })
+        return { fact: factOut(fact) }
+      }
+      const id = input.id?.trim() ?? ''
+      if (id === '') throw new ActionError('missing_id', 'Say which fact: its id from list.')
+      return { pending: true as const, ...(await askMemoryForget(deps, id)) }
+    } catch (err) {
+      // The store's reason, never a fact's text, goes back for Silas to tell the owner.
+      if (err instanceof MemoryError) {
+        throw new ActionError(err.code, err.message, err.code === 'unknown_fact' ? 404 : 409)
+      }
+      throw err
+    }
+  })
+}
 
 /**
  * Silas's read of the nudges (#146): how each tracked nudge went over the last days, counts and
@@ -527,6 +656,16 @@ export const resetAction = defineAction({
   tool: false,
 })
 
+/** What a memory fact Silas suggests may hold (#152): the store and the kind check the rest. */
+const MEMORY_PROPOSAL_KEYS: ReadonlySet<string> = new Set(['text', 'portal', 'sensitivity'])
+
+/** Whether a payload is an object with no key but these. */
+const onlyKeys = (payload: unknown, keys: ReadonlySet<string>): boolean =>
+  typeof payload === 'object' &&
+  payload !== null &&
+  !Array.isArray(payload) &&
+  Object.keys(payload).every((k) => keys.has(k))
+
 /** The tool's payload: JSON text, so a bad one reads as an invalid proposal. */
 function parseJson(text: string): unknown {
   try {
@@ -670,6 +809,8 @@ export class AssistantActions implements ActionSource {
     desktop?: DesktopTools
     /** The daily summary (#1000): with it, Silas reads back every portal's days. */
     days?: DaysReads
+    /** Silas's memory (#152): with it, Silas lists, adds and asks to forget facts. */
+    memory?: MemoryTools
   }) {
     const { store, assistant, proposals } = deps
     const rules = implement(rulesAction, async ({ action, text, id }) => {
@@ -695,12 +836,19 @@ export class AssistantActions implements ActionSource {
     })
     const propose = implement(proposeAction, async (input) => {
       try {
+        const payload = parseJson(input.payload)
+        // A fact Silas noticed is a chat's (#152): never a stats source, strength or finding.
+        if (input.kind === 'memory' && !onlyKeys(payload, MEMORY_PROPOSAL_KEYS)) {
+          throw new ProposalError('invalid_proposal', [
+            'payload: a fact you suggest has only text, portal and sensitivity',
+          ])
+        }
         const row = await proposals.propose(
           {
             kind: input.kind,
             title: input.title,
             why: input.why,
-            payload: parseJson(input.payload),
+            payload,
             ...(input.portal === undefined ? {} : { portal: input.portal }),
             ...(input.replaces === undefined ? {} : { replaces: input.replaces }),
             from: 'silas',
@@ -760,9 +908,11 @@ export class AssistantActions implements ActionSource {
     const autos = deps.automations === undefined ? [] : [automationsTool(deps.automations)]
     const desktop = deps.desktop === undefined ? [] : desktopActions(deps.desktop)
     const days = deps.days === undefined ? [] : [daysTool(deps.days)]
+    const memory = deps.memory === undefined ? [] : [memoryTool(deps.memory)]
     this.#actions = new Map<string, ActionImpl>(
       [
         rules,
+        ...memory,
         propose,
         ask,
         plan,

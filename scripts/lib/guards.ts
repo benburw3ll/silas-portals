@@ -1,5 +1,6 @@
 // The checks behind the git hooks in lefthook.yml. They are pure functions over git's output so
 // they can be unit-tested; the scripts in scripts/ only collect that output and report.
+import { secretShapeIn } from '../../packages/sdk/src/secret-shapes.ts'
 
 interface PathRule {
   pattern: RegExp
@@ -29,16 +30,8 @@ export function forbiddenPaths(paths: readonly string[]): string[] {
   })
 }
 
-const SECRET_PATTERNS: readonly { kind: string; pattern: RegExp }[] = [
-  { kind: 'Anthropic API key', pattern: /sk-ant-[A-Za-z0-9_-]{20,}/ },
-  { kind: 'xAI API key', pattern: /\bxai-[A-Za-z0-9]{40,}/ },
-  { kind: 'OpenAI-style API key', pattern: /\bsk-(proj-)?[A-Za-z0-9]{32,}/ },
-  { kind: 'Telegram bot token', pattern: /\b\d{8,10}:AA[A-Za-z0-9_-]{30,}/ },
-  { kind: 'GitHub token', pattern: /\bgh[pousr]_[A-Za-z0-9]{36,}/ },
-  { kind: 'private key', pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----/ },
-  { kind: 'JSON web token', pattern: /\beyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}/ },
-  { kind: 'Silas Portals API token', pattern: /\bwb_[A-Za-z0-9_-]{40,}/ },
-]
+// The secret shapes live in the SDK (packages/sdk/src/secret-shapes.ts), where core's memory store
+// refuses the same ones (#151).
 
 /** A line containing this marker is not scanned; use it only for deliberate fake values. */
 export const ALLOW_MARKER = 'guard:allow-secret'
@@ -64,8 +57,8 @@ export function scanAddedLines(diff: string): SecretFinding[] {
       line = Number(/\+(\d+)/.exec(text)?.[1] ?? 0)
     } else if (text.startsWith('+')) {
       if (!text.includes(ALLOW_MARKER)) {
-        const hit = SECRET_PATTERNS.find((p) => p.pattern.test(text))
-        if (hit) findings.push({ file, line, kind: hit.kind })
+        const kind = secretShapeIn(text)
+        if (kind !== null) findings.push({ file, line, kind })
       }
       line++
     }

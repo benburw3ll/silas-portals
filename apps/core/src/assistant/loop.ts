@@ -48,9 +48,11 @@ import { callShape, deletesByOp, namedBy, switchKeys } from './named.ts'
 import { OUTSIDE_HOLD, PHOTO_CLOSE, PHOTO_OPEN, wrapOutside } from './outside.ts'
 import type { ProgressListener, TurnProgress } from './progress.ts'
 import { AUTOMATION_CHANGE_KIND, changesAutomation } from './automation-change.ts'
+import { MEMORY_FORGET_KIND, memoryChange } from './memory-forget.ts'
 import {
   ASSISTANT_PLUGIN,
   AUTOMATIONS_ACTION,
+  MEMORY_ACTION,
   needsNaming,
   offeredTools,
   RULES_ACTION,
@@ -271,16 +273,17 @@ export const refusalText = (category: string | null): string => {
 
 /**
  * Calls that are only for what the owner asks in a message (#977: the desktop is the owner's;
- * #293: so is an automation made, changed or removed): in a turn Silas started they are refused,
- * not held, so no Run button of its own making asks for them.
+ * #293: so is an automation made, changed or removed; #152: and a fact kept or forgotten): in a
+ * turn Silas started they are refused, not held, so no Run button of its own making asks for them.
  */
 const ownerAskedOnly = (action: string, input: unknown): boolean =>
-  action === SET_TILES_ACTION || changesAutomation(action, input)
+  action === SET_TILES_ACTION || changesAutomation(action, input) || memoryChange(action, input)
 
 /** The tools that may leave a question of core's, each with the one kind it may leave. */
 const ASKING: ReadonlyMap<string, string> = new Map([
   [RULES_ACTION, RULE_CHANGE_KIND],
   [AUTOMATIONS_ACTION, AUTOMATION_CHANGE_KIND],
+  [MEMORY_ACTION, MEMORY_FORGET_KIND],
 ])
 
 /** Each name once, with a count when it ran more than once. */

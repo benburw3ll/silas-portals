@@ -19,6 +19,7 @@ import {
   type OwnerProfile,
   type PluginAi,
   type PluginContext,
+  type PluginMemory,
   type PluginNudges,
   type PluginProposals,
   type PluginDb,
@@ -42,7 +43,8 @@ import {
 import type { Subscriber } from '../events/delivery.ts'
 import type { ScheduledJob } from '../jobs/scheduler.ts'
 import { errFields, type Logger } from '../log.ts'
-import { cleanValues, coreActionMay, mayOf, wantsOf } from '../masters/masters.ts'
+import { cleanValues, coreActionMay, mayOf, memoryOn, wantsOf } from '../masters/masters.ts'
+import { NO_MEMORY } from '../memory/portal.ts'
 import type { NudgeEngine } from '../nudges/engine.ts'
 import { ProposalError, type ProposalService } from '../proposals/service.ts'
 import type { SecretStore } from '../secrets/store.ts'
@@ -284,13 +286,36 @@ const NO_DB: PluginDb = unavailable('database')
  * ctx.proposals for one portal (#148): it can only propose, and always as itself. The source and
  * the portal are set here, never taken from the input, so a portal can't propose as Silas or as
  * another portal. A refusal is an ActionError with the inbox's code.
+ *
+ * A `memory` fact is suggested only under the portal itself and only while its memory is on
+ * (ADR-0076 decision 5): once approved, another portal's ctx.memory would read it, a channel
+ * outside `listens` and `uses`. The owner's Edit doesn't come through here, so it may still move
+ * a fact to another portal or to `general`.
  */
 function portalProposals(
   service: Pick<ProposalService, 'propose'>,
   pluginId: string,
+  learns: () => Promise<boolean>,
 ): PluginProposals {
   return {
     propose: async (input) => {
+      if (input.kind === 'memory') {
+        const portal = (input.payload as { portal?: unknown } | null | undefined)?.portal
+        if (portal !== pluginId) {
+          throw new ActionError(
+            'invalid_proposal',
+            'A portal suggests facts only under itself.',
+            409,
+          )
+        }
+        if (!(await learns())) {
+          throw new ActionError(
+            'invalid_proposal',
+            "This portal's memory is off: it suggests no facts.",
+            409,
+          )
+        }
+      }
       try {
         const row = await service.propose(
           {
@@ -408,11 +433,13 @@ export class PluginHost {
   readonly #browser: BrowserSource | null
   readonly #alerts: AlertService | null
   readonly #proposals: Pick<ProposalService, 'propose'> | null
+  readonly #memory: ((portal: string) => PluginMemory) | null
   readonly #nudges: (() => Pick<NudgeEngine, 'startRun' | 'switchedOn'> | undefined) | null
   readonly #extra: readonly ActionSource[]
   readonly #audit: CallAudit | null
   readonly #ownerMay: (action: string, portal?: string) => Promise<May | undefined>
   readonly #ownerWants: (portal: string) => Promise<Record<string, unknown>>
+  readonly #memoryOn: (portal: string) => Promise<boolean>
   readonly #now: () => Date
   readonly #stopping = new AbortController()
   readonly #watchers = new Set<CallWatcher>()
@@ -447,6 +474,8 @@ export class PluginHost {
       alerts?: AlertService
       /** The proposals inbox (#148); ctx.proposals is unavailable when not given. */
       proposals?: Pick<ProposalService, 'propose'>
+      /** A portal's own memory facts (#151), read-only; ctx.memory reads none when not given. */
+      memory?: (portal: string) => PluginMemory
       /** The nudge engine (#525), made after the host; ctx.nudges is unavailable when not given. */
       nudges?: () => Pick<NudgeEngine, 'startRun' | 'switchedOn'> | undefined
       /** Actions from outside the compiled-in plugins: the v0.1 bridge and the assistant. */
@@ -463,6 +492,11 @@ export class PluginHost {
        * The shipped "no goal" when unset.
        */
       ownerWants?: (portal: string) => Promise<Record<string, unknown>>
+      /**
+       * Whether a portal's memory is on now (#150), read afresh: a portal suggests facts only
+       * while it is. Its master's `learns.memory` when unset.
+       */
+      memoryOn?: (portal: string) => Promise<boolean>
       now?: () => Date
     },
   ) {
@@ -480,6 +514,7 @@ export class PluginHost {
     this.#browser = deps.browser ?? null
     this.#alerts = deps.alerts ?? null
     this.#proposals = deps.proposals ?? null
+    this.#memory = deps.memory ?? null
     this.#nudges = deps.nudges ?? null
     this.#extra = deps.extraActions ?? []
     this.#audit = deps.audit ?? null
@@ -489,6 +524,12 @@ export class PluginHost {
       ((portal) => {
         const master = registry.plugins.find((p) => p.manifest.id === portal)?.manifest.master
         return Promise.resolve(wantsOf(master, cleanValues({})))
+      })
+    this.#memoryOn =
+      deps.memoryOn ??
+      ((portal) => {
+        const master = registry.plugins.find((p) => p.manifest.id === portal)?.manifest.master
+        return Promise.resolve(memoryOn(master, cleanValues({})))
       })
     this.#now = deps.now ?? (() => new Date())
   }
@@ -628,7 +669,9 @@ export class PluginHost {
       proposals:
         this.#proposals === null
           ? unavailable('proposals')
-          : portalProposals(this.#proposals, pluginId),
+          : portalProposals(this.#proposals, pluginId, () => this.#memoryOn(pluginId)),
+      // Its own facts only: the id is the context's, never the caller's to choose.
+      memory: this.#memory?.(pluginId) ?? NO_MEMORY,
       nudges:
         this.#nudges === null ? unavailable('nudges') : portalNudges(this.#nudges, pluginId, chain),
       dataHome: this.#home,

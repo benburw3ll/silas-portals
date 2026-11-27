@@ -7,7 +7,8 @@
 //   answered by the assistant too, with the photo, after the portal's reply.
 // - A voice note (#212, ADR-0028) becomes text through the AI service, is shown back in one line,
 //   and is then handled as typed words (spoken()), never as a command.
-// - /reset, /rules, /day, /start and /help are core's; then plugins' commands.
+// - /reset, /rules, /memory, /day, /start and /help are core's; then plugins' commands. A plain
+//   "forget …" that names facts is core's too (#152): a question with buttons, and no AI.
 // - A message whose later change it doesn't name, or one sent with /hold, ends as a plan
 //   (ADR-0050, ADR-0056, #1002): the changes it names run at once ("tick A, B and C"), and what
 //   is held waits in one list message with Save and Cancel, edited in place as the
@@ -27,7 +28,7 @@
 // press made while core was away, is "late": a question to Silas runs with every call that would
 // change something held for a Run button, and a command, a claimed message or a button press is
 // asked about first ("This came in 3 h ago: /x. Run it now?"). Core's read-only commands (/help,
-// /start, /rules, /day) just answer.
+// /start, /rules, /memory, /day) and "forget …", which only asks, just answer.
 //
 // Outside content is data (#306). A voice note's words, a reply's quote, a forwarded message and
 // a photo are text the owner didn't type: the turn is told so (`outside`), the words go to Silas
@@ -96,6 +97,8 @@ import {
 } from './format.ts'
 import type { ProposalTelegram } from './proposals.ts'
 import { askRuleChange, type TurnConfirm } from '../assistant/rule-change.ts'
+import { registerMemoryPick } from '../assistant/memory-forget.ts'
+import { forgetReply, forgetWords, memoryReply, type MemoryDoor } from './memory.ts'
 import {
   fetchPhoto,
   PHOTO_FAILED_LINE,
@@ -302,6 +305,8 @@ Commands:
 /think &lt;question&gt; — ask with the larger model
 /hold &lt;your day&gt; — I list what I would save first; you save it with one press
 /rules — the rules I follow. Say "from now on …" to teach me a new one
+/memory [portal] — what I keep about you. Say "remember …" to keep a fact
+forget &lt;words&gt; — find a fact to forget; it goes only when you press Forget
 /proposals — what I suggest, waiting for your yes
 /day [YYYY-MM-DD] — how a day went, a line from each portal
 /automations — see your automations and switch them
@@ -438,6 +443,8 @@ export interface DispatchDeps {
    * change and a /hold end as one list with Save and Cancel. Without them a message runs as ever.
    */
   plans?: Pick<Plans, 'pressed' | 'cancelled' | 'sent' | 'belongs' | 'open' | 'end'> | null
+  /** Silas's memory (#152): /memory and "forget …"; without it, neither. */
+  memory?: MemoryDoor | null
 }
 
 export class TelegramDispatch {
@@ -452,6 +459,7 @@ export class TelegramDispatch {
   readonly #proposals: ProposalTelegram | null
   readonly #automations: { door: AutomationsDoor; timeZone: () => string } | null
   readonly #findings: FindingsStore | null
+  readonly #memory: MemoryDoor | null
   readonly #plans: Pick<Plans, 'sent' | 'open' | 'end'>
   /** Whether this door plans (ADR-0050): it has the plans and the questions for their buttons. */
   readonly #planning: boolean
@@ -483,6 +491,11 @@ export class TelegramDispatch {
     if (this.#confirms !== null) this.#proposals?.attach(this.#confirms)
     this.#automations = deps.automations ?? null
     this.#findings = deps.findings ?? null
+    this.#memory = deps.memory ?? null
+    // A fact is forgotten only on a press of the question "forget …" and /memory ask (#152).
+    if (this.#memory !== null && this.#confirms !== null) {
+      registerMemoryPick(this.#confirms, this.#memory.store, this.#log)
+    }
     const plans = deps.plans ?? null
     this.#planning = plans !== null && this.#confirms !== null
     // Never called while this door does not plan.
@@ -1246,6 +1259,13 @@ export class TelegramDispatch {
       return await this.#saveFinding(finding, late, chat)
     }
     if (!trimmed.startsWith('/')) {
+      // "forget …" (#152): the facts it names, found by keyword with no AI, before any portal's
+      // claim or Silas. Words after an Edit press are the proposal's; no match goes on as ever.
+      const forgot = attached === undefined ? await this.#forget(trimmed) : null
+      if (forgot !== null) {
+        name.command = 'forget'
+        return forgot
+      }
       // A plugin may take the whole message (a keyword of its own), so it never costs AI.
       const claimed = commands === null ? null : await commands.claim(trimmed, signal)
       if (commands !== null && claimed !== null) {
@@ -1316,6 +1336,10 @@ export class TelegramDispatch {
         return await this.#run(chat, cmd, arg, signal)
       case '/rules':
         return this.#rules()
+      // No AI, and nothing is forgotten here: a Forget button only asks (#152).
+      case '/memory':
+        if (this.#memory === null) return { text: UNKNOWN_COMMAND }
+        return await memoryReply(this.#memory, this.#confirms, arg)
       case '/proposals': {
         if (this.#proposals === null) return await this.#run(chat, cmd, arg, signal)
         const [first, ...rest] = await this.#proposals.list()
@@ -1411,6 +1435,17 @@ export class TelegramDispatch {
       ...(at === undefined ? {} : { at }),
     })
     return { text: SAVED }
+  }
+
+  /**
+   * "forget …" (#152): the question for the facts its keywords match, or null when it isn't one
+   * or nothing matches, so the message goes on. It only asks, so a late one is answered as well.
+   */
+  async #forget(text: string): Promise<Reply | null> {
+    if (this.#memory === null || this.#confirms === null) return null
+    const words = forgetWords(text)
+    if (words === null) return null
+    return await forgetReply(this.#memory, this.#confirms, words)
   }
 
   /** The question for a late command: "This came in 3 h ago: /x. Run it now?" (#86). */

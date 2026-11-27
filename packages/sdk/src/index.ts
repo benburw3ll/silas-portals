@@ -335,6 +335,8 @@ export type {
   ProposalKind as PortalProposalKind,
   ProposalReceipt,
 } from './proposals.ts'
+export type { PluginMemory, PortalFact } from './memory.ts'
+export { SECRET_SHAPES, secretShapeIn } from './secret-shapes.ts'
 export {
   cleanStatus,
   describeStatus,

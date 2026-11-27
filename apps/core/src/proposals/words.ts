@@ -6,7 +6,13 @@
 // fields and actions read as words (#812): an action by its contract's label, from the service.
 import { isParamRef, type AutomationSpec } from '@silas/sdk'
 import { actionName, fieldWords, nameWords } from '../automations/summary.ts'
-import type { AutomationPayload, MayPayload, NudgePayload, RulePayload } from './kinds.ts'
+import type {
+  AutomationPayload,
+  MayPayload,
+  MemoryPayload,
+  NudgePayload,
+  RulePayload,
+} from './kinds.ts'
 
 type Spec = AutomationSpec
 type Values = Readonly<Record<string, unknown>>
@@ -125,6 +131,11 @@ export function changeLine(kind: string, payload: unknown, label: ActionLabel = 
     const { action } = payload as MayPayload
     const name = actionName(action, label(action))
     return `${name.charAt(0).toUpperCase()}${name.slice(1)}: ask → auto`
+  }
+  if (kind === 'memory') {
+    const p = payload as MemoryPayload
+    const cls = p.sensitivity === undefined ? '' : `, class ${p.sensitivity}`
+    return `Remember (${p.portal}${cls}): ${JSON.stringify(p.text)}`
   }
   // Its own buttons (#513): what each one does, the same in both doors.
   if (kind === 'checkin') {
