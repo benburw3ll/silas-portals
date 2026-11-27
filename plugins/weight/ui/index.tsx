@@ -6,8 +6,8 @@
 // in two rows of three over the daily chart at the pane's width and taller, and what More holds
 // lies open under the weigh-in box: the weigh-ins of the chart's range as a table (date, weight,
 // change) beside the weekly averages and the logging heatmap. The Weigh-in and goal tile
-// (`cards`, at the end) is the slot card: a lamp that is lit once today has a weigh-in, the
-// 7-day average, the goal and how far the average is from it.
+// (`cards`, at the end) is the slot card: today's weight, the 7-day average, the goal and how
+// far the average is from it.
 import type { CoreError } from '@silas/sdk/client'
 import { useAction, useConnection, useOwner, useQuery } from '@silas/sdk/react'
 import {
@@ -920,41 +920,12 @@ function TileCell({
 }
 
 /**
- * The lamp: lit in the good tone, with a glow, once today has a weigh-in; a dark ring until
- * then. Its word under it says the same, so the colour is never the only sign.
- */
-function Lamp({ lit }: { lit: boolean }) {
-  return (
-    <span style={{ display: 'grid', minWidth: 0, justifyItems: 'start' }}>
-      <span style={{ display: 'grid', height: 20, alignItems: 'center' }}>
-        <span
-          data-weight-lamp={lit ? 'lit' : 'dark'}
-          aria-hidden
-          style={{
-            display: 'block',
-            width: 26,
-            height: 12,
-            borderRadius: 6,
-            boxSizing: 'border-box',
-            border: `1px solid ${lit ? 'var(--wb-tone-good-to)' : 'var(--wb-control-border)'}`,
-            background: lit ? 'var(--wb-tone-good)' : 'transparent',
-            boxShadow: lit ? '0 0 10px 1px var(--wb-tone-good)' : 'none',
-            transition: 'background-color 200ms, box-shadow 200ms, border-color 200ms',
-          }}
-        />
-      </span>
-      <span style={{ ...cellLabel, ...(lit ? tone('good') : {}) }}>
-        {lit ? 'Weighed in' : 'Not yet'}
-      </span>
-    </span>
-  )
-}
-
-/**
  * The Weigh-in and goal tile (the `goal` card view, ADR-0032), drawn in a 288 by 80 slot under
- * the portal's name: the lamp for today's weigh-in, then the 7-day average, the goal weight and
- * how far the average is from it, in the owner's unit. A press opens the body under the slot,
- * where the weigh-in box and the goal's Set are. The owner picks it; it fills no slot by default.
+ * the portal's name, four plain numbers in the owner's unit: today's weigh-in ("--" until
+ * there is one, which is how the tile says the day has none yet), the 7-day average, the goal
+ * weight and how far the average is from it. No colour but the good tone at the goal. A press
+ * opens the body under the slot, where the weigh-in box and the goal's Set are. The owner picks
+ * it; it fills no slot by default.
  */
 export function GoalCard() {
   const q = useQuery(dashboard, {}, { refreshOn: [updated] })
@@ -983,8 +954,10 @@ export function GoalCard() {
         boxSizing: 'border-box',
         cursor: 'pointer',
         display: 'grid',
-        gridTemplateColumns: 'auto repeat(3, minmax(0, 1fr))',
-        columnGap: 14,
+        // Each number as wide as its own words, spread over the tile's width.
+        gridTemplateColumns: 'repeat(4, auto)',
+        justifyContent: 'space-between',
+        columnGap: 10,
         alignItems: 'center',
         width: '100%',
         minWidth: 0,
@@ -995,7 +968,7 @@ export function GoalCard() {
         <span style={{ ...muted, fontSize: 12, gridColumn: '1 / -1' }}>{words}</span>
       ) : (
         <>
-          <Lamp lit={data.todayEntry !== null} />
+          <TileCell label="Today" value={data.todayEntry?.weight ?? null} />
           <TileCell label="7-day avg" value={data.avg7?.weight ?? null} />
           <TileCell label="Goal" value={goal?.weight ?? null} />
           <TileCell

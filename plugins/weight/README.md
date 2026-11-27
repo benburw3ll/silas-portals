@@ -12,7 +12,7 @@ The body is shown in the console's pane, kept open beside the console, or on the
 - **The sparkline:** the last 30 days of weigh-ins, with the high and low at its left and the first and last days under it. With fewer than two weigh-ins it is a flat empty line.
 - **The weigh-in box:** the field, the unit and the Log button. It asks before replacing today's weigh-in.
 - **In the desktop scene** (#388): the `scale` glyph and the glance view `trend`, a graph of the sparkline's points with the latest weight and the 30-day change, built by `weightTrend` in `glance.ts`, which the sparkline draws from too.
-- **The Weigh-in and goal tile** (the card `goal`, ADR-0032; the owner picks it, it fills no slot by default): a lamp that is lit green once today has a weigh-in ("Weighed in") and dark until then ("Not yet"), then the 7-day average, the goal weight and how far the average is from it. A press opens the body under the tile.
+- **The Weigh-in and goal tile** (the card `goal`, ADR-0032; the owner picks it, it fills no slot by default): four plain numbers: today's weight ("--" until today has a weigh-in), the 7-day average, the goal weight and how far the average is from it. A press opens the body under the tile.
 - **More** (closed by default): the daily chart with its 7-day average over 30d, 90d, 1y or All; the weekly averages over 12 weeks; and the 12-week logging heatmap with the streak.
 
 ## Goal weight

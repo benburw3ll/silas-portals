@@ -312,7 +312,7 @@ describe('the Weight widget', () => {
     ])
   })
 
-  it('the Weigh-in and goal tile lights its lamp once today has a weigh-in', async () => {
+  it('the Weigh-in and goal tile shows today, the 7-day average, the goal and what is left', async () => {
     const Tile = cards.goal
     const draw = (d: z.input<typeof Dashboard>) => {
       client = new MockCore().handle(dashboard, () => d).client({ plugin: 'weight' })
@@ -323,24 +323,22 @@ describe('the Weight widget', () => {
       )
     }
     const first = draw(data({ goal: { weight: 175, toGo: 4.6, reached: false } }))
-    const tile = await screen.findByRole('button', { name: /Not yet/ })
-    expect(tile.textContent).toBe('Not yet179.67-day avg175.0Goal4.6lbs to go')
-    expect(
-      first.container.querySelector('[data-weight-lamp]')?.getAttribute('data-weight-lamp'),
-    ).toBe('dark')
+    // No weigh-in today: its place reads "--", and nothing on the tile is coloured.
+    const tile = await screen.findByRole('button', { name: /Today/ })
+    expect(tile.textContent).toBe('--Today179.67-day avg175.0Goal4.6lbs to go')
+    expect(tile.innerHTML).not.toContain('--wb-tone')
     first.unmount()
     client?.close()
 
     // Weighed, at the goal, and no average yet reads "--" rather than a made-up number.
-    const second = draw(
+    draw(
       data({
         todayEntry: { weight: 175, loggedAt: null },
         avg7: null,
         goal: { weight: 175, toGo: 0, reached: true },
       }),
     )
-    const lit = await screen.findByRole('button', { name: /Weighed in/ })
-    expect(lit.textContent).toBe('Weighed in--7-day avg175.0Goal0.0At goal')
-    expect(second.container.querySelector('[data-weight-lamp="lit"]')).not.toBeNull()
+    const weighed = await screen.findByRole('button', { name: /Today/ })
+    expect(weighed.textContent).toBe('175.0Today--7-day avg175.0Goal0.0At goal')
   })
 })
