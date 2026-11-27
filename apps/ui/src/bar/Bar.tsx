@@ -106,6 +106,8 @@ const FIELD_BORDER = 2
 export const MAX_LINES = 6
 const FIELD_MIN = LINE_H + FIELD_EDGE
 const FIELD_MAX = MAX_LINES * LINE_H + FIELD_EDGE
+/** The thread counts as at its newest entry within this many pixels of its end. */
+const AT_END_PX = 24
 /** The plate around what is above the row: its padding and border, top and bottom together. */
 export const ABOVE_EDGE = 12
 
@@ -351,11 +353,34 @@ export function Bar({ shell }: { shell: BarShell }) {
     shell.grow(want)
   })
 
-  // The newest entry is in view: after a turn, a Save, and when the chat opens.
+  // The newest entry is in view: after a turn, a Save, when the chat opens, and when a plan
+  // comes or goes under the thread.
   useEffect(() => {
     const el = log.current
     if (chatShown && el !== null) el.scrollTop = el.scrollHeight
-  }, [chatShown, entries.length, busy, chatError])
+  }, [chatShown, entries.length, busy, chatError, plan?.id])
+
+  // It stays in view while the thread's box changes size: a plan pinned under it takes room at
+  // once, and the shell gives the window its new height a moment later, so without this the
+  // answer the plan belongs to sat cut off behind it. Only while the owner is at the newest
+  // entry: a thread scrolled back to read stays where it is.
+  useEffect(() => {
+    const el = log.current
+    if (!chatShown || el === null || typeof ResizeObserver === 'undefined') return
+    let atEnd = true
+    const onScroll = () => {
+      atEnd = el.scrollHeight - el.scrollTop - el.clientHeight <= AT_END_PX
+    }
+    const sized = new ResizeObserver(() => {
+      if (atEnd) el.scrollTop = el.scrollHeight
+    })
+    el.addEventListener('scroll', onScroll, { passive: true })
+    sized.observe(el)
+    return () => {
+      el.removeEventListener('scroll', onScroll)
+      sized.disconnect()
+    }
+  }, [chatShown])
 
   // The window got the keyboard (the owner's click, the hotkey, the strip's control): typing
   // goes to the field. Losing it folds a long draft (#991); the page never takes it back itself.

@@ -4,7 +4,9 @@
 // line says all they hold (#1117). What is shown as "will be saved" is each
 // item's `input` from core, never Silas's words, and the page only ticks and unticks: it never
 // edits an input. The list is the chat's one open plan, as core answers it after each turn. One
-// gold button saves what is left ticked; nothing is saved before it.
+// gold button saves what is left ticked; nothing is saved before it. The list scrolls by itself
+// when it is taller than its room, and the two buttons under it stay in view. Once saved, each
+// box gives way to a mark for how its item went.
 import { Button } from '@silas/ui'
 import { z } from 'zod'
 import styles from './Bar.module.css'
@@ -182,6 +184,26 @@ export function inputRows(input: unknown, depth = 0): InputRow[] {
   })
 }
 
+/**
+ * The gold button's words: "Save" while everything that waits is ticked (and with nothing
+ * ticked, when it is off), "Save 2 of 3" once something is left out.
+ */
+export const saveLabel = (kept: number, of: number): string =>
+  kept === 0 || kept === of ? 'Save' : `Save ${String(kept)} of ${String(of)}`
+
+/** What a Save came to: "Saved", or the counts when not everything was ("Saved 1 · 1 failed"). */
+export function savedLine(done: number, failed: number, left: number): string {
+  if (failed === 0 && left === 0) return 'Saved'
+  return [
+    done === 0 ? 'Nothing saved' : `Saved ${String(done)}`,
+    ...(failed > 0 ? [`${String(failed)} failed`] : []),
+    ...(left > 0 ? [`${String(left)} left out`] : []),
+  ].join(' · ')
+}
+
+/** The mark that stands where an item's box was once the plan is saved, by how it went. */
+export const RESULT_MARKS = { done: '✓', bad: '✕', left: '–' } as const
+
 export const cost = (n: number) => `$${n.toFixed(n > 0 && n < 0.01 ? 4 : 2)}`
 
 /** "14:05", in this machine's zone and its own way of writing a time. */
@@ -218,59 +240,75 @@ export function PlanView({
   const kept = plan.ticked.length
   const done = results === null ? 0 : [...results.values()].filter((r) => r.ok).length
   const failed = results === null ? 0 : results.size - done
-  const left = waiting(plan.items).length - (results?.size ?? 0)
+  const total = waiting(plan.items).length
+  const left = total - (results?.size ?? 0)
+  // One item needs no number: there is no "second one" to name.
+  const numbered = plan.items.length > 1
   return (
     <section
       className={styles.plan}
       aria-label={results === null ? 'Silas’s plan' : 'What was saved'}
     >
-      {byPortal(plan.items).map((group) => (
-        <div key={group.name} role="group" aria-label={group.name} className={styles.portalGroup}>
-          <h3 className={styles.cap}>{group.name}</h3>
-          {group.items.map((item) => {
-            const result = results?.get(item.n)
-            const ran = item.done === true
-            const ticked = ran || plan.ticked.includes(item.n)
-            return (
-              <div key={item.n} className={styles.item} data-ticked={ticked}>
-                <label className={styles.itemHead}>
-                  <input
-                    type="checkbox"
-                    checked={ticked}
-                    disabled={ran || !open || plan.saving}
-                    onChange={(e) => {
-                      onTick?.(item.n, e.currentTarget.checked)
-                    }}
-                  />
-                  {/* Its number, so "leave the second one out" names something on screen. */}
-                  <span className={styles.itemN}>{item.n}</span>
-                  {/* The portal's line in place of the label (#1117: "Tick Food A"). */}
-                  <span className={styles.itemLabel}>{shownOf(item)(item.line ?? item.label)}</span>
-                  {/* Core's mark (#306), in the warning tone until the plan is saved. */}
-                  {item.outside === true && !ran && results === null && (
-                    <span className={`${styles.itemResult} ${styles.waits}`}>{OUTSIDE_MARK}</span>
-                  )}
-                  {ran ? (
-                    <span className={styles.itemResult} data-tone="done">
-                      {RAN_BEFORE}
-                    </span>
-                  ) : (
-                    results !== null && (
-                      <span
-                        className={styles.itemResult}
-                        data-tone={result === undefined ? 'left' : result.ok ? 'done' : 'bad'}
-                      >
-                        {result === undefined ? LEFT_OUT : result.message}
+      <div className={styles.planItems}>
+        {byPortal(plan.items).map((group) => (
+          <div key={group.name} role="group" aria-label={group.name} className={styles.portalGroup}>
+            <h3 className={styles.cap}>{group.name}</h3>
+            {group.items.map((item) => {
+              const result = results?.get(item.n)
+              const ran = item.done === true
+              const ticked = ran || plan.ticked.includes(item.n)
+              const went =
+                ran || result?.ok === true ? 'done' : result === undefined ? 'left' : 'bad'
+              return (
+                <div key={item.n} className={styles.item} data-ticked={ticked}>
+                  <label className={styles.itemHead}>
+                    {results === null ? (
+                      <input
+                        type="checkbox"
+                        checked={ticked}
+                        disabled={ran || !open || plan.saving}
+                        onChange={(e) => {
+                          onTick?.(item.n, e.currentTarget.checked)
+                        }}
+                      />
+                    ) : (
+                      // Saved: nothing is left to tick, so a mark says how it went, as its words do.
+                      <span className={styles.itemMark} data-tone={went} aria-hidden="true">
+                        {RESULT_MARKS[went]}
                       </span>
-                    )
-                  )}
-                </label>
-                <ItemInput item={item} />
-              </div>
-            )
-          })}
-        </div>
-      ))}
+                    )}
+                    {/* Its number, so "leave the second one out" names something on screen. */}
+                    {numbered && <span className={styles.itemN}>{item.n}</span>}
+                    {/* The portal's line in place of the label (#1117: "Tick Food A"). */}
+                    <span className={styles.itemLabel}>
+                      {shownOf(item)(item.line ?? item.label)}
+                    </span>
+                    {/* Core's mark (#306), in the warning tone until the plan is saved. */}
+                    {item.outside === true && !ran && results === null && (
+                      <span className={`${styles.itemResult} ${styles.waits}`}>{OUTSIDE_MARK}</span>
+                    )}
+                    {ran ? (
+                      <span className={styles.itemResult} data-tone="done">
+                        {RAN_BEFORE}
+                      </span>
+                    ) : (
+                      results !== null && (
+                        <span
+                          className={styles.itemResult}
+                          data-tone={result === undefined ? 'left' : result.ok ? 'done' : 'bad'}
+                        >
+                          {result === undefined ? LEFT_OUT : result.message}
+                        </span>
+                      )
+                    )}
+                  </label>
+                  <ItemInput item={item} />
+                </div>
+              )
+            })}
+          </div>
+        ))}
+      </div>
       {plan.gone ? (
         <div className={styles.planFoot}>
           <p className={styles.waits} role="alert">
@@ -285,23 +323,27 @@ export function PlanView({
               {plan.error}
             </p>
           )}
-          <Button variant="primary" disabled={kept === 0 || plan.saving} onClick={onSave}>
-            {plan.saving ? 'Saving…' : `Save ${String(kept)}`}
-          </Button>
-          <Button disabled={plan.saving} onClick={onCancel}>
-            Cancel
-          </Button>
-          <span className={styles.cost}>
-            Silas · {cost(plan.usd)} · nothing is saved yet · runs out at {clock(plan.expires)} ·
-            Ctrl+Enter saves
+          {/* What the owner needs to know, quietly: nothing has happened, and until when it waits. */}
+          <span className={styles.planNote}>
+            Nothing is saved yet · waits until {clock(plan.expires)}
+          </span>
+          <span className={styles.planButtons}>
+            <Button disabled={plan.saving} onClick={onCancel}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              title="Save (Ctrl+Enter)"
+              disabled={kept === 0 || plan.saving}
+              onClick={onSave}
+            >
+              {plan.saving ? 'Saving…' : saveLabel(kept, total)}
+            </Button>
           </span>
         </div>
       ) : (
-        <p className={styles.cost} role="status">
-          {`Saved ${String(done)}`}
-          {failed > 0 && ` · ${String(failed)} failed`}
-          {left > 0 && ` · ${String(left)} left out`}
-          {` · Silas · ${cost(plan.usd)}`}
+        <p className={styles.planDone} role="status" data-tone={failed > 0 ? 'bad' : 'done'}>
+          {savedLine(done, failed, left)}
         </p>
       )}
     </section>
