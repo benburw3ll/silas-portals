@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The hub's rail and its eight pages (#613, #937; docs/design/v1-screens.md, section 7): the pages
+// The hub's rail and its nine pages (#613, #937, #152; docs/design/v1-screens.md, section 7): the pages
 // in order, Design only in a dev build (#587), the old pages' redirects, the waiting stud, and
 // each card of the design's inventory table on its new page.
 import { CoreClient } from '@silas/sdk/client'
@@ -72,7 +72,17 @@ async function renderHub(hash: string, { dev = false, waiting = 0 } = {}) {
   return within(screen.getByRole('navigation', { name: 'Hub pages' }))
 }
 
-const RAIL = ['Portals', 'Alerts', 'Desktop', 'Automations', 'Silas', 'Usage', 'Settings', 'System']
+const RAIL = [
+  'Portals',
+  'Alerts',
+  'Desktop',
+  'Automations',
+  'Silas',
+  'Memory',
+  'Usage',
+  'Settings',
+  'System',
+]
 
 afterEach(() => {
   cleanup()
@@ -81,7 +91,7 @@ afterEach(() => {
 })
 
 describe('the hub rail', () => {
-  it('lists the eight pages in order, with no Design page in a built hub', async () => {
+  it('lists the nine pages in order, with no Design page in a built hub', async () => {
     const nav = await renderHub('#/gallery')
     expect(nav.getAllByRole('link').map((a) => a.textContent)).toEqual(RAIL)
     // #/gallery is unknown to a built hub: it lands on Portals.

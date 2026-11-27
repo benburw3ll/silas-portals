@@ -9,6 +9,7 @@ export const OWNER_PAGE_IDS = [
   'desktop',
   'automations',
   'silas',
+  'memory',
   'usage',
   'settings',
   'system',

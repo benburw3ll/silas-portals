@@ -67,7 +67,16 @@ test('the console opens the hub on its own screen, every page works, and Escape 
   const [hub] = await Promise.all([context.waitForEvent('page'), open.click()])
   expect(new URL(hub.url()).hash).toBe('#/portals?scene=1')
   const nav = hub.getByRole('navigation', { name: 'Hub pages' })
-  const pages = ['Desktop', /^Automations/, 'Silas', 'Usage', 'Settings', 'System', 'Portals']
+  const pages = [
+    'Desktop',
+    /^Automations/,
+    'Silas',
+    'Memory',
+    'Usage',
+    'Settings',
+    'System',
+    'Portals',
+  ]
   for (const label of pages) {
     const link = nav.getByRole('link', { name: label })
     await link.click()

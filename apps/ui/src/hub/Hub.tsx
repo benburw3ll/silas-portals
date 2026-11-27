@@ -24,6 +24,7 @@ import plate from '../screen.module.css'
 import styles from './Hub.module.css'
 import sk from './HubSkin.module.css'
 import { INBOX } from './Inbox.tsx'
+import { MemoryPage } from './MemoryPage.tsx'
 import { PageIcon } from './PageIcon.tsx'
 import { PortalPage } from './PortalPage.tsx'
 import { PortalsPage } from './PortalsPage.tsx'
@@ -44,6 +45,7 @@ const OWNER_PAGES: Record<OwnerPageId, HubPage> = {
   desktop: { label: 'Desktop', Page: DesktopPage },
   automations: { label: 'Automations', Page: AutomationsPage },
   silas: { label: 'Silas', Page: SilasPage },
+  memory: { label: 'Memory', Page: MemoryPage },
   usage: { label: 'Usage', Page: UsagePage },
   settings: { label: 'Settings', Page: SettingsPage },
   system: { label: 'System', Page: SystemPage },

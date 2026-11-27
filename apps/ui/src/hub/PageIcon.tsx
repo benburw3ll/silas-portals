@@ -32,6 +32,12 @@ const ICONS: Record<PageId, ReactNode> = {
       <path d="M8.5 12.5 11 14M15.5 12.5 13 14" />
     </>
   ),
+  memory: (
+    <>
+      <rect x="5" y="3.5" width="14" height="17" rx="1.5" />
+      <path d="M8.5 8.5h7M8.5 12h7M8.5 15.5h4" />
+    </>
+  ),
   usage: <path d="M4 20V11M9.5 20V4M15 20v-7M20.5 20V8" />,
   settings: (
     <>
