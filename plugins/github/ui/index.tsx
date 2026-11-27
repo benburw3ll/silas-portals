@@ -7,7 +7,7 @@
 // for failing checks, runners all offline or a look that failed; amber only for what waits on the
 // owner; ready is quiet. In the panel family on its own; the page shows it in the console family
 // in the pane and kept open, where it fills the window's width and scrolls inside it. In the grown
-// console (ADR-0069) Pulls sets the repositories side by side and Board widens its rail, as kept.
+// console (ADR-0069) Pulls sets the repositories side by side and Board shows every lane's column.
 import { bodyViewKey, NOT_SET_UP } from '@silas/sdk'
 import type { CoreError } from '@silas/sdk/client'
 import { useAction, useConnection, useLatest, useQuery } from '@silas/sdk/react'

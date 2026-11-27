@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 // The Weight widget against a mock core, with synthetic data.
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
+import { WidgetPageContext } from '@silas/ui'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
 import { Dashboard, dashboard, log } from '../contract.ts'
@@ -45,11 +46,13 @@ function data(overrides: Partial<z.input<typeof Dashboard>> = {}): z.input<typeo
   }
 }
 
-function show(mock: MockCore) {
+function show(mock: MockCore, { grown = false }: { grown?: boolean } = {}) {
   client = mock.client({ plugin: 'weight' })
   return render(
     <CoreProvider client={client}>
-      <Widget />
+      <WidgetPageContext.Provider value={{ page: grown }}>
+        <Widget />
+      </WidgetPageContext.Provider>
     </CoreProvider>,
   )
 }
@@ -184,6 +187,49 @@ describe('the Weight widget', () => {
       expect(chart.getAttribute('width')).toBe('600')
       expect(chart.getAttribute('viewBox')).toMatch(/^0 0 600 /)
     }
+  })
+
+  it('grown, sets the stats in one row over the daily chart, with the history as a table', async () => {
+    const { container } = show(
+      new MockCore().handle(dashboard, () => data()),
+      { grown: true },
+    )
+    await screen.findByText('No weigh-in today')
+    expect(container.querySelector('[data-wb-page="wide"]')).not.toBeNull()
+    const stats = container.querySelector<HTMLElement>('[data-weight-tiles]')
+    expect(stats?.style.gridTemplateColumns).toBe('repeat(4, minmax(0, 1fr))')
+    for (const name of ['Current', 'Change 7d', 'Change 30d', 'Since start']) {
+      expect(stats?.contains(screen.getByRole('region', { name }))).toBe(true)
+    }
+    // Nothing folded: the daily chart is the chart, taller than More's, and no sparkline.
+    expect(container.querySelector('details')).toBeNull()
+    expect(screen.queryByRole('img', { name: /^Weight, last 30 days/ })).toBeNull()
+    const chart = screen.getByRole('img', { name: 'Daily weight over 30d' })
+    expect(Number(chart.getAttribute('height'))).toBeGreaterThan(120)
+
+    // The range's weigh-ins, newest first, each with its change from the one before.
+    const table = screen.getByRole('table', { name: 'Weigh-ins over 30d' })
+    expect(
+      within(table)
+        .getAllByRole('row')
+        .map((r) => r.textContent),
+    ).toEqual([
+      'DateWeightChange',
+      'Wed 3/4179.2 lbs−0.8',
+      'Sat 2/28180.0 lbs−1.0',
+      'Fri 2/20181.0 lbs--',
+    ])
+    // Its dates and numbers are in the number face.
+    const nums = [...table.querySelectorAll('[class*="_num_"]')].map((n) => n.textContent)
+    expect(nums.slice(0, 3)).toEqual(['3/4', '179.2', '−0.8'])
+    // The weekly averages and the heatmap lie open beside it.
+    expect(screen.getByRole('img', { name: 'Weekly averages over 12 weeks' })).toBeTruthy()
+    expect(screen.getByRole('region', { name: 'Logging consistency' })).toBeTruthy()
+
+    // One range rules the chart and the table.
+    await userEvent.click(screen.getByRole('button', { name: '90d' }))
+    expect(screen.getByRole('img', { name: 'Daily weight over 90d' })).toBeTruthy()
+    expect(screen.getByRole('table', { name: 'Weigh-ins over 90d' })).toBeTruthy()
   })
 
   it("logs a weigh-in, asking before replacing today's", async () => {

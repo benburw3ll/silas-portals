@@ -4,6 +4,8 @@
 import { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clock, GONE_LINE, LEFT_OUT, OUTSIDE_MARK, TILE_MARKS } from './Plan.tsx'
 import {
@@ -440,6 +442,23 @@ describe('the prompt', () => {
     fireEvent.keyDown(t.field, { key: 'Enter' })
     expect(t.calls).toEqual([])
     expect(t.field.value).toBe('still here')
+  })
+
+  it('lays its row out at any width the console has, open or grown: none is fixed (#1295)', async () => {
+    // The shell sizes the window to the console's width, three columns open and more grown; the
+    // page never assumes one. The field takes what is left beside the status and the Chat
+    // control, which keep their own size.
+    const css = await readFile(join(import.meta.dirname, 'Bar.module.css'), 'utf8')
+    const rule = (name: string) => new RegExp(`\\n\\.${name} \\{([^}]*)\\}`).exec(css)?.[1] ?? ''
+    for (const name of ['bar', 'row', 'field', 'status', 'above']) {
+      expect(rule(name), name).not.toBe('')
+      expect(rule(name), name).not.toMatch(/(^|[\s;])(max-)?width:/)
+    }
+    expect(rule('field')).toMatch(/\bflex: 1;/)
+    expect(rule('field')).toMatch(/\bmin-width: 0;/)
+    expect(rule('status')).toMatch(/\bflex: none;/)
+    const page = await readFile(join(import.meta.dirname, '..', '..', 'bar.html'), 'utf8')
+    expect(page).not.toMatch(/\bwidth:/)
   })
 })
 

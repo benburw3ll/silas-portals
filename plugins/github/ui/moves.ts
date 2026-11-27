@@ -1,13 +1,13 @@
-// The board's moves, planned before they are sent (#1247, #1248; ADR-0067): what the move action
-// is called with, and the order the body shows at once, until the board read after the move lands
-// or the move fails and the row goes back. Keys, buttons and drops all plan here, so they call the
+// The board's moves, planned before they are sent (#1247, #1248, #1305; ADR-0067): what the move
+// action is called with, and the order the body shows at once, until the board read after the move
+// lands or the move fails and the card goes back. Keys and drops all plan here, so they call the
 // same two actions the same way. The Done lane gives and takes nothing (a milestone gets there by
-// closing), the findings card stays where the board puts it, and the cards with no lane only move
-// among themselves or into a lane.
+// closing), the findings card stays first in its lane, and the cards with no lane only move among
+// themselves or into a lane.
 import type { z } from 'zod'
 import type { BoardCard, BoardIssue, moveCard, moveIssue } from '../contract.ts'
 
-/** The groups of the rail, as board.tsx makes them. */
+/** The board's columns, as board.tsx makes them. */
 export interface LaneGroup {
   key: string
   lane: { id: string; name: string; done: boolean } | null
@@ -33,6 +33,9 @@ export interface IssuePlan {
 const groupWith = (groups: readonly LaneGroup[], card: number) =>
   groups.findIndex((g) => g.cards.some((c) => c.number === card))
 
+/** The findings card: open bugs with no milestone, the one card that isn't a milestone. */
+const findings = (card: BoardCard | undefined) => card?.milestone === null
+
 /** Whether a card can move at all: not the findings card, not in the Done lane. */
 export function movable(groups: readonly LaneGroup[], card: BoardCard): boolean {
   if (card.milestone === null) return false
@@ -46,7 +49,8 @@ const takes = (target: LaneGroup, from: LaneGroup) =>
 
 /**
  * The card `card` placed in group `toKey`, right after card `after` (null: first). The cards are
- * the board's, every lane together in build order; the moved one takes the lane's id.
+ * the board's, every lane together in build order; the moved one takes the lane's id. The findings
+ * card stays first in its lane: first in a lane that starts with it is right after it.
  */
 export function placeCard(
   repo: string,
@@ -62,29 +66,31 @@ export function placeCard(
   const moved = cards.find((c) => c.number === card)
   if (from === undefined || to === undefined || moved === undefined) return null
   if (!movable(groups, moved) || !takes(to, from) || after === card) return null
-  if (after !== null && !to.cards.some((c) => c.number === after)) return null
+  const head = to.cards.find((c) => c.number !== card)
+  const place = after === null && findings(head) ? (head?.number ?? null) : after
+  if (place !== null && !to.cards.some((c) => c.number === place)) return null
   const sameLane = from.key === to.key
-  // Nothing changes: already first, or already right after `after`.
+  // Nothing changes: already first, or already right after `place`.
   const at = from.cards.findIndex((c) => c.number === card)
-  if (sameLane && (after === null ? at === 0 : from.cards[at - 1]?.number === after)) return null
+  if (sameLane && (place === null ? at === 0 : from.cards[at - 1]?.number === place)) return null
   const rest = cards.filter((c) => c.number !== card)
   const next: BoardCard = sameLane ? moved : { ...moved, lane: to.lane?.id ?? null }
   let index: number
-  if (after !== null) {
-    index = rest.findIndex((c) => c.number === after) + 1
+  if (place !== null) {
+    index = rest.findIndex((c) => c.number === place) + 1
   } else {
-    const first = to.cards.find((c) => c.number !== card)
-    index = first === undefined ? rest.length : rest.findIndex((c) => c.number === first.number)
+    index = head === undefined ? rest.length : rest.findIndex((c) => c.number === head.number)
   }
   rest.splice(index, 0, next)
-  const input: CardInput = { repo, card, after }
+  const input: CardInput = { repo, card, after: place }
   if (!sameLane && to.lane !== null) input.lane = to.lane.name
   return { input, cards: rest, to: to.key }
 }
 
 /**
- * Shift+↑ or ↓ on a card: one place up or down in its lane; at the lane's top or bottom, into the
- * lane above (at its end) or below (at its start). Never into or out of Done.
+ * Shift+↑ or ↓ on a card: one place up or down in its lane, the build order; at the lane's top
+ * (under the findings card, which stays first) or bottom, into the lane before it (at its end) or
+ * after it (at its start). Never into or out of Done.
  */
 export function stepCard(
   repo: string,
@@ -97,7 +103,8 @@ export function stepCard(
   const g = groups[gAt]
   if (g === undefined) return null
   const at = g.cards.findIndex((c) => c.number === card)
-  if (dir === -1 && at > 0) {
+  const top = findings(g.cards[0]) ? 1 : 0
+  if (dir === -1 && at > top) {
     return placeCard(repo, cards, groups, card, g.key, g.cards[at - 2]?.number ?? null)
   }
   if (dir === 1 && at < g.cards.length - 1) {
@@ -109,7 +116,31 @@ export function stepCard(
   return placeCard(repo, cards, groups, card, next.key, after)
 }
 
-/** A card to the end of another lane: a lane button, or a drop on the lane's heading. */
+/**
+ * Shift+← or → on a card: into the lane beside it that way, at the same row, or at that lane's
+ * end when it has fewer cards. Never into or out of Done, and never past a lane that can't take it.
+ */
+export function sideCard(
+  repo: string,
+  cards: readonly BoardCard[],
+  groups: readonly LaneGroup[],
+  card: number,
+  dir: -1 | 1,
+): CardPlan | null {
+  const gAt = groupWith(groups, card)
+  const g = groups[gAt]
+  const next = groups[gAt + dir]
+  if (g === undefined || next?.lane == null) return null
+  const at = g.cards.findIndex((c) => c.number === card)
+  const row = Math.min(at, next.cards.length)
+  const after = row <= 0 ? null : (next.cards[row - 1]?.number ?? null)
+  return placeCard(repo, cards, groups, card, next.key, after)
+}
+
+/**
+ * A card to the end of a lane, its own too: a drop on a column's heading, or on the room under its
+ * cards. A card already last in its own lane has nowhere to go.
+ */
 export function cardToLane(
   repo: string,
   cards: readonly BoardCard[],
@@ -118,10 +149,9 @@ export function cardToLane(
   toKey: string,
 ): CardPlan | null {
   const to = groups.find((g) => g.key === toKey)
-  const from = groups[groupWith(groups, card)]
-  if (to === undefined || to.lane === null || from?.key === to.key) return null
-  const last = to.cards[to.cards.length - 1]?.number ?? null
-  return placeCard(repo, cards, groups, card, toKey, last)
+  if (to === undefined) return null
+  const others = to.cards.filter((c) => c.number !== card)
+  return placeCard(repo, cards, groups, card, toKey, others[others.length - 1]?.number ?? null)
 }
 
 /** An issue placed right after another among its milestone's open issues (null: first). */

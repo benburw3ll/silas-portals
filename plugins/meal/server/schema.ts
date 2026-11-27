@@ -61,6 +61,22 @@ export const perfect = sqliteTable('meal_perfect', {
 })
 
 /**
+ * A past day's training put right (meal.train with a date, or the calendar's chips) on a day
+ * with no history record: the owner forgot it, or it came before the training log. One row a meal
+ * day (YYYY-MM-DD), the training as the state row's `trained` keeps it; clearing it deletes the
+ * row. Kept apart from meal_history so the day still reads as not tracked for food: the calendar's
+ * days and its training counts read it, the stats, the perfect days and the streak never do. A day
+ * with a record keeps its training in the record instead.
+ */
+export const training = sqliteTable('meal_training', {
+  date: text('date').primaryKey(),
+  trained: text('trained', { mode: 'json' }).$type<string[]>().notNull(),
+  /** UTC. */
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+})
+
+/**
  * Fail days: the meal days the owner counted as off the plan (the widget's Fail button,
  * meal.fail_day or /failday), one row a day by the meal day's date (YYYY-MM-DD). A fail day is
  * never perfect. Taking it back deletes its row.

@@ -26,6 +26,8 @@ import {
   train,
 } from '../contract.ts'
 import { nextFood } from '../glance.ts'
+import { musclesOf } from '../muscles.ts'
+import { BodyPair } from '../ui/figure.tsx'
 import Widget, { cards, compactLine, FailTile } from '../ui/index.tsx'
 
 type Data = z.input<typeof dashboard.output>
@@ -121,7 +123,15 @@ function eight(): Data {
 type Weeks = z.input<typeof recent.output>
 
 function history(): Weeks {
-  const none = { trained: [], missed: [], weight: null }
+  const none = {
+    trained: [],
+    missed: [],
+    weight: null,
+    recovery: null,
+    strain: null,
+    sleepHours: null,
+    sleepPct: null,
+  }
   const days = Array.from({ length: 28 }, (_, i) => {
     const date = new Date(Date.UTC(2026, 1, 9 + i)).toISOString().slice(0, 10)
     const day = DAYS[i % 7] ?? 'Mon'
@@ -160,7 +170,14 @@ function trainedWeeks(): Weeks {
   set('2026-02-27', { state: 'partial', done: 3, due: 4, trained: ['Zumba'], missed: ['Gone'] })
   set('2026-02-28', { state: 'failed', done: 1, due: 4, missed: ['Gone'] })
   set('2026-03-01', { state: 'perfect', done: 4, due: 4, trained: ['Rest'] })
-  set('2026-03-02', { trained: ['Pull'], weight: 180.44 })
+  set('2026-03-02', {
+    trained: ['Pull'],
+    weight: 180.44,
+    recovery: 62,
+    strain: 11.4,
+    sleepHours: 7 + 10 / 60,
+    sleepPct: 81,
+  })
   set('2026-03-03', {
     state: 'partial',
     done: 2,
@@ -168,7 +185,7 @@ function trainedWeeks(): Weeks {
     trained: ['Back & Traps'],
     missed: ['Lunch box: Frobnut rice (1 cup)', 'Wibble soup (1 bowl)'],
   })
-  set('2026-03-04', { trained: ['Push'], weight: 179.9 })
+  set('2026-03-04', { trained: ['Push'], weight: 179.9, strain: 3.2 })
   w.weightUnit = 'lb'
   w.training = [
     { split: 'Push', days: 1, last: '2026-03-04' },
@@ -802,6 +819,8 @@ describe('the calendar under This week', () => {
     expect(await screen.findByText('Wednesday · Mar 4')).toBeTruthy()
     expect(panel().getByText('Today · 1 of 4')).toBeTruthy()
     expect(panel().getByText(reads('Weight 179.9 lb'))).toBeTruthy()
+    // Only the parts WHOOP has: today's strain so far.
+    expect(panel().getByText(reads('Strain 3.2'))).toBeTruthy()
     expect(dayButton('Wed 4 Mar').getAttribute('aria-pressed')).toBe('true')
     // The checklist shows today already.
     expect(panel().queryByRole('button', { name: "Show this day's list" })).toBeNull()
@@ -819,18 +838,28 @@ describe('the calendar under This week', () => {
     expect(panel().getByText('Wibble soup')).toBeTruthy()
     expect(panel().getByText('Back & Traps')).toBeTruthy()
     expect(panel().getByText('No weigh-in')).toBeTruthy()
+    // WHOOP has nothing for the day: no line.
+    expect(panel().queryByText(/Recovery|Strain/)).toBeNull()
 
     fireEvent.click(dayButton('Mon 2 Mar'))
     expect(panel().getByText('Perfect')).toBeTruthy()
     expect(panel().getByText('Nothing missed')).toBeTruthy()
     expect(panel().getByText(reads('Weight 180.4 lb'))).toBeTruthy()
+    // WHOOP's numbers in the number face, the recovery in its zone (62: yellow).
+    const whoop = panel().getByText(reads('Recovery 62% · Sleep 7 h 10 min · Strain 11.4'))
+    expect(nums(whoop)).toEqual(['62', '7', '10', '11.4'])
+    expect(within(whoop).getByText('62').closest('[style*="--wb-tone-warn"]')).not.toBeNull()
+    expect(dayButton('Mon 2 Mar').getAttribute('aria-label')).toBe(
+      'Mon 2 Mar: perfect, 4 of 4, trained Pull, 180.4 lb, recovery 62%, sleep 7 h 10 min, strain 11.4',
+    )
     // A day of this week shows its list on the checklist above.
     fireEvent.click(panel().getByRole('button', { name: "Show this day's list" }))
     expect(screen.getByRole('meter', { name: '1 of 6 foods on Mon' })).toBeTruthy()
     expect(panel().queryByRole('button', { name: "Show this day's list" })).toBeNull()
 
     fireEvent.click(dayButton('Sat 28 Feb'))
-    expect(panel().getByText('Fail day')).toBeTruthy()
+    // The head's state (the Fail day switch under it says the same).
+    expect(panel().getByText('Fail day', { selector: 'span' })).toBeTruthy()
     expect(panel().getByText('No training logged')).toBeTruthy()
     // Last week's days have no list to show.
     expect(panel().queryByRole('button', { name: "Show this day's list" })).toBeNull()
@@ -842,15 +871,15 @@ describe('the calendar under This week', () => {
     await screen.findByRole('region', { name: 'Lunch box' })
     fold('This week')
     await screen.findByRole('region', { name: 'The day' })
-    // A split day lights its muscles, front and back: the traps' two plates in front, and the
-    // traps and the back's three behind.
+    // A split day lights its muscles, front and back: "Back & Traps" the traps' two plates in
+    // front, and behind the traps, the mid back, the two lats and the lower back.
     const tue = dayButton('Tue 3 Mar')
     expect(tue.querySelector('svg[data-view="front"]')).not.toBeNull()
     expect(tue.querySelector('svg[data-view="back"]')).not.toBeNull()
-    expect(lit(tue)).toBe(6)
+    expect(lit(tue)).toBe(7)
     // A name that lights nothing lights everything, faint.
     const fri = dayButton('Fri 27 Feb')
-    expect(fri.querySelector<SVGElement>('svg[data-view="front"]')?.style.opacity).toBe('0.45')
+    expect(fri.querySelector<SVGElement>('svg[data-view="front"]')?.style.opacity).toBe('0.6')
     expect(lit(fri)).toBeGreaterThan(lit(tue))
     expect(dayButton('Sun 1 Mar').querySelector('svg[data-view="rest"]')).not.toBeNull()
     expect(dayButton('Sat 28 Feb').querySelector('svg[data-view="fail"]')).not.toBeNull()
@@ -861,6 +890,58 @@ describe('the calendar under This week', () => {
     const thu = dayButton('Thu 5 Mar')
     expect(thu.hasAttribute('disabled')).toBe(true)
     expect(thu.querySelector('svg')).toBeNull()
+  })
+
+  it('puts a past day’s training and fail day right from its panel, and the grid shows it at once', async () => {
+    let weeks = trainedWeeks()
+    const put = (date: string | undefined, change: Partial<Weeks['days'][number]>) => {
+      weeks = { ...weeks, days: weeks.days.map((d) => (d.date === date ? { ...d, ...change } : d)) }
+    }
+    const mock = show(data, false, () => weeks)
+    mock.handle(train, (input) => {
+      put(input.date, { trained: input.split })
+      return { ok: true, result: 'Logged.', trained: input.split }
+    })
+    mock.handle(failDay, (input) => {
+      put(input.date, { state: input.failed ? 'failed' : 'untracked' })
+      return {
+        ok: true,
+        result: 'Counted.',
+        date: input.date ?? '2026-03-04',
+        failed: input.failed,
+        failDays: 1,
+      }
+    })
+    await screen.findByRole('region', { name: 'Lunch box' })
+    fold('This week')
+    await screen.findByRole('region', { name: 'The day' })
+    // Today's chips are under the checklist, not in the panel.
+    expect(panel().queryByRole('group', { name: /^Trained on/ })).toBeNull()
+    expect(panel().queryByRole('switch', { name: 'Fail day' })).toBeNull()
+    // A day not tracked: a chip logs its training, and its cell shows the figure at once.
+    fireEvent.click(dayButton('Tue 24 Feb'))
+    expect(panel().getByText("This day's food wasn't logged.")).toBeTruthy()
+    const chips = within(panel().getByRole('group', { name: 'Trained on Tuesday' }))
+    expect(chips.getAllByRole('button').map((b) => b.textContent)).toEqual(['Push', 'Pull', 'Rest'])
+    fireEvent.click(chips.getByRole('button', { name: 'Pull' }))
+    await waitFor(() => {
+      expect(dayButton('Tue 24 Feb').getAttribute('aria-label')).toBe(
+        'Tue 24 Feb: not tracked, trained Pull',
+      )
+    })
+    expect(lit(dayButton('Tue 24 Feb'))).toBeGreaterThan(0)
+    expect(inputs(mock, 'meal.train')).toEqual([{ split: ['Pull'], date: '2026-02-24' }])
+    // Its Fail day switch.
+    const fail = panel().getByRole('switch', { name: 'Fail day' })
+    expect(fail.getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(fail)
+    await waitFor(() => {
+      expect(dayButton('Tue 24 Feb').querySelector('svg[data-view="fail"]')).not.toBeNull()
+    })
+    expect(inputs(mock, 'meal.fail_day')).toEqual([{ failed: true, date: '2026-02-24' }])
+    expect(panel().getByRole('switch', { name: 'Fail day' }).getAttribute('aria-checked')).toBe(
+      'true',
+    )
   })
 
   it('lists the training over the four weeks, and says how to log it when there is none', async () => {
@@ -886,8 +967,84 @@ describe('the calendar under This week', () => {
         'No training logged yet. Tap what you trained under the checklist, or tell Silas.',
       ),
     ).toBeTruthy()
-    // Weight off: no weight line at all.
+    // Weight and WHOOP off: no weight line and no WHOOP line at all.
     expect(panel().queryByText(/weigh-in|Weight/)).toBeNull()
+    expect(panel().queryByText(/Recovery|Strain/)).toBeNull()
+  })
+})
+
+describe('the body growing to its page', () => {
+  it('paints the calendar in its first frame when the pane grows, never "Loading…"', async () => {
+    const mock = new MockCore().handle(dashboard, () => data()).handle(recent, () => trainedWeeks())
+    const core = mock.client({ plugin: 'meal' })
+    client = core
+    const at = (page: boolean) => (
+      <CoreProvider client={core}>
+        <WidgetPageContext.Provider value={{ page, popIn: () => undefined }}>
+          <Widget />
+        </WidgetPageContext.Provider>
+      </CoreProvider>
+    )
+    const view = render(at(false))
+    await screen.findByRole('region', { name: 'Lunch box' })
+    // In the pane with This week folded, the four weeks are read already, once.
+    await waitFor(() => {
+      expect(inputs(mock, 'meal.recent')).toEqual([{}])
+    })
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 20))
+    })
+    view.rerender(at(true))
+    // The grown page's first frame: the calendar's days, and no loading text.
+    expect(screen.getByTestId('meal-page')).toBeTruthy()
+    expect(screen.queryByText('Loading…')).toBeNull()
+    expect(screen.getByRole('button', { name: /^Wed 4 Mar: / })).toBeTruthy()
+  })
+})
+
+describe('the body figure', () => {
+  /** The plates a day's names light, by view, path and side (a twin is a plate of its own). */
+  const litPlates = (names: string[]) => {
+    const { container, unmount } = render(<BodyPair lit={new Set(musclesOf(names))} height={132} />)
+    const plates = [...container.querySelectorAll('path[fill="var(--wb-tone-info)"]')].map(
+      (p) =>
+        `${p.closest('svg')?.getAttribute('data-view') ?? ''}|${p.getAttribute('d') ?? ''}|${p.getAttribute('transform') ?? ''}`,
+    )
+    unmount()
+    return plates
+  }
+
+  it('lights different plates for a pull day and a back day, and a push day and a chest day', () => {
+    // Pull: the traps (two in front, one behind), the rear delts, the lats, the mid back and
+    // the biceps. Back: the lats, the mid back and the lower back.
+    expect(litPlates(['Pull'])).toHaveLength(10)
+    expect(litPlates(['Back'])).toHaveLength(4)
+    expect(litPlates(['Pull'])).not.toEqual(expect.arrayContaining(litPlates(['Back'])))
+    // Push: the front delts, the chest and the triceps; Chest: the chest alone.
+    expect(litPlates(['Push'])).toHaveLength(6)
+    expect(litPlates(['Chest'])).toHaveLength(2)
+    expect(litPlates(['Push'])).not.toEqual(litPlates(['Chest']))
+  })
+
+  it('lights the rear delts, the lats, the lower back and the obliques apart; a region all of it', () => {
+    expect(litPlates(['Rear delts'])).toHaveLength(2)
+    expect(litPlates(['Lats'])).toHaveLength(2)
+    expect(litPlates(['Lower back'])).toHaveLength(1)
+    // The obliques in front and behind.
+    expect(litPlates(['Obliques'])).toHaveLength(4)
+    // Each part of them is in the region's plates.
+    for (const [region, parts] of [
+      ['Shoulders', ['Front delts', 'Rear delts']],
+      ['Back', ['Lats', 'Lower back']],
+      ['Core', ['Abs', 'Obliques']],
+    ] as const) {
+      expect(litPlates([region])).toEqual(
+        expect.arrayContaining(parts.flatMap((p) => litPlates([p]))),
+      )
+    }
+    // Legs: the glutes, the adductors front and back, the quads, the hamstrings, and the calves,
+    // one plate a side in front and two heads behind.
+    expect(litPlates(['Legs'])).toHaveLength(16)
   })
 })
 

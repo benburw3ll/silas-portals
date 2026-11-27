@@ -186,10 +186,31 @@
   animation: cue-hold 1400ms ease-out both;
 }
 
+/* A tile in trouble (#1299): once the arc is round, the same ring glows softly in the tile's tone,
+   breathing about every 3 s, until its portal is opened or its tone is good or neutral again. Low
+   contrast, on the border only, and the tile's size never changes. */
+.place[data-cue='glow']::after,
+.place[data-cue='held']::after {
+  background: var(--cue-color);
+  animation: cue-breathe 3s ease-in-out infinite;
+}
+
+/* Under reduced motion it holds the tone at one strength until it clears. */
+.place[data-cue='held']::after {
+  opacity: 0.4;
+  animation: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .place[data-cue]::after {
     background: var(--cue-color);
     animation: cue-hold 1400ms ease-out both;
+  }
+
+  .place[data-cue='glow']::after,
+  .place[data-cue='held']::after {
+    opacity: 0.4;
+    animation: none;
   }
 }
 
@@ -209,6 +230,17 @@
     --cue-turn: 360deg;
 
     opacity: 0;
+  }
+}
+
+@keyframes cue-breathe {
+  0%,
+  100% {
+    opacity: 0.16;
+  }
+
+  50% {
+    opacity: 0.48;
   }
 }
 

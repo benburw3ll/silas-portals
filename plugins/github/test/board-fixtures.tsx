@@ -1,7 +1,7 @@
-// Two invented boards for the Board view's tests (#1246, #1247, #1248), on MockCore: alpha with
-// four lanes (Later and Done folded), a findings card, a milestone waiting on the owner, one past
-// its due day and a card with no lane; beta with one milestone. Every name here is made up.
-import { cleanup, render, screen } from '@testing-library/react'
+// Two invented boards for the Board view's tests (#1246, #1247, #1248, #1305), on MockCore: alpha
+// with four lanes (Later and Done folded), a findings card, a milestone waiting on the owner, one
+// past its due day and a card with no lane; beta with one milestone. Every name here is made up.
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
@@ -244,16 +244,27 @@ export function show(mock: MockCore, view: 'board' | 'pulls' | null = 'board', e
   return mock
 }
 
-/** A milestone's row in the rail. */
+/** A milestone's card on the board. */
 export function row(number: number): HTMLElement {
   const el = document.querySelector<HTMLElement>(`[data-card="${String(number)}"]`)
-  if (el === null) throw new Error(`No row for card ${String(number)}`)
+  if (el === null) throw new Error(`No card ${String(number)}`)
   return el
 }
 
-/** The row picked in the rail: its card number. */
+/** The card picked on the board: its number. */
 export const pickedCard = () =>
   document.querySelector('[data-card][aria-current="true"]')?.getAttribute('data-card') ?? null
+
+/** The board's columns, once the boards are read. */
+export const lanes = () => screen.findByRole('group', { name: 'Lanes' })
+
+/** The cards of a lane's column, top to bottom. */
+export const lane = (name: string) =>
+  [
+    ...screen
+      .getByRole('group', { name: 'Lanes' })
+      .querySelectorAll(`section[aria-label="${name}"] [data-card]`),
+  ].map((e) => Number(e.getAttribute('data-card')))
 
 /** The picked issue: its number. */
 export const pickedIssue = () =>
@@ -262,5 +273,13 @@ export const pickedIssue = () =>
     ?.closest('[data-issue]')
     ?.getAttribute('data-issue') ?? null
 
-/** The pane. */
+/** The panel over the board's right side. */
 export const pane = () => screen.getByRole('region', { name: 'Picked milestone' })
+
+/** A press on a card, and its panel with its open issues read. */
+export async function openPanel(card: number): Promise<HTMLElement> {
+  fireEvent.click(row(card))
+  const p = await screen.findByRole('region', { name: 'Picked milestone' })
+  await within(p).findByRole('list', { name: 'Open issues' })
+  return p
+}

@@ -249,43 +249,50 @@ Pop-out, close, the score control; per goal Change time, then each bulb's Delete
 
 ## 9. The GitHub portal's board (O38)
 
-The owner's picks of 2026-11-26. The GitHub body gets a second view, **Board**, beside the pull requests. It has a tab for every repo that has a board on one of the owner's GitHub Projects. Each tab is laid out as a rail and a pane, the console's own split. The names below are examples; code and tests use made-up repos.
+The owner's picks of 2026-11-26. The GitHub body gets a second view, **Board**, beside the pull requests. It has a tab for every repo that has a board on one of the owner's GitHub Projects. Each tab is a board as on GitHub Projects: a column per lane, a card per milestone, and a card's issues in a panel that slides in over the board's right side (the owner's three sketches, #1305). The names below are examples; code and tests use made-up repos.
 
 ```
  GITHUB          Pulls  [Board]        Updated 16:09 · 4,812 left    ↻  ▣  ×
  1 Example App •   2 Example Tools   3 Example Site
  ━━━━━━━━━━━━━
- EVERYDAY                  7 │ O22  The desktop as a console
-   Findings                4 │ ▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▱▱  70/75 · 5 open
-▌  O22 The desktop as… 70/75 │ Everyday 1 of 7                 GitHub ↗
-   O27 A prompt on th… 18/19 │ ↑ ↓    Everyday  Advanced  Later
-   O19 Red Light: a r… 20/21 │ ──────────────────────────────────────────
-   O2  A safe base  •  16/18 │ #1172  Tiles redraw on a display change
- ADVANCED                  8 │ #1166  A rail value cut mid-word
-   O29 A conversatio…  7/11  │ #1140  Second monitor at 150%  •
-   O31 An Amazon por… 25/25  │ ▸ Closed 70
- LATER                   5 ▸ │
- DONE                      ▸ │
- ↑↓ pick · ⇧↑↓ move · drag · 1–9 repo · o GitHub
+ EVERYDAY               7   ADVANCED               8    5   9
+ ┌──────────────────────┐   ┌──────────────────────┐    L   D
+ │ Findings             │   │ O29                • │    A   O
+ │ 4 open, no milestone │   │ A conversation       │    T   N
+ └──────────────────────┘   │ portal               │    E   E
+ ┌──────────────────────┐   │                 7/11 │    R
+ │ O22                  │   │ ▰▰▰▰▰▰▰▰▰▰▰▰▱▱▱▱▱▱▱▱ │
+ │ The desktop as a     │   └──────────────────────┘
+ │ console              │   ┌──────────────────────┐
+ │                70/75 │   │ O31       Due 18 Nov │
+ │ ▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▱ │   │ An Amazon portal     │
+ └──────────────────────┘   │                25/27 │
+                            │ ▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▱ │
+                            └──────────────────────┘
+ ↑↓←→ pick · ⇧ arrows move · drag · Enter issues · Esc close · 1–9 repo · o GitHub
 ```
 
-### The rail: milestones by lane
+### The board: a column per lane
 
-- **Lanes and rows:** the lanes come from the Project's Lane field options, in their order. Each lane is a heading with its count. Under it, one row per milestone card in the Project's order, which is the build order. A row shows the code, the name cut to fit, and closed over all. Later and Done start folded. Done is read-only, because a milestone gets there by closing.
-- **Picking:** ↑ ↓ (or j k) pick a row, and the pane shows that milestone at once, with no extra click. 1–9 switch repos. `o` opens the picked milestone or issue on GitHub.
-- **Moving:** Shift+↑ ↓ moves the picked row. At the top or bottom of a lane it moves into the next lane. The pane's ↑ ↓ buttons and lane buttons do the same with the mouse, and a row can be dragged within a lane or onto another lane's heading. Each move saves at once. A failure puts the row back and shows one red line.
+- **Columns:** the lanes come from the Project's Lane field options, in their order, one column each, side by side. A column's heading is the lane's name and its milestones' count. Cards with no lane make a last column, "No lane". A lane that starts folded (Later and Done) is a thin column with its count and its name on end, and a press opens it; a press on an open column's heading folds it again. Done is read-only, because a milestone gets there by closing.
+- **Cards:** one per milestone, in the Project's order, which is the build order. A card shows the code, the name on up to two lines (whole on hover), and a bar with closed of all; an amber dot when something on it waits on the owner, and its due date in red once it is past. The findings card (open bugs with no milestone) stays first in its lane: nothing is placed above it.
+- **Sizes:** in the console's pane each column keeps 220 px, and the board scrolls sideways inside itself, stopping at a column's edge. In the grown console the columns share the width, at least 200 px and at most 340 px each, so four lanes show side by side in a 951 px pane with no sideways scroll.
+- **Picking:** ↑ ↓ (or j k) pick a card in its column. ← → change column, to the same row or the column's last card. Home and End go to a column's ends. 1–9 switch repos. `o` opens the picked milestone or issue on GitHub.
+- **Moving:** Shift+↑ ↓ moves the picked card in the build order; at the top or bottom of a lane it moves into the lane before or after. Shift+← → moves it into the lane beside it, at the same row. A card can be dragged within its column or onto another one: a violet line shows where it will land, and it lands there, the lane and the place in one move. A drop on a column's heading, or on the room under its cards, puts the card at that lane's end. Each move saves at once. A failure puts the card back and shows one red line. Nothing moves a card but the owner's drag, key or press.
 
-### The pane: the picked milestone
+### The panel: a card's issues
 
+- **Opening and closing:** a press on a card, or Enter, slides a panel in over the board's right side. It is about 420 px wide, and never so wide that it hides the first column. The board is dimmed under it but stays a drop target. With reduced motion the panel is there at once, with no slide. Enter puts the keys on the issues and ← takes them back to the board; while it is open the panel follows the pick. Escape, the × control, a click on the board outside a card, or a second press on the card closes it.
 - **Header:** the milestone's name, a bare progress bar (neutral; never `levelTone`, so a new milestone at 2/40 does not read as failing), its place ("Everyday 1 of 7"), and GitHub ↗.
-- **Issues:** the open issues in the card's order, each with its number, title and age. Closed issues are folded under "Closed n".
-- **Moving issues:** an issue moves within the milestone with Shift+↑ ↓ or drag, and to another milestone with "Move to O__" (a picker of the repo's open milestones) or by dragging it onto a row in the rail. A moved issue lands under its new milestone's card within a minute, through the repo's own milestone-cards workflow.
+- **Issues:** the open issues in the card's order, each with its number, title and age. Closed issues are folded under "Closed n". A card's issues are read from GitHub only while its panel is open.
+- **Moving issues:** an issue moves within the milestone with Shift+↑ ↓, the ↑ ↓ buttons or a drag, and to another milestone with "Move to O__" (a picker of the repo's open milestones) or by dragging it out of the panel onto that milestone's card. A moved issue lands under its new milestone's card within a minute, through the repo's own milestone-cards workflow.
 
 ### Colour, set-up and the rail row
 
 - **Colour carries state only:**
   - amber for an issue or milestone waiting on the owner (the `•` mark);
   - red for a read or a move that failed, and for a milestone past its due date;
+  - violet for the pick and for where a drop will land;
   - nothing green;
   - no gold on the board, since every move saves at once and there is no single main action.
 - **Set-up:** shown in the body as steps with one button each, the way every portal does it:
@@ -297,4 +304,4 @@ The owner's picks of 2026-11-26. The GitHub body gets a second view, **Board**, 
 
 ### Where it lands
 
-The O38 issues build this section: the reads, the body, the moves, drag, the rail row's key, and Silas behind Run.
+The O38 issues build this section: the reads, the body, the moves, drag, the rail row's key, and Silas behind Run. #1305 turns the first build's list of milestones and its side pane into the board of columns and the panel.

@@ -266,7 +266,9 @@ describe('the History tab', () => {
       trained: [],
       split: [],
       failed: new Set(),
+      training: new Map(),
       weighIns: null,
+      whoop: null,
     })
     expect(r.donePct).toBe(75)
     expect(r.weightUnit).toBeNull()
@@ -300,6 +302,7 @@ describe('the History tab', () => {
       // Rest in the middle of the split still comes last.
       split: ['Push', 'Rest', 'Pull', 'Legs'],
       failed: new Set(['2026-02-27']),
+      training: new Map(),
       weighIns: {
         unit: 'kg',
         byDate: new Map([
@@ -308,6 +311,7 @@ describe('the History tab', () => {
           ['2026-03-05', 80.8],
         ]),
       },
+      whoop: null,
     })
     const on = (date: string) => r.days.find((d) => d.date === date)
     expect(on('2026-03-03')).toMatchObject({
@@ -339,5 +343,55 @@ describe('the History tab', () => {
       { split: 'Rest', days: 1, last: '2026-02-27' },
       { split: 'Old day', days: 1, last: '2026-02-20' },
     ])
+  })
+
+  it('shows a past day’s training put right with no record, still not tracked for food and out of the stats', () => {
+    const perfectDay = (date: string, trained: string[]) => ({
+      date,
+      perfect: true,
+      dueCount: 5,
+      doneCount: 5,
+      missed: [],
+      trained,
+    })
+    const base = {
+      today: '2026-03-04',
+      records: [perfectDay('2026-02-28', []), perfectDay('2026-03-02', ['Push'])],
+      due: [],
+      ticks: new Map(),
+      trained: [],
+      split: ['Push', 'Pull', 'Legs'],
+      failed: new Set<string>(),
+      weighIns: null,
+      whoop: null,
+    }
+    const before = recentOf({ ...base, training: new Map() })
+    const r = recentOf({
+      ...base,
+      training: new Map([
+        ['2026-03-01', ['Legs']],
+        ['2026-03-03', ['Pull']],
+        // A day with a record shows the record's training.
+        ['2026-03-02', ['Legs']],
+      ]),
+    })
+    const on = (date: string) => r.days.find((d) => d.date === date)
+    expect(on('2026-03-01')).toMatchObject({
+      state: 'untracked',
+      done: null,
+      due: null,
+      trained: ['Legs'],
+    })
+    expect(on('2026-03-03')).toMatchObject({ state: 'untracked', trained: ['Pull'] })
+    expect(on('2026-03-02')).toMatchObject({ state: 'perfect', trained: ['Push'] })
+    // A day trained is a day trained.
+    expect(r.training).toEqual([
+      { split: 'Push', days: 1, last: '2026-03-02' },
+      { split: 'Pull', days: 1, last: '2026-03-03' },
+      { split: 'Legs', days: 1, last: '2026-03-01' },
+    ])
+    // The 1st between two perfect days is no logged day: the stats and the best run hold.
+    const stats = (x: typeof r) => [x.perfectDays, x.bestStreak, x.donePct, x.lately]
+    expect(stats(r)).toEqual(stats(before))
   })
 })

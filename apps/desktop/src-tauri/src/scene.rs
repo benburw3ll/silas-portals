@@ -19,7 +19,9 @@
 // - the prompt (bar.rs, #974): the command bar's own window (label `bar`) at the console's foot,
 //   pinned at the bottom like the scene window (not owned by it, so it can be lifted on top while
 //   it is grown), opened, placed, hidden, shown and closed with the scene's windows on every
-//   apply, never focused by any page.
+//   apply, never focused by any page. Its row is as wide as the console, grown or not (#1295):
+//   while the console moves, the stepper gives its window its end place once (bar::land), and
+//   bar.rs places it again when the move ends (bar::after_move).
 // The scene page asks for them through the commands at the bottom (capabilities/scene.json),
 // each checked against the calling window's label. The geometry is layout::scene's: the console
 // is the only desktop (ADR-0039), whatever gate style core has saved. This module applies it. The
@@ -178,6 +180,9 @@ struct State {
     motion: Motion,
     /// The self-test's stand-in for Windows' animation setting; None: Windows' own.
     reduced: Option<bool>,
+    /// The self-test's stand-in for what an expanded body's wide layout asks for (set_wide);
+    /// None: the body's own (wide_of).
+    wide: Option<(f64, f64)>,
     /// The windows the shell is moving now, step by step (step_windows).
     moving: Option<Move>,
     /// Where the shell last put each window it moves (the body in the pane, a card tile's
@@ -200,7 +205,8 @@ struct Motion {
 
 /// A move the shell is making: its windows' steps from where each was to where the plan puts it,
 /// on the gate monitor, started at `start` and over after motion::TOTAL_MS; then the windows in `show`
-/// show, and the scene window's region becomes `region`.
+/// show, and the scene window's region becomes `region`. `prompt` is the prompt's window's end
+/// place (#1295), given once when it is due and None after, or when it has nothing to move.
 struct Move {
     seq: u64,
     start: Instant,
@@ -208,6 +214,7 @@ struct Move {
     steps: Vec<Step>,
     show: Vec<String>,
     region: Vec<Shape>,
+    prompt: Option<bar::Ride>,
 }
 
 /// One window's part of a move: logical px in the scene's space.
@@ -807,7 +814,8 @@ fn motion_rects(m: Motion) -> Value {
 /// The console's own rects (#695): `panel` and `tiles` where they are now; `strip`, `body`,
 /// `rail` and `pane` the open state's, so the page lays out before it opens, and the grown
 /// console's while it is grown (ADR-0069, decision 2); `prompt` the prompt's row (#974), its own
-/// window, the same open, closed or grown; `open` and `grown` which.
+/// window, as wide as the panel: the same open or closed, the grown width while grown (#1295);
+/// `open` and `grown` which.
 fn console_rects(c: &ConsoleParts) -> Value {
     json!({
         "panel": rect(&c.panel),
@@ -877,7 +885,7 @@ pub fn apply(app: &AppHandle) {
 }
 
 fn apply_now(app: &AppHandle) {
-    let (settings, hub, focus, place, console_open, spans, items, unlocked) = {
+    let (settings, hub, focus, place, console_open, spans, items, unlocked, wide) = {
         let s = state(app);
         let mut settings = s.settings.clone();
         if let Some(gate) = &s.gate {
@@ -906,12 +914,13 @@ fn apply_now(app: &AppHandle) {
             spans,
             items,
             s.unlocked.clone(),
+            s.wide,
         )
     };
     let grown = focus
         .as_deref()
         .filter(|_| place == FocusPlace::Grown)
-        .map(|p| wide_of(&settings, p));
+        .map(|p| wide.unwrap_or_else(|| wide_of(&settings, p)));
     let monitors = monitors(app);
     // Where each unlocked body is now, from its window on the gate monitor.
     let free_at: HashMap<String, (f64, f64)> = gate_monitor(&settings, &monitors)
@@ -1222,6 +1231,8 @@ fn plan_moves(
 /// which way): a new move starts a stepper thread for it, and the region is the box round the
 /// old and the new shapes until the move ends (the exact `shapes` then); a jump retires any move
 /// and sets `shapes` at once. Windows a retired move was to show show now, or with the new move.
+/// A new move takes the prompt's window with it to its place on the console placed now
+/// (bar::ride, #1295); otherwise bar.rs places it itself.
 fn move_windows(
     app: &AppHandle,
     m: &Monitor,
@@ -1232,6 +1243,11 @@ fn move_windows(
     shapes: Vec<Shape>,
 ) {
     let _step = step_lock();
+    // Read first: the state's lock is never held across the prompt window's calls.
+    let console = state(app).console.clone();
+    let ride = console
+        .filter(|_| motion.ms > 0 && !jump)
+        .and_then(|c| bar::ride(app, m, &c));
     let handles: Vec<Hwnd> = targets.iter().map(|t| hwnd(&t.window)).collect();
     let keys: Vec<(String, LRect, bool)> = targets
         .iter()
@@ -1264,6 +1280,7 @@ fn move_windows(
                 steps,
                 show: carried.into_iter().chain(later).collect(),
                 region: shapes,
+                prompt: ride,
             });
             (Some(region), true, Vec::new())
         } else if let Some(mv) = s.moving.as_mut().filter(|_| !jump) {
@@ -1317,17 +1334,19 @@ fn move_windows(
 /// (motion::riding: a growing one takes its end size as the move first reaches its place; a
 /// rising one starts a frame late, motion::start_lag), until the move's time is up; then each is
 /// at its target exactly, and the move ends (end_move). A body waiting to hear it grew hears it
-/// once the frame that gave it the grown size has landed (tell_waiting). A newer move or a jump
-/// retires it. A frame lands whole before the next is worked out: every window of it placed in
-/// one call, on the main thread at once, waited for (land_frame). Not on the main thread.
+/// once the frame that gave it the grown size has landed (tell_waiting). The prompt's window
+/// takes its end place once, on the first frame its ride is due (bar::Ride::due, behind the page
+/// as the console it lines up with, #1295). A newer move or a jump retires it. A frame lands
+/// whole before the next is worked out: every window of it placed in one call, on the main
+/// thread at once, waited for (land_frame). Not on the main thread.
 fn step_windows(app: &AppHandle, seq: u64) {
     loop {
         let started = Instant::now();
         let done = {
             let _step = step_lock();
             let frame = {
-                let s = state(app);
-                let Some(mv) = s.moving.as_ref().filter(|mv| mv.seq == seq) else {
+                let mut s = state(app);
+                let Some(mv) = s.moving.as_mut().filter(|mv| mv.seq == seq) else {
                     return;
                 };
                 let t = u64::try_from(mv.start.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -1345,9 +1364,15 @@ fn step_windows(app: &AppHandle, seq: u64) {
                         (st.label.clone(), motion::riding(&st.from, &st.to, x))
                     })
                     .collect();
-                (at, mv.monitor.clone(), done)
+                let row_x = if done {
+                    1.0
+                } else {
+                    motion::progress(t.saturating_sub(motion::RISE_LAG_MS))
+                };
+                let ride = mv.prompt.take_if(|r| r.due(row_x));
+                (at, mv.monitor.clone(), done, ride)
             };
-            let (at, m, done) = frame;
+            let (at, m, done, ride) = frame;
             let bounds: Vec<(Hwnd, Rect)> = at
                 .iter()
                 .filter_map(|(label, r)| {
@@ -1356,6 +1381,9 @@ fn step_windows(app: &AppHandle, seq: u64) {
                 })
                 .collect();
             land_frame(app, bounds);
+            if let Some(ride) = ride {
+                bar::land(app, &ride);
+            }
             let mut s = state(app);
             for (label, r) in &at {
                 if let Some(e) = s.at.get_mut(label) {
@@ -1405,7 +1433,7 @@ fn land_frame(app: &AppHandle, bounds: Vec<(Hwnd, Rect)>) {
 
 /// Moves and sizes the window `h` to `r` (physical px) in one call: not activated, its place in
 /// the z-order kept. Main thread only.
-fn set_bounds(h: Hwnd, r: Rect) {
+pub(crate) fn set_bounds(h: Hwnd, r: Rect) {
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER, SetWindowPos,
@@ -1435,8 +1463,9 @@ fn retire_move(app: &AppHandle) {
 }
 
 /// The move `seq` is over: the scene window's region is the exact shapes, the windows it was to
-/// show show, and a kept body that fitted itself meanwhile has the scene placed again. Nothing
-/// when that move was retired or another took its place.
+/// show show, the prompt is placed once for the console as it is now (bar::after_move, #1295),
+/// and a kept body that fitted itself meanwhile has the scene placed again. Nothing when that
+/// move was retired or another took its place.
 fn end_move(app: &AppHandle, seq: u64) {
     let (region, show, again) = {
         let _step = step_lock();
@@ -1457,6 +1486,7 @@ fn end_move(app: &AppHandle, seq: u64) {
     for label in show {
         show_now(app, &label);
     }
+    bar::after_move(app);
     if again {
         apply(app);
     }
@@ -1501,6 +1531,13 @@ pub fn moving(app: &AppHandle) -> bool {
 /// every placement jumps.
 pub fn set_reduced_motion(app: &AppHandle, reduced: Option<bool>) {
     state(app).reduced = reduced;
+}
+
+/// The self-test's stand-in for what an expanded body's wide layout asks for (None: the body's
+/// own): its grow stage widens the console (#1295), which its synthetic portal's own wide layout
+/// does not.
+pub fn set_wide(app: &AppHandle, wide: Option<(f64, f64)>) {
+    state(app).wide = wide;
 }
 
 /// The last placement's motion, as the page hears it (the self-test).
@@ -3853,7 +3890,8 @@ mod tests {
         );
         assert_eq!(wide_of(&settings, "zorbulon"), (1200.0, 800.0));
         // Grown, the body's rect is the grown pane, the rects say so, and the same body shrunk
-        // is back at the open console's pane; the prompt's row never moves.
+        // is back at the open console's pane; the prompt's row keeps its foot and is as wide as
+        // the panel (#1295).
         let grown = console_state(true, Some("zorbulon"), Grown);
         let open = console_state(true, Some("zorbulon"), Pane);
         let (g, o) = (
@@ -3865,12 +3903,18 @@ mod tests {
         assert!(g.grown && !o.grown);
         assert!(g.pane.width > o.pane.width && g.pane.height > o.pane.height);
         assert_eq!((g.panel.x, g.panel.bottom()), (o.panel.x, o.panel.bottom()));
-        assert_eq!(g.prompt, o.prompt);
+        assert_eq!((g.prompt.x, g.prompt.right()), (g.panel.x, g.panel.right()));
+        assert_eq!((o.prompt.x, o.prompt.right()), (o.panel.x, o.panel.right()));
+        assert_eq!(
+            (g.prompt.bottom(), g.prompt.height),
+            (o.prompt.bottom(), o.prompt.height)
+        );
         assert_eq!(Pane.rect(&open.placed.as_ref().unwrap().1), o.pane);
         let v = rects(&grown);
         assert_eq!(v["focusPlace"], "grown");
         assert_eq!(v["console"]["grown"], true);
         assert_eq!(v["console"]["pane"], rect(&g.pane));
+        assert_eq!(v["console"]["prompt"], rect(&g.prompt));
         assert_eq!(v["interior"], v["console"]["pane"]);
         assert_eq!(rects(&open)["console"]["grown"], false);
         // The hub screen stays the open console's: growing never moves it.
@@ -4778,6 +4822,7 @@ mod tests {
             }],
             show: vec!["w-example".into()],
             region: Vec::new(),
+            prompt: None,
         });
         s.flow_after_move = true;
     }

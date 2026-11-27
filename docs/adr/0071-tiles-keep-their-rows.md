@@ -28,7 +28,7 @@ The self-test's grow stage keeps its promise: never under the scene window, and 
 - The wide layout comes in as the grown console first reaches its place, about 230 ms after the press, and the rest of the spring carries the body in its wide layout. While the pane is past its place (up to 6 px) what the window does not cover is the console's surface, as before.
 - In the move's last 24 ms the spring comes back under its place by under 0.18% of the travel, so a grown window can stand that far past the pane the page draws: under the panel's 1 px border on the measured screen, about 2 px on the widest grown pane, for a frame or two.
 - A grown console tall enough to leave one row fewer still packs its tiles in rows of its whole width, and there tiles still change rows on the way. Revisit if that case is common.
-- The prompt row still keeps the open console's width while the console is grown. Making it the console's width means the stepper moving and resizing the prompt's window, which bar.rs places itself (on every placement and on every change of its page's title) with a rounded region it sets for each size; that is a change of its own.
+- The prompt row still keeps the open console's width while the console is grown. Making it the console's width means the stepper moving and resizing the prompt's window, which bar.rs places itself (on every placement and on every change of its page's title) with a rounded region it sets for each size; that is a change of its own. Closed by #1295: the row is the console's width, grown or not, by this record's two-size rule ([desktop-console.md](../design/desktop-console.md), section 17).
 - Revisit if the 200 ms of plain console surface before the wide layout still reads as a pop.
 
 ## Alternatives considered

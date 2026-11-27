@@ -133,7 +133,14 @@ export const dashboard = defineAction({
   label: 'Show the cameras',
   description:
     "The Ring widget's data: cameras, their latest snapshots, recent events and the connection.",
-  input: z.object({}),
+  input: z.object({
+    stored: z
+      .boolean()
+      .optional()
+      .describe(
+        'True answers at once with what is stored: no read of Ring and no wait for a due snapshot.',
+      ),
+  }),
   output: Dashboard,
   tool: false,
 })

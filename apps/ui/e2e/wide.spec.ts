@@ -9,12 +9,18 @@
 // shell, must fit: nothing scrolls sideways. It prints one table and fails when a wide layout
 // leaves more than a third of its width empty, or a body is wider than the pane or the room it
 // asks for. A body with nothing more to show passes by asking for a `wide.width` its content
-// fills (ADR-0069 decision 6: the pane's width, and only more height). The rule only: no portal
-// has an expectation of its own. A portal that waits on its set-up (core's state, #206) shows its
-// steps, not its layout: it is measured and reported, not held. Portals that are off in the dev
-// home (a network bridge, an outside account) aren't opened: GitHub, off with no token, is held by
-// github.spec.ts on routed answers, and Amazon's lists, behind its set-up here, by amazon.spec.ts.
-// With SILAS_E2E_SHOTS set, each body is captured in both places for a look.
+// fills (ADR-0069 decision 6: the pane's width, and only more height). The height under what a
+// body draws is measured and reported for every portal, and held to the same third for the
+// portals in TALL, whose grown layouts were fitted to it (#1301 to #1303); a body with honestly
+// short content asks for less `wide.height`. No portal has a number of its own. A portal that
+// waits on its set-up (core's state, #206) shows its steps, not its layout: it is measured and
+// reported, not held. Ring and WHOOP wait on an outside account here, so the second test routes
+// their answers (invented data; nothing reaches Ring, WHOOP or the dev core's portals) and holds
+// their grown layouts with data, and WHOOP's dials in one row at its compact width. Portals that
+// are off in the dev home (a network bridge, an outside account) aren't opened: GitHub, off with
+// no token, is held by github.spec.ts on routed answers, and Amazon's lists, behind its set-up
+// here, by amazon.spec.ts. With SILAS_E2E_SHOTS set, each body is captured in both places for a
+// look.
 import type { Page } from '@playwright/test'
 import { expect, seedRoom, test } from './fixtures.ts'
 
@@ -34,6 +40,12 @@ const SKIP: Readonly<Record<string, string>> = {
   photos: 'no photo can be seeded in the e2e home yet',
 }
 
+/**
+ * Portals whose grown layout is held to the height as well: no more than a third of the room it
+ * asks for left empty under what it draws. A portal joins once its grown layout is fitted.
+ */
+const TALL: ReadonlySet<string> = new Set(['quit-that', 'ring', 'weight', 'whoop'])
+
 const shots = process.env.SILAS_E2E_SHOTS
 
 interface Sizes {
@@ -45,6 +57,8 @@ interface Sizes {
 interface Look {
   /** Share of the window's width between the leftmost and the rightmost thing drawn. */
   share: number
+  /** Share of the window's height from its top to the lowest thing drawn. */
+  tall: number
   /** How far the body's narrowest width passes its window, in px (0 when it fits). */
   over: number
   /** Whether the body still says it is loading. */
@@ -65,14 +79,19 @@ async function read<T>(baseURL: string, path: string): Promise<T> {
  * loading line, and three readings alike a quarter second apart, since data arrives after the
  * first paint.
  */
-async function look(page: Page, id: string, place: 'grown' | 'pane'): Promise<Look> {
+async function look(
+  page: Page,
+  id: string,
+  place: 'grown' | 'pane',
+  shot: string = id,
+): Promise<Look> {
   // A new document each time: the page reads its hash once, as the shell loads it.
   await page.goto('about:blank')
   await page.goto(`/widget.html#/${id}?view=focus&place=${place}`)
   const where = page.locator(`[data-place="${place}"]`)
   await expect(where.locator('section h1').first()).toBeVisible()
   const seen: string[] = []
-  let last: Look = { share: 0, over: 0, loading: true }
+  let last: Look = { share: 0, tall: 0, over: 0, loading: true }
   for (let i = 0; i < 40; i++) {
     await page.waitForTimeout(250)
     last = await where.evaluate(measure)
@@ -84,7 +103,7 @@ async function look(page: Page, id: string, place: 'grown' | 'pane'): Promise<Lo
     await page.evaluate(() => {
       document.documentElement.style.background = '#111214'
     })
-    await page.screenshot({ path: `${shots}/1271-${id}-${place}.png`, caret: 'initial' })
+    await page.screenshot({ path: `${shots}/1271-${shot}-${place}.png`, caret: 'initial' })
   }
   return last
 }
@@ -98,16 +117,19 @@ function measure(place: Element): Look {
   const narrowest = box?.firstElementChild
   const body = place.querySelector('[data-wb-family] > section > div')
   const width = document.documentElement.clientWidth
+  const height = document.documentElement.clientHeight
   if (!(box instanceof HTMLElement) || !(narrowest instanceof HTMLElement) || body === null) {
-    return { share: 0, over: Infinity, loading: true }
+    return { share: 0, tall: 0, over: Infinity, loading: true }
   }
   const header = body.querySelector(':scope > header')
   let left = Infinity
   let right = -Infinity
-  const add = (l: number, r: number) => {
+  let bottom = header instanceof HTMLElement ? header.getBoundingClientRect().bottom : 0
+  const add = (l: number, r: number, b: number) => {
     if (r - l < 1) return
     left = Math.min(left, l)
     right = Math.max(right, r)
+    bottom = Math.max(bottom, b)
   }
   const clear = (c: string) => c === 'transparent' || /^rgba\(.*,\s*0\)$/.test(c)
   // A box that paints something of its own: a card, a row's rule, a bar.
@@ -134,7 +156,7 @@ function measure(place: Element): Look {
     const rr = Math.min(r.right, clipR)
     const tag = el.tagName.toUpperCase()
     const picture = pictures.has(tag) || el.getAttribute('role') === 'img'
-    if (picture || controls.has(tag) || painted(s)) add(l, rr)
+    if (picture || controls.has(tag) || painted(s)) add(l, rr, r.bottom)
     // A chart or a picture counts whole; its parts add nothing.
     if (picture) return
     const innerL = clips ? l : clipL
@@ -144,7 +166,9 @@ function measure(place: Element): Look {
         const range = document.createRange()
         range.selectNodeContents(node)
         for (const t of range.getClientRects()) {
-          if (t.width > 0 && t.height > 0) add(Math.max(t.left, innerL), Math.min(t.right, innerR))
+          if (t.width > 0 && t.height > 0) {
+            add(Math.max(t.left, innerL), Math.min(t.right, innerR), t.bottom)
+          }
         }
       } else if (node instanceof Element) {
         walk(node, innerL, innerR)
@@ -158,8 +182,11 @@ function measure(place: Element): Look {
     narrowest.getBoundingClientRect().width - box.clientWidth,
     box.scrollWidth - box.clientWidth,
   )
+  // The header counts as used: the room under the lowest thing drawn is what is empty.
+  const tall = height > 0 ? Math.min(bottom, height) / height : 0
   return {
     share: Math.round(share * 1000) / 1000,
+    tall: Math.round(tall * 1000) / 1000,
     over: Math.round(over),
     loading: body.textContent.includes('Loading'),
   }
@@ -195,10 +222,16 @@ test('every portal with a body uses the room it asks for, and fits the pane', as
         ? 'not held: shows its set-up steps'
         : null
     const used = Math.round(grown.share * 100)
+    const usedTall = Math.round(grown.tall * 100)
     const own: string[] = []
     if (1 - grown.share > MOST_EMPTY) {
       own.push(
         `${id}: its wide layout uses ${String(used)}% of the ${String(wide.width)} px it asks for`,
+      )
+    }
+    if (TALL.has(id) && 1 - grown.tall > MOST_EMPTY) {
+      own.push(
+        `${id}: its wide layout uses ${String(usedTall)}% of the ${String(wide.height)} px height it asks for`,
       )
     }
     if (pane.over > 0) own.push(`${id}: its body is ${String(pane.over)} px wider than the pane`)
@@ -209,13 +242,22 @@ test('every portal with a body uses the room it asks for, and fits the pane', as
       id,
       `${String(wide.width)} x ${String(wide.height)}`,
       `${String(used)}%`,
+      `${String(usedTall)}%`,
       pane.over > 0 ? `yes, ${String(pane.over)} px` : 'no',
       grown.over > 0 ? `yes, ${String(grown.over)} px` : 'no',
       held ?? (own.length > 0 ? 'FAILS' : 'ok'),
     ])
     if (held === null) faults.push(...own)
   }
-  const head = ['portal', 'wide asked', 'share used', 'pane overflow', 'wide overflow', '']
+  const head = [
+    'portal',
+    'wide asked',
+    'share used',
+    'height used',
+    'pane overflow',
+    'wide overflow',
+    '',
+  ]
   const widths = head.map((h, i) => Math.max(h.length, ...rows.map((r) => (r[i] ?? '').length)))
   const line = (r: string[]) =>
     r
@@ -224,4 +266,192 @@ test('every portal with a body uses the room it asks for, and fits the pane', as
       .trimEnd()
   console.log(['', line(head), ...rows.map(line), ''].join('\n'))
   expect(faults).toEqual([])
+})
+
+/** A time this many minutes ago. */
+const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString()
+
+const CAMERA = '4100000000000001'
+/** A 16:9 still, as Ring's doorbells take them: a plain invented picture. */
+const STILL =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720"><rect width="1280" height="720" fill="#3a3f48"/></svg>'
+
+/** Ring's answers: one camera with its still and fifteen events, half with a clip. */
+function ringAnswer(name: string): unknown {
+  if (name === 'ring.image') {
+    return { type: 'image/svg+xml', data: Buffer.from(STILL).toString('base64') }
+  }
+  if (name !== 'ring.dashboard') return undefined
+  const kinds = [
+    ['ding', null],
+    ['motion', 'human'],
+    ['motion', 'vehicle'],
+    ['motion', null],
+  ] as const
+  return {
+    connection: { status: 'ok', since: ago(600), message: null },
+    cameras: [
+      {
+        id: CAMERA,
+        name: 'Zorbulon Gate',
+        model: 'Doorbell 2',
+        battery: 87,
+        onBattery: true,
+        snapshot: { cameraId: CAMERA, id: 'a'.repeat(64), takenAt: ago(5) },
+      },
+    ],
+    events: Array.from({ length: 15 }, (_, i) => {
+      const [kind, detection] = kinds[i % kinds.length] ?? kinds[0]
+      return {
+        id: String(7_000_000_000_000_000_000n + BigInt(i)),
+        cameraId: CAMERA,
+        kind,
+        detection,
+        at: ago(i * 45),
+        recording: i % 2 === 0 ? 'ready' : null,
+      }
+    }),
+    updatedAt: ago(1),
+  }
+}
+
+/** A day this many days ago, as YYYY-MM-DD. */
+const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10)
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+
+/** WHOOP's answer: a scored day with a week of recoveries, one day with no cycle. */
+function whoopAnswer(name: string): unknown {
+  if (name !== 'whoop.dashboard') return undefined
+  const recoveries = [62, 45, 81, 31, null, 88, 78]
+  return {
+    snapshot: {
+      status: 'ok',
+      updated_at: ago(8),
+      recovery: {
+        score: 78,
+        hrv_ms: 64,
+        resting_hr: 50,
+        spo2: 97,
+        skin_temp_c: 33.1,
+        score_state: 'SCORED',
+        cycle_id: 2006,
+        created_at: ago(300),
+      },
+      strain: {
+        day_strain: 12.4,
+        kilojoule: 8100,
+        avg_hr: 71,
+        max_hr: 162,
+        cycle_start: ago(600),
+        cycle_end: null,
+        score_state: 'SCORED',
+      },
+      history: recoveries.map((recovery, i) => {
+        const date = daysAgo(6 - i)
+        return {
+          date,
+          weekday: WEEKDAYS[new Date(`${date}T12:00:00Z`).getUTCDay()] ?? 'Sun',
+          cycle_id: recovery === null ? null : 2000 + i,
+          recovery,
+          strain: null,
+          hrv_ms: null,
+          resting_hr: null,
+        }
+      }),
+      stress: { available: false, score: null, note: 'No stress score in this invented day.' },
+      sleep: {
+        performance_pct: 91,
+        hours_slept: 7.7,
+        efficiency_pct: 93,
+        respiratory_rate: 14.8,
+        start: ago(900),
+        end: ago(420),
+        score_state: 'SCORED',
+      },
+    },
+    source: 'core',
+    connected: true,
+  }
+}
+
+/** The portals whose answers the second test routes, by id: an action's output, or none. */
+const ROUTED: Readonly<Record<string, (action: string) => unknown>> = {
+  ring: ringAnswer,
+  whoop: whoopAnswer,
+}
+
+interface DialRow {
+  tops: number[]
+  centres: number[]
+  row: { left: number; right: number }
+  bars: { left: number; right: number }
+}
+
+/** In the page: where WHOOP's three dials and its bars sit, in px. */
+function dialRow(place: Element): DialRow | null {
+  const row = place.querySelector('[role="group"][aria-label="Today"]')
+  const chart = place.querySelector('[role="img"][aria-label="Recovery over the last 7 days"]')
+  if (row === null || chart === null) return null
+  const dials = [...row.querySelectorAll('[role="meter"]')].map((d) => d.getBoundingClientRect())
+  const r = row.getBoundingClientRect()
+  const c = chart.getBoundingClientRect()
+  return {
+    tops: dials.map((d) => Math.round(d.top)),
+    centres: dials.map((d) => Math.round(d.left + d.width / 2)),
+    row: { left: Math.round(r.left), right: Math.round(r.right) },
+    bars: { left: Math.round(c.left), right: Math.round(c.right) },
+  }
+}
+
+test('Ring and WHOOP with data use the grown room they ask for, and fit the pane', async ({
+  page,
+  baseURL,
+}) => {
+  test.setTimeout(120_000)
+  const { portalSizes } = await read<{ portalSizes: Record<string, Sizes> }>(
+    baseURL ?? '',
+    '/v1/layout',
+  )
+  const faults: string[] = []
+  for (const [id, answer] of Object.entries(ROUTED)) {
+    await page.route(`**/v1/actions/${id}.*`, async (route) => {
+      const output = answer(new URL(route.request().url()).pathname.split('/').pop() ?? '')
+      await (output === undefined ? route.continue() : route.fulfill({ json: { output } }))
+    })
+    const wide = portalSizes[id]?.wide ?? { width: 0, height: 0 }
+    await page.setViewportSize(wide)
+    const grown = await look(page, id, 'grown', `${id}-data`)
+    await page.setViewportSize(PANE)
+    const pane = await look(page, id, 'pane', `${id}-data`)
+    const size = `${String(wide.width)} x ${String(wide.height)}`
+    console.log(`${id} with data, grown at ${size}: ${JSON.stringify({ grown, pane })}`)
+    if (1 - grown.share > MOST_EMPTY) {
+      faults.push(
+        `${id}: its wide layout uses ${String(Math.round(grown.share * 100))}% of ${size}`,
+      )
+    }
+    if (1 - grown.tall > MOST_EMPTY) {
+      faults.push(`${id}: its wide layout uses ${String(Math.round(grown.tall * 100))}% of ${size}`)
+    }
+    if (grown.over > 0 || pane.over > 0) faults.push(`${id}: wider than its room`)
+  }
+  expect(faults).toEqual([])
+
+  // WHOOP in the pane, and at its compact width: the three dials in one row, each centred in its
+  // third of the row, over bars with the row's own left and right edges.
+  for (const width of [PANE.width, portalSizes.whoop?.compact ?? 0]) {
+    await page.setViewportSize({ width, height: PANE.height })
+    await look(page, 'whoop', 'pane', `whoop-data-${String(width)}`)
+    const at = await page.locator('[data-place="pane"]').evaluate(dialRow)
+    console.log(`WHOOP's dials at ${String(width)} px: ${JSON.stringify(at)}`)
+    expect(at).not.toBeNull()
+    if (at === null) continue
+    expect(new Set(at.tops).size, `one row at ${String(width)} px`).toBe(1)
+    const third = (at.row.right - at.row.left) / 3
+    at.centres.forEach((c, i) => {
+      expect(Math.abs(c - (at.row.left + third * (i + 0.5)))).toBeLessThanOrEqual(1)
+    })
+    expect(Math.abs(at.bars.left - at.row.left)).toBeLessThanOrEqual(1)
+    expect(Math.abs(at.bars.right - at.row.right)).toBeLessThanOrEqual(1)
+  }
 })

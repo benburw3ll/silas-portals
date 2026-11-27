@@ -5,6 +5,7 @@
 // The snapshot lives in the database only (ADR-0013). Logs carry statuses and HTTP codes, never
 // health values or tokens.
 import {
+  ActionError,
   defineJob,
   definePlugin,
   failing,
@@ -21,6 +22,7 @@ import {
   connect,
   dashboard,
   data,
+  days as dayRange,
   recoveryScored,
   refresh,
   Snapshot,
@@ -44,6 +46,7 @@ import {
   type Fetch,
 } from './api.ts'
 import { dataOf, ringsOf, RINGS_VIEW } from '../scores.ts'
+import { dayWrites, readDays } from './days.ts'
 import { snapshots } from './schema.ts'
 import { snapshot } from './snapshot.ts'
 
@@ -70,6 +73,10 @@ async function readStored(ctx: PluginContext): Promise<Stored | null> {
   }
 }
 
+/**
+ * Stores a snapshot, and with it the days it holds (whoop.days): its own, or the last good data a
+ * failing fetch keeps, so the days already stored land on the next save too.
+ */
 async function store(ctx: PluginContext, snap: Snapshot): Promise<void> {
   const row = {
     json: JSON.stringify(snap),
@@ -77,10 +84,14 @@ async function store(ctx: PluginContext, snap: Snapshot): Promise<void> {
     savedAt: ctx.now().toISOString(),
     legacyHash: null,
   }
-  await ctx.db
-    .insert(snapshots)
-    .values({ id: ROW, ...row })
-    .onConflictDoUpdate({ target: snapshots.id, set: row })
+  const good = dataOf(snap)
+  await ctx.db.batch([
+    ctx.db
+      .insert(snapshots)
+      .values({ id: ROW, ...row })
+      .onConflictDoUpdate({ target: snapshots.id, set: row }),
+    ...(good === null ? [] : dayWrites(ctx, good)),
+  ])
   ctx.emit(updated, { at: row.savedAt, status: snap.status })
 }
 
@@ -244,6 +255,22 @@ export function whoopPlugin(opts: { fetch?: Fetch } = {}) {
           throw new NotSetUpError((await setupStep(ctx)) ?? CONNECT_STEP)
         }
         return { ok: true as const, ...snap }
+      }),
+
+      // The days kept, for another portal's calendar: from the table only, never a fetch.
+      implement(dayRange, async ({ from, to }, ctx) => {
+        if (from > to) {
+          throw new ActionError(
+            'bad_range',
+            `The range starts (${from}) after it ends (${to}).`,
+            400,
+          )
+        }
+        const step = await setupStep(ctx)
+        if (step !== null) throw new NotSetUpError(step)
+        const rows = await readDays(ctx, from, to)
+        ctx.log.debug({ days: rows.length }, 'WHOOP days read')
+        return { days: rows }
       }),
 
       implement(dashboard, async (_input, ctx) => {

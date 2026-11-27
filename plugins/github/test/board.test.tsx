@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-// The GitHub body's Board view (#1246), on MockCore with two invented boards.
+// The GitHub body's Board view (#1246, #1305), on MockCore with two invented boards: a column per
+// lane, a card per milestone, and a card's issues in a panel over the board's right side.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { MockActionError } from '@silas/sdk/testing'
 import { describe, expect, it, vi } from 'vitest'
@@ -11,6 +12,9 @@ import {
   BETA,
   BETA_BOARD,
   boardCore,
+  lane,
+  lanes,
+  openPanel,
   pane,
   pickedCard,
   pickedIssue,
@@ -24,6 +28,8 @@ useBoardTest()
 const key = (k: string, init: KeyboardEventInit = {}) =>
   fireEvent.keyDown(window, { key: k, ...init })
 
+const panelShut = () => screen.queryByRole('region', { name: 'Picked milestone' }) === null
+
 describe('the Board view', () => {
   it('sits beside Pulls, keeps the view shown last, and follows the rail key from another window', async () => {
     show(boardCore(), null)
@@ -33,9 +39,9 @@ describe('the Board view', () => {
     const boardTab = await screen.findByRole('tab', { name: 'Board, waits on you' })
     fireEvent.click(boardTab)
     expect(localStorage.getItem('silas.github.view')).toBe('board')
-    await screen.findByRole('navigation', { name: 'Milestones' })
+    await lanes()
     fireEvent.click(pulls)
-    expect(screen.queryByRole('navigation', { name: 'Milestones' })).toBeNull()
+    expect(screen.queryByRole('group', { name: 'Lanes' })).toBeNull()
     // The console's rail key writes "board" from its own window, then opens the body.
     act(() => {
       localStorage.setItem('silas.github.view', 'board')
@@ -43,7 +49,7 @@ describe('the Board view', () => {
         new StorageEvent('storage', { key: 'silas.github.view', newValue: 'board' }),
       )
     })
-    await screen.findByRole('navigation', { name: 'Milestones' })
+    await lanes()
   })
 
   it('has a tab per repo with its key and the amber mark, and 1–9 switch repos', async () => {
@@ -72,63 +78,102 @@ describe('the Board view', () => {
     expect(beta.getAttribute('aria-selected')).toBe('true')
   })
 
-  it('lists the lanes in order with their counts, Later and Done folded, and No lane last', async () => {
+  it('shows a column per lane in the board’s order and a card per milestone, Later and Done thin, No lane last', async () => {
     show(boardCore())
-    const rail = await screen.findByRole('navigation', { name: 'Milestones' })
-    const lanes = [...rail.querySelectorAll('section[data-lane]')].map((s) =>
-      s.getAttribute('aria-label'),
-    )
-    expect(lanes).toEqual(['Everyday', 'Advanced', 'Later', 'Done', 'No lane'])
-    const everyday = within(rail).getByRole('region', { name: 'Everyday' })
-    // The findings card isn't a milestone: three milestones, then Findings with its open count.
-    const head = within(everyday).getByRole('button', { expanded: true })
-    expect(head.textContent).toBe('Everyday3▾')
-    expect(row(900).textContent).toBe('Findings4')
+    const board = await lanes()
+    const columns = [...board.querySelectorAll('section[data-lane]')]
+    expect(columns.map((s) => s.getAttribute('aria-label'))).toEqual([
+      'Everyday',
+      'Advanced',
+      'Later',
+      'Done',
+      'No lane',
+    ])
+    // Each column's heading: its name and its milestones' count (the findings card isn't one).
+    const everyday = within(board).getByRole('region', { name: 'Everyday' })
+    const head = within(everyday).getAllByRole('button')[0]
+    expect(head?.getAttribute('aria-expanded')).toBe('true')
+    expect(head?.textContent).toBe('Everyday3')
+    // The cards in build order, the findings card first.
+    expect(lane('Everyday')).toEqual([900, 101, 102, 103])
+    expect(lane('Advanced')).toEqual([110, 111])
     expect(row(900).getAttribute('aria-label')).toBe('Findings, 4 open')
+    expect(row(900).textContent).toBe('Findings4 open, no milestone')
+    // A card: its code, its name (whole on hover), and its bar with closed of all.
     expect(row(101).textContent).toBe('O12Gizmo console70/75')
     expect(row(101).getAttribute('title')).toBe('Gizmo console')
-    // Later and Done start folded; a click opens one.
-    const later = within(rail).getByRole('region', { name: 'Later' })
+    const bar = within(row(101)).getByRole('meter', { name: '70 of 75 closed' })
+    expect(bar.getAttribute('aria-valuenow')).toBe('93')
+    // Later and Done are thin columns, their cards out of sight; a press opens one.
+    const later = within(board).getByRole('region', { name: 'Later' })
+    expect(later.hasAttribute('data-folded')).toBe(true)
     const laterHead = within(later).getByRole('button')
     expect(laterHead.getAttribute('aria-expanded')).toBe('false')
     expect(document.querySelector('[data-card="120"]')).toBeNull()
     fireEvent.click(laterHead)
-    expect(row(120).textContent).toContain('Someday widget')
+    expect(lane('Later')).toEqual([120])
     expect(document.querySelector('[data-card="130"]')).toBeNull()
+    expect(lane('No lane')).toEqual([140])
     expect(row(140).textContent).toBe('Loose card1/2')
+    // Opened, a lane folds again on a press on its heading.
+    const [opened] = within(later).getAllByRole('button')
+    if (opened === undefined) throw new Error('No heading for Later')
+    fireEvent.click(opened)
+    expect(document.querySelector('[data-card="120"]')).toBeNull()
   })
 
-  it('picks with ↑ ↓, j k, Home and End, and the pane follows at once', async () => {
+  it('picks with ↑ ↓ (j k) in a column, ← → across columns, Home and End, and the panel follows once open', async () => {
     show(boardCore())
-    await screen.findByRole('navigation', { name: 'Milestones' })
-    // The first milestone in sight is picked.
+    await lanes()
+    // The first milestone in sight is picked, and no panel is open.
     expect(pickedCard()).toBe('101')
-    expect(within(pane()).getByRole('heading').textContent).toBe('O12Gizmo console')
+    expect(panelShut()).toBe(true)
     key('ArrowDown')
     expect(pickedCard()).toBe('102')
-    expect(within(pane()).getByRole('heading').textContent).toContain('A prompt on the zorb')
     key('j')
+    expect(pickedCard()).toBe('103')
+    // A column's end stays its end.
+    key('ArrowDown')
     expect(pickedCard()).toBe('103')
     key('k')
     expect(pickedCard()).toBe('102')
     key('ArrowUp')
     key('ArrowUp')
     expect(pickedCard()).toBe('900')
-    expect(within(pane()).getByRole('heading').textContent).toBe('Findings')
     key('End')
-    // Folded lanes are skipped: the last row in sight is the card with no lane.
-    expect(pickedCard()).toBe('140')
+    expect(pickedCard()).toBe('103')
     key('Home')
     expect(pickedCard()).toBe('900')
-    // A click picks too.
-    fireEvent.click(row(110))
+    // → takes the next column in sight at the same row, or its last card.
+    key('End')
+    key('ArrowRight')
+    expect(pickedCard()).toBe('111')
+    // Later and Done are folded: the next in sight is No lane; past it, nothing.
+    key('ArrowRight')
+    expect(pickedCard()).toBe('140')
+    key('ArrowRight')
+    expect(pickedCard()).toBe('140')
+    key('ArrowLeft')
     expect(pickedCard()).toBe('110')
-    expect(within(pane()).getByRole('heading').textContent).toContain('Wibble talk')
+    expect(panelShut()).toBe(true)
+    // A press picks and opens the panel; the keys then carry it along.
+    fireEvent.click(row(102))
+    expect(pickedCard()).toBe('102')
+    expect(within(pane()).getByRole('heading').textContent).toContain('A prompt on the zorb')
+    key('ArrowRight')
+    expect(pickedCard()).toBe('111')
+    expect(within(pane()).getByRole('heading').textContent).toBe('O21Quux portal')
   })
 
-  it('shows the milestone: its name, a neutral bar, its place, GitHub ↗ and its issues', async () => {
+  it('opens a card’s panel over the board’s right side: its name, a neutral bar, its place, GitHub ↗ and its issues', async () => {
     show(boardCore())
-    const p = await screen.findByRole('region', { name: 'Picked milestone' })
+    await lanes()
+    const p = await openPanel(101)
+    // It shares the board's cell, at its right side, about 420 px wide.
+    expect(p.style.gridArea).toBe('1 / 1')
+    expect(p.style.justifySelf).toBe('end')
+    expect(p.style.width).toContain('420px')
+    expect(within(p).getByRole('heading').textContent).toBe('O12Gizmo console')
     expect(within(p).getByRole('link', { name: 'GitHub ↗' }).getAttribute('href')).toBe(
       `https://github.com/${ALPHA}/milestone/12`,
     )
@@ -139,7 +184,7 @@ describe('the Board view', () => {
     expect(fill.style.background).toContain('--wb-tone-neutral')
     expect(p.querySelector('[data-place]')?.textContent).toBe('Everyday 1 of 3')
     expect(p.textContent).toContain('70/75 · 5 open')
-    const open = await within(p).findByRole('list', { name: 'Open issues' })
+    const open = within(p).getByRole('list', { name: 'Open issues' })
     const rows = within(open).getAllByRole('listitem')
     expect(rows.map((r) => r.getAttribute('data-issue'))).toEqual(['1172', '1166', '1140'])
     expect(rows[0]?.textContent).toBe('#1172Tiles redraw on a display change2d')
@@ -153,22 +198,31 @@ describe('the Board view', () => {
     expect(within(closed).getByRole('link').getAttribute('href')).toBe(
       `https://github.com/${ALPHA}/issues/1100`,
     )
+    // Under the panel the other cards are dimmed; the picked one is not.
+    expect(row(102).style.opacity).toBe('0.55')
+    expect(row(101).style.opacity).toBe('1')
     // A new milestone at 2 of 40 is not red: beta's bar is neutral too.
     key('2')
     await waitFor(() => {
       expect(pickedCard()).toBe('201')
     })
+    fireEvent.click(row(201))
     const beta = within(pane()).getByRole('meter')
     expect((beta.firstElementChild as HTMLElement).style.background).toContain('--wb-tone-neutral')
   })
 
-  it('reads each card’s issues by its number, the findings card’s too', async () => {
+  it('reads a card’s issues by its number once its panel opens, the findings card’s too', async () => {
     const mock = boardCore()
     show(mock)
-    await within(await screen.findByRole('region', { name: 'Picked milestone' })).findByRole(
-      'list',
-      { name: 'Open issues' },
-    )
+    await lanes()
+    const reads = () =>
+      mock.calls.filter((c) => c.action === 'github.board').map((c) => c.input as object)
+    // Nothing is read from GitHub for a card while no panel is open.
+    key('ArrowDown')
+    await new Promise((r) => setTimeout(r, 20))
+    expect(reads().filter((r) => 'card' in r)).toEqual([])
+    await openPanel(101)
+    // A press on another card shows its issues in the same panel.
     fireEvent.click(row(900))
     const list = await within(pane()).findByRole('list', { name: 'Open issues' })
     expect(
@@ -176,32 +230,27 @@ describe('the Board view', () => {
         .getAllByRole('listitem')
         .map((li) => li.getAttribute('data-issue')),
     ).toEqual(['1201', '1202'])
-    const reads = mock.calls.filter((c) => c.action === 'github.board').map((c) => c.input)
-    expect(reads).toContainEqual({ repo: ALPHA, card: 101, done: false })
-    expect(reads).toContainEqual({ repo: ALPHA, card: 900, done: false })
-    expect(reads.every((r) => typeof r === 'object' && r !== null && !('milestone' in r))).toBe(
-      true,
-    )
+    expect(reads()).toContainEqual({ repo: ALPHA, card: 101, done: false })
+    expect(reads()).toContainEqual({ repo: ALPHA, card: 900, done: false })
+    expect(reads().every((r) => !('milestone' in r))).toBe(true)
   })
 
-  it('goes to the issues with → and back with ←, and o opens the pick on GitHub', async () => {
+  it('opens the panel with Enter and its keys on the issues, goes back with ←, and o opens the pick on GitHub', async () => {
     const opened = vi.spyOn(window, 'open').mockImplementation(() => null)
     show(boardCore())
-    await within(await screen.findByRole('region', { name: 'Picked milestone' })).findByRole(
-      'list',
-      { name: 'Open issues' },
-    )
+    await lanes()
     key('o')
     expect(opened).toHaveBeenLastCalledWith(
       `https://github.com/${ALPHA}/milestone/12`,
       '_blank',
       'noopener',
     )
-    key('ArrowRight')
+    key('Enter')
+    await within(pane()).findByRole('list', { name: 'Open issues' })
     expect(pickedIssue()).toBe('1172')
     key('ArrowDown')
     expect(pickedIssue()).toBe('1166')
-    // The rail's pick stays while the keys are on the issues.
+    // The board's pick stays while the keys are on the issues.
     expect(pickedCard()).toBe('101')
     key('End')
     expect(pickedIssue()).toBe('1140')
@@ -211,9 +260,11 @@ describe('the Board view', () => {
       '_blank',
       'noopener',
     )
+    // ← gives the keys back to the board; the panel stays and follows the pick.
     key('ArrowLeft')
     key('ArrowDown')
     expect(pickedCard()).toBe('102')
+    expect(within(pane()).getByRole('heading').textContent).toContain('A prompt on the zorb')
     // The findings card opens its own issue.
     key('Home')
     key('o')
@@ -224,13 +275,34 @@ describe('the Board view', () => {
     )
   })
 
-  it('keeps its keys out of a field, and leaves Escape to the frame', async () => {
+  it('shuts the panel on Escape, its close control, a click on the board, or a second press on its card', async () => {
+    show(boardCore())
+    await lanes()
+    await openPanel(101)
+    // Escape is the panel's while it is open: the frame never hears it.
+    expect(key('Escape')).toBe(false)
+    expect(panelShut()).toBe(true)
+    expect(pickedCard()).toBe('101')
+    await openPanel(101)
+    fireEvent.click(within(pane()).getByRole('button', { name: 'Close the panel' }))
+    expect(panelShut()).toBe(true)
+    await openPanel(101)
+    fireEvent.click(screen.getByRole('group', { name: 'Lanes' }))
+    expect(panelShut()).toBe(true)
+    await openPanel(101)
+    fireEvent.click(row(101))
+    expect(panelShut()).toBe(true)
+  })
+
+  it('keeps its keys out of a field, and leaves Escape to the frame while the panel is shut', async () => {
     show(boardCore(), 'board', <input aria-label="Elsewhere" />)
-    await screen.findByRole('navigation', { name: 'Milestones' })
+    await lanes()
     const field = screen.getByRole('textbox', { name: 'Elsewhere' })
     fireEvent.keyDown(field, { key: 'j' })
     fireEvent.keyDown(field, { key: '2' })
+    fireEvent.keyDown(field, { key: 'Enter' })
     expect(pickedCard()).toBe('101')
+    expect(panelShut()).toBe(true)
     expect(
       screen.getByRole('tab', { name: `${ALPHA}, waits on you` }).getAttribute('aria-selected'),
     ).toBe('true')
@@ -240,14 +312,14 @@ describe('the Board view', () => {
 
   it('marks what waits on the owner in amber and a milestone past its due day in red, and nothing green or gold', async () => {
     show(boardCore())
-    await screen.findByRole('navigation', { name: 'Milestones' })
+    await lanes()
     expect(row(102).getAttribute('aria-label')).toBe(
       'O13 A prompt on the zorb, 18 of 19 closed, waits on you',
     )
     expect(row(102).innerHTML).toContain('--wb-tone-warn')
     expect(row(101).innerHTML).not.toContain('--wb-tone-warn')
     expect(row(103).getAttribute('aria-label')).toContain('past due')
-    expect(row(103).querySelector('[data-late]')).not.toBeNull()
+    expect(row(103).querySelector('[data-late]')?.textContent).toMatch(/^Due /)
     expect(row(103).innerHTML).toContain('--wb-tone-bad')
     expect(row(101).innerHTML).not.toContain('--wb-tone-bad')
     fireEvent.click(row(103))
@@ -324,7 +396,7 @@ describe('the Board view’s states', () => {
 
   it('says the boards are stale when the last read is old', async () => {
     show(boardCore({ checkedAt: new Date(Date.now() - 3 * 3_600_000).toISOString() }))
-    await screen.findByRole('navigation', { name: 'Milestones' })
+    await lanes()
     expect(document.querySelector('header')?.textContent).toContain('Stale')
   })
 })

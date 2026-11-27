@@ -4,11 +4,13 @@ Ring doorbell: the latest snapshot, recent events and their clips, live view ove
 
 ## What it shows
 
-The widget (`ui/index.tsx`) shows the first camera, as v0.1's did (#357, `docs/design/v1-screens.md` section 2). Its status line is the camera's name and battery ("Front door · Battery 82%"), or what is wrong with the connection, with a "Live" chip while live view runs. The body is the latest snapshot with the camera's name and the time it was taken, then the three latest events (a ready recording plays on a click; "View all" shows the rest of the 15 and "Show less" folds them back), then three buttons:
+The widget (`ui/index.tsx`) shows the first camera, as v0.1's did (#357, `docs/design/v1-screens.md` section 2). Its status line is the camera's name and battery ("Front door · Battery 82%"), or what is wrong with the connection, with a "Live" chip while live view runs. The body is the latest snapshot with the camera's name and the time it was taken, three buttons at its foot, each its own size (#1301), then the three latest events (a ready recording plays on a click; "View all" shows the rest of the 15 and "Show less" folds them back). The buttons:
 
 - **Live view** starts live view in the snapshot's place. It is off while there is no camera or Ring is not connected, and hidden while live view runs, when Stop is the main button.
 - **Snapshot** wakes the camera for a new snapshot now (`ring.takeSnapshot`), saying "Waking the camera for a new snapshot…" meanwhile.
 - **History** shows all the events, the same as "View all".
+
+While the dashboard is on its way (it may wait for a due snapshot), the body shows what is stored (`ring.dashboard` with `stored: true`: no read of Ring, no snapshot) with its age on the stale badge; "Connecting…" alone shows only before Ring was ever read. In the grown console (ADR-0069) the snapshot takes the pane's width at its own aspect ratio and ten events lie open under it, each still playing its clip, so History has no button there.
 
 When Ring is down its note, and when Ring refuses the stored sign-in (or none is stored) the sign-in card, takes the snapshot's place. Its one-line words (`compact`, #295; nothing draws them since ADR-0039, when the rail's `line` glance took that place) are the battery and the latest event, or "Quiet".
 
@@ -16,17 +18,17 @@ In the desktop scene (#388) its orb is the `door` glyph and its glance view `sti
 
 ## Actions
 
-| Action              | Tool | What                                                                                                                                                                                                                     |
-| ------------------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `ring.events`       | yes  | v0.1's `ring_events`: each camera's latest events (8 by default) with v0.1's labels ("Doorbell ring", "Person detected", "Motion (vehicle)", "Motion", "Live view") and the time in the owner's zone ("Nov 4, 3:05 PM"). |
-| `ring.snapshot`     | yes  | v0.1's `ring_snapshot`: a fresh snapshot (or, with `fresh: false`, the latest), as `chatPhoto`, which the assistant sends to the chat.                                                                                   |
-| `ring.dashboard`    | no   | The widget's data: cameras with their latest snapshots, the 15 latest events, the connection. It takes a fresh snapshot only when one is due (below), never forced, and waits at most 8 s for it.                        |
-| `ring.image`        | no   | A snapshot blob, as base64.                                                                                                                                                                                              |
-| `ring.takeSnapshot` | no   | The widget's Snapshot button: a forced fresh snapshot.                                                                                                                                                                   |
-| `ring.clip`         | no   | An event's recorded clip as base64 MP4, fetched from Ring once and kept as a blob. 404 "Clip not available. Recorded clips need a Ring Protect subscription." when Ring has none.                                        |
-| `ring.liveStart`    | no   | Live view: takes the widget's WebRTC offer (ICE gathered, no trickle) and answers `{ session, answer }` with Ring's SDP.                                                                                                 |
-| `ring.liveEnd`      | no   | Ends a live session. Sessions left open are ended after 15 minutes.                                                                                                                                                      |
-| `ring.signIn`       | no   | A new Ring sign-in: email and password, answered with `code_needed` (an attempt id and Ring's words on where it sent the 2FA code), then the same with `code` and `attempt`.                                             |
+| Action              | Tool | What                                                                                                                                                                                                                                                                                     |
+| ------------------- | ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ring.events`       | yes  | v0.1's `ring_events`: each camera's latest events (8 by default) with v0.1's labels ("Doorbell ring", "Person detected", "Motion (vehicle)", "Motion", "Live view") and the time in the owner's zone ("Nov 4, 3:05 PM").                                                                 |
+| `ring.snapshot`     | yes  | v0.1's `ring_snapshot`: a fresh snapshot (or, with `fresh: false`, the latest), as `chatPhoto`, which the assistant sends to the chat.                                                                                                                                                   |
+| `ring.dashboard`    | no   | The widget's data: cameras with their latest snapshots, the 15 latest events, the connection. It takes a fresh snapshot only when one is due (below), never forced, and waits at most 8 s for it. With `stored: true` it answers at once with what is stored, reading nothing from Ring. |
+| `ring.image`        | no   | A snapshot blob, as base64.                                                                                                                                                                                                                                                              |
+| `ring.takeSnapshot` | no   | The widget's Snapshot button: a forced fresh snapshot.                                                                                                                                                                                                                                   |
+| `ring.clip`         | no   | An event's recorded clip as base64 MP4, fetched from Ring once and kept as a blob. 404 "Clip not available. Recorded clips need a Ring Protect subscription." when Ring has none.                                                                                                        |
+| `ring.liveStart`    | no   | Live view: takes the widget's WebRTC offer (ICE gathered, no trickle) and answers `{ session, answer }` with Ring's SDP.                                                                                                                                                                 |
+| `ring.liveEnd`      | no   | Ends a live session. Sessions left open are ended after 15 minutes.                                                                                                                                                                                                                      |
+| `ring.signIn`       | no   | A new Ring sign-in: email and password, answered with `code_needed` (an attempt id and Ring's words on where it sent the 2FA code), then the same with `code` and `attempt`.                                                                                                             |
 
 ## Events, jobs, alerts, command
 

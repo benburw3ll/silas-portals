@@ -1,7 +1,10 @@
 // Weight's widget in the glass family at the column's width (#359, docs/design/v1-screens.md):
 // four stats in two rows of two over a 30-day sparkline, then the weigh-in box. The daily chart
 // with its range buttons, the weekly averages, the logging heatmap and the streak are folded
-// under "More", closed by default.
+// under "More", closed by default. In the grown console (ADR-0069, #1303) the four stats stand in
+// one row over the daily chart at the pane's width and taller, and what More holds lies open
+// under the weigh-in box: the weigh-ins of the chart's range as a table (date, weight, change)
+// beside the weekly averages and the logging heatmap.
 import type { CoreError } from '@silas/sdk/client'
 import { useAction, useConnection, useOwner, useQuery } from '@silas/sdk/react'
 import {
@@ -20,6 +23,7 @@ import {
   StaleBadge,
   Stat,
   TimeSeries,
+  useWidgetPage,
   weekdayIndex,
   WidgetFrame,
   type CompactLine,
@@ -57,13 +61,33 @@ const AXIS_GAP = 4
 const SPARK_W = WIDTH - AXIS_W - AXIS_GAP
 
 const f1 = (v: number) => v.toFixed(1)
-/** Two rows of two. Each tile sits in its own cell, so the cards' stacking margin never applies. */
-const TILES: CSSProperties = {
+/** A change with its sign: "+1.7", "−0.8", "0.0" when flat. */
+const signed = (d: number) => `${d > 0.05 ? '+' : d < -0.05 ? '−' : ''}${f1(Math.abs(d))}`
+/**
+ * The four stats: two rows of two in the column and the pane, one row of four grown. Each tile
+ * sits in its own cell, so the cards' stacking margin never applies.
+ */
+const tiles = (columns: 2 | 4): CSSProperties => ({
   display: 'grid',
-  gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+  gridTemplateColumns: `repeat(${String(columns)}, minmax(0, 1fr))`,
   gap: 8,
   margin: '8px 0',
+})
+/** The grown console's lower row: the history table beside the weekly and heatmap cards. */
+const lower: CSSProperties = {
+  display: 'grid',
+  gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+  gap: 10,
+  alignItems: 'start',
+  marginTop: 10,
 }
+/** The first day a range shows. */
+const rangeFrom = (data: Data, range: Range) =>
+  range === 'All'
+    ? (data.series[0]?.date ?? data.today)
+    : addDays(data.today, -RANGE_DAYS[range] + 1)
+/** A range in words, as the charts' names say it. */
+const rangeWords = (range: Range) => (range === 'All' ? 'the whole log' : range)
 const tone = (t: Tone): CSSProperties => ({ color: `var(--wb-tone-${t}-to)` })
 const muted: CSSProperties = { color: 'var(--wb-text-muted)', fontSize: 11 }
 const unitWord = (unit: Data['unit']) => (unit === 'lb' ? 'lbs' : 'kg')
@@ -86,12 +110,14 @@ const need = (n: number, what: string) => (
 export default function Widget() {
   const query = useQuery(dashboard, {}, { refreshOn: [updated] })
   const offline = useConnection() === 'offline'
+  const { page } = useWidgetPage()
   const data = query.data
   return (
     <WidgetFrame
       family="glass"
       title="Weight"
       width={WIDTH}
+      page={page ? 'wide' : undefined}
       compact={compactLine(data, query.error !== null, offline)}
       subtitle={data === undefined ? 'Loading…' : <TodayLine data={data} />}
       actions={
@@ -161,58 +187,86 @@ function TodayLine({ data }: { data: Data }) {
   return <span>Weighed today at {at}</span>
 }
 
-/** The resting body: four stats in two rows of two, the 30-day sparkline, the weigh-in box. */
+/**
+ * The resting body: four stats in two rows of two, the 30-day sparkline, the weigh-in box and
+ * More. Grown, the stats in one row, the daily chart, the weigh-in box and More laid open. One
+ * tree in both places, so a weight being typed survives growing the console and shrinking it.
+ */
 function Body({ data }: { data: Data }) {
+  const { page } = useWidgetPage()
+  // The grown chart's range, which its history table follows: the pane line's 30 days to start.
+  const [range, setRange] = useState<Range>('30d')
+  return (
+    <>
+      <Tiles data={data} columns={page ? 4 : 2} />
+      {page ? (
+        <DailyCard data={data} range={range} onRange={setRange} height={220} />
+      ) : (
+        <Trend data={data} />
+      )}
+      <LogBox data={data} />
+      {page ? (
+        <div style={lower}>
+          <HistoryTable data={data} range={range} />
+          <div>
+            <WeeklyCard data={data} />
+            <ConsistencyCard data={data} />
+          </div>
+        </div>
+      ) : (
+        <More data={data} />
+      )}
+    </>
+  )
+}
+
+/** The four stats: today's weight and the changes over 7 days, 30 days and since the start. */
+function Tiles({ data, columns }: { data: Data; columns: 2 | 4 }) {
   const unit = unitWord(data.unit)
   const none = data.current === null
   return (
-    <>
-      <div style={TILES}>
-        <div>
-          <Card title="Current">
-            {data.current === null ? (
-              <Stat value="--" sub="no data yet" />
-            ) : (
-              <Stat
-                value={f1(data.current.weight)}
-                unit={unit}
-                sub={
-                  <>
-                    as of{' '}
-                    {data.current.date === data.today ? (
-                      'today'
-                    ) : (
-                      <DayLabel day={data.current.date} />
-                    )}
-                  </>
-                }
-              />
-            )}
-          </Card>
-        </div>
-        <DeltaTile
-          title="Change 7d"
-          delta={data.change7}
-          unit={unit}
-          empty={none ? 'no data yet' : need(7, 'days')}
-        />
-        <DeltaTile
-          title="Change 30d"
-          delta={data.change30}
-          unit={unit}
-          empty={none ? 'no data yet' : need(30, 'days')}
-        />
-        <DeltaTile
-          title="Since start"
-          delta={data.sinceStart}
-          unit={unit}
-          empty={none ? 'no data yet' : need(2, 'entries')}
-        />
+    <div data-weight-tiles={columns} style={tiles(columns)}>
+      <div>
+        <Card title="Current">
+          {data.current === null ? (
+            <Stat value="--" sub="no data yet" />
+          ) : (
+            <Stat
+              value={f1(data.current.weight)}
+              unit={unit}
+              sub={
+                <>
+                  as of{' '}
+                  {data.current.date === data.today ? (
+                    'today'
+                  ) : (
+                    <DayLabel day={data.current.date} />
+                  )}
+                </>
+              }
+            />
+          )}
+        </Card>
       </div>
-      <Trend data={data} />
-      <LogBox data={data} />
-      <More data={data} />
-    </>
+      <DeltaTile
+        title="Change 7d"
+        delta={data.change7}
+        unit={unit}
+        empty={none ? 'no data yet' : need(7, 'days')}
+      />
+      <DeltaTile
+        title="Change 30d"
+        delta={data.change30}
+        unit={unit}
+        empty={none ? 'no data yet' : need(30, 'days')}
+      />
+      <DeltaTile
+        title="Since start"
+        delta={data.sinceStart}
+        unit={unit}
+        empty={none ? 'no data yet' : need(2, 'entries')}
+      />
+    </div>
   )
 }
 
@@ -323,86 +377,188 @@ function ChartBox({
  */
 function More({ data }: { data: Data }) {
   const [range, setRange] = useState<Range>('90d')
-  const unit = unitWord(data.unit)
-  const first = data.series[0]?.date ?? data.today
-  const from = range === 'All' ? first : addDays(data.today, -RANGE_DAYS[range] + 1)
-  const shown = data.series.filter((p) => p.date >= from && p.date <= data.today)
-  const lastWeek = data.weeks.filter((w) => w.avg !== null).at(-1)
   return (
     <details style={{ marginTop: 8 }}>
       <summary style={{ ...muted, cursor: 'pointer', fontWeight: 700 }}>More</summary>
       <div style={{ marginTop: 6 }}>
-        <Card
-          title="Daily weight"
-          aside={<RangePicker options={RANGES} value={range} onChange={setRange} label="Range" />}
-        >
-          <Legend items={['daily', '7d avg']} />
-          <ChartBox fallback={INNER_W}>
-            {(width) => (
-              <TimeSeries
-                points={shown.map((p) => ({ day: p.date, value: p.weight }))}
-                average={shown.map((p) => ({ day: p.date, value: p.avg7 }))}
-                from={from}
-                to={data.today}
-                label={`Daily weight over ${range === 'All' ? 'the whole log' : range}`}
-                emptyText={
-                  data.series.length > 0
-                    ? `No weigh-ins in the last ${range}.`
-                    : 'No weigh-ins yet. Log your first one above and your trend starts here.'
-                }
-                singleText="One weigh-in so far - the trend line appears after a few more days."
-                width={width}
-                height={120}
-              />
-            )}
-          </ChartBox>
-        </Card>
-        <Card title="Weekly average, 12 weeks">
-          <ChartBox fallback={INNER_W}>
-            {(width) => (
-              <BarChart
-                bars={data.weeks.map((w) => ({
-                  label: shortDate(w.start),
-                  value: w.avg,
-                  ...(w.avg === null
-                    ? {}
-                    : {
-                        title: `Week of ${shortDate(w.start)}: ${f1(w.avg)} ${unit} (${String(w.n)} days)`,
-                      }),
-                }))}
-                label="Weekly averages over 12 weeks"
-                emptyText="Weekly averages appear once you start logging."
-                {...(lastWeek?.avg == null ? {} : { valueText: f1(lastWeek.avg) })}
-                width={width}
-                height={104}
-              />
-            )}
-          </ChartBox>
-        </Card>
-        <Card title="Logging consistency">
-          <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
-            <Heatmap
-              end={data.today}
-              marked={new Set(data.series.map((p) => p.date))}
-              label={`Logged ${String(data.logged.days)} of ${String(data.logged.of)} days over 12 weeks`}
-            />
-            <Stat
-              value={String(data.streak)}
-              tone={data.streak > 0 ? 'good' : 'neutral'}
-              sub={
-                <>
-                  day streak
-                  <br />
-                  {/* Whole words, as the charts' names say them (#910). */}
-                  <Num>{data.logged.days}</Num> of <Num>{data.logged.of}</Num> days logged in{' '}
-                  <Num>12</Num> weeks
-                </>
-              }
-            />
-          </div>
-        </Card>
+        <DailyCard data={data} range={range} onRange={setRange} height={120} />
+        <WeeklyCard data={data} />
+        <ConsistencyCard data={data} />
       </div>
     </details>
+  )
+}
+
+/** The daily weight with its 7-day average over a range, and the range's buttons. */
+function DailyCard({
+  data,
+  range,
+  onRange,
+  height,
+}: {
+  data: Data
+  range: Range
+  onRange: (r: Range) => void
+  height: number
+}) {
+  const from = rangeFrom(data, range)
+  const shown = data.series.filter((p) => p.date >= from && p.date <= data.today)
+  return (
+    <Card
+      title="Daily weight"
+      aside={<RangePicker options={RANGES} value={range} onChange={onRange} label="Range" />}
+    >
+      <Legend items={['daily', '7d avg']} />
+      <ChartBox fallback={INNER_W}>
+        {(width) => (
+          <TimeSeries
+            points={shown.map((p) => ({ day: p.date, value: p.weight }))}
+            average={shown.map((p) => ({ day: p.date, value: p.avg7 }))}
+            from={from}
+            to={data.today}
+            label={`Daily weight over ${rangeWords(range)}`}
+            emptyText={
+              data.series.length > 0
+                ? `No weigh-ins in the last ${range}.`
+                : 'No weigh-ins yet. Log your first one above and your trend starts here.'
+            }
+            singleText="One weigh-in so far - the trend line appears after a few more days."
+            width={width}
+            height={height}
+          />
+        )}
+      </ChartBox>
+    </Card>
+  )
+}
+
+/** The twelve weekly averages as bars. */
+function WeeklyCard({ data }: { data: Data }) {
+  const unit = unitWord(data.unit)
+  const lastWeek = data.weeks.filter((w) => w.avg !== null).at(-1)
+  return (
+    <Card title="Weekly average, 12 weeks">
+      <ChartBox fallback={INNER_W}>
+        {(width) => (
+          <BarChart
+            bars={data.weeks.map((w) => ({
+              label: shortDate(w.start),
+              value: w.avg,
+              ...(w.avg === null
+                ? {}
+                : {
+                    title: `Week of ${shortDate(w.start)}: ${f1(w.avg)} ${unit} (${String(w.n)} days)`,
+                  }),
+            }))}
+            label="Weekly averages over 12 weeks"
+            emptyText="Weekly averages appear once you start logging."
+            {...(lastWeek?.avg == null ? {} : { valueText: f1(lastWeek.avg) })}
+            width={width}
+            height={104}
+          />
+        )}
+      </ChartBox>
+    </Card>
+  )
+}
+
+/** The 12-week logging heatmap and the day streak. */
+function ConsistencyCard({ data }: { data: Data }) {
+  return (
+    <Card title="Logging consistency">
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'flex-start' }}>
+        <Heatmap
+          end={data.today}
+          marked={new Set(data.series.map((p) => p.date))}
+          label={`Logged ${String(data.logged.days)} of ${String(data.logged.of)} days over 12 weeks`}
+        />
+        <Stat
+          value={String(data.streak)}
+          tone={data.streak > 0 ? 'good' : 'neutral'}
+          sub={
+            <>
+              day streak
+              <br />
+              {/* Whole words, as the charts' names say them (#910). */}
+              <Num>{data.logged.days}</Num> of <Num>{data.logged.of}</Num> days logged in{' '}
+              <Num>12</Num> weeks
+            </>
+          }
+        />
+      </div>
+    </Card>
+  )
+}
+
+const cell: CSSProperties = { padding: '5px 6px', whiteSpace: 'nowrap' }
+const headCell: CSSProperties = { ...cell, ...muted, fontWeight: 600 }
+const right: CSSProperties = { textAlign: 'right' }
+
+/**
+ * The weigh-ins of the chart's range as a table, newest first (#1303): the day, the weight and its
+ * change from the weigh-in before it, which may be older than the range. Plain numbers: the
+ * tiles above carry the tones. It scrolls in a box of its own past about a dozen rows.
+ */
+function HistoryTable({ data, range }: { data: Data; range: Range }) {
+  const from = rangeFrom(data, range)
+  const unit = unitWord(data.unit)
+  const rows = data.series
+    .map((p, i) => {
+      const before = data.series[i - 1]
+      return { ...p, change: before === undefined ? null : p.weight - before.weight }
+    })
+    .filter((p) => p.date >= from && p.date <= data.today)
+    .reverse()
+  return (
+    <Card title="History">
+      {rows.length === 0 ? (
+        <p style={{ ...muted, margin: 0 }}>No weigh-ins in the last {range}.</p>
+      ) : (
+        <div
+          style={{
+            maxHeight: 320,
+            overflowY: 'auto',
+            // WebView2 draws a bright white scrollbar on the dark card otherwise.
+            scrollbarWidth: 'thin',
+            scrollbarColor: 'var(--wb-control-border) transparent',
+          }}
+        >
+          <table
+            aria-label={`Weigh-ins over ${rangeWords(range)}`}
+            style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}
+          >
+            <thead>
+              <tr>
+                <th scope="col" style={{ ...headCell, textAlign: 'left' }}>
+                  Date
+                </th>
+                <th scope="col" style={{ ...headCell, ...right }}>
+                  Weight
+                </th>
+                <th scope="col" style={{ ...headCell, ...right }}>
+                  Change
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.date} style={{ borderTop: '1px solid var(--wb-card-border)' }}>
+                  <td style={cell}>
+                    <DayLabel day={r.date} />
+                  </td>
+                  <td style={{ ...cell, ...right }}>
+                    <Num>{f1(r.weight)}</Num> <span style={muted}>{unit}</span>
+                  </td>
+                  <td style={{ ...cell, ...right }}>
+                    <Num>{r.change === null ? '--' : signed(r.change)}</Num>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Card>
   )
 }
 
@@ -428,13 +584,12 @@ function DeltaTile({
     )
   }
   const d = delta.delta
-  const sign = d > 0.05 ? '+' : d < -0.05 ? '−' : ''
   const t: Tone | undefined = d < -0.05 ? 'good' : d > 0.05 ? 'warn' : undefined
   return (
     <div>
       <Card title={title}>
         <Stat
-          value={`${sign}${f1(Math.abs(d))}`}
+          value={signed(d)}
           unit={unit}
           {...(t === undefined ? {} : { tone: t })}
           sub={

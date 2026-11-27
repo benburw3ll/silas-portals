@@ -35,6 +35,7 @@ export const Strain = z.object({
 
 /** One day of the 7-day history; a day with no cycle has nulls. */
 export const HistoryDay = z.object({
+  /** The local date the cycle started on, at sleep onset: WHOOP's chart's day, as v0.1 dated it. */
   date: z.iso.date(),
   weekday: z.string(),
   cycle_id: id,
@@ -42,6 +43,11 @@ export const HistoryDay = z.object({
   strain: num,
   hrv_ms: num,
   resting_hr: num,
+  /**
+   * The day the owner woke into from the cycle's night: its local start plus 12 hours (#1296).
+   * Only a day with a cycle has one, and none in a snapshot stored before it was added.
+   */
+  day: z.iso.date().optional(),
 })
 
 export const Sleep = z.object({
@@ -87,6 +93,34 @@ export const data = defineAction({
     'WHOOP widget: latest recovery %, HRV, resting heart rate, day strain, sleep (hours, performance, efficiency) and the last 7 days. Use for recovery, strain, sleep or HRV questions.',
   input: z.object({}),
   output: z.intersection(z.object({ ok: z.literal(true) }), Snapshot),
+})
+
+/** A day's recovery, strain and sleep as whoop.days gives it; each null when WHOOP has none. */
+export const DayScores = z.object({
+  date: z.iso.date(),
+  /** Recovery score, 0-100. */
+  recovery: num,
+  /** Day strain, 0-21. */
+  strain: num,
+  /** Hours slept, as a decimal (7.5 is 7 h 30 min). */
+  sleepHours: num,
+  /** Sleep performance, 0-100. */
+  sleepPct: num,
+})
+
+export const days = defineAction({
+  name: 'whoop.days',
+  description:
+    "The days WHOOP has kept, one row a day from `from` to `to`: recovery %, day strain, hours slept and sleep performance %, each null when WHOOP has none. Read from what WHOOP stored, never fetched; for another portal's calendar.",
+  input: z.object({
+    from: z.iso.date().describe('First day, inclusive (YYYY-MM-DD)'),
+    to: z.iso.date().describe('Last day, inclusive (YYYY-MM-DD)'),
+  }),
+  output: z.object({
+    /** The days kept in the range, oldest first; a day WHOOP has nothing for is left out. */
+    days: z.array(DayScores),
+  }),
+  tool: false,
 })
 
 export const Dashboard = z.object({

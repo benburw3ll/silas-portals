@@ -10,7 +10,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { Dashboard, Snapshot } from '../contract.ts'
 import { API, TOKEN_URL, type Fetch } from '../server/api.ts'
 import { CONNECT_STEP, whoopPlugin } from '../server/index.ts'
-import { roundHalfEven } from '../server/snapshot.ts'
+import { days, snapshots } from '../server/schema.ts'
+import { history, roundHalfEven } from '../server/snapshot.ts'
 import { normalized } from './golden/normalized.ts'
 
 const NOW = new Date('2026-03-10T15:00:00.000Z')
@@ -146,6 +147,19 @@ const withoutTime = (s: unknown) => {
   return rest
 }
 
+/** A snapshot without its history days' `day`, which v0.1 never had (#1296). */
+const withoutDay = (s: Record<string, unknown>) =>
+  Array.isArray(s.history)
+    ? {
+        ...s,
+        history: (s.history as Record<string, unknown>[]).map((h) => {
+          const rest = { ...h }
+          delete rest.day
+          return rest
+        }),
+      }
+    : s
+
 describe('roundHalfEven, as PowerShell 5.1 rounds', () => {
   it.each([
     [12.25, 1, 12.2],
@@ -169,7 +183,7 @@ describe('golden: the same snapshot as v0.1 from the same WHOOP answers', () => 
     const out = (await call('whoop.data')) as Record<string, unknown>
 
     const expected = normalized(golden(`${name}.expected.json`))
-    expect(withoutTime(out)).toEqual({ ok: true, ...withoutTime(expected) })
+    expect(withoutTime(withoutDay(out))).toEqual({ ok: true, ...withoutTime(expected) })
     expect(out.updated_at).toBe(NOW.toISOString())
     expect(whoop.apiPaths()).toEqual(golden(`${name}.requests.json`))
     // No refresh: the token had an hour left.
@@ -196,6 +210,106 @@ describe('whoop.recoveryScored', () => {
     expect(scored(await job('whoop.fetch'))).toEqual([])
     secrets.set('tokens', tokens)
     expect(scored(await job('whoop.fetch'))).toEqual([])
+  })
+})
+
+describe('whoop.days', () => {
+  const range = { from: '2026-03-01', to: '2026-03-10' }
+  const read = async (s: ReturnType<typeof setup>) => {
+    const a = s.plugin.actions.find((x) => x.contract.name === 'whoop.days')
+    if (a === undefined) throw new Error('whoop.days')
+    return a.contract.output.parse(await a.run(a.contract.input.parse(range), s.make().ctx))
+  }
+  const at = '2026-03-02T00:00:00.000Z'
+  const blank = { recovery: null, strain: null, sleepHours: null, sleepPct: null }
+
+  it('keeps each stored snapshot’s days, the night’s sleep on its recovery’s day, never a number lost to a null', async () => {
+    const s = setup(fakeWhoop(golden('typical.api.json') as ApiScenario).http)
+    // Kept from earlier snapshots: a day past the 7, a recovery the 6th now lacks, a strain the
+    // 10th has none of yet.
+    await s
+      .make()
+      .ctx.db.insert(days)
+      .values([
+        {
+          date: '2026-03-01',
+          recovery: 70,
+          strain: 8,
+          sleepHours: 6.5,
+          sleepPct: 75,
+          updatedAt: at,
+        },
+        { date: '2026-03-06', ...blank, recovery: 50, updatedAt: at },
+        { date: '2026-03-10', ...blank, strain: 8.1, updatedAt: at },
+      ])
+    await s.job('whoop.fetch')
+    // Each cycle on the day woken into from its night. Most began before midnight (22:30 to
+    // 23:10), so their numbers land on the morning after the date they started; 1005 began at
+    // 02:45 (+05:30) on the 6th and stays on the 6th. The latest recovery's cycle (1009, begun at
+    // 22:40 on the 9th) is the 10th's, so last night's sleep is the 10th's too.
+    expect(await read(s)).toEqual({
+      days: [
+        { date: '2026-03-01', recovery: 70, strain: 8, sleepHours: 6.5, sleepPct: 75 },
+        { date: '2026-03-04', ...blank, recovery: 66, strain: 9.4 },
+        { date: '2026-03-06', ...blank, recovery: 50, strain: 15 },
+        { date: '2026-03-08', ...blank, recovery: 33, strain: 10.8 },
+        { date: '2026-03-09', ...blank, recovery: 34, strain: 12.2 },
+        { date: '2026-03-10', recovery: 67, strain: 8.1, sleepHours: 7.12, sleepPct: 88 },
+      ],
+    })
+  })
+
+  it('dates a cycle begun at 22:40 or at 00:30 by the morning after, and a day with no cycle not at all', async () => {
+    const cycle = (id: number, start: string) => ({
+      id,
+      start,
+      timezone_offset: '-03:00',
+      score: { strain: 9 },
+    })
+    const get = (path: string) =>
+      Promise.resolve(
+        path.startsWith('/v2/cycle')
+          ? {
+              records: [
+                // 22:40 on the 9th, local.
+                cycle(1, '2026-03-10T01:40:00.000Z'),
+                // 00:30 on the 11th, local.
+                cycle(2, '2026-03-11T03:30:00.000Z'),
+              ],
+              next_token: null,
+            }
+          : { records: [], next_token: null },
+      )
+    const week = await history(get, NOW)
+    expect(week.filter((d) => d.cycle_id !== null).map((d) => [d.date, d.day])).toEqual([
+      ['2026-03-09', '2026-03-10'],
+      ['2026-03-11', '2026-03-11'],
+    ])
+    expect(week.filter((d) => d.cycle_id === null).every((d) => d.day === undefined)).toBe(true)
+  })
+
+  it('writes no day from a snapshot stored before the rule, whose days have no `day`', async () => {
+    // WHOOP refuses the fetch, so the stored snapshot is kept as the last good data.
+    const s = setup(
+      fakeWhoop(golden('typical.api.json') as ApiScenario, {
+        before: () => new Response('bad', { status: 400 }),
+      }).http,
+    )
+    const old = normalized(golden('typical.expected.json'))
+    await s
+      .make()
+      .ctx.db.insert(snapshots)
+      .values({ id: 1, json: JSON.stringify(old), source: 'core', savedAt: at })
+    await s.job('whoop.fetch')
+    expect(await s.call('whoop.dashboard')).toMatchObject({ snapshot: { status: 'error' } })
+    expect(await read(s)).toEqual({ days: [] })
+  })
+
+  it('answers "not set up" without a sign-in', async () => {
+    const s = setup(fakeWhoop(golden('typical.api.json') as ApiScenario).http, {
+      seed: { client: CLIENT },
+    })
+    await expect(read(s)).rejects.toMatchObject({ code: 'not_set_up', step: CONNECT_STEP })
   })
 })
 

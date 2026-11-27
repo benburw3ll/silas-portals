@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 // The WHOOP widget against a mock core, with synthetic data: the golden "typical" snapshot, and
 // an invented "design" snapshot with the numbers the v1 screens show.
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
+import { WidgetPageContext } from '@silas/ui'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -20,6 +21,7 @@ afterEach(() => {
   cleanup()
   client?.close()
   vi.useRealTimers()
+  vi.unstubAllGlobals()
 })
 
 const NOW = new Date('2026-03-10T15:00:00.000Z')
@@ -65,14 +67,38 @@ function view(over: Partial<z.input<typeof Dashboard>> = {}): z.input<typeof Das
   return { snapshot: typical(), source: 'core', connected: true, ...over }
 }
 
-function show(mock: MockCore) {
+function show(mock: MockCore, { grown = false }: { grown?: boolean } = {}) {
   client = mock.client({ plugin: 'whoop' })
   const widget = (
     <CoreProvider client={client}>
-      <Widget />
+      <WidgetPageContext.Provider value={{ page: grown }}>
+        <Widget />
+      </WidgetPageContext.Provider>
     </CoreProvider>
   )
   return render(widget)
+}
+
+/** A ResizeObserver that reports every box it watches as this wide, at once. */
+function boxesAre(width: number) {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      readonly #report: ResizeObserverCallback
+      constructor(report: ResizeObserverCallback) {
+        this.#report = report
+      }
+      observe(): void {
+        this.#report(
+          [{ contentRect: { width } } as ResizeObserverEntry],
+          this as unknown as ResizeObserver,
+        )
+      }
+      disconnect(): void {
+        // Nothing is watched for real.
+      }
+    },
+  )
 }
 
 /** jsdom lays nothing out, so: no element asks for more width than the frame gives. */
@@ -123,6 +149,57 @@ describe('the WHOOP widget', () => {
     // No strain line: strain is in its dial.
     expect(chart.querySelector('polyline')).toBeNull()
     expect(widest(container)).toBeLessThanOrEqual(WIDTH)
+  })
+
+  it('sets the dials in three equal columns, each centred, over bars as wide as the row', async () => {
+    // The pane's row at the compact width: 380 less its 20 px sides.
+    boxesAre(340)
+    show(new MockCore().handle(dashboard, () => view({ snapshot: design() })))
+    const row = await screen.findByRole('group', { name: 'Today' })
+    // A grid of three that never wraps, at 380 px as at the pane's 655.
+    expect(row.style.display).toBe('grid')
+    expect(row.style.gridTemplateColumns).toBe('repeat(3, minmax(0, 1fr))')
+    expect(row.style.justifyItems).toBe('center')
+    expect(row.style.flexWrap).toBe('')
+    expect(
+      within(row)
+        .getAllByRole('meter')
+        .map((m) => m.getAttribute('aria-label')),
+    ).toEqual(['Recovery', 'Strain', 'Sleep'])
+
+    // The bars draw at the measured row: a wider pane spreads them to its edges.
+    cleanup()
+    boxesAre(615)
+    const { container } = show(new MockCore().handle(dashboard, () => view({ snapshot: design() })))
+    const chart = await screen.findByRole('img', { name: 'Recovery over the last 7 days' })
+    expect(chart.getAttribute('width')).toBe('615')
+    const centres = [...chart.querySelectorAll('rect')].map(
+      (r) => Number(r.getAttribute('x')) + Number(r.getAttribute('width')) / 2,
+    )
+    // Seven slots of 615 / 7: the last day's bar centred in the last slot.
+    expect(centres.at(-1)).toBeCloseTo(615 - 615 / 14, 5)
+    // In the pane, More stays folded under the chart.
+    expect(container.querySelector('details')).not.toBeNull()
+  })
+
+  it('grown, lays what More holds open as stat tiles, with taller bars', async () => {
+    const { container } = show(
+      new MockCore().handle(dashboard, () => view({ snapshot: design() })),
+      { grown: true },
+    )
+    const more = await screen.findByRole('region', { name: 'More' })
+    expect(container.querySelector('[data-wb-page="wide"]')).not.toBeNull()
+    expect(container.querySelector('details')).toBeNull()
+    const tile = (name: string) => within(more).getByRole('region', { name }).textContent
+    expect(tile('Resting HR')).toBe('Resting HR50bpm')
+    expect(tile('HRV')).toBe('HRV64ms')
+    expect(tile('SpO2')).toBe('SpO297%')
+    expect(tile('Skin temp')).toBe('Skin temp33.1°C')
+    expect(tile('Sleep performance')).toBe('Sleep performance91%')
+    expect(within(more).getAllByRole('region')).toHaveLength(8)
+    expect(within(more).getByRole('button', { name: 'Refresh now' })).toBeTruthy()
+    const chart = screen.getByRole('img', { name: 'Recovery over the last 7 days' })
+    expect(Number(chart.getAttribute('height'))).toBeGreaterThan(86)
   })
 
   it('folds resting heart rate, SpO2, skin and Refresh now under More', async () => {

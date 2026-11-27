@@ -1,14 +1,16 @@
 // @vitest-environment jsdom
 // A tile's cue (cue.ts): its border lights once when what it shows changes, never on a first
 // paint, never for what changes by the clock alone, at most once every 20 s, and still under
-// reduced motion. The hook on a bare element first, then once through the rail with a core.
+// reduced motion; a tile in trouble then glows until its portal is opened (#1299). The hook on a
+// bare element first, then once through the rail with a core.
 import { CoreClient } from '@silas/sdk/client'
 import { MockCore } from '@silas/sdk/testing'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { useRef } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import { CUE_MS, CUE_QUIET_MS, cueToneOf, shownOf, useCue } from './cue.ts'
+import { shownOf } from '../changed.ts'
+import { CUE_MS, CUE_QUIET_MS, cueToneOf, useCue } from './cue.ts'
 import { SlotRail } from './SlotRail.tsx'
 import { GLANCE_CHANGED, type SlotData } from './useSlotViews.ts'
 
@@ -20,7 +22,7 @@ afterEach(() => {
 
 type ViewData = Extract<SlotData, { kind: 'view' }>
 
-const view = (shape: 'line' | 'due' | 'card', payload: unknown, at = 0): ViewData => ({
+const view = (shape: 'line' | 'due' | 'card' | 'graph', payload: unknown, at = 0): ViewData => ({
   kind: 'view',
   name: 'Example Portal',
   shape,
@@ -37,13 +39,15 @@ function Tile({
   data,
   at = '0 0 288 80',
   reduced = false,
+  open = false,
 }: {
   data: SlotData | null
   at?: string
   reduced?: boolean
+  open?: boolean
 }) {
   const el = useRef<HTMLDivElement>(null)
-  useCue(el, data, at, reduced)
+  useCue(el, data, at, reduced, open)
   return <div ref={el} data-testid="tile" />
 }
 
@@ -66,6 +70,17 @@ function steps(first: SlotData | null, opts: { reduced?: boolean } = {}) {
       act(() => {
         vi.advanceTimersByTime(ms)
       })
+      return tile.dataset.cue
+    },
+    /** Drawn again after `wait` ms, its portal open or not (#1299). */
+    draw(
+      data: SlotData | null,
+      { wait = 0, open = false }: { wait?: number; open?: boolean } = {},
+    ) {
+      act(() => {
+        vi.advanceTimersByTime(wait)
+      })
+      rerender(<Tile data={data} open={open} {...opts} />)
       return tile.dataset.cue
     },
   }
@@ -144,6 +159,82 @@ describe('a tile’s cue', () => {
   })
 })
 
+describe('a tile in trouble’s glow (#1299)', () => {
+  it('glows in its tone once it turns warn or bad, after its arc, until its portal is opened', () => {
+    const t = steps(line('3 notes'))
+    expect(t.draw(line('Not responding', 'bad'), { wait: CUE_QUIET_MS })).toBe('sweep')
+    // The arc first, then the glow on the same ring, in the tile's tone, for as long as it takes.
+    expect(t.after(CUE_MS)).toBe('glow')
+    expect(t.tile.dataset.cueTone).toBe('bad')
+    expect(t.after(10 * 60_000)).toBe('glow')
+    expect(t.draw(line('Not responding', 'bad'), { open: true })).toBeUndefined()
+    t.unmount()
+    // Within the quiet time there is no arc: a tile that turns warn glows at once.
+    const w = steps(line('3 notes'))
+    expect(w.draw(line('Zorbulon low', 'warn'), { wait: 5_000 })).toBe('glow')
+    expect(w.tile.dataset.cueTone).toBe('warn')
+  })
+
+  it('glows with no arc when it is already in trouble at its first paint', () => {
+    const t = steps({ kind: 'loading', name: 'Example Portal' })
+    expect(t.draw({ ...line('x'), state: 'failing' })).toBe('glow')
+    expect(t.tile.dataset.cueTone).toBe('bad')
+  })
+
+  it('stays clear once opened, coming back only when what it shows changes while still in trouble', () => {
+    const t = steps(line('Zorbulon due in 3 days', 'warn'))
+    expect(t.tile.dataset.cue).toBe('glow')
+    expect(t.draw(line('Zorbulon due in 3 days', 'warn'), { open: true })).toBeUndefined()
+    // Closed again, and a value that only ticks: still clear.
+    expect(t.draw(line('Zorbulon due in 3 days', 'warn'))).toBeUndefined()
+    expect(t.draw(line('Zorbulon due in 2 days', 'warn'), { wait: CUE_QUIET_MS })).toBeUndefined()
+    // A change while its portal is open is seen: still clear once closed.
+    expect(t.draw(line('2 Zorbulons due', 'warn'), { wait: CUE_QUIET_MS, open: true })).toBe(
+      'sweep',
+    )
+    expect(t.after(CUE_MS)).toBeUndefined()
+    expect(t.draw(line('2 Zorbulons due', 'warn'))).toBeUndefined()
+    // A real change while still warn: the arc, then the glow again.
+    expect(t.draw(line('3 Zorbulons due', 'warn'), { wait: CUE_QUIET_MS })).toBe('sweep')
+    expect(t.after(CUE_MS)).toBe('glow')
+  })
+
+  it('stops by itself when its tone is good or neutral again, and keeps it through core going and coming back', () => {
+    const t = steps(line('Not responding', 'bad'))
+    expect(t.tile.dataset.cue).toBe('glow')
+    const offline = { ...line('Not responding', 'bad'), state: 'offline' as const }
+    expect(t.draw(offline, { wait: 1_000 })).toBeUndefined()
+    expect(t.draw(line('Not responding', 'bad'), { wait: 1_000 })).toBe('glow')
+    expect(t.draw(line('All Zorbulons fine', 'good'), { wait: 1_000 })).toBeUndefined()
+    expect(t.draw(line('3 notes'), { wait: CUE_QUIET_MS })).toBe('sweep')
+    expect(t.after(CUE_MS)).toBeUndefined()
+  })
+
+  it('holds still under reduced motion', () => {
+    const t = steps(line('Not responding', 'bad'), { reduced: true })
+    expect(t.tile.dataset.cue).toBe('held')
+    expect(t.draw(line('Still not responding', 'bad'), { wait: CUE_QUIET_MS })).toBe('still')
+    expect(t.after(CUE_MS)).toBe('held')
+    expect(t.after(10 * 60_000)).toBe('held')
+  })
+
+  it('never glows on a card or a neutral tile', () => {
+    const card = steps({ ...view('card', null), state: 'failing' })
+    expect(card.tile.dataset.cue).toBeUndefined()
+    const setup = { ...view('card', null), state: 'needsSetup' as const }
+    expect(card.draw(setup, { wait: CUE_QUIET_MS })).toBeUndefined()
+    card.unmount()
+    // A graph has no tone of its own: its changes light it once, and it never glows.
+    const graph = (value: string) => view('graph', { value, change: '', points: [] })
+    const g = steps(graph('3'))
+    expect(g.draw(graph('4'), { wait: CUE_QUIET_MS })).toBe('sweep')
+    expect(g.after(CUE_MS)).toBeUndefined()
+    g.unmount()
+    const n = steps(line('Zorbulon', 'info'))
+    expect(n.tile.dataset.cue).toBeUndefined()
+  })
+})
+
 describe('a tile’s cue on the rail', () => {
   it('lights the tile whose glance changed, once its quiet time is past', async () => {
     let clock = 1_000_000
@@ -173,7 +264,7 @@ describe('a tile’s cue on the rail', () => {
     const core = { client, still: () => Promise.resolve(null) }
     const rects = [{ x: 10, y: 10, width: 288, height: 80 }]
     const slots = { count: 1, views: [{ portal: 'zorbulon', view: 'line' }] }
-    render(<SlotRail rects={rects} slots={slots} core={core} variant="console" />)
+    const drawn = render(<SlotRail rects={rects} slots={slots} core={core} variant="console" />)
     await screen.findByText('3 notes')
     const tile = document.querySelector<HTMLElement>('[data-slot="1"]')
     expect(tile?.dataset.cue).toBeUndefined()
@@ -192,11 +283,22 @@ describe('a tile’s cue on the rail', () => {
     await screen.findByText('4 notes')
     expect(tile?.dataset.cue).toBe('sweep')
     expect(tile?.dataset.cueTone).toBe('warn')
+    // A warn tile, so the arc rests on its glow (#1299), which its portal opened clears.
     await waitFor(
       () => {
-        expect(tile?.dataset.cue).toBeUndefined()
+        expect(tile?.dataset.cue).toBe('glow')
       },
       { timeout: CUE_MS + 1_000 },
     )
+    drawn.rerender(
+      <SlotRail
+        rects={rects}
+        slots={slots}
+        core={core}
+        variant="console"
+        open={{ portal: 'zorbulon', slot: null }}
+      />,
+    )
+    expect(tile?.dataset.cue).toBeUndefined()
   })
 })

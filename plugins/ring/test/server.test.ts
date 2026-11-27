@@ -254,6 +254,31 @@ describe('the Ring plugin', () => {
     expect(s.ring.made).toEqual([TOKEN_1])
   })
 
+  it('answers the stored dashboard at once, with no read of Ring and no snapshot (#1301)', async () => {
+    const s = setup()
+    // Never read: nothing stored, and asking for it reads nothing from Ring either.
+    const before = s.make()
+    const empty = dashboardContract.output.parse(
+      await s.action('ring.dashboard').run({ stored: true }, before.ctx),
+    )
+    expect(empty).toMatchObject({ cameras: [], events: [], updatedAt: null })
+    expect(s.ring.made).toEqual([])
+
+    s.ring.events = [{ id: '7000000000000000031', kind: 'motion', detection: null, at: ago(30) }]
+    const ctx = s.make()
+    await s.job('ring.poll').run(ctx.job)
+    const calls = s.ring.calls
+    const snapshots = s.ring.snapshots
+    const stored = dashboardContract.output.parse(
+      await s.action('ring.dashboard').run({ stored: true }, ctx.ctx),
+    )
+    expect(stored.cameras.map((c) => c.name)).toEqual([CAMERA_NAME])
+    expect(stored.events.map((e) => e.id)).toEqual(['7000000000000000031'])
+    expect(stored.updatedAt).not.toBeNull()
+    expect(s.ring.calls).toBe(calls)
+    expect(s.ring.snapshots).toBe(snapshots)
+  })
+
   it('asks for a new sign-in when Ring refuses the token, and stops calling Ring', async () => {
     const s = setup()
     const ctx = s.make()

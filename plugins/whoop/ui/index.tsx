@@ -2,6 +2,10 @@
 // the recovery, strain and sleep dials with one sub each, the recovery bars of the last 7 days,
 // and a folded "More" line with resting heart rate, SpO2, skin temperature and Refresh now. The
 // compact line is the recovery, with strain and sleep. Without a WHOOP sign-in it shows Connect.
+// The dials are one row of three equal columns, each dial centred in its own, and the bars are
+// drawn at the row's measured width, so both share their left and right edges at any width
+// (#1302). In the grown console (ADR-0069) the bars stand taller and what "More" holds lies open
+// as a grid of small stat tiles.
 import { useAction, useConnection, useOwner, useQuery } from '@silas/sdk/react'
 import {
   Button,
@@ -11,11 +15,13 @@ import {
   Dial,
   formatAge,
   StaleBadge,
+  Stat,
+  useWidgetPage,
   WidgetFrame,
   type CompactLine,
   type Tone,
 } from '@silas/ui'
-import { useEffect, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { z } from 'zod'
 import { connect, dashboard, refresh, updated, type Dashboard } from '../contract.ts'
 import { recoveryTone } from '../scores.ts'
@@ -112,7 +118,18 @@ function compactLine(view: View | undefined, offline: boolean): CompactLine {
   }
 }
 
-const row: CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)' }
+/** Three equal columns that never wrap, each dial centred over its label and sub line. */
+const row: CSSProperties = {
+  display: 'grid',
+  gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+  justifyItems: 'center',
+}
+/** The grown console's stat tiles: as many columns as the room holds. */
+const tiles: CSSProperties = {
+  display: 'grid',
+  gridTemplateColumns: 'repeat(auto-fill, minmax(132px, 1fr))',
+  gap: 8,
+}
 const heading: CSSProperties = {
   margin: '10px 2px 4px',
   fontSize: 11,
@@ -145,6 +162,7 @@ export default function Widget() {
   const query = useQuery(dashboard, {}, { refreshOn: [updated] })
   const offline = useConnection() === 'offline'
   const owner = useOwner()
+  const { page } = useWidgetPage()
   const view = query.data
   const now = useNow()
   const status = view === undefined ? null : statusLine(view, now, owner?.timeZone)
@@ -155,6 +173,7 @@ export default function Widget() {
       family="glass"
       title="WHOOP"
       width={WIDTH}
+      page={page ? 'wide' : undefined}
       compact={compactLine(view, offline)}
       subtitle={
         status === null ? (
@@ -178,19 +197,19 @@ export default function Widget() {
     >
       {query.error !== null && <p role="alert">{query.error.message}</p>}
       {signIn && <ConnectCard />}
-      {data !== null && !signIn && <Body data={data} />}
-      {view !== undefined && !signIn && <More data={data} />}
+      {data !== null && !signIn && <Body data={data} tall={page} />}
+      {view !== undefined && !signIn && (page ? <Numbers data={data} /> : <More data={data} />)}
     </WidgetFrame>
   )
 }
 
-function Body({ data }: { data: Good }) {
+function Body({ data, tall }: { data: Good; tall: boolean }) {
   const r = data.recovery.score
   const strain = data.strain.day_strain
   const sleep = data.sleep.performance_pct
   return (
     <>
-      <div style={row}>
+      <div role="group" aria-label="Today" style={row}>
         <Dial
           label="Recovery"
           fraction={r === null ? null : r / 100}
@@ -214,13 +233,50 @@ function Body({ data }: { data: Good }) {
         />
       </div>
       <p style={heading}>Recovery, last 7 days</p>
-      <RecoveryBars days={data.history} />
+      <WidthBox>
+        {(width) => (
+          <RecoveryBars days={data.history} width={width} height={tall ? BARS_H_GROWN : BARS_H} />
+        )}
+      </WidthBox>
     </>
+  )
+}
+
+/**
+ * A box as wide as its row, whose child draws at that width (#1302): the bars then share the dials'
+ * left and right edges in the pane, the grown console and the widget's own column alike.
+ * `contain: inline-size` keeps the drawing from widening the box, or the body's narrowest width
+ * the pane reports to the shell. WIDTH until it is measured (a test without layout).
+ */
+function WidthBox({ children }: { children: (width: number) => ReactNode }) {
+  const [width, setWidth] = useState(WIDTH)
+  const observer = useRef<ResizeObserver | null>(null)
+  // One function for the box's life, so the observer isn't made again on every render.
+  const watch = useCallback((el: HTMLDivElement | null) => {
+    observer.current?.disconnect()
+    observer.current = null
+    if (el === null || typeof ResizeObserver === 'undefined') return
+    const fit = (w: number) => {
+      if (w > 0) setWidth(Math.floor(w))
+    }
+    fit(el.getBoundingClientRect().width)
+    const o = new ResizeObserver(([entry]) => {
+      fit(entry?.contentRect.width ?? 0)
+    })
+    o.observe(el)
+    observer.current = o
+  }, [])
+  return (
+    <div ref={watch} style={{ minWidth: 0, contain: 'inline-size' }}>
+      {children(width)}
+    </div>
   )
 }
 
 const SLOTS = 7
 const BARS_H = 86
+/** The bars in the grown console: taller, at the same type size. */
+const BARS_H_GROWN = 150
 const VALUE_H = 12
 const LETTER_H = 13
 
@@ -229,17 +285,25 @@ const LETTER_H = 13
  * letter below; a day with no cycle is an empty slot. `BarChart` from @silas/ui draws one colour
  * with an axis, so the widget draws these few bars itself, from the tone tokens.
  */
-function RecoveryBars({ days }: { days: Good['history'] }) {
+function RecoveryBars({
+  days,
+  width,
+  height,
+}: {
+  days: Good['history']
+  width: number
+  height: number
+}) {
   const shownDays = days.slice(-SLOTS)
   const offset = SLOTS - shownDays.length
-  const slot = WIDTH / SLOTS
+  const slot = width / SLOTS
   const barW = Math.min(22, slot - 12)
-  const ph = BARS_H - VALUE_H - LETTER_H
+  const ph = height - VALUE_H - LETTER_H
   return (
     <svg
-      width={WIDTH}
-      height={BARS_H}
-      viewBox={`0 0 ${String(WIDTH)} ${String(BARS_H)}`}
+      width={width}
+      height={height}
+      viewBox={`0 0 ${String(width)} ${String(height)}`}
       role="img"
       aria-label="Recovery over the last 7 days"
       style={{ display: 'block' }}
@@ -280,7 +344,7 @@ function RecoveryBars({ days }: { days: Good['history'] }) {
             )}
             <text
               x={cx}
-              y={BARS_H - 2}
+              y={height - 2}
               textAnchor="middle"
               style={{
                 fill: 'var(--wb-text-muted)',
@@ -297,9 +361,62 @@ function RecoveryBars({ days }: { days: Good['history'] }) {
   )
 }
 
+/** Refresh now: WHOOP read again at once. */
+function RefreshNow() {
+  const now = useAction(refresh, { invalidates: [dashboard] })
+  return (
+    <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 6 }}>
+      <Button
+        disabled={now.isPending}
+        onClick={() => {
+          now.mutate({})
+        }}
+      >
+        {now.isPending ? 'Refreshing…' : 'Refresh now'}
+      </Button>
+    </div>
+  )
+}
+
+/** One small stat tile of the grown console: a name over a number and its unit. */
+function Tile({ title, value, unit }: { title: string; value: string; unit: string }) {
+  return (
+    // Each in its own cell, so the cards' stacking margin never applies.
+    <div>
+      <Card title={title}>
+        <Stat value={value} {...(value === '--' ? {} : { unit })} />
+      </Card>
+    </div>
+  )
+}
+
+/**
+ * What "More" holds, laid open in the grown console (#1302): the night's and the day's other
+ * numbers as a grid of stat tiles, then Refresh now. No new data: the snapshot's own fields.
+ */
+function Numbers({ data }: { data: Good | null }) {
+  return (
+    <section aria-label="More" style={{ marginTop: 4 }}>
+      <p style={heading}>More</p>
+      {data !== null && (
+        <div style={tiles}>
+          <Tile title="Resting HR" value={n(data.recovery.resting_hr, 0)} unit="bpm" />
+          <Tile title="HRV" value={n(data.recovery.hrv_ms, 0)} unit="ms" />
+          <Tile title="SpO2" value={n(data.recovery.spo2, 0)} unit="%" />
+          <Tile title="Skin temp" value={n(data.recovery.skin_temp_c, 1)} unit="°C" />
+          <Tile title="Sleep performance" value={n(data.sleep.performance_pct, 0)} unit="%" />
+          <Tile title="Sleep efficiency" value={n(data.sleep.efficiency_pct, 0)} unit="%" />
+          <Tile title="Average HR" value={n(data.strain.avg_hr, 0)} unit="bpm" />
+          <Tile title="Max HR" value={n(data.strain.max_hr, 0)} unit="bpm" />
+        </div>
+      )}
+      <RefreshNow />
+    </section>
+  )
+}
+
 /** The folded line: the rest of the night's numbers and Refresh now. */
 function More({ data }: { data: Good | null }) {
-  const now = useAction(refresh, { invalidates: [dashboard] })
   const rec = data?.recovery
   return (
     <details style={{ marginTop: 8 }}>
@@ -313,16 +430,7 @@ function More({ data }: { data: Good | null }) {
           {`RHR ${n(rec.resting_hr, 0)} bpm · SpO2 ${n(rec.spo2, 0)}% · Skin ${n(rec.skin_temp_c, 1)}°C`}
         </p>
       )}
-      <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 6 }}>
-        <Button
-          disabled={now.isPending}
-          onClick={() => {
-            now.mutate({})
-          }}
-        >
-          {now.isPending ? 'Refreshing…' : 'Refresh now'}
-        </Button>
-      </div>
+      <RefreshNow />
     </details>
   )
 }

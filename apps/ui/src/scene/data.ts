@@ -107,6 +107,8 @@ export interface Portal {
   state: PortalState
   /** Its line view's value while it is ready (the console's rail, #697); none otherwise. */
   value?: string | undefined
+  /** Its line is not read yet: a row's first read is no change (#1300). */
+  loading?: true | undefined
   /** The glance views it declares, in its order. */
   views: { id: string; shape: GlanceShape }[]
   /** The one key its rail row carries (#1249): its word, and the body's view it opens. */
@@ -205,6 +207,7 @@ export function useSceneData(): SceneData {
     glyph: p.scene?.glyph ?? 'generic',
     state: stateOf(lines[i]?.data, online),
     value: valueOf(lines[i]?.data, online),
+    ...(lines[i]?.data === undefined ? { loading: true } : {}),
     views: p.scene?.glance ?? [],
     railKey: p.railKey,
   }))

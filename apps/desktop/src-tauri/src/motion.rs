@@ -136,6 +136,15 @@ pub fn riding(from: &LRect, to: &LRect, x: f64) -> LRect {
     }
 }
 
+/// Whether a docked window, the prompt's row (#1295), whose left edge and foot stay while the
+/// console grows and shrinks round them, has its end place `x` of the way through its move. It
+/// follows `riding`'s sizes: one that grows a width or a height takes its end place as the move
+/// first reaches its own (`arrival`), one that only shrinks from the start. It has no place
+/// between its two, so it is placed once: its foot stays, and its top is where its size puts it.
+pub fn docked(grows: bool, x: f64) -> bool {
+    x >= 1.0 || !grows || x >= arrival()
+}
+
 /// How much later than the move's start the window going from `from` to `to` starts.
 pub fn start_lag(from: &LRect, to: &LRect) -> u64 {
     if to.y < from.y { RISE_LAG_MS } else { 0 }
@@ -363,6 +372,39 @@ mod tests {
             // first frame.
             assert_eq!(sizes.len(), if from == pane { 2 } else { 1 }, "{sizes:?}");
             assert_eq!(riding(&from, &to, 1.0), to);
+        }
+    }
+
+    #[test]
+    fn the_prompts_row_takes_the_grown_width_as_the_console_arrives_and_the_open_one_at_once() {
+        // #1295 on a portrait screen 1440 wide: the row three columns wide (880) under the open
+        // console, four (1176) under the grown one, at the same left edge and foot.
+        let open = LRect {
+            x: 24.0,
+            y: 2444.0,
+            width: 880.0,
+            height: 44.0,
+        };
+        let grown = LRect {
+            width: 1176.0,
+            ..open
+        };
+        for (from, to) in [(open, grown), (grown, open)] {
+            let grows = to.width > from.width;
+            let mut widths = Vec::new();
+            for x in samples() {
+                // The rule every window of the shell rides, for a window whose top-left stays.
+                let want = if docked(grows, x) { to } else { from };
+                assert_eq!(riding(&from, &to, x), want, "{x}");
+                if !widths.contains(&want.width) {
+                    widths.push(want.width);
+                }
+            }
+            // Growing: the open width until the console first reaches its place, then the grown
+            // one. Shrinking: the open width from the start.
+            assert_eq!(widths.len(), if grows { 2 } else { 1 }, "{widths:?}");
+            assert_eq!(docked(grows, arrival() - 1e-6), !grows);
+            assert!(docked(grows, arrival()) && docked(grows, 1.0));
         }
     }
 }

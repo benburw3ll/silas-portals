@@ -7,9 +7,12 @@
 // page places it by the same rule and keeps its own open state. It reads only what the scene
 // page reads, writes nothing to core, calls no portal and reads no art slot. A portal's rail key
 // (#1249) keeps the view its body opens on in the window's own storage, which every window shares.
+// A row whose line changed while its portal was not open keeps a dot until it is opened (#1300),
+// in the page's memory only.
 import { bodyViewKey } from '@silas/sdk'
 import { KeepGlyph, LineText, Num } from '@silas/ui'
 import { useEffect, useState, type KeyboardEvent } from 'react'
+import { seeRows, type Seen } from './changed.ts'
 import styles from './Console.module.css'
 import { consoleRects } from './console.ts'
 import { STATE_WORDS, type BarKeys, type Portal, type SceneData } from './data.ts'
@@ -79,27 +82,63 @@ function railValue(value: string): string | null {
  */
 const BARE_FIGURE = /^[-+−]?(?:--|\d+(?:[.,:]\d+)*)\s?[%°]?$/
 
+/** The changed dot's name (#1300): the row's tooltip keeps its whole line. */
+const CHANGED = 'Changed since you opened it'
+
 /**
  * A row's right end: its short value, by one rule for every row (the owner, 2026-11-26: "1
  * person" set wholly in the number face beside "4 of 11 lights on" in words read as two rules).
  * Words are in the UI face with their numbers in the number face (`LineText`); only a bare
  * figure is wholly in `Num`. With nothing short to say, a row that wants the owner keeps a dot in
- * its tone, named by the whole line.
+ * its tone, named by the whole line. `changed` (#1300): its line changed since its portal was
+ * last opened, a dot after the value in the row's tone or the accent, which stands in for the
+ * flag, so a row never shows two.
  */
-function RowEnd({ portal }: { portal: Portal }) {
+function RowEnd({ portal, changed }: { portal: Portal; changed: boolean }) {
   const value = rowValue(portal)
   const shown = railValue(value)
   const { tone } = portal.state
+  const dot = changed && (
+    <span
+      className={styles.changed}
+      data-tone={tone === 'good' || tone === 'warn' || tone === 'bad' ? tone : undefined}
+      role="img"
+      aria-label={CHANGED}
+    />
+  )
   if (shown === null) {
+    if (changed) return dot
     if (tone !== 'warn' && tone !== 'bad') return null
     return <span className={styles.flag} data-tone={tone} role="img" aria-label={value} />
   }
   const figure = BARE_FIGURE.test(shown)
   return (
-    <span className={styles.value} data-tone={tone} data-text={figure ? 'figure' : 'words'}>
-      {figure ? <Num>{shown}</Num> : <LineText text={shown} />}
-    </span>
+    <>
+      <span className={styles.value} data-tone={tone} data-text={figure ? 'figure' : 'words'}>
+        {figure ? <Num>{shown}</Num> : <LineText text={shown} />}
+      </span>
+      {dot}
+    </>
   )
+}
+
+/**
+ * The rows whose line changed since their portal was last opened (#1300), by the one rule for a
+ * change (changed.ts): set while another portal or the Overview is open, cleared when the row's
+ * portal is opened in the pane, never on a load, on core coming back or for a value that only
+ * ticks. Kept in the page's memory only, so a reload starts with none.
+ */
+function useChangedRows(
+  rail: readonly Portal[],
+  online: boolean,
+  open: string | null,
+  kept: readonly string[],
+): ReadonlySet<string> {
+  const [seen, setSeen] = useState<ReadonlyMap<string, Seen>>(() => new Map())
+  const next = seeRows(seen, rail, online, open, kept)
+  // This read saw something new: kept, and the page draws again with it before it shows.
+  if (next !== seen) setSeen(next)
+  return new Set([...next].flatMap(([id, s]) => (s.marked ? [id] : [])))
 }
 
 /** The Overview row's glyph, four panes, so its name starts where every portal's does. */
@@ -208,6 +247,7 @@ export function Console({
   const belt = new Set(data.belt.map((p) => p.id))
   const rest = data.portals.filter((p) => !p.state.off && !belt.has(p.id))
   const rail = [...data.belt, ...rest.sort((a, b) => a.name.localeCompare(b.name))]
+  const changed = useChangedRows(rail, data.online, rects.focusOpen, data.kept)
   const dueViews = rail.flatMap((p) => {
     const v = p.views.find((x) => x.shape === 'due')
     return v === undefined ? [] : [{ portal: p.id, view: v.id }]
@@ -441,7 +481,7 @@ export function Console({
                         <KeepGlyph size={11} />
                       </span>
                     )}
-                    <RowEnd portal={p} />
+                    <RowEnd portal={p} changed={changed.has(p.id)} />
                   </button>
                 )
                 const { railKey } = p

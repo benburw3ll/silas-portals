@@ -11,7 +11,8 @@
 // nothing there in the app, and a plain "Opens in the app" outside it. When the console moves
 // (ADR-0069 decision 5) every tile moves to its new rect on the spring as the console does; a
 // tile that leaves fades out where it was, and one that arrives falls into place. When what a
-// tile shows changes, its border lights once (cue.ts).
+// tile shows changes, its border lights once, and a tile in trouble keeps a soft glow until its
+// portal is opened (cue.ts).
 import type { CoreClient } from '@silas/sdk/client'
 import { Glance } from '@silas/ui'
 import { invoke, isTauri } from '@tauri-apps/api/core'
@@ -41,7 +42,8 @@ export interface SlotRailProps {
   /** Tests give their own; the scene page gives the one it booted (null while it boots); left
    * out, the rail boots one under the window's `scene` token. */
   core?: SlotCore | null | undefined
-  /** What the shell says is open (its rects' `focusOpen` and `focusSlot`). */
+  /** What the shell says is open (its rects' `focusOpen` and `focusSlot`): a tile whose portal
+   * is open has no glow (cue.ts). */
   open?: SlotOpen
   /**
    * Opens `portal`'s body under slot `slot`, or closes the open body (null). The page gives the
@@ -56,7 +58,8 @@ export interface SlotRailProps {
   onOpen?: ((portal: string) => void) | undefined
   /** The portals kept open beside the console (#700): their tile opens nothing. */
   kept?: readonly string[] | undefined
-  /** Reduced motion: a tile's cue holds its colour and fades, with nothing travelling (cue.ts). */
+  /** Reduced motion: a tile's cue holds its colour and fades, with nothing travelling, and a
+   * tile in trouble's glow holds still (cue.ts). */
   reduced?: boolean | undefined
 }
 
@@ -126,6 +129,7 @@ function Slot({
   now,
   onOpen,
   reduced,
+  opened,
 }: {
   rect: Rect
   index: number
@@ -140,6 +144,8 @@ function Slot({
   now: RefObject<Motion | null>
   onOpen: ((portal: string) => void) | null
   reduced: boolean
+  /** The tile's portal is open: its glow clears (cue.ts). */
+  opened: boolean
 }) {
   // One element for every state, so a tile that loads or changes keeps its place and its move.
   const place = useBlock<HTMLDivElement>(rect, motion, { arrive })
@@ -159,6 +165,7 @@ function Slot({
     data,
     `${String(rect.x)} ${String(rect.y)} ${String(rect.width)} ${String(rect.height)}`,
     reduced,
+    opened,
   )
   const variant = tile ? 'console' : undefined
   const shown = view !== null && data?.kind === 'view' ? { view, data } : null
@@ -313,6 +320,7 @@ export function SlotRail({
               onOpen === undefined || portal === null || kept.includes(portal) ? null : onOpen
             }
             reduced={reduced}
+            opened={portal !== null && open?.portal === portal}
           />
         )
       })}
