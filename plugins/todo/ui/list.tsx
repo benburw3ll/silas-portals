@@ -20,11 +20,13 @@ import {
   remove,
   reopen,
   shrink,
+  shrinkDraft,
   skip,
   start,
   STARTER_MINUTES,
   update,
   type Board,
+  type SplitStep,
   type Task,
 } from '../contract.ts'
 import { useDrag } from './drag.tsx'
@@ -45,6 +47,7 @@ import {
   plainList,
   quiet,
 } from './styles.ts'
+import { SplitReview } from './split.tsx'
 import { addDays } from './time.ts'
 import { TimerWheel, useSettledLength, wheelMinutes } from './wheel.tsx'
 
@@ -372,12 +375,17 @@ function Moves(props: {
   const planning = useChange(plan)
   const changing = useChange(update)
   const skipping = useChange(skip)
+  const drafting = useChange(shrinkDraft)
   const shrinking = useChange(shrink)
   const dropping = useChange(remove)
   const starting = useChange(start)
-  const calls = [planning, changing, skipping, shrinking, dropping, starting]
+  // Claude's suggested steps, under review in the split panel; null while it is closed.
+  const [review, setReview] = useState<readonly SplitStep[] | null>(null)
+  const calls = [planning, changing, skipping, drafting, shrinking, dropping, starting]
   const busy = calls.some((c) => c.isPending)
-  const failed = calls.find((c) => c.error !== null)?.error ?? null
+  // A failed split says so in its panel; everything else, under the moves.
+  const failed =
+    calls.find((c) => c.error !== null && !(review !== null && c === shrinking))?.error ?? null
   // The wheel's minutes keep the length the panel opened on, so turning away and back finds it.
   const [opened] = useState(t.blockMinutes)
   const length = useSettledLength(t.blockMinutes, (minutes) => {
@@ -552,12 +560,20 @@ function Moves(props: {
         <Button
           style={quiet}
           disabled={busy}
-          title="Splits it into up to three small steps. Uses Claude."
+          title="Suggests up to three small steps to look over before the task is split. Uses Claude."
           onClick={() => {
-            shrinking.mutate({ id: t.id }, closing)
+            drafting.mutate(
+              { id: t.id },
+              {
+                onSuccess: (out) => {
+                  shrinking.reset()
+                  setReview(out.steps)
+                },
+              },
+            )
           }}
         >
-          {shrinking.isPending ? 'Shrinking…' : 'Shrink it'}
+          {drafting.isPending ? 'Shrinking…' : 'Shrink it'}
         </Button>
         <Button
           style={quiet}
@@ -574,6 +590,20 @@ function Moves(props: {
         <p role="alert" style={alertLine}>
           {failed.message}
         </p>
+      )}
+      {review !== null && (
+        <SplitReview
+          title={t.title}
+          steps={review}
+          busy={shrinking.isPending}
+          error={shrinking.error?.message ?? null}
+          onCancel={() => {
+            setReview(null)
+          }}
+          onConfirm={(steps) => {
+            shrinking.mutate({ id: t.id, steps }, closing)
+          }}
+        />
       )}
     </div>
   )

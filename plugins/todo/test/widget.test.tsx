@@ -25,6 +25,7 @@ import {
   resume,
   settle,
   shrink,
+  shrinkDraft,
   skip,
   start,
   stop,
@@ -334,6 +335,7 @@ describe('the To-do widget at the pane width', () => {
       }))
       .handle(plan, ({ day }) => ({ ...second, day: day ?? null }))
       .handle(skip, () => ({ task: second, next: null }))
+      .handle(shrinkDraft, () => ({ steps: [{ title: 'Example step', minutes: 5 }] }))
       .handle(shrink, () => ({ steps: [], removed: 't2' }))
       .handle(remove, () => ({ removed: true }))
     const { container } = show(core, createElement(Widget))
@@ -378,10 +380,13 @@ describe('the To-do widget at the pane width', () => {
       expect(callsOf(core, 'todo.skip')).toEqual([{ id: 't2' }])
     })
     row = await more()
+    // Shrink it asks for steps and shows them for review; Cancel splits nothing.
     fireEvent.click(row.getByRole('button', { name: 'Shrink it' }))
-    await waitFor(() => {
-      expect(callsOf(core, 'todo.shrink')).toEqual([{ id: 't2' }])
-    })
+    const review = await screen.findByRole('dialog', { name: 'Split “Second example”' })
+    expect(callsOf(core, 'todo.shrinkDraft')).toEqual([{ id: 't2' }])
+    fireEvent.click(within(review).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(callsOf(core, 'todo.shrink')).toEqual([])
     row = await more()
     fireEvent.click(row.getByRole('button', { name: 'Drop' }))
     await waitFor(() => {
@@ -396,6 +401,50 @@ describe('the To-do widget at the pane width', () => {
     fireEvent.keyDown(name, { key: 'Enter' })
     await waitFor(() => {
       expect(callsOf(core, 'todo.update')[1]).toEqual({ id: 't2', title: 'Renamed example' })
+    })
+  })
+
+  it("splits a task only once the owner confirms Claude's steps, as the owner changed them", async () => {
+    atWidth(PANE)
+    const core = coreWith()
+      .handle(shrinkDraft, () => ({
+        steps: [
+          { title: 'Example first step', minutes: 5 },
+          { title: 'Example made-up step', minutes: 10 },
+        ],
+      }))
+      .handle(shrink, () => ({ steps: [], removed: 't2' }))
+    const { container } = show(core, createElement(Widget))
+    fireEvent.click(await screen.findByRole('button', { name: 'More for Second example' }))
+    fireEvent.click(within(rowOf(container, 't2')).getByRole('button', { name: 'Shrink it' }))
+    const review = await screen.findByRole('dialog', { name: 'Split “Second example”' })
+    // Change the first, remove the second, add one of the owner's own.
+    fireEvent.change(within(review).getByRole('textbox', { name: 'Step 1' }), {
+      target: { value: 'Example changed step' },
+    })
+    fireEvent.change(within(review).getByRole('spinbutton', { name: 'Minutes for step 1' }), {
+      target: { value: '15' },
+    })
+    fireEvent.click(within(review).getByRole('button', { name: 'Remove step 2' }))
+    fireEvent.click(within(review).getByRole('button', { name: '+ Add a step' }))
+    fireEvent.change(within(review).getByRole('textbox', { name: 'Step 2' }), {
+      target: { value: 'Example own step' },
+    })
+    expect(callsOf(core, 'todo.shrink')).toEqual([])
+    fireEvent.click(within(review).getByRole('button', { name: 'Confirm split' }))
+    await waitFor(() => {
+      expect(callsOf(core, 'todo.shrink')).toEqual([
+        {
+          id: 't2',
+          steps: [
+            { title: 'Example changed step', minutes: 15 },
+            { title: 'Example own step', minutes: 10 },
+          ],
+        },
+      ])
+    })
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull()
     })
   })
 

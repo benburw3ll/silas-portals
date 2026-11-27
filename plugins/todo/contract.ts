@@ -43,6 +43,10 @@ export const DEFAULT_BLOCK_MINUTES = 15
 export const DEFAULT_BREAK_MINUTES = 5
 /** The starter block: "Just 5 min". */
 export const STARTER_MINUTES = 5
+/** Claude suggests this many steps at most when a task is shrunk. */
+export const MAX_SUGGESTED_STEPS = 3
+/** The owner may split a task into this many steps at most, after editing Claude's suggestion. */
+export const MAX_SPLIT_STEPS = 8
 /** An untimed block left running ends by itself after this long. */
 export const UNTIMED_CAP_MINUTES = MAX_BLOCK_MINUTES
 /** The category a new task goes in when none is named. */
@@ -1458,13 +1462,42 @@ export const removeRoomPhoto = defineAction({
   risk: 'delete',
 })
 
+/** A step of a split: its title and minutes, as the owner left them in the review. */
+export const SplitStep = z.object({
+  title: z.string().trim().min(1).max(MAX_TITLE_CHARS),
+  minutes: z.int().min(1).max(MAX_BLOCK_MINUTES),
+})
+export type SplitStep = z.infer<typeof SplitStep>
+
+export const shrinkDraft = defineAction({
+  name: 'todo.shrinkDraft',
+  label: 'Suggest smaller steps',
+  description:
+    'Asks Claude, capped, for up to three small steps of ten minutes or less for an open task, and writes nothing: the widget shows them for the owner to change before todo.shrink splits the task. The widget only.',
+  input: z.object({ id: taskId }),
+  output: z.object({ steps: z.array(SplitStep).max(MAX_SUGGESTED_STEPS) }),
+  // Not a read: each call is a capped Claude call, so it runs only when the owner presses.
+  mutates: true,
+  tool: false,
+  automatable: false,
+  timeoutMs: 60_000,
+})
+
 export const shrink = defineAction({
   name: 'todo.shrink',
   label: 'Shrink it',
   description:
-    'Asks Claude, capped, to split an open task into up to three small steps of ten minutes or less, adds them in its place (same area, same day or the Backlog) and deletes the original. The widget only.',
-  input: z.object({ id: taskId }),
-  output: z.object({ steps: z.array(Task).max(3), removed: z.string() }),
+    "Splits an open task into small steps, added in its place (same area, same day or the Backlog), and deletes the original. With steps, the owner's own from the review (no Claude); without, asks Claude, capped, for up to three. The widget only.",
+  input: z.object({
+    id: taskId,
+    steps: z
+      .array(SplitStep)
+      .min(1)
+      .max(MAX_SPLIT_STEPS)
+      .optional()
+      .describe('The steps to put in its place, as the owner left them.'),
+  }),
+  output: z.object({ steps: z.array(Task).max(MAX_SPLIT_STEPS), removed: z.string() }),
   mutates: true,
   tool: false,
   automatable: false,

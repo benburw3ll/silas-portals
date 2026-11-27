@@ -30,12 +30,14 @@ import {
   shopBought,
   shopRemove,
   shrink,
+  shrinkDraft,
   start,
   stop,
   Task,
   update,
 } from '../contract.ts'
 import { NOW_VIEW } from '../glance.ts'
+import { shrinkSteps } from '../server/insights.ts'
 import plugin from '../server/index.ts'
 
 // Builder 2's AI modules are mocked: these tests are the engine's.
@@ -439,6 +441,35 @@ describe('To-do on the server', () => {
     ])
     const b = Board.parse(await action(board).run({}, ctx))
     expect(b.tasks.map((t) => t.title)).toEqual(['clear one corner', 'sort the papers there'])
+  })
+
+  it("drafts steps for the owner's review without writing, and splits by the owner's own steps with no Claude call", async () => {
+    const { ctx } = at(0)
+    const big = Task.parse(
+      await action(add).run({ title: 'tidy the garage', area: 'Home', day: '2026-03-04' }, ctx),
+    )
+    const draft = (await action(shrinkDraft).run({ id: big.id }, ctx)) as { steps: unknown[] }
+    expect(draft.steps).toEqual([
+      { title: 'clear one corner', minutes: 5 },
+      { title: 'sort the papers there', minutes: 10 },
+    ])
+    // The draft wrote nothing: the task is still there, alone.
+    expect(Board.parse(await action(board).run({}, ctx)).tasks.map((t) => t.id)).toEqual([big.id])
+    vi.mocked(shrinkSteps).mockClear()
+    const steps = [
+      { title: 'clear one corner', minutes: 5 },
+      { title: 'sweep the floor', minutes: 15 },
+      { title: 'take the boxes out', minutes: 20 },
+      { title: 'hang the rake', minutes: 2 },
+    ]
+    const out = (await action(shrink).run({ id: big.id, steps }, ctx)) as { steps: Task[] }
+    expect(shrinkSteps).not.toHaveBeenCalled()
+    expect(out.steps.map((s) => [s.title, s.minutes, s.areaId, s.day])).toEqual(
+      steps.map((s) => [s.title, s.minutes, big.areaId, '2026-03-04']),
+    )
+    expect(Board.parse(await action(board).run({}, ctx)).tasks.map((t) => t.title)).toEqual(
+      steps.map((s) => s.title),
+    )
   })
 
   it('keeps what was done and what was dropped in the history, and reopen puts one back', async () => {
