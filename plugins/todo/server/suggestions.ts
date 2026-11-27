@@ -180,9 +180,43 @@ async function target(ctx: PluginContext, id: string | undefined): Promise<Store
   return found
 }
 
+/**
+ * The change running on each list now, by the list's id. A change reads the list, adds tasks and
+ * writes the list back with awaits between, and two doors share it (the widget and Telegram, or a
+ * drop and "Add all"), so a second change to the same list waits for the first.
+ */
+const changing = new Map<string, Promise<void>>()
+
+/**
+ * Runs `work` on the list (by id, or the open one) once no other change to it is running, with
+ * the list as it stands then: a second call never adds a number the first one already added.
+ */
+async function onList<T>(
+  ctx: PluginContext,
+  id: string | undefined,
+  work: (s: StoredSuggestion) => Promise<T>,
+): Promise<T> {
+  const listId = (await target(ctx, id)).id
+  const before = changing.get(listId) ?? Promise.resolve()
+  const run = before.then(async () => {
+    const s = await suggestionById(ctx, listId)
+    if (s === null) throw noList()
+    return await work(s)
+  })
+  const done = run.then(
+    () => undefined,
+    () => undefined,
+  )
+  changing.set(listId, done)
+  try {
+    return await run
+  } finally {
+    if (changing.get(listId) === done) changing.delete(listId)
+  }
+}
+
 /** A list the owner may still change: neither added nor put away. */
-async function workable(ctx: PluginContext, id: string | undefined): Promise<StoredSuggestion> {
-  const s = await target(ctx, id)
+function workable(s: StoredSuggestion): StoredSuggestion {
   if (s.addedAt !== null) throw addedAlready()
   if (s.closedAt !== null) throw putAway()
   return s
@@ -212,7 +246,14 @@ export async function editSuggestion(
   ctx: PluginContext,
   edit: SuggestionEdit,
 ): Promise<PhotoAdvice> {
-  const s = await workable(ctx, edit.id)
+  return await onList(ctx, edit.id, (s) => changeList(ctx, workable(s), edit))
+}
+
+async function changeList(
+  ctx: PluginContext,
+  s: StoredSuggestion,
+  edit: SuggestionEdit,
+): Promise<PhotoAdvice> {
   let tasks = dropped(s.tasks, edit.drop ?? [])
   for (const c of edit.change ?? []) {
     if (!tasks.some((t) => t.n === c.n)) throw unknownNumber(c.n)
@@ -313,13 +354,22 @@ export interface SuggestionAdd {
  * (today when not given, null the Backlog), with the source 'photo', and stamps it added. With
  * `only`, just those numbers are added and taken off the list; the rest keep waiting, and the list
  * is stamped added once nothing is left on it. A list added before adds nothing and says so in
- * `again`; one put away, a number it doesn't have, or nothing to add, is refused.
+ * `again`; one put away, a number it doesn't have, or nothing to add, is refused. One change to a
+ * list at a time: a second call waits for the first and reads what it left, so a number the first
+ * added is refused as gone.
  */
 export async function addSuggestion(
   ctx: PluginContext,
   input: SuggestionAdd,
 ): Promise<SuggestionAdded> {
-  const s = await target(ctx, input.id)
+  return await onList(ctx, input.id, (s) => placeRows(ctx, s, input))
+}
+
+async function placeRows(
+  ctx: PluginContext,
+  s: StoredSuggestion,
+  input: SuggestionAdd,
+): Promise<SuggestionAdded> {
   if (s.addedAt !== null) return { suggestion: s, added: [], already: [], again: true }
   if (s.closedAt !== null) throw putAway()
   const left = dropped(s.tasks, input.drop ?? [])

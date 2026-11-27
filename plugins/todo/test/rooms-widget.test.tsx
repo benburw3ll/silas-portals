@@ -533,6 +533,38 @@ describe("a photo's loose list", () => {
     })
   })
 
+  it('holds the buttons while a dropped row is being placed, so nothing is added twice', async () => {
+    let answer: () => void = () => undefined
+    const core = withList(LIST).handle(
+      suggestionAdd,
+      () =>
+        new Promise<z.input<typeof suggestionAdd.output>>((resolve) => {
+          answer = () => {
+            resolve({ added: [task('p1', 'Bin the junk mail', { source: 'photo' })], already: [] })
+          }
+        }),
+    )
+    const loose = await screen.findByRole('region', { name: 'From your photo' })
+    const today = document.querySelector('[data-day]')
+    if (today === null) throw new Error('no day')
+    press(within(loose).getByText('Bin the junk mail'))
+    fireEvent.pointerMove(today, MOUSE)
+    fireEvent.pointerUp(today, MOUSE)
+    // In flight: Add all waits, and a second drop sends nothing.
+    const all = within(loose).getByRole('button', { name: 'Add all to today' })
+    await waitFor(() => {
+      expect(all.hasAttribute('disabled')).toBe(true)
+    })
+    press(within(loose).getByText('Stack the books'))
+    fireEvent.pointerMove(today, MOUSE)
+    fireEvent.pointerUp(today, MOUSE)
+    expect(callsOf(core, 'todo.suggestionAdd')).toEqual([{ id: 's1', only: [1], day: DAY }])
+    answer()
+    await waitFor(() => {
+      expect(all.hasAttribute('disabled')).toBe(false)
+    })
+  })
+
   it('takes a row off with ×, and Discard the rest puts the list away adding nothing', async () => {
     const core = withList(LIST)
     const loose = await screen.findByRole('region', { name: 'From your photo' })

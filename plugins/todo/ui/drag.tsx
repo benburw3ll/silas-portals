@@ -4,10 +4,11 @@
 // there calls todo.plan with that day, or null for the Backlog. A row of a photo's loose list
 // (ui/loose.tsx) lifts the same way and is not a task yet: let go on a day or the Backlog, it
 // becomes one there, and on a room's chip, one in that room's Backlog (todo.suggestionAdd with its
-// number only). A drop where the task already is, a release anywhere else, or Escape changes
-// nothing. Built on pointer events, not on `draggable`: the desktop shell's webviews keep their
-// native drop handler, which swallows HTML5 drag events on Windows. Touch never drags (a touch
-// scrolls), and a drag never reorders a list: the order stays the server's.
+// number only), one at a time: a row let go while another is being placed sends nothing. A drop
+// where the task already is, a release anywhere else, or Escape changes nothing. Built on pointer
+// events, not on `draggable`: the desktop shell's webviews keep their native drop handler, which
+// swallows HTML5 drag events on Windows. Touch never drags (a touch scrolls), and a drag never
+// reorders a list: the order stays the server's.
 import { useAction } from '@silas/sdk/react'
 import {
   createContext,
@@ -57,6 +58,8 @@ interface Drag {
   dragging: Dragging | null
   /** The drop target under the pointer. */
   over: string | null
+  /** A dropped row of a photo's list is being placed: its list's buttons wait for the answer. */
+  busy: boolean
   begin: (t: Task, e: ReactPointerEvent) => void
   /** Lifts a row of a photo's list. */
   lift: (row: LooseRow, e: ReactPointerEvent) => void
@@ -147,6 +150,9 @@ export function DragProvider({ children }: { children: ReactNode }) {
     if (el !== null) el.style.transform = beside(at.current)
   }, [])
   const stop = useRef<(() => void) | null>(null)
+  // A loose row being placed now, set the moment it is sent: a second drop before the answer
+  // (read in listeners made when its press began) sends nothing.
+  const placing = useRef(false)
   const plant = planning.mutate
   const add = adding.mutate
 
@@ -163,7 +169,17 @@ export function DragProvider({ children }: { children: ReactNode }) {
   const drop = useCallback(
     (item: Dragging, zone: string) => {
       if (item.loose !== null) {
-        add({ id: item.loose.list, only: [item.loose.n], ...looseTo(zone) })
+        // One placement at a time: the server reads the list, adds and writes it back.
+        if (placing.current) return
+        placing.current = true
+        add(
+          { id: item.loose.list, only: [item.loose.n], ...looseTo(zone) },
+          {
+            onSettled: () => {
+              placing.current = false
+            },
+          },
+        )
         return
       }
       // A room's chip shows for a loose row only: a task keeps its room on a drag.
@@ -239,7 +255,11 @@ export function DragProvider({ children }: { children: ReactNode }) {
     [hold],
   )
 
-  const value = useMemo(() => ({ dragging, over, begin, lift }), [dragging, over, begin, lift])
+  const busy = adding.isPending
+  const value = useMemo(
+    () => ({ dragging, over, busy, begin, lift }),
+    [dragging, over, busy, begin, lift],
+  )
   const failed = planning.error ?? adding.error
   return (
     <DragContext.Provider value={value}>

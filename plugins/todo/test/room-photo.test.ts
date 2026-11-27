@@ -223,6 +223,25 @@ describe("a photo's list, worked out by talking", () => {
     expect((await run(board, {}, on(0, 6))).tasks).toHaveLength(3)
   })
 
+  it('places a number once when two placements overlap, from one door or two', async () => {
+    await run(fromPhoto, photo(1))
+    // The same row twice before the first is answered: one task, and the second is refused.
+    const twice = await Promise.allSettled([
+      run(suggestionAdd, { only: [2] }, on(0, 1)),
+      run(suggestionAdd, { only: [2] }, on(0, 1)),
+    ])
+    expect(twice.map((r) => r.status)).toEqual(['fulfilled', 'rejected'])
+    expect((await run(board, {}, on(0, 2))).tasks.map((t) => t.title)).toEqual(['Wipe the desk'])
+    // A row and then all of it at once: the second adds only what the first left, and closes it.
+    await Promise.all([
+      run(suggestionAdd, { only: [1], day: null }, on(0, 3)),
+      run(suggestionAdd, {}, on(0, 3)),
+    ])
+    const titles = (await run(board, {}, on(0, 4))).tasks.map((t) => t.title)
+    expect(titles.sort()).toEqual(['Shelve the books', 'Sort the papers', 'Wipe the desk'])
+    expect((await run(suggestion, {}, on(0, 4))).suggestion).toBeNull()
+  })
+
   it('answers no open list once the newest is added, never an older one of the same day', async () => {
     const older = await run(fromPhoto, photo(1), on(0))
     const newer = await run(fromPhoto, photo(2), on(0, 1))

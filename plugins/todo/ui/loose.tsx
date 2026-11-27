@@ -7,7 +7,8 @@
 // dragging: Today, Tomorrow, a day, Backlog and each room. × takes a row off the list. Under the
 // rows: Add all to today, All to the Backlog, and Discard the rest, which puts the list away (its
 // photo stays kept). A row placed is todo.suggestionAdd with its number only; the list closes by
-// itself once its last row is placed or taken off. The tips are folded under one line.
+// itself once its last row is placed or taken off. While one change to the list is on its way (a
+// press here or a dropped row), the buttons wait and no row lifts. The tips fold under one line.
 import { useAction, useQuery } from '@silas/sdk/react'
 import { Button, Num } from '@silas/ui'
 import { useState, type CSSProperties, type ReactElement } from 'react'
@@ -82,7 +83,8 @@ function Loose({ list, b }: { list: PhotoAdvice; b: Board }) {
   const [error, setError] = useState<string | null>(null)
   const adding = useAction(suggestionAdd, { invalidates: [suggestion, board, days] })
   const editing = useAction(suggestionEdit, { invalidates: [suggestion, board, roomPhotos] })
-  const busy = adding.isPending || editing.isPending
+  // A row dropped on a day or a room is placed through the drag: the buttons wait for it too.
+  const busy = adding.isPending || editing.isPending || drag?.busy === true
   const rooms = inOrder(b.rooms)
   const n = list.tasks.length
   const failed = {
@@ -268,7 +270,8 @@ function LooseLine(props: {
       data-n={t.n}
       data-lifted={lifted ? '' : undefined}
       onPointerDown={
-        drag === null
+        // While a row of the list is being placed, none lifts.
+        drag === null || busy
           ? undefined
           : (e) => {
               drag.lift({ list, n: t.n, title: t.title }, e)
