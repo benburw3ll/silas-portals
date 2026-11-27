@@ -1,6 +1,7 @@
 # 0067. The GitHub portal moves milestones and issues on the owner's boards
 
 - Status: Accepted (2026-11-26, in the pull request that builds it)
+- Amended in part by: [0072](0072-github-summaries-and-deletes.md) (decision 2: the deletes' writes; decision 8: an issue's body goes to the model on the owner's Summarize press)
 - Date: 2026-11-26
 - Deciders: the owner (#1243); drafted by Claude
 - Builds on: [0025](0025-portal-masters.md), [0026](0026-portals-talk-through-core.md), [0054](0054-the-browser-link-may-act-and-the-owner-presses-buy.md) point 10, [0059](0059-outside-content-is-data.md)
