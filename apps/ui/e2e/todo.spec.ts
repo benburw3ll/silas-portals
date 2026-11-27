@@ -2,7 +2,7 @@
 // e2e home. One line adds a task to today; its gold Start timer runs core's timer, shown in the
 // strip; Done ticks it and it stays on today's list, ticked. The quick line sets a length and a
 // category, and the same title again adds nothing; Stop here keeps a task; a task moved to the
-// Backlog starts from there; the arrows step to tomorrow and back. The tests run in order: each
+// Backlog starts from there, by the timer in its moves; the arrows step to tomorrow and back. The tests run in order: each
 // reads the one before's day, and a fresh home has no to-do yet.
 import { expect, test } from './fixtures.ts'
 
@@ -80,11 +80,15 @@ test('Stop here keeps the task; one moved to the Backlog starts from there', asy
   ).toBeVisible()
   await expect(widget.locator('[data-task]', { hasText: 'fold the laundry' })).toHaveCount(1)
 
-  // Into the Backlog from its row, and started from there in one press.
+  // Into the Backlog from its row, and started from there by its moves' timer.
   await row.getByRole('button', { name: 'More for fold the laundry' }).click()
   await row.getByRole('button', { name: 'Backlog', exact: true }).click()
   const backlog = widget.getByRole('region', { name: 'Backlog', exact: true })
-  await backlog.getByRole('button', { name: 'Start timer on fold the laundry · 10 min' }).click()
+  const later = backlog.locator('[data-task]', { hasText: 'fold the laundry' })
+  await later.getByRole('button', { name: 'More for fold the laundry' }).click()
+  const wheel = later.getByRole('listbox', { name: 'Timer length, minutes' })
+  await expect(wheel.getByRole('option', { selected: true })).toHaveText('10')
+  await later.getByRole('button', { name: 'Start', exact: true }).click()
   await expect(widget.getByRole('timer')).toHaveText(/^(10:00|09:[0-5]\d)$/)
   await widget.getByRole('button', { name: 'Stop here' }).click()
   await expect(widget.getByRole('timer')).toHaveCount(0)

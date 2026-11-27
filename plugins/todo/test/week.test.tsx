@@ -345,17 +345,17 @@ describe("To-do's full page, the week", () => {
     ])
   })
 
-  it('starts a Backlog task on its timer in one press', async () => {
+  it("starts a Backlog task from its moves' timer, at its own length", async () => {
     const core = weekCore()
     const { container } = showPage(core)
     await screen.findByText('Backlog example')
-    fireEvent.click(
-      within(backlogCol(container)).getByRole('button', {
-        name: 'Start timer on Backlog example · 25 min',
-      }),
-    )
+    const backlog = within(backlogCol(container))
+    // No start on the row itself: it is in the row's moves.
+    expect(backlog.queryByRole('button', { name: /^Start timer on/ })).toBeNull()
+    fireEvent.click(backlog.getByRole('button', { name: 'More for Backlog example' }))
+    fireEvent.click(backlog.getByRole('button', { name: 'Start' }))
     await waitFor(() => {
-      expect(callsOf(core, 'todo.start')).toEqual([{ id: 't3' }])
+      expect(callsOf(core, 'todo.start')).toEqual([{ id: 't3', minutes: 25 }])
     })
   })
 
