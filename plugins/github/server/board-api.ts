@@ -352,12 +352,24 @@ export async function subIssuesOf(client: GitHubClient, repo: string, card: numb
   return await client.read(subIssuesPath(repo, card), z.array(RawSubIssue), z.array(StoredSubIssue))
 }
 
-/** A card's issue with its body cut to SUMMARY_BODY_CHARS: what a summary is written from. */
-export const IssueText = StoredSubIssue.extend({ body: z.string() })
+/**
+ * A card's issue with its body cut to SUMMARY_BODY_CHARS: what a summary is written from. A
+ * sub-issue may live in another repository: `repositoryUrl` (GitHub's `repository_url`, null
+ * when it sent none) says which.
+ */
+export const IssueText = StoredSubIssue.extend({
+  body: z.string(),
+  repositoryUrl: z.string().nullable(),
+})
 export type IssueText = z.infer<typeof IssueText>
-const RawIssueText = RawSubIssueFields.extend({ body: z.string().nullish() }).transform(
-  (i): IssueText => ({ ...storedSubIssue(i), body: cut(i.body ?? '', SUMMARY_BODY_CHARS) }),
-)
+const RawIssueText = RawSubIssueFields.extend({
+  body: z.string().nullish(),
+  repository_url: z.string().nullish(),
+}).transform((i): IssueText => ({
+  ...storedSubIssue(i),
+  body: cut(i.body ?? '', SUMMARY_BODY_CHARS),
+  repositoryUrl: i.repository_url ?? null,
+}))
 
 /**
  * A card's issues with their bodies, in the card's order (one page of 100): the read behind a

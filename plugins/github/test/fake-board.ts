@@ -21,6 +21,8 @@ export interface FakeIssue {
   subs: number[]
   /** GitHub's stamp of its last change; DEFAULT_UPDATED when left out. */
   updatedAt?: string
+  /** Sub-issues of other repositories, after `subs`: GitHub lets a card hold them. */
+  elsewhere?: { repo: string; number: number }[]
 }
 /** The last-changed stamp of an issue that names none. */
 export const DEFAULT_UPDATED = '2026-03-02T10:00:00Z'
@@ -208,6 +210,7 @@ function issueJson(w: BoardWorld, i: FakeIssue) {
       percent_completed: 0,
     },
     repository: { full_name: i.repo, private: true, owner: { login: LOGIN, type: 'User' } },
+    repository_url: `https://api.github.com/repos/${i.repo}`,
   }
 }
 
@@ -303,10 +306,10 @@ function route(path: string, w: BoardWorld): unknown {
   if (sub !== null) {
     const parent = findIssue(w, repo, Number(sub[1]))
     if (parent === undefined) return 404
-    return parent.subs.flatMap((n) => {
-      const i = findIssue(w, repo, n)
-      return i === undefined ? [] : [issueJson(w, i)]
-    })
+    const elsewhere = (parent.elsewhere ?? []).flatMap((e) => findIssue(w, e.repo, e.number) ?? [])
+    return [...parent.subs.flatMap((n) => findIssue(w, repo, n) ?? []), ...elsewhere].map((i) =>
+      issueJson(w, i),
+    )
   }
   return undefined
 }
