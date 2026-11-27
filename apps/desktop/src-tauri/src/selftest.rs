@@ -1066,28 +1066,38 @@ impl Watched {
 }
 
 /// What the prompt's row did while the console moved round it (#1295): each width its window
-/// had, and the looks whose window region did not end at the window's right edge, counted only
-/// when the next look found the same (its region and its size land a moment apart, in one run on
-/// the main thread).
+/// had; the looks whose region reached past the window's right edge, where the window's square
+/// edge shows, a shape that is neither of the row's two; and the looks taken while no move ran
+/// whose region did not end at that edge. The rule (bar.rs, land) is that the region never
+/// reaches past the window, and is the window's own shape once it rests. While the shell gives
+/// the row its new place, its size and its region change in two calls, and the size call lays
+/// the page out again before it returns, so for a few milliseconds the region may be short of
+/// the window: what shows is then the row's other shape, never a wrong one, so those looks are
+/// not counted. A look counts only when the window's rect was the same before and after its
+/// region was read, so the probe never pairs a rect and a region from two moments.
 #[derive(Default)]
 struct RowWatched {
     looks: u32,
     widths: Vec<i32>,
-    off: u32,
+    past: u32,
+    off_at_rest: u32,
 }
 
 impl RowWatched {
     fn ok(&self) -> bool {
-        self.looks > 0 && self.widths.len() <= 2 && self.off == 0
+        self.looks > 0 && self.widths.len() <= 2 && self.past == 0 && self.off_at_rest == 0
     }
 }
 
-/// Whether the region of the window `h`, at `r`, ends at its right edge on its row's middle line
-/// (22 logical px up from its foot, clear of the rounded corners): the window's whole width
-/// shows, and nothing of a wider shape is left past it.
-fn region_ends_at_its_edge(h: Hwnd, r: Rect, scale: f64) -> bool {
+/// Where the region of the window `h`, at `r`, ends against its right edge on its row's middle
+/// line (22 logical px up from its foot, clear of the rounded corners): whether it reaches the
+/// edge, and whether it goes past it.
+fn region_edge(h: Hwnd, r: Rect, scale: f64) -> (bool, bool) {
     let y = r.height - (22.0 * scale).round() as i32;
-    region::contains(h, r.width - 2, y) && !region::contains(h, r.width + 1, y)
+    (
+        region::contains(h, r.width - 2, y),
+        region::contains(h, r.width + 1, y),
+    )
 }
 
 /// The body's window `h` and the prompt's row, looked at together while the console moves.
@@ -1096,7 +1106,6 @@ fn watch_move(app: &AppHandle, h: Hwnd) -> (Watched, RowWatched) {
     let row = app.get_webview_window(BAR).map_or(0, |w| hwnd(&w));
     let scale = scene::placed(app).map_or(1.0, |(m, _)| m.scale);
     let (mut seen, mut prompt) = (Watched::default(), RowWatched::default());
-    let mut was_off = false;
     let t = Instant::now();
     while t.elapsed() < Duration::from_millis(1500) {
         seen.looks += 1;
@@ -1106,14 +1115,18 @@ fn watch_move(app: &AppHandle, h: Hwnd) -> (Watched, RowWatched) {
         {
             seen.sizes.push((r.width, r.height));
         }
+        let rest = !scene::moving(app);
         if let Some(r) = rect_of(row) {
-            prompt.looks += 1;
-            if !prompt.widths.contains(&r.width) {
-                prompt.widths.push(r.width);
+            let (reaches, past) = region_edge(row, r, scale);
+            let rested = rest && !scene::moving(app);
+            if rect_of(row) == Some(r) {
+                prompt.looks += 1;
+                if !prompt.widths.contains(&r.width) {
+                    prompt.widths.push(r.width);
+                }
+                prompt.past += u32::from(past);
+                prompt.off_at_rest += u32::from(rested && !(reaches && !past));
             }
-            let off = !region_ends_at_its_edge(row, r, scale);
-            prompt.off += u32::from(off && was_off);
-            was_off = off;
         }
         sleep(Duration::from_millis(2));
     }
@@ -1152,10 +1165,11 @@ const GROW_WIDE: (f64, f64) = (1200.0, 760.0);
 /// rects and the window's are exactly what they were. The body asks for GROW_WIDE, so the console
 /// grows wider where the band has the columns. The prompt's row is the console's width while it
 /// is grown and after it shrinks, its left and right edges the panel's; while the console grows
-/// and sinks its window has only its two widths, and its region ends at the window's right edge
-/// (#1295). A grown console shrinks first: entering the hub closes the body and leaves the
-/// console ungrown, and so does closing the console. Each measure waits for the move to settle.
-/// Ends with nothing open, the console closed and the body's own wide layout back.
+/// and sinks its window has only its two widths, its region never reaches past the window, and it
+/// ends at the window's right edge once the window rests (#1295, RowWatched). A grown console
+/// shrinks first: entering the hub closes the body and leaves the console ungrown, and so does
+/// closing the console. Each measure waits for the move to settle. Ends with nothing open, the
+/// console closed and the body's own wide layout back.
 fn grow_check(app: &AppHandle, portal: &str) -> Value {
     use scene::FocusPlace::{Grown, Pane};
     let label = format!("{WIDGET_PREFIX}{portal}");
@@ -1260,9 +1274,11 @@ fn grow_check(app: &AppHandle, portal: &str) -> Value {
         "promptRowSpansTheGrownConsole": row_grown,
         "promptRowSpansTheConsoleAfterTheShrink": row_back,
         "promptWhileGrowing": { "looks": row_growing.looks, "widths": row_growing.widths.len(),
-            "regionOff": row_growing.off },
+            "regionPastTheWindow": row_growing.past,
+            "regionOffAtRest": row_growing.off_at_rest },
         "promptWhileShrinking": { "looks": row_sinking.looks, "widths": row_sinking.widths.len(),
-            "regionOff": row_sinking.off },
+            "regionPastTheWindow": row_sinking.past,
+            "regionOffAtRest": row_sinking.off_at_rest },
         "portal": portal,
         "openedIn": home.map(scene::FocusPlace::word),
         "markSet": mark_set,

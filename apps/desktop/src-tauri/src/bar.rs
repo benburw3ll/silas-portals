@@ -578,10 +578,13 @@ fn ride_from(now: Rect, to: Docked) -> Option<Ride> {
 }
 
 /// The stepper's frame that gives the prompt's window its end place (scene.rs, step_windows): its
-/// region and its bounds in one run on the main thread, the region first when it grows (so no
-/// part of the window is cut off) and after when it shrinks (so nothing of the older shape shows
-/// past it), its place in the z-order kept; then its page hears where its parts are. Not on the
-/// main thread.
+/// bounds and its region in one run on the main thread, its place in the z-order kept; then its
+/// page hears where its parts are. The region never reaches past the window, so what shows is
+/// always one of the row's two shapes: growing, the window first, which shows its old shape until
+/// the new region comes; shrinking, the region first, which shows the new shape before the window
+/// narrows. The other order left the narrowed window with the wide region for milliseconds, not
+/// an instant: the size call lays the page out again before it returns (the self-test's grow
+/// stage, #1295). Not on the main thread.
 pub fn land(app: &AppHandle, ride: &Ride) {
     if LONE.load(Ordering::SeqCst) {
         return;
@@ -594,12 +597,12 @@ pub fn land(app: &AppHandle, ride: &Ride) {
     let (shapes, radius) = (ride.to.shapes.clone(), ride.to.radius);
     let shaped = windows::on_main(app, move || {
         if grows {
+            scene::set_bounds(h, rect);
+            win::region::set_rounded(h, &shapes, radius)
+        } else {
             let shaped = win::region::set_rounded(h, &shapes, radius);
             scene::set_bounds(h, rect);
             shaped
-        } else {
-            scene::set_bounds(h, rect);
-            win::region::set_rounded(h, &shapes, radius)
         }
     });
     if shaped != Some(true) {
