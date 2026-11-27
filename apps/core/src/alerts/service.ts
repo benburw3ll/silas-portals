@@ -348,10 +348,12 @@ export class AlertService implements AlertButtons {
    */
   #outward(def: AlertDef, message: AlertMessage): AlertMessage {
     if (!this.#keptOff(def)) return message
-    return {
-      text: this.#hidden.has(def.name) ? NEUTRAL_NUDGE : NEUTRAL_LINE,
-      ...(message.silent === true ? { silent: true } : {}),
-    }
+    return { text: this.#neutral(def), ...(message.silent === true ? { silent: true } : {}) }
+  }
+
+  /** The neutral line in an alert's place: a nudge's says a check-in is due. */
+  #neutral(def: AlertDef): string {
+    return this.#hidden.has(def.name) ? NEUTRAL_NUDGE : NEUTRAL_LINE
   }
 
   /**
@@ -552,15 +554,33 @@ export class AlertService implements AlertButtons {
   ): Promise<void> {
     const portal = ownerOf(def.name)
     if (portal === 'core' || this.#closeOnSend.has(def.name)) return
+    // The next turn's model reads the note (#208): it keeps to the AI's cell too (#112).
+    const kept = this.#keptFromAi(def)
     await this.#noted(chat, {
       kind,
       portal,
       about: def.title,
-      ...(button === undefined ? {} : { button }),
-      text: message.text,
-      buttons: (message.buttons ?? []).flat().map((b) => b.text),
-      photo: message.photo !== undefined,
+      ...(button === undefined || kept ? {} : { button }),
+      text: kept ? this.#neutral(def) : message.text,
+      buttons: kept ? [] : (message.buttons ?? []).flat().map((b) => b.text),
+      photo: !kept && message.photo !== undefined,
     })
+  }
+
+  /**
+   * Whether the owner keeps a class of this alert's portal from the AI (#112): its note then
+   * holds the neutral line alone. Logs the class and the alert's name, never its text.
+   */
+  #keptFromAi(def: AlertDef): boolean {
+    const portal = ownerOf(def.name)
+    if (portal === 'core' || this.#consent === undefined) return false
+    const refusal = this.#consent.forPortal(portal, ['ai'])
+    if (refusal === null) return false
+    this.#log.info(
+      { class: refusal.class, destination: refusal.to, alert: def.name },
+      "an alert's note went as a neutral line: the owner keeps its class from the AI",
+    )
+    return true
   }
 
   /**
@@ -676,11 +696,11 @@ export class AlertService implements AlertButtons {
     // A held resolve line goes quietly: news, not a call to act.
     if (note) return this.#sendNote(def, chat, w.message.text, { silent: true })
     // A held alert's expiry counts from its release; a retry, or an alert held when its retry
-    // came due, gets its last try.
+    // came due, gets its last try. It keeps to consent as it stands now (#112), as a raise does.
     await this.#deliver(
       def,
       w.key,
-      w.message,
+      this.#outward(def, w.message),
       chat,
       w.expires === undefined ? { since: now.getTime() } : { since: w.at, last: w.expires },
     )

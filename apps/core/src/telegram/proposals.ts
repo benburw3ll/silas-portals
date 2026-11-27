@@ -16,6 +16,7 @@
 // Logs hold ids and kinds, never a title, a why or a payload.
 import { z } from 'zod'
 import type { ConfirmButton, ConfirmService } from '../confirm/service.ts'
+import { NEUTRAL_PROPOSAL, type Consent } from '../consent/consent.ts'
 import { errFields, type Logger } from '../log.ts'
 import { PROPOSAL_KINDS } from '../proposals/kinds.ts'
 import { PROPOSAL_TTL_MS, ProposalError, type ProposalService } from '../proposals/service.ts'
@@ -97,6 +98,10 @@ export function stateWord(p: Pick<ProposalRow, 'state' | 'reason'>): string {
 /** A decided proposal's message: its title and the word. */
 const decidedText = (p: ProposalRow): string => `<b>${esc(p.title)}</b>\n${stateWord(p)}`
 
+/** The same for one whose class the owner keeps off Telegram (#112): the word alone, no note. */
+const neutralDecided = (p: ProposalRow): string =>
+  `${esc(NEUTRAL_PROPOSAL)}\n${p.state === 'failed' ? 'Failed' : stateWord({ state: p.state, reason: null })}`
+
 export class ProposalTelegram {
   readonly #proposals: ProposalService
   readonly #client: TelegramClient
@@ -105,6 +110,7 @@ export class ProposalTelegram {
   readonly #now: () => Date
   #confirms: ConfirmService | null = null
   readonly #portalName: (id: string) => string
+  readonly #consent: Pick<Consent, 'forProposal'> | undefined
   /**
    * The chat an Edit press waits on, and until when (epoch ms); `portal` when it waits for the
    * answer to Make it easier (#513).
@@ -120,8 +126,14 @@ export class ProposalTelegram {
     now?: () => Date
     /** A portal's name from its id; the id itself when not given. */
     portalName?: (id: string) => string
+    /**
+     * The owner's consent by class (#112): a proposal whose class the owner keeps off Telegram
+     * goes there as one neutral line with no button. Without it every proposal goes as written.
+     */
+    consent?: Pick<Consent, 'forProposal'>
   }) {
     this.#portalName = deps.portalName ?? ((id) => id)
+    this.#consent = deps.consent
     this.#proposals = deps.proposals
     this.#client = deps.client
     this.#owner = deps.owner
@@ -199,7 +211,23 @@ export class ProposalTelegram {
     ].join('\n')
   }
 
+  /**
+   * Whether the owner keeps a class of this proposal off Telegram (#112). Logs its id, kind and
+   * the class, never its title, why or payload.
+   */
+  #keptOff(p: ProposalRow): boolean {
+    const refusal = this.#consent?.forProposal(p, ['telegram']) ?? null
+    if (refusal === null) return false
+    this.#log.info(
+      { id: p.id, kind: p.kind, class: refusal.class, destination: refusal.to },
+      'a proposal went as a neutral line: the owner keeps its class off Telegram',
+    )
+    return true
+  }
+
+  /** The message for a proposal, for /proposals and a new one: neutral when kept off (#112). */
   async #reply(p: ProposalRow): Promise<Reply> {
+    if (this.#keptOff(p)) return { text: esc(NEUTRAL_PROPOSAL) }
     const text = proposalText(p, this.#now(), this.#proposals.changeLine(p))
     if (this.#confirms === null) return { text }
     // A day past the proposal's own expiry, so a late press reaches the inbox and says "Expired".
@@ -259,12 +287,18 @@ export class ProposalTelegram {
   }
 
   #easierText(p: ProposalRow): string {
-    return `${decidedText(p)}\n${esc(easierQuestion(this.#portalName(p.portal ?? '')))}`
+    return `${this.#decidedText(p)}\n${esc(easierQuestion(this.#portalName(p.portal ?? '')))}`
+  }
+
+  /** A decided proposal's message, without its title once its class is kept off Telegram. */
+  #decidedText(p: ProposalRow): string {
+    return this.#keptOff(p) ? neutralDecided(p) : decidedText(p)
   }
 
   /** A decided or expired proposal: its message becomes the word, and its buttons go. */
-  async #settleMessage(p: ProposalRow, text = decidedText(p)): Promise<void> {
+  async #settleMessage(p: ProposalRow, given?: string): Promise<void> {
     if (p.chat === null || p.message === null) return
+    const text = given ?? this.#decidedText(p)
     try {
       await this.#client.editMessage(
         { chat_id: p.chat, message_id: p.message, text, parse_mode: 'HTML' },

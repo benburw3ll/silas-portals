@@ -11,7 +11,12 @@
 // Logs carry the class, the destination and an action's or a portal's name, never the content.
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { DATA_CLASSES } from '@silas/sdk'
-import { classesOf, type CatalogPlugin } from '../data-catalog/read.ts'
+import {
+  classesOf,
+  CORE_PORTAL,
+  memoryClassDefault,
+  type CatalogPlugin,
+} from '../data-catalog/read.ts'
 import { CORE_DATA } from '../db/schema/data-catalog.ts'
 import type { Logger } from '../log.ts'
 import type { MemoryPolicy } from '../memory/fact.ts'
@@ -25,6 +30,16 @@ import type { ConsentStore } from './store.ts'
 export const NEUTRAL_LINE = 'Something needs you in the hub.'
 /** The same for a nudge's message (#145): no values, no names. */
 export const NEUTRAL_NUDGE = 'A check-in is due.'
+/** The same for a proposal (#148): no title, no why, no change, no button. */
+export const NEUTRAL_PROPOSAL = 'A suggestion waits in the hub.'
+
+/** What consent reads of a proposal (#148): a ProposalRow is one. */
+export interface ProposalClassed {
+  kind: string
+  portal: string | null
+  /** The payload as stored: canonical JSON. */
+  payload: string
+}
 
 /** Why something was kept back: the class the owner keeps from the destination. */
 export interface Refusal {
@@ -102,6 +117,28 @@ export class Consent {
     classes?: readonly string[],
   ): Refusal | null {
     return this.blocked(classes ?? classesOf(this.#plugins(), portal), to)
+  }
+
+  /**
+   * A proposal's message (#148): a memory fact carries its own class, else the default of the
+   * portal it is filed under (ADR-0076 decision 6); any other kind its portal's classes, and one
+   * with no portal none.
+   */
+  forProposal(p: ProposalClassed, to: readonly ConsentDestination[]): Refusal | null {
+    const plugins = this.#plugins()
+    if (p.kind === 'memory') {
+      let fact: { portal?: unknown; sensitivity?: unknown } = {}
+      try {
+        fact = JSON.parse(p.payload) as typeof fact
+      } catch {
+        // A payload that isn't JSON says nothing of its class: the portal's default stands.
+      }
+      if (typeof fact.sensitivity === 'string') return this.blocked([fact.sensitivity], to)
+      const portal = typeof fact.portal === 'string' ? fact.portal : (p.portal ?? 'general')
+      return this.blocked([memoryClassDefault(plugins, portal)], to)
+    }
+    if (p.portal === null || p.portal === CORE_PORTAL) return null
+    return this.blocked(classesOf(plugins, p.portal), to)
   }
 
   /**

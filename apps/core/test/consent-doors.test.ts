@@ -17,9 +17,11 @@ import {
 import { pino } from 'pino'
 import { afterEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import { NEUTRAL_LINE, NEUTRAL_NUDGE } from '../src/consent/consent.ts'
+import { NEUTRAL_LINE, NEUTRAL_NUDGE, NEUTRAL_PROPOSAL } from '../src/consent/consent.ts'
 import { EXPORT_KEPT_BACK, ExportService } from '../src/plugins/exports.ts'
 import { PluginCommands } from '../src/telegram/commands.ts'
+import { DAY_KEPT, TelegramDispatch } from '../src/telegram/dispatch.ts'
+import { ProposalTelegram } from '../src/telegram/proposals.ts'
 import { pngOf, silentLogger, testApp, type TestApp } from './helpers.ts'
 
 const WORDS = 'Ninety blips at the vault'
@@ -91,6 +93,35 @@ const vault = definePlugin({
   ],
 })
 
+/** A made-up portal with a daily line, its data of `cls`. */
+const liner = (id: string, cls: 'health' | 'general', line: string) =>
+  definePlugin({
+    manifest: defineManifest({
+      id,
+      name: `Example ${id[0]?.toUpperCase() ?? ''}${id.slice(1)}`,
+      version: '0.1.0',
+      description: 'An invented portal.',
+      apiVersion: SDK_API_VERSION,
+      master: defineMaster({
+        knows: {
+          data: [
+            {
+              name: `${id}_rows`,
+              kind: 'table',
+              about: 'Invented rows',
+              granularity: 'day',
+              class: cls,
+              readBy: [],
+            },
+          ],
+        },
+      }),
+    }),
+    knows: { dailyLine: () => line },
+  })
+const diary = liner('diary', 'health', `${WORDS}.`)
+const lamps = liner('lamps', 'general', 'Lamps glowed.')
+
 let lines: string[] = []
 afterEach(() => {
   // Classes, destinations and names only: no portal's words reach the log.
@@ -99,8 +130,8 @@ afterEach(() => {
 })
 const log = () => pino({ level: 'debug' }, { write: (s: string) => lines.push(s) })
 
-async function home(): Promise<TestApp> {
-  const t = await testApp({ plugins: [vault], nudges: true, now: () => clock, log: log() })
+async function home(now = () => clock): Promise<TestApp> {
+  const t = await testApp({ plugins: [vault], nudges: true, now, log: log() })
   await t.telegramStore.update({ mode: 'on', chatId: 7 })
   return t
 }
@@ -156,6 +187,88 @@ describe('Telegram by class (#112)', () => {
     })
     await t.nudges?.tick()
     expect(outbound(t)).toEqual({ texts: [NEUTRAL_NUDGE], photos: 0, buttons: false })
+  })
+
+  it("retries a kept-off portal's alert by the grid as it stands at the retry", async () => {
+    let at = clock
+    const t = await home(() => at)
+    t.fakeTelegram.fail('sendMessage', 503, 'Service Unavailable')
+    const raised = await t.alerts.forOwner('vault').raise(low, 'r', {
+      text: WORDS,
+      buttons: [[{ id: 'ok', text: `${WORDS} ok` }]],
+    })
+    expect(raised).toBe('failed')
+    await t.consent.store.set('health', 'telegram', false)
+    at = new Date(clock.getTime() + 60_000)
+    await t.alerts.tick()
+    expect(t.fakeTelegram.delivered.map((m) => m.text)).toEqual([NEUTRAL_LINE])
+    expect(t.fakeTelegram.delivered[0]?.reply_markup).toBeUndefined()
+  })
+
+  it('shows a kept-off portal’s line on /day as kept in the hub', async () => {
+    const t = await testApp({ plugins: [diary, lamps] })
+    await t.consent.store.set('health', 'telegram', false)
+    const dispatch = new TelegramDispatch({
+      client: t.fakeTelegram,
+      assistant: t.assistant,
+      log: silentLogger(),
+      daily: t.daily,
+    })
+    await dispatch.message(7, '/day', AbortSignal.timeout(5_000))
+    const shown = t.fakeTelegram.sent.at(-1)?.text ?? ''
+    expect(shown).toContain('• <b>Example Lamps</b>: Lamps glowed.')
+    expect(shown).toContain(`• <b>Example Diary</b>: ${DAY_KEPT}`)
+    expect(shown).not.toContain(WORDS)
+  })
+
+  it('notes an alert and a command reply as the neutral line when their class is kept from the AI', async () => {
+    const t = await home()
+    await t.consent.store.set('health', 'ai', false)
+    // Telegram still gets the words: only what the model reads later is kept back.
+    expect(await t.alerts.forOwner('vault').raise(low, 'n', { text: WORDS })).toBe('sent')
+    expect(t.fakeTelegram.sent.map((m) => m.text)).toEqual([WORDS])
+    const commands = new PluginCommands(t.host, log(), t.consent)
+    const command = commands.find('vault')
+    if (command === undefined) throw new Error('no /vault')
+    const reply = await commands.run(command, '', new AbortController().signal)
+    expect(reply.text).toContain(WORDS)
+    expect(reply.note).toMatchObject({ text: NEUTRAL_LINE, buttons: [], photo: false })
+
+    await t.assistant.ask('telegram', '7', 'what came in?', new AbortController().signal)
+    const told = JSON.stringify(t.fakeAi.requests.map((r) => r.messages))
+    expect(told).toContain(NEUTRAL_LINE)
+    expect(told).not.toContain(WORDS)
+  })
+
+  it('sends a proposal of a class kept off Telegram as one neutral line, also on /proposals', async () => {
+    const t = await home()
+    await t.consent.store.set('health', 'telegram', false)
+    const fact = (portal: string, sensitivity?: 'health') => ({
+      kind: 'memory',
+      portal,
+      from: 'silas',
+      title: `Keep: ${WORDS}`,
+      why: 'Said twice.',
+      payload: { text: `${WORDS}.`, portal, ...(sensitivity === undefined ? {} : { sensitivity }) },
+    })
+    await t.proposals.propose(fact('general', 'health'), 'silas')
+    expect(outbound(t)).toEqual({ texts: [NEUTRAL_PROPOSAL], photos: 0, buttons: false })
+    // A fact filed under a health portal takes its default class; a general one goes as written.
+    await t.proposals.propose(fact('vault'), 'silas')
+    await t.proposals.propose(fact('general'), 'silas')
+    expect(outbound(t).texts.slice(1, 2)).toEqual([NEUTRAL_PROPOSAL])
+    expect(outbound(t).texts[2]).toContain(WORDS)
+
+    const inbox = new ProposalTelegram({
+      proposals: t.proposals,
+      client: t.fakeTelegram,
+      owner: () => Promise.resolve(7),
+      log: log(),
+      consent: t.consent,
+    })
+    const listed = (await inbox.list()).map((r) => r.text)
+    expect(listed.filter((s) => s === NEUTRAL_PROPOSAL)).toHaveLength(2)
+    expect(listed.filter((s) => s.includes(WORDS))).toHaveLength(1)
   })
 })
 

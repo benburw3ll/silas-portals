@@ -17,10 +17,11 @@ import { pino } from 'pino'
 import { afterEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import type { FakeReply, FakeResponder } from '../src/ai/fake-client.ts'
+import { PHOTO_KEPT_LINE } from '../src/assistant/assistant.ts'
 import { runTurn } from '../src/assistant/loop.ts'
 import { MEMORY_ACTION } from '../src/assistant/prompt.ts'
 import { toolName } from '../src/plugins/tools.ts'
-import { testApp, type TestApp } from './helpers.ts'
+import { pngOf, testApp, type TestApp } from './helpers.ts'
 
 /** Every vault action that ran, by name. */
 let ran: string[] = []
@@ -243,6 +244,32 @@ describe('what the model reads in a Telegram turn (#112)', () => {
     expect(telegram).toContain('Zorbulon soup on Sundays.')
     // The memory tool ran in the turn, and counted the fact it kept back.
     expect(telegram).toContain('\\"hidden\\":1')
+  })
+})
+
+describe('a photo the owner sends (#112)', () => {
+  it('goes to the model only while media may go to the AI; else one plain line says it came', async () => {
+    const lines: string[] = []
+    const log = pino({ level: 'debug' }, { write: (s: string) => lines.push(s) })
+    const t = await testApp({ plugins: [vault], log, respond: () => ({ text: 'A photo.' }) })
+    const image = { mediaType: 'image/png' as const, data: pngOf(2, 2) }
+    const sent = () =>
+      JSON.stringify(
+        t.fakeAi.requests
+          .filter((r) => r.output_config?.format === undefined)
+          .map((r) => r.messages),
+      )
+    await t.assistant.ask('telegram', '7', '[photo] what is this?', signal(), { image })
+    expect(sent()).toContain('"type":"image"')
+
+    t.fakeAi.requests.length = 0
+    await t.consent.store.set('media', 'ai', false)
+    await t.assistant.ask('telegram', '7', '[photo] and this?', signal(), { image })
+    expect(sent()).not.toContain('"type":"image"')
+    expect(sent()).toContain(JSON.stringify(PHOTO_KEPT_LINE).slice(1, -1))
+    const kept = lines.find((l) => l.includes('a photo was kept from the AI'))
+    expect(JSON.parse(kept ?? '{}')).toMatchObject({ class: 'media', destination: 'ai' })
+    expect(kept).not.toContain('and this?')
   })
 })
 

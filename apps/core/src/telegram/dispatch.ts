@@ -145,6 +145,9 @@ export function findingOf(text: string): string | null {
   return commandName(t) === '/finding' ? t.replace(/^\S+\s*/, '').trim() : null
 }
 
+/** What /day shows for a line whose class the owner keeps off Telegram (#112). */
+export const DAY_KEPT = 'kept in the hub'
+
 const SAVED = 'Saved as a finding.'
 const FINDING_USAGE =
   'Usage: /finding &lt;text&gt; — or start a message with "Clunky:". Saves a finding about the app.'
@@ -1687,7 +1690,7 @@ export class TelegramDispatch {
 
   /**
    * /day [YYYY-MM-DD] (#108): a day's lines from the daily summary, today's so far by default.
-   * No AI, and every line shows, whatever its class: this is the owner's own chat.
+   * No AI. A line whose class the owner keeps off Telegram (#112) says it is kept in the hub.
    */
   async #day(daily: DailySummary, arg: string): Promise<Reply> {
     const today = daily.todayKey()
@@ -1701,7 +1704,8 @@ export class TelegramDispatch {
     if (row === null) return { text: `Nothing was stored for ${when}.` }
     const names = daily.names()
     const lines = Object.entries(row.lines).map(
-      ([id, l]) => `• <b>${esc(names.get(id) ?? id)}</b>: ${esc(l.line)}`,
+      ([id, l]) =>
+        `• <b>${esc(names.get(id) ?? id)}</b>: ${daily.mayGoTo(id, l, 'telegram') ? esc(l.line) : DAY_KEPT}`,
     )
     const title = day === today ? `<b>Today, ${when}</b>, so far` : `<b>${when}</b>`
     return { text: [title, ...(lines.length > 0 ? lines : ['No portal had a line.'])].join('\n') }

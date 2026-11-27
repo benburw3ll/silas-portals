@@ -277,14 +277,22 @@ export interface AssistantDeps {
   /**
    * The owner's consent by class (#112): a tool whose result carries a class kept from the AI,
    * or from a Telegram turn's door, isn't offered, and each turn runs on its door so recall and
-   * the per-row readers keep to it. Without it every tool is offered, as before #112.
+   * the per-row readers keep to it. A photo the owner sends goes to the model only while `media`
+   * may go to the AI. Without it every tool is offered, as before #112.
    */
-  consent?: Pick<Consent, 'forTool' | 'onTurn' | 'inTurn'>
+  consent?: Pick<Consent, 'forTool' | 'onTurn' | 'inTurn' | 'allows'>
 }
 
 /** The chat door a channel's answers rest on outside the hub PC (#112): Telegram's only. */
 export const consentDoor = (channel: Channel): ConsentDestination | null =>
   channel === 'telegram' ? 'telegram' : null
+
+/**
+ * What the model reads in place of a photo the owner keeps from the AI (#112, `media`): that one
+ * came, so Silas can say why it can't see it instead of guessing.
+ */
+export const PHOTO_KEPT_LINE =
+  "[A photo came with this message. The owner's settings keep photos from the AI, so you can't see it: say so if the message needs it.]"
 
 /** The portals Silas has tools for, as selection sees them, in the groups' order. */
 export const portalsOf = (
@@ -1011,6 +1019,17 @@ export class Assistant {
       this.#lastRecall = { block: recalled.block, at: at.toISOString(), ids: recalled.summary.ids }
     }
     const block = recalled?.block ?? null
+    // A photo goes to the model only while the owner lets media go to the AI (#112); else one
+    // plain line says one came. The log names the class, never the photo or its caption.
+    const photoKept =
+      opts.image !== undefined && consent !== undefined && !consent.allows('media', 'ai')
+    if (photoKept) {
+      this.#log.info(
+        { class: 'media', destination: 'ai' },
+        'a photo was kept from the AI: the owner keeps media from it',
+      )
+    }
+    const image = photoKept ? undefined : opts.image
     // Built once: every round, and a retry, send these same tools and system prompt.
     const input = {
       prompt: this.prompt(settings, picked, statuses, planning, door),
@@ -1019,7 +1038,7 @@ export class Assistant {
       settings,
       history,
       message: userTurn(
-        text,
+        photoKept ? `${PHOTO_KEPT_LINE}\n${text}` : text,
         at,
         profile.timeZone,
         opts.quoted,
@@ -1032,11 +1051,11 @@ export class Assistant {
         opts.attached,
       ),
       image:
-        opts.image === undefined
+        image === undefined
           ? null
           : {
-              mediaType: opts.image.mediaType,
-              data: Buffer.from(opts.image.data).toString('base64'),
+              mediaType: image.mediaType,
+              data: Buffer.from(image.data).toString('base64'),
             },
       started: opts.started === true,
       outside: opts.outside === true,

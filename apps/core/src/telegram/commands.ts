@@ -250,13 +250,22 @@ export class PluginCommands {
       refusal === null
         ? written
         : { text: NEUTRAL_LINE, ...(written.ask === true ? { ask: true as const } : {}) }
+    // The next turn's model reads the note (#208): it keeps to the AI's cell too.
+    const fromAi = refusal === null ? (this.#consent?.forPortal(pluginId, ['ai']) ?? null) : null
+    if (fromAi !== null) {
+      this.#log.info(
+        { class: fromAi.class, destination: fromAi.to, command: def.command },
+        "a command's note went as a neutral line: the owner keeps its class from the AI",
+      )
+    }
+    const noted: CommandReply = fromAi === null ? reply : { text: NEUTRAL_LINE }
     const note: SentNote = {
       kind: 'reply',
       portal: pluginId,
       about: `/${def.command}`,
-      text: reply.text,
-      buttons: (reply.buttons ?? []).flat().map((b) => b.text),
-      photo: reply.photo !== undefined,
+      text: noted.text,
+      buttons: (noted.buttons ?? []).flat().map((b) => b.text),
+      photo: noted.photo !== undefined,
     }
     // A claimed photo's yes to asking Silas (#1120) rides along; the door asks with the caption.
     return { ...toTelegram(reply), note, ...(reply.ask === true ? { ask: true as const } : {}) }

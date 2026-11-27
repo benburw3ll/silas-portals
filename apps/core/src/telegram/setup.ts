@@ -9,6 +9,7 @@ import type { TurnHistory } from '../assistant/turns.ts'
 import { registerHeld } from '../confirm/held.ts'
 import type { Plans } from '../confirm/plan.ts'
 import { ConfirmService } from '../confirm/service.ts'
+import type { Consent } from '../consent/consent.ts'
 import type { Db } from '../db/client.ts'
 import type { EventBus } from '../events/bus.ts'
 import type { Logger } from '../log.ts'
@@ -78,6 +79,8 @@ export function createTelegram(deps: {
   turns?: Pick<TurnHistory, 'answered'>
   /** Silas's memory (#152), which /memory lists and "forget …" asks to forget. */
   memory?: Pick<MemoryStore, 'get' | 'list' | 'forget'>
+  /** The owner's consent by class (#112): a proposal kept off Telegram goes as a neutral line. */
+  consent?: Pick<Consent, 'forProposal'>
 }): TelegramService {
   const { config } = deps
   const client = deps.client ?? createTelegramClient(config, deps.secrets, deps.scrubber)
@@ -110,6 +113,7 @@ export function createTelegram(deps: {
           // A portal's name for the quiet check's question (#513).
           portalName: (id) =>
             deps.host.registry.plugins.find((pl) => pl.manifest.id === id)?.manifest.name ?? id,
+          ...(deps.consent === undefined ? {} : { consent: deps.consent }),
           ...now,
         })
   return new TelegramService({

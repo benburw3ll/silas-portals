@@ -7,6 +7,7 @@ import { MASTER_HOOK_TIMEOUT_MS, type PluginDef } from '@silas/sdk'
 import { and, asc, gte, lte } from 'drizzle-orm'
 import { abortable } from '../abort.ts'
 import type { Consent } from '../consent/consent.ts'
+import type { ConsentDestination } from '../consent/grid.ts'
 import type { Db } from '../db/client.ts'
 import { dailySummary, type DailyLine } from '../db/schema/core.ts'
 import type { EventBus } from '../events/bus.ts'
@@ -173,6 +174,17 @@ export class DailySummary {
   /** Whether portal `id`'s line may go to the model now (#112, `mayGoToAi`). */
   mayGoToAi(id: string, line: DailyLine): boolean {
     return mayGoToAi(id, line, this.#consent)
+  }
+
+  /**
+   * Whether portal `id`'s line may go to `to`, such as Telegram for /day (#112): by the owner's
+   * consent for the line's own class when it has one, else its portal's classes. Without
+   * consent, as before #112: every line goes.
+   */
+  mayGoTo(id: string, line: DailyLine, to: ConsentDestination): boolean {
+    const consent = this.#consent
+    if (consent === undefined) return true
+    return consent.forPortal(id, [to], line.class === null ? undefined : [line.class]) === null
   }
 
   /** Each line's owner and the name the owner knows it by. */

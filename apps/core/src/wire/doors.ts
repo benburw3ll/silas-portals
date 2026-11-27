@@ -138,6 +138,8 @@ export function wireDoors(
         trust,
         plans,
         turns,
+        // A proposal whose class the owner keeps off Telegram goes as a neutral line (#112).
+        consent,
       })
       door = telegram
       const announce: TelegramWiring['announce'] = ({ build, previous, now }) => {
