@@ -54,3 +54,29 @@ export const SCENES: Readonly<
   'weight': {"glyph":"scale","glance":[{"id":"line","label":"At a glance","shape":"line"},{"id":"trend","label":"30-day trend","shape":"graph"}]},
   'whoop': {"glyph":"band","glance":[{"id":"line","label":"At a glance","shape":"line"},{"id":"rings","label":"Sleep, recovery and strain","shape":"rings"}]},
 }
+
+/**
+ * Each widget's `sizes.wide` (ADR-0069), from its manifest: the focus view offers Expand only
+ * for one larger than the console's pane (apps/ui/src/widget/focus.ts, `expands`).
+ */
+export const WIDE: Readonly<Record<string, { width: number; height: number }>> = {
+  'activity': { width: 656, height: 760 },
+  'amazon': { width: 732, height: 800 },
+  'deals': { width: 784, height: 800 },
+  'echo': { width: 656, height: 760 },
+  'example': { width: 656, height: 760 },
+  'github': { width: 1024, height: 1000 },
+  'gratitude': { width: 656, height: 760 },
+  'hue': { width: 680, height: 800 },
+  'meal': { width: 920, height: 800 },
+  'people': { width: 788, height: 800 },
+  'photos': { width: 940, height: 800 },
+  'physique': { width: 680, height: 800 },
+  'presence': { width: 656, height: 760 },
+  'quit-that': { width: 940, height: 800 },
+  'red-light': { width: 656, height: 760 },
+  'ring': { width: 680, height: 800 },
+  'todo': { width: 1247, height: 800 },
+  'weight': { width: 656, height: 760 },
+  'whoop': { width: 656, height: 640 },
+}

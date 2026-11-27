@@ -3,12 +3,13 @@
 // (`&place=pane`, #699, docs/design/desktop-console.md section 8), in the console grown round it
 // (`&place=grown`, ADR-0069 decision 2), under the glance slot it was opened from before the
 // console is placed (`&place=slot`, #472), or kept open beside the console (`&place=kept`, #700,
-// section 9). The body shows expanded with a close control and the Expand control (Shrink while
-// grown) in the frame's header; there is no compact line and no pin. Only a kept body has a lock,
-// whose unlocking lets its header drag the window (ADR-0046); the shell saves where it is locked
-// again, and nothing here writes a setting. A body never leaves the console because of its width
-// (ADR-0069 decision 1): one wider than its window scrolls sideways inside it.
-import { GLANCE_VIEW_ID } from '@silas/sdk'
+// section 9). The body shows expanded with a close control and, when growing would change the
+// console's shape, the Expand control (Shrink while grown) in the frame's header; there is no
+// compact line and no pin. Only a kept body has a lock, whose unlocking lets its header drag the
+// window (ADR-0046); the shell saves where it is locked again, and nothing here writes a setting.
+// A body never leaves the console because of its width (ADR-0069 decision 1): one wider than its
+// window scrolls sideways inside it.
+import { GLANCE_VIEW_ID, SIZES_WIDE } from '@silas/sdk'
 import {
   WidgetCloseContext,
   WidgetFamilyOverride,
@@ -52,6 +53,27 @@ const isPlace = (v: unknown): v is FocusPlace =>
  * panel's 1 px border on its right, as the shell places it (layout.rs, `console::BORDER`).
  */
 export const PANE_WIDTH = 655
+
+/** A portal's manifest `sizes.wide` (ADR-0069 decision 6): the pane it asks for, grown. */
+export interface WideSize {
+  width: number
+  height: number
+}
+
+/**
+ * Whether Expand would change the console's shape: the portal's `sizes.wide` is wider or taller
+ * than the open console's pane, the 656 by 632 a manifest's `wide` starts from (SIZES_WIDE.least,
+ * desktop-console.md section 5). The shell grows the console to whole grid columns holding the
+ * rail and that width, and its body to that height, so a `wide` no larger grows nothing, and the
+ * frame offers no control that does nothing. A portal with no sizes grows nothing either. The
+ * pane's known full size, not the window's own: on a short or narrow work area the shell may have
+ * less room to grow into, which only it knows.
+ */
+export function expands(wide: WideSize | undefined): boolean {
+  if (wide === undefined) return false
+  const pane = SIZES_WIDE.least
+  return wide.width > pane.width || wide.height > pane.height
+}
 
 /**
  * The widget and the view a widget page's hash names: `#/<plugin>`, `#/<plugin>?view=focus`, with
@@ -137,18 +159,23 @@ const editing = (t: EventTarget | null) =>
  * `console` family, scrolling inside it, sideways too when its content is wider; grown, it lays
  * out wide (`useWidgetPage().page`). The frame's Expand control asks the shell to grow the console
  * round the body, and pressed again (Shrink) to shrink it back; outside the app the page moves
- * itself. Under a slot (#472) the window is an opaque plate the body's own size, which the shell
- * caps. Kept open (#700), the body fills its window's width.
+ * itself. It is offered in the pane only when the portal's `wide` would grow the console
+ * (`expands`); a body already grown always keeps Shrink. Under a slot (#472) the window is an
+ * opaque plate the body's own size, which the shell caps. Kept open (#700), the body fills its
+ * window's width.
  */
 export function FocusChrome({
   plugin,
   root,
   place: opened = 'pane',
+  wide,
   children,
 }: {
   plugin: string
   root: HTMLElement
   place?: FocusPlace
+  /** The portal's manifest `sizes.wide` (WIDE in widgets.gen.ts); none offers no Expand. */
+  wide?: WideSize | undefined
   children: ReactNode
 }) {
   const [place, setAt] = useState<FocusPlace>(opened)
@@ -178,16 +205,18 @@ export function FocusChrome({
   // The scene shows a loading line under the clear window until the body has painted.
   useEffect(() => (inConsole ? sayPainted(plugin, root) : undefined), [inConsole, plugin, root])
   // Expand grows the console round the body, and Shrink sinks it back (ADR-0069); the same
-  // window, never reloaded. Outside the app there is no shell: the page moves itself.
+  // window, never reloaded. Outside the app there is no shell: the page moves itself. Expand only
+  // where growing changes the console's shape; grown, the way back always stays.
+  const grows = expands(wide)
   const moves = useMemo<WidgetPage>(() => {
     const move = (grow: boolean) => () => {
       if (!moveToPage(grow)) setPlace(grow ? 'grown' : 'pane')
     }
     if (place === 'grown') return { page: true, popIn: move(false), back: 'Shrink' }
-    if (place === 'pane') return { page: false, popOut: move(true) }
-    // A kept body and one under a slot have no console round them to grow.
+    if (place === 'pane' && grows) return { page: false, popOut: move(true) }
+    // A body whose `wide` is the pane's own, a kept body and one under a slot: nothing to grow.
     return { page: false }
-  }, [place, setPlace])
+  }, [place, setPlace, grows])
   // A kept body has no close: the "Let go" control is its way out (#700).
   const kept = place === 'kept'
   const close = useMemo(

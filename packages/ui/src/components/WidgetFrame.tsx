@@ -56,9 +56,10 @@ export const WidgetCloseContext = createContext<(() => void) | null>(null)
 
 /**
  * Where the scene's focus view is (#468, ADR-0069): `page` while the console is grown round the
- * body, which lays out wide. The focus view supplies the two moves, and the frame draws one
- * control, pressed while `page`: `popOut` ("Expand") off it, `popIn` (its `back` words, such as
- * "Shrink", else "Back") on it. A plain body supplies neither.
+ * body, which lays out wide. The focus view supplies the moves, and the frame draws one control,
+ * pressed while `page`: `popOut` ("Expand") off it, `popIn` (its `back` words, such as "Shrink",
+ * else "Back") on it. With no move to make, it draws none: the focus view leaves `popOut` out
+ * where growing would not change the console's shape. A plain body supplies neither.
  */
 export interface WidgetPage {
   page: boolean

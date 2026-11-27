@@ -19,6 +19,18 @@ describe('renderWidgetsModule', () => {
       `  'example': ${JSON.stringify(scene)},`,
     )
   })
+
+  it("carries each widget's sizes.wide, for the focus view's Expand (ADR-0069)", () => {
+    const out = renderWidgetsModule(
+      ['example', 'zorbulon'],
+      {},
+      {
+        example: { width: 1000, height: 800 },
+      },
+    )
+    expect(out).toContain("  'example': { width: 1000, height: 800 },")
+    expect(out).not.toContain("'zorbulon': {")
+  })
 })
 
 describe('findWidgets', () => {
