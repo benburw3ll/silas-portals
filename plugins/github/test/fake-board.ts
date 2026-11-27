@@ -19,7 +19,11 @@ export interface FakeIssue {
   body: string | null
   /** Its sub-issues' numbers, in the card's order. */
   subs: number[]
+  /** GitHub's stamp of its last change; DEFAULT_UPDATED when left out. */
+  updatedAt?: string
 }
+/** The last-changed stamp of an issue that names none. */
+export const DEFAULT_UPDATED = '2026-03-02T10:00:00Z'
 interface FakeField {
   id: number
   name: string
@@ -194,6 +198,7 @@ function issueJson(w: BoardWorld, i: FakeIssue) {
     html_url: `https://github.com/${i.repo}/issues/${String(i.number)}`,
     body: i.body,
     created_at: '2026-03-01T10:00:00Z',
+    updated_at: i.updatedAt ?? DEFAULT_UPDATED,
     closed_at: i.open ? null : '2026-03-05T10:00:00Z',
     labels: i.labels.map((name) => ({ name })),
     milestone: i.milestone === null ? null : { number: i.milestone, title: 'A made-up milestone' },

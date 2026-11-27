@@ -250,6 +250,8 @@ export async function readBoard(
       open: i.open,
       openedAt: i.openedAt,
       waitsOnOwner: waiting.has(i.number),
+      bug: i.bug,
+      updatedAt: i.updatedAt,
     })),
     openIssues: full ? Math.max(open.length, card.total - card.closed) : open.length,
     closedIssues: full ? Math.max(closed.length, card.closed) : closed.length,

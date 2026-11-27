@@ -299,6 +299,8 @@ export async function milestonesOf(client: GitHubClient, repo: string) {
   )
 }
 
+// `bug` and `updatedAt` are required: a body cached before them can't be read back, so it is
+// asked for again in full (api.ts), and the next read of a card has both.
 export const StoredSubIssue = z.object({
   id: z.int(),
   number: z.int(),
@@ -306,25 +308,39 @@ export const StoredSubIssue = z.object({
   open: z.boolean(),
   openedAt: z.string(),
   milestone: z.int().nullable(),
+  /** Whether it carries the `bug` label (#1307). */
+  bug: z.boolean(),
+  /** GitHub's own stamp of its last change. */
+  updatedAt: z.string(),
 })
 export type StoredSubIssue = z.infer<typeof StoredSubIssue>
-const RawSubIssue = z
-  .looseObject({
-    id: z.int().min(1),
-    number: z.int().min(1),
-    title: z.string(),
-    state: z.string(),
-    created_at: z.string(),
-    milestone: z.looseObject({ number: z.int().min(1) }).nullish(),
-  })
-  .transform((i): StoredSubIssue => ({
-    id: i.id,
-    number: i.number,
-    title: cut(i.title, TITLE_CHARS),
-    open: i.state === 'open',
-    openedAt: iso(i.created_at),
-    milestone: i.milestone?.number ?? null,
-  }))
+/** A label as GitHub lists it on an issue: an object with its name, or the bare name. */
+const RawLabel = z.union([z.string(), z.looseObject({ name: z.string().nullish() })])
+const BUG = 'bug'
+const RawSubIssueFields = z.looseObject({
+  id: z.int().min(1),
+  number: z.int().min(1),
+  title: z.string(),
+  state: z.string(),
+  created_at: z.string(),
+  updated_at: z.string().nullish(),
+  labels: z.array(RawLabel).nullish(),
+  milestone: z.looseObject({ number: z.int().min(1) }).nullish(),
+})
+type RawSubIssueFields = z.infer<typeof RawSubIssueFields>
+const storedSubIssue = (i: RawSubIssueFields): StoredSubIssue => ({
+  id: i.id,
+  number: i.number,
+  title: cut(i.title, TITLE_CHARS),
+  open: i.state === 'open',
+  openedAt: iso(i.created_at),
+  milestone: i.milestone?.number ?? null,
+  bug: (i.labels ?? []).some(
+    (l) => (typeof l === 'string' ? l : (l.name ?? '')).toLowerCase() === BUG,
+  ),
+  updatedAt: iso(i.updated_at ?? i.created_at),
+})
+const RawSubIssue = RawSubIssueFields.transform(storedSubIssue)
 
 /** The path of a card's sub-issues: the cache key the board read keeps for each card it read. */
 export const subIssuesPath = (repo: string, card: number): string =>

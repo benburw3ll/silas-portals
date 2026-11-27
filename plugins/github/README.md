@@ -44,7 +44,7 @@ Every repository that has a board on one of the owner's GitHub Projects (O38, AD
 
 A repository on two Projects is one board, on the first Project with its cards. A Project that fails keeps its boards as last read, each with the reason in `error`; a board whose milestones fail keeps its last ones with the reason. A read that fails as a whole keeps every board and says why in `Boards.error`. The read leaves the look's snapshot alone but for `callsLeft`. Logs carry counts, statuses and durations only. Boards stay out of the snapshot and `github.updated`.
 
-A milestone's issues are read only when `github.board` names it, by its milestone or by its card's number (the findings card has no milestone): the card's sub-issues (`/repos/{repo}/issues/{card}/sub_issues?per_page=100`, with its ETag), kept as the issues a move may name, and answered open first in the card's order, then the closed ones, at most 50, titles cut to 200.
+A milestone's issues are read only when `github.board` names it, by its milestone or by its card's number (the findings card has no milestone): the card's sub-issues (`/repos/{repo}/issues/{card}/sub_issues?per_page=100`, with its ETag), kept as the issues a move may name, and answered open first in the card's order, then the closed ones, at most 50, titles cut to 200. Each says whether it carries the `bug` label (`bug`) and when it last changed on GitHub (`updatedAt`, the issue's own `updated_at`), from the same answer.
 
 ### The moves
 
