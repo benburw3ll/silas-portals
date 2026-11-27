@@ -37,12 +37,17 @@ describe('the write surface', () => {
       'issue-milestone',
       'issue-place',
       'issue-close',
+      'issue-unlink',
       'issue-drop',
       'milestone-delete',
     ])
     expect([...WRITE_KINDS]).toEqual(cases)
-    // A delete never deletes an issue for good: the one DELETE is a milestone's.
-    expect(text.match(/method: 'DELETE'/g)).toHaveLength(1)
-    expect(text).toMatch(/method: 'DELETE',\s*path: `\/repos\/\$\{repo\(w\.repo\)\}\/milestones\//)
+    // A delete never deletes an issue for good: the two DELETEs are a sub-issue's link to its
+    // card and a milestone.
+    const deletes = [...text.matchAll(/method: 'DELETE',\s*path: `([^`]*)`/g)].map((m) => m[1])
+    expect(text.match(/method: 'DELETE'/g)).toHaveLength(2)
+    expect(deletes).toHaveLength(2)
+    expect(deletes[0]).toMatch(/^\/repos\/\$\{repo\(w\.repo\)\}\/issues\/\$\{[^}]+\}\/sub_issue$/)
+    expect(deletes[1]).toMatch(/^\/repos\/\$\{repo\(w\.repo\)\}\/milestones\/\$\{[^}]+\}$/)
   })
 })

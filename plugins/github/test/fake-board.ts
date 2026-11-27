@@ -321,6 +321,11 @@ function route(path: string, w: BoardWorld): unknown {
       .filter((i) => i.repo === repo && i.milestone === wanted && (!open || i.open))
       .map((i) => issueJson(w, i))
   }
+  const single = /^issues\/(\d+)$/.exec(rest)
+  if (single !== null) {
+    const found = findIssue(w, repo, Number(single[1]))
+    return found === undefined ? 404 : issueJson(w, found)
+  }
   const sub = /^issues\/(\d+)\/sub_issues$/.exec(rest)
   if (sub !== null) {
     const parent = findIssue(w, repo, Number(sub[1]))
@@ -352,6 +357,23 @@ function write(method: string, path: string, body: unknown, w: BoardWorld): unkn
   if (w.failWrites !== null && w.written >= w.failAfter) return w.failWrites
   w.written += 1
   const b = (body ?? {}) as Record<string, unknown>
+  // A sub-issue taken off its parent, by the sub-issue's REST id.
+  const unlink = /^\/repos\/([^/]+\/[^/]+)\/issues\/(\d+)\/sub_issue$/.exec(path)
+  if (method === 'DELETE' && unlink !== null) {
+    const parent = findIssue(w, unlink[1] ?? '', Number(unlink[2]))
+    const child = w.issues.find((i) => i.id === b.sub_issue_id)
+    if (parent === undefined || child === undefined) return 404
+    if (child.repo === parent.repo && parent.subs.includes(child.number)) {
+      parent.subs = parent.subs.filter((n) => n !== child.number)
+    } else if (parent.elsewhere?.some((e) => e.repo === child.repo && e.number === child.number)) {
+      parent.elsewhere = parent.elsewhere.filter(
+        (e) => !(e.repo === child.repo && e.number === child.number),
+      )
+    } else {
+      return 404
+    }
+    return issueJson(w, parent)
+  }
   const gone = /^\/repos\/([^/]+\/[^/]+)\/milestones\/(\d+)$/.exec(path)
   if (method === 'DELETE' && gone !== null) {
     const repo = gone[1] ?? ''

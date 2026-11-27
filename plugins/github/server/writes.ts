@@ -1,7 +1,8 @@
 // The portal's only writes to GitHub (ADR-0067 decision 2, ADR-0072 decision 1): a card's lane, a
 // card's place, an issue's milestone and an issue's place under its card; and for the deletes, an
-// issue closed as not planned with its milestone cleared, an issue closed as not planned alone,
-// and a milestone deleted. By kind, and nothing else: no issue is deleted for good. No caller
+// issue closed as not planned with its milestone cleared, an issue taken off its card, an issue
+// closed as not planned alone, and a milestone deleted. By kind, and nothing else: no issue is
+// deleted for good. No caller
 // hands this file a path, a method or a query: it builds each request itself from ids it checks
 // first, never follows a redirect, and sends the one constant document for a card's place.
 // No other file of the portal's server names a write method (test/write-surface.test.ts).
@@ -49,6 +50,8 @@ export type Write =
     }
   /** Delete issue: closed as not planned, its milestone cleared (ADR-0072). */
   | { kind: 'issue-close'; repo: string; issue: number }
+  /** Delete issue's second step: off its card, by the card's number and the issue's REST id. */
+  | { kind: 'issue-unlink'; repo: string; card: number; issue: number }
   /** Closed as not planned alone: a deleted milestone's open issue, and its card's own issue. */
   | { kind: 'issue-drop'; repo: string; issue: number }
   /** A milestone deleted for good, by its number. */
@@ -120,6 +123,12 @@ function requestOf(w: Write): {
         method: 'PATCH',
         path: `/repos/${repo(w.repo)}/issues/${String(num(w.issue))}`,
         body: { state: 'closed', state_reason: 'not_planned', milestone: null },
+      }
+    case 'issue-unlink':
+      return {
+        method: 'DELETE',
+        path: `/repos/${repo(w.repo)}/issues/${String(num(w.card))}/sub_issue`,
+        body: { sub_issue_id: num(w.issue) },
       }
     case 'issue-drop':
       return {

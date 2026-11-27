@@ -52,20 +52,87 @@ const audit = async (t: Harness) =>
     .sort()
 
 describe("the board's deletes (#1309)", () => {
-  it('Delete issue closes it as not planned and clears its milestone, and it leaves its card', async () => {
+  it('Delete issue closes it as not planned, clears its milestone and takes it off its card', async () => {
     const t = boardHarness()
     await t.job('github.poll')
     await t.call('github.board', { repo: ALPHA, milestone: 1 })
+    const cardOne = async () =>
+      Boards.parse(await t.call('github.boards', {})).boards[0]?.cards.find((c) => c.number === 1)
+    expect(await cardOne()).toMatchObject({ closed: 1, total: 3 })
     const mark = t.gh.calls.length
 
     const out = IssueDeleted.parse(await t.call('github.deleteIssue', { repo: ALPHA, issue: 10 }))
-    expect(out).toEqual({ closed: 1, line: '#10 is closed as not planned and out of O1.' })
+    expect(out).toEqual({
+      closed: 1,
+      onCard: false,
+      line: '#10 is closed as not planned, out of O1 and off its card.',
+    })
+    // The close, then that link alone: card 1 and issue 10's REST id.
     expect(sent(t, mark)).toEqual([
       ['PATCH', `/repos/${ALPHA}/issues/10`, { ...NOT_PLANNED, milestone: null }, 200],
+      ['DELETE', `/repos/${ALPHA}/issues/1/sub_issue`, { sub_issue_id: 1010 }, 200],
     ])
+    // GitHub's own count of the card no longer holds it, and its list no longer shows it.
+    expect(await cardOne()).toMatchObject({ closed: 1, total: 2 })
     const view = BoardView.parse(await t.call('github.board', { repo: ALPHA, milestone: 1 }))
     expect(view.issues.map((i) => i.number)).toEqual([11, 12])
-    expect(await audit(t)).toEqual(['body issue-close 10 done'])
+    expect(await audit(t)).toEqual(['body issue-close 10 done', 'body issue-unlink 10 done'])
+  })
+
+  it('closes an issue taken off its card on GitHub since the board read, and sends nothing else', async () => {
+    const w = boardWorld()
+    const t = boardHarness(w)
+    await t.job('github.poll')
+    await t.call('github.board', { repo: ALPHA, milestone: 1 })
+    const one = w.issues.find((i) => i.repo === ALPHA && i.number === 1)
+    if (one === undefined) throw new Error('fixture')
+    one.subs = one.subs.filter((n) => n !== 11)
+    const mark = t.gh.calls.length
+
+    const out = IssueDeleted.parse(await t.call('github.deleteIssue', { repo: ALPHA, issue: 11 }))
+    expect(out).toEqual({
+      closed: 1,
+      onCard: false,
+      line: '#11 is closed as not planned and out of O1.',
+    })
+    expect(sent(t, mark)).toEqual([
+      ['PATCH', `/repos/${ALPHA}/issues/11`, { ...NOT_PLANNED, milestone: null }, 200],
+    ])
+  })
+
+  it('a refusal on taking it off its card answers what is left, and a second press finishes', async () => {
+    const w = boardWorld()
+    const t = boardHarness(w)
+    await t.job('github.poll')
+    await t.call('github.board', { repo: ALPHA, milestone: 1 })
+    const mark = t.gh.calls.length
+    const press = async () =>
+      IssueDeleted.parse(await t.call('github.deleteIssue', { repo: ALPHA, issue: 10 }))
+
+    // GitHub takes the close and refuses the link.
+    w.failWrites = 403
+    w.failAfter = w.written + 1
+    const first = await press()
+    expect(first).toMatchObject({ closed: 1, onCard: true })
+    expect(first.line).toBe(
+      `#10 is closed as not planned and out of O1, but still on its card, so it still counts: The token may not do this on ${ALPHA}. Press Delete issue again, or take it off the card on GitHub.`,
+    )
+
+    w.failWrites = null
+    expect(await press()).toEqual({ closed: 0, onCard: false, line: '#10 is off its card.' })
+    expect(
+      sent(t, mark)
+        .filter((c) => c[3] === 200)
+        .map((c) => [c[0], c[1]]),
+    ).toEqual([
+      ['PATCH', `/repos/${ALPHA}/issues/10`],
+      ['DELETE', `/repos/${ALPHA}/issues/1/sub_issue`],
+    ])
+    expect(await audit(t)).toEqual([
+      'body issue-close 10 done',
+      'body issue-unlink 10 done',
+      'body issue-unlink 10 failed',
+    ])
   })
 
   it('Delete milestone closes its 3 open issues, leaves the 2 closed, deletes it and closes its card', async () => {

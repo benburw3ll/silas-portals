@@ -449,12 +449,20 @@ export const moveIssue = defineAction({
 // and refused when called), an automation, another portal or a job. Nothing is deleted for good
 // but a milestone, and the portal edits no file of a repository.
 
-/** What Delete issue did: the issue closed as not planned and out of its milestone. */
+/** What Delete issue did: the issue closed as not planned, out of its milestone and off its card. */
 export const IssueDeleted = z.object({
-  /** Issues this press closed as not planned: 1. */
+  /** Issues this press closed as not planned: 1, or 0 for a press that only finished the rest. */
   closed: z.int().min(0).max(1),
-  /** What happened, in one plain line ("#14 is closed as not planned and out of O2."). */
+  /**
+   * What happened, in one plain line ("#14 is closed as not planned, out of O2 and off its
+   * card."); when GitHub refused the second step, what is left and how to finish it.
+   */
   line: z.string().max(300),
+  /**
+   * Whether it is still under its card on GitHub, so the card still counts it: GitHub refused
+   * taking it off. A second press on it finishes, or the owner takes it off the card on GitHub.
+   */
+  onCard: z.boolean().optional(),
 })
 export type IssueDeleted = z.infer<typeof IssueDeleted>
 
@@ -482,7 +490,7 @@ export const deleteIssue = defineAction({
   name: 'github.deleteIssue',
   label: 'Delete an issue',
   description:
-    "Closes one open issue of a repository's board as not planned and clears its milestone, on GitHub; it can be reopened there. Only the owner's press in the board's issues panel, after its Are you sure?: never Silas, an automation, another portal or a job.",
+    "Closes one open issue of a repository's board as not planned, clears its milestone and takes it off its milestone's card, on GitHub; it can be reopened and put back there. Only the owner's press in the board's issues panel, after its Are you sure?: never Silas, an automation, another portal or a job.",
   outside: true,
   // The owner's press alone (ADR-0072 decision 2).
   automatable: false,

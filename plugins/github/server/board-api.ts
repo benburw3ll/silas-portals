@@ -374,12 +374,17 @@ export async function subIssuesOf(client: GitHubClient, repo: string, card: numb
  * A card's issue with where it lives: a sub-issue may be another repository's, which
  * `repositoryUrl` (GitHub's `repository_url`, null when it sent none) says. What a delete checks.
  */
-export const IssueAt = StoredSubIssue.extend({ repositoryUrl: z.string().nullable() })
+export const IssueAt = StoredSubIssue.extend({
+  repositoryUrl: z.string().nullable(),
+  /** Why a closed issue closed ("not_planned", "completed"); null while open or unsaid. */
+  stateReason: z.string().nullable(),
+})
 export type IssueAt = z.infer<typeof IssueAt>
 const RawIssueAtFields = RawSubIssueFields.extend({ repository_url: z.string().nullish() })
 const issueAt = (i: z.infer<typeof RawIssueAtFields>): IssueAt => ({
   ...storedSubIssue(i),
   repositoryUrl: i.repository_url ?? null,
+  stateReason: i.state_reason ?? null,
 })
 
 /** A card's issues with where each lives, closed ones too (one page of 100): never cached. */
@@ -389,6 +394,24 @@ export async function issuesAtOf(client: GitHubClient, repo: string, card: numbe
     z.array(RawIssueAtFields.transform(issueAt)),
     z.array(IssueAt),
   )
+}
+
+/** One issue of a repository by its number, with where it lives: never cached; null on a 404. */
+export async function issueAtOf(
+  client: GitHubClient,
+  repo: string,
+  number: number,
+): Promise<IssueAt | null> {
+  try {
+    return await client.read(
+      `/repos/${repoPath(repo)}/issues/${n(number)}`,
+      RawIssueAtFields.transform(issueAt),
+      IssueAt,
+    )
+  } catch (err) {
+    if (err instanceof GitHubError && err.status === 404) return null
+    throw err
+  }
 }
 
 /** A card's issue with its body cut to SUMMARY_BODY_CHARS: what a summary is written from. */
