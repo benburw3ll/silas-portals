@@ -179,12 +179,9 @@ const ACTION_SOURCE = 'widget'
 const glance: GlanceHook = async (viewId, ctx) => {
   if (viewId === NOW_VIEW) return nowGlance(await loadBoard(ctx, { finding: false }), ctx.now())
   if (viewId !== FREE_LINE_VIEW) return null
-  // The line (#1042): what is on now or next, else the day's line, else the open count.
-  const [b, day] = await Promise.all([
-    loadBoard(ctx, { finding: false }),
-    dailyLine(ctx.dayOf(), ctx),
-  ])
-  return lineGlance(b, ctx.now(), day)
+  // The line (#1042, #1315): what is on now or next, else what was done today and what waits in
+  // the Backlog, else the open count.
+  return lineGlance(await loadBoard(ctx, { finding: false }), ctx.now())
 }
 
 /**

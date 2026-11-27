@@ -7,15 +7,19 @@
 // rows (the category's bar, tick, title, its length with its start, and "more" with the pane's
 // moves); a day to come shows what is planned, today its open tasks, the carried group and what
 // was done, a past day what was done on it. Today's column is marked calmly: its header and the
-// card surface. No drag: a move is the row's own (to a day, the Backlog, out of it).
+// card surface. A row moves by its own moves (to a day, the Backlog, out of it) or by a drag onto
+// today, a day to come or the Backlog (ui/drag.tsx); a past day takes no drop. The week's header
+// carries the tally of what was done today (ui/numbers.tsx) while this week shows.
 import { useQuery } from '@silas/sdk/react'
 import { addDays, Button, Num, weekStart } from '@silas/ui'
 import { useState, type CSSProperties, type SyntheticEvent } from 'react'
 import { add, days, MAX_TITLE_CHARS, updated, type Board, type Task } from '../contract.ts'
 import { addInput } from './add.tsx'
 import { BacklogColumn, TodayRows } from './day.tsx'
+import { useDropZone } from './drag.tsx'
 import { useChange } from './hooks.ts'
-import { Rows } from './list.tsx'
+import { Rows, useNarrowed } from './list.tsx'
+import { DoneTally } from './numbers.tsx'
 import {
   alertLine,
   cap,
@@ -173,17 +177,22 @@ function DayCell(props: {
   failed: boolean
   pointed: string | null
 }) {
-  const { b, day, tasks, pointed } = props
+  const { b, day, pointed } = props
   const isToday = day === b.day
   const past = day < b.day
   const weekday = weekdayWords(day)
   const name = `${weekday}, ${dateWords(day)}`
+  const narrowed = useNarrowed(props.tasks ?? [])
+  const tasks = props.tasks === undefined ? undefined : narrowed
+  // A task dropped on today or a day to come is planned for it; a past day takes none.
+  const zone = useDropZone(past ? null : day)
   return (
     <section
       aria-label={isToday ? `Today, ${name}` : name}
       data-week-day={day}
       data-today={isToday ? '' : undefined}
-      style={column(isToday)}
+      {...zone}
+      style={{ ...column(isToday), ...zone.style }}
     >
       <h3 style={weekHead}>
         <span style={{ ...cap, color: isToday ? 'var(--wb-text)' : 'var(--wb-text-muted)' }}>
@@ -273,6 +282,7 @@ export function Week(props: {
             This week
           </Button>
         )}
+        {from === thisWeek && <DoneTally b={b} />}
       </div>
       <div
         style={grid(shape.beside)}

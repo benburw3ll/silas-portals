@@ -10,6 +10,7 @@ import { createElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
 import {
+  add,
   board,
   days,
   history,
@@ -18,6 +19,7 @@ import {
   roomPhoto,
   roomPhotos,
   setRooms,
+  suggestion,
   update,
   type Board,
   type RoomPhoto,
@@ -137,6 +139,11 @@ function show(over: Partial<z.input<typeof Board>> = {}) {
     }))
     .handle(days, () => ({ today: DAY, days: [{ day: DAY, tasks: [] }], backlog: [] }))
     .handle(setRooms, () => ({ rooms: [] }))
+    .handle(suggestion, () => ({ suggestion: null }))
+    .handle(add, (input) => ({
+      ...task('t9', input.title, { roomId: 'room-hall' }),
+      already: false,
+    }))
     .handle(update, ({ id }) => ({ ...task(id, 'Example task'), roomId: 'room-hall' }))
   client = core.client({ plugin: 'todo' })
   render(createElement(CoreProvider, { client, children: createElement(Widget) }))
@@ -145,8 +152,11 @@ function show(over: Partial<z.input<typeof Board>> = {}) {
 
 const openRooms = async () => {
   fireEvent.click(await screen.findByRole('button', { name: /^Rooms/ }))
-  return screen.getByRole('region', { name: 'Rooms' })
+  return screen.getByRole('region', { name: 'Rooms and photos' })
 }
+
+const callsOf = (core: MockCore, action: string) =>
+  core.calls.filter((c) => c.action === action).map((c) => c.input)
 
 describe('the Rooms fold', () => {
   it("groups every open task by room in the rooms' order, No room last, with a quiet room's plain line", async () => {
@@ -324,18 +334,80 @@ describe('the Rooms fold', () => {
     expect(within(study).queryByRole('button', { name: 'Show more' })).toBeNull()
   })
 
-  it('sets the rooms up once from a list typed one per line', async () => {
-    const core = show({ rooms: [] })
+  it('adds a room from one field, at the end of the list, with no text box of rooms (#1314)', async () => {
+    const empty = show({ rooms: [] })
     const fold = await openRooms()
     expect(within(fold).queryByRole('heading', { level: 3 })).toBeNull()
-    fireEvent.change(within(fold).getByRole('textbox', { name: 'Rooms, one per line' }), {
-      target: { value: 'Example Room\n  Example   Hall \n\n' },
-    })
-    fireEvent.click(within(fold).getByRole('button', { name: 'Save rooms' }))
+    expect(within(fold).queryByRole('textbox', { name: 'Rooms, one per line' })).toBeNull()
+    // With no room yet a photo still makes a list.
+    expect(within(fold).getByRole('button', { name: 'Photo to list' })).toBeTruthy()
+    const field = within(fold).getByRole('textbox', { name: 'New room name' })
+    fireEvent.change(field, { target: { value: '  Example   Hall ' } })
+    fireEvent.submit(field)
     await waitFor(() => {
-      expect(core.calls.filter((c) => c.action === 'todo.setRooms').map((c) => c.input)).toEqual([
-        { rooms: ['Example Room', 'Example Hall'] },
+      expect(callsOf(empty, 'todo.setRooms')).toEqual([{ rooms: ['Example Hall'] }])
+    })
+    cleanup()
+    // Beside the rooms there are: the new one goes last, in the owner's order.
+    const core = show()
+    const again = within(await openRooms()).getByRole('textbox', { name: 'New room name' })
+    fireEvent.change(again, { target: { value: 'Example Shed' } })
+    fireEvent.submit(again)
+    await waitFor(() => {
+      expect(callsOf(core, 'todo.setRooms')).toEqual([
+        { rooms: ['Example Room', 'Example Hall', 'Example Shed'] },
       ])
+    })
+  })
+
+  it('gives a task a room in one press: a new one added there, or a tick on one in no room (#1314)', async () => {
+    const core = show()
+    const fold = await openRooms()
+    const hall = within(within(fold).getByRole('region', { name: 'Example Hall' }))
+    fireEvent.click(hall.getByRole('button', { name: 'Add a task in Example Hall' }))
+    const field = hall.getByRole('textbox', { name: 'New task in Example Hall' })
+    fireEvent.change(field, { target: { value: 'New example 10m' } })
+    fireEvent.submit(field)
+    await waitFor(() => {
+      expect(callsOf(core, 'todo.add')).toEqual([
+        { title: 'New example', minutes: 10, room: 'room-hall' },
+      ])
+    })
+    fireEvent.click(hall.getByRole('button', { name: 'Put tasks in Example Hall' }))
+    // Only the open tasks in no room are offered.
+    expect(hall.getAllByRole('checkbox', { name: /^Put / })).toHaveLength(1)
+    fireEvent.click(hall.getByRole('checkbox', { name: 'Put Loose example in Example Hall' }))
+    await waitFor(() => {
+      expect(callsOf(core, 'todo.update')).toEqual([{ id: 't4', room: 'room-hall' }])
+    })
+  })
+
+  it('starts a photo from its room with that room chosen, and Remove asks once (#1314)', async () => {
+    const core = show()
+    const fold = await openRooms()
+    // The photo step has no fold of its own: it starts from a room.
+    expect(screen.queryByRole('button', { name: 'Photo to list' })).toBeNull()
+    const region = within(fold).getByRole('region', { name: 'Example Hall' })
+    const hall = within(region)
+    fireEvent.click(hall.getByRole('button', { name: 'Photo to list for Example Hall' }))
+    await hall.findByRole('button', { name: 'Take or choose a photo' })
+    const input = region.querySelector<HTMLInputElement>('input[type="file"]')
+    if (input === null) throw new Error('no file input')
+    const photo = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])], 'example.png', {
+      type: 'image/png',
+    })
+    fireEvent.change(input, { target: { files: [photo] } })
+    const pick = await hall.findByRole('combobox', { name: 'Which room is this?' })
+    expect((pick as HTMLSelectElement).value).toBe('room-hall')
+
+    fireEvent.click(hall.getByRole('button', { name: 'Remove Example Hall' }))
+    expect(
+      hall.getByText(/^Remove Example Hall\? Its tasks and photos stay, in no room\.$/),
+    ).toBeTruthy()
+    expect(callsOf(core, 'todo.setRooms')).toEqual([])
+    fireEvent.click(hall.getByRole('button', { name: 'Remove' }))
+    await waitFor(() => {
+      expect(callsOf(core, 'todo.setRooms')).toEqual([{ rooms: ['Example Room'] }])
     })
   })
 })

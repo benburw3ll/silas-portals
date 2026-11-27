@@ -1,5 +1,6 @@
 // To-do's line on the console's rail (#1042): its own `line` view, from the glance hook core asks.
-// A running block, else today's next task, else the day's line, else how many tasks are open;
+// A running block, else today's next task, else what was done today and what waits in the Backlog,
+// else how many tasks are open;
 // nothing with no task at all, which core shows as "No data yet". Invented titles only.
 import { COMPACT_STATE_TEXT, freeLine, LinePayload, sceneOf, type PluginContext } from '@silas/sdk'
 import { fakeContext } from '@silas/sdk/testing'
@@ -74,11 +75,12 @@ describe("To-do's rail line", () => {
       tone: 'info',
     })
 
-    // Done, and nothing left on today's list: the day's own line.
+    // Done, and nothing left on today's list: what was done today and what waits in the Backlog.
     await action(stop).run({ outcome: 'done' }, at(20))
-    const later = at(21)
-    const day = await plugin.knows?.dailyLine(later.dayOf(), later)
-    expect(day).toMatch(/^1 done · 1 timed block, 20 min/)
-    expect((await railLine(later)).value).toBe(day)
+    expect(await railLine(at(21))).toEqual({
+      value: '1 done today · 1 in the Backlog',
+      state: '',
+      tone: 'neutral',
+    })
   })
 })

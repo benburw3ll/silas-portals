@@ -239,12 +239,10 @@ describe("To-do's full page, the week", () => {
     )
     expect(folds).toEqual([
       'Shopping',
-      'Numbers',
       'Patterns and notes',
-      'Categories',
-      'Rooms',
-      'Photo to list',
+      'Rooms and photos',
       'Done and dropped',
+      'Numbers',
     ])
     expect(container.querySelector('[data-numbers]')).toBeNull()
   })
@@ -272,6 +270,36 @@ describe("To-do's full page, the week", () => {
       { from: MONDAY, days: 7 },
       { from: '2026-03-09', days: 7 },
       { from: '2026-02-23', days: 7 },
+    ])
+  })
+
+  it('plans a row dragged onto a day to come or the Backlog, and a past day takes no drop (#1311)', async () => {
+    const core = weekCore()
+    const { container } = showPage(core)
+    await screen.findByText('Thursday example')
+    const at = { clientX: 80, clientY: 80, pointerType: 'mouse' }
+    const drag = (title: string, to: Element) => {
+      fireEvent.pointerDown(screen.getByText(title), { ...at, button: 0, clientX: 10, clientY: 10 })
+      fireEvent.pointerMove(to, at)
+      fireEvent.pointerUp(to, at)
+    }
+    // A day gone by is no drop target; today and the days to come are.
+    expect(dayCol(container, MONDAY).hasAttribute('data-drop')).toBe(false)
+    expect(dayCol(container, DAY).getAttribute('data-drop')).toBe(DAY)
+    drag('Example task', dayCol(container, MONDAY))
+    drag('Example task', dayCol(container, '2026-03-07'))
+    await waitFor(() => {
+      expect(daysHolding(container, 'Example task')).toEqual(['2026-03-07'])
+    })
+    const backlog = backlogCol(container).querySelector('[data-drop="backlog"]')
+    if (backlog === null) throw new Error('the Backlog takes no drop')
+    drag('Thursday example', backlog)
+    await waitFor(() => {
+      expect(within(backlogCol(container)).getByText('Thursday example')).toBeTruthy()
+    })
+    expect(callsOf(core, 'todo.plan')).toEqual([
+      { id: 't1', day: '2026-03-07' },
+      { id: 't2', day: null },
     ])
   })
 

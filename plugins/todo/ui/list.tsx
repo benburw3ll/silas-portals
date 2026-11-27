@@ -4,7 +4,15 @@
 // 15 min". Also the folds that keep the body short, and the segmented tabs. Skip counts and the
 // block log are never shown.
 import { Button, Num } from '@silas/ui'
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react'
 import {
   BLOCK_PRESETS,
   done,
@@ -20,6 +28,7 @@ import {
   type Board,
   type Task,
 } from '../contract.ts'
+import { useDrag } from './drag.tsx'
 import { CheckGlyph, PlayGlyph } from './glyphs.tsx'
 import { useChange, useWidth } from './hooks.ts'
 import { areaColor } from './palette.ts'
@@ -159,6 +168,10 @@ export function TaskRow({
   useEffect(() => {
     if (pointed) me.current?.scrollIntoView({ block: 'nearest' })
   }, [pointed])
+  // An open row can be dragged to a day or the Backlog (ui/drag.tsx); a done one stays put.
+  const drag = useDrag()
+  const lifts = drag !== null && !isDone && !naming
+  const lifted = drag?.dragging?.id === t.id
   const minutes = t.blockMinutes
   const fade = isDone || compact
   const titleStyle: CSSProperties = {
@@ -166,6 +179,7 @@ export function TaskRow({
     fontSize: compact ? 12 : 13,
     color: fade ? 'var(--wb-text-muted)' : 'var(--wb-text)',
     ...(isDone ? { textDecoration: 'line-through' } : {}),
+    ...(lifts ? { cursor: 'grab' } : {}),
   }
   const startIt = () => {
     starting.mutate({ id: t.id })
@@ -182,11 +196,20 @@ export function TaskRow({
       data-task={t.id}
       data-pointed={pointed ? '' : undefined}
       data-primary={primary ? '' : undefined}
+      data-lifted={lifted ? '' : undefined}
+      onPointerDown={
+        lifts
+          ? (e) => {
+              drag.begin(t, e)
+            }
+          : undefined
+      }
       style={{
         borderBottom: '1px solid var(--wb-card-border)',
         borderRadius: pointed ? 6 : 0,
         outline: pointed ? '1px solid var(--wb-tone-info)' : 'none',
         outlineOffset: -1,
+        opacity: lifted ? 0.45 : 1,
       }}
     >
       <div style={rowGrid(compact, stacked)}>
@@ -590,6 +613,18 @@ function Moves(props: {
   )
 }
 
+/**
+ * The one category the lists are narrowed to (the strip's pressed chip, ui/areas.tsx), or null for
+ * every task. The screen's only: nothing is saved.
+ */
+export const AreaFilter = createContext<string | null>(null)
+
+/** The tasks the pressed chip leaves: all of them with none pressed. */
+export function useNarrowed<T extends Pick<Task, 'areaId'>>(tasks: readonly T[]): readonly T[] {
+  const only = useContext(AreaFilter)
+  return only === null ? tasks : tasks.filter((t) => t.areaId === only)
+}
+
 /** Rows in the order given. */
 export function Rows(props: {
   tasks: readonly Task[]
@@ -600,9 +635,10 @@ export function Rows(props: {
   pointed?: string | null
   stacked?: boolean
 }) {
+  const tasks = useNarrowed(props.tasks)
   return (
     <ul style={plainList}>
-      {props.tasks.map((t) => (
+      {tasks.map((t) => (
         <TaskRow
           key={t.id}
           t={t}
