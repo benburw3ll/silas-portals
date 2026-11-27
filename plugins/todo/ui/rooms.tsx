@@ -252,7 +252,8 @@ function RoomGroup(props: {
             </Button>
           </span>
           {open === 'add' && <RoomAdd b={b} room={room} onClose={close} />}
-          {open === 'put' && <PutHere room={room} loose={loose} />}
+          {/* Gone with its last task: nothing is left to put here. */}
+          {open === 'put' && loose.length > 0 && <PutHere room={room} loose={loose} />}
           {open === 'photo' && (
             <PhotoPanel areas={b.areas} rooms={b.rooms} room={room.id} onDone={close} />
           )}
