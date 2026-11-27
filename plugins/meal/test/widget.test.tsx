@@ -26,6 +26,8 @@ import {
   train,
 } from '../contract.ts'
 import { nextFood } from '../glance.ts'
+import { musclesOf } from '../muscles.ts'
+import { BodyPair } from '../ui/figure.tsx'
 import Widget, { cards, compactLine, FailTile } from '../ui/index.tsx'
 
 type Data = z.input<typeof dashboard.output>
@@ -869,15 +871,15 @@ describe('the calendar under This week', () => {
     await screen.findByRole('region', { name: 'Lunch box' })
     fold('This week')
     await screen.findByRole('region', { name: 'The day' })
-    // A split day lights its muscles, front and back: the traps' two plates in front, and the
-    // traps and the back's three behind.
+    // A split day lights its muscles, front and back: "Back & Traps" the traps' two plates in
+    // front, and behind the traps, the mid back, the two lats and the lower back.
     const tue = dayButton('Tue 3 Mar')
     expect(tue.querySelector('svg[data-view="front"]')).not.toBeNull()
     expect(tue.querySelector('svg[data-view="back"]')).not.toBeNull()
-    expect(lit(tue)).toBe(6)
+    expect(lit(tue)).toBe(7)
     // A name that lights nothing lights everything, faint.
     const fri = dayButton('Fri 27 Feb')
-    expect(fri.querySelector<SVGElement>('svg[data-view="front"]')?.style.opacity).toBe('0.45')
+    expect(fri.querySelector<SVGElement>('svg[data-view="front"]')?.style.opacity).toBe('0.6')
     expect(lit(fri)).toBeGreaterThan(lit(tue))
     expect(dayButton('Sun 1 Mar').querySelector('svg[data-view="rest"]')).not.toBeNull()
     expect(dayButton('Sat 28 Feb').querySelector('svg[data-view="fail"]')).not.toBeNull()
@@ -968,6 +970,52 @@ describe('the calendar under This week', () => {
     // Weight and WHOOP off: no weight line and no WHOOP line at all.
     expect(panel().queryByText(/weigh-in|Weight/)).toBeNull()
     expect(panel().queryByText(/Recovery|Strain/)).toBeNull()
+  })
+})
+
+describe('the body figure', () => {
+  /** The plates a day's names light, by view, path and side (a twin is a plate of its own). */
+  const litPlates = (names: string[]) => {
+    const { container, unmount } = render(<BodyPair lit={new Set(musclesOf(names))} height={132} />)
+    const plates = [...container.querySelectorAll('path[fill="var(--wb-tone-info)"]')].map(
+      (p) =>
+        `${p.closest('svg')?.getAttribute('data-view') ?? ''}|${p.getAttribute('d') ?? ''}|${p.getAttribute('transform') ?? ''}`,
+    )
+    unmount()
+    return plates
+  }
+
+  it('lights different plates for a pull day and a back day, and a push day and a chest day', () => {
+    // Pull: the traps (two in front, one behind), the rear delts, the lats, the mid back and
+    // the biceps. Back: the lats, the mid back and the lower back.
+    expect(litPlates(['Pull'])).toHaveLength(10)
+    expect(litPlates(['Back'])).toHaveLength(4)
+    expect(litPlates(['Pull'])).not.toEqual(expect.arrayContaining(litPlates(['Back'])))
+    // Push: the front delts, the chest and the triceps; Chest: the chest alone.
+    expect(litPlates(['Push'])).toHaveLength(6)
+    expect(litPlates(['Chest'])).toHaveLength(2)
+    expect(litPlates(['Push'])).not.toEqual(litPlates(['Chest']))
+  })
+
+  it('lights the rear delts, the lats, the lower back and the obliques apart; a region all of it', () => {
+    expect(litPlates(['Rear delts'])).toHaveLength(2)
+    expect(litPlates(['Lats'])).toHaveLength(2)
+    expect(litPlates(['Lower back'])).toHaveLength(1)
+    // The obliques in front and behind.
+    expect(litPlates(['Obliques'])).toHaveLength(4)
+    // Each part of them is in the region's plates.
+    for (const [region, parts] of [
+      ['Shoulders', ['Front delts', 'Rear delts']],
+      ['Back', ['Lats', 'Lower back']],
+      ['Core', ['Abs', 'Obliques']],
+    ] as const) {
+      expect(litPlates([region])).toEqual(
+        expect.arrayContaining(parts.flatMap((p) => litPlates([p]))),
+      )
+    }
+    // Legs: the glutes, the adductors front and back, the quads, the hamstrings, and the calves,
+    // one plate a side in front and two heads behind.
+    expect(litPlates(['Legs'])).toHaveLength(16)
   })
 })
 

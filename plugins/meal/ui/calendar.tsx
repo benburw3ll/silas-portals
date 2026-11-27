@@ -331,10 +331,13 @@ const TONE: Record<State, Tone> = {
   future: 'neutral',
 }
 
-/** The sizes the grid's days and figures take on the page and in the pane. */
+/**
+ * The sizes the grid's days and figures take on the page and in the pane. The sleeper is as wide
+ * as its day's cell lets it be, up to `rest`: drawn flat, it needs the width to read.
+ */
 const SIZE = {
-  page: { cell: 84, figure: 46, rest: 54 },
-  pane: { cell: 72, figure: 40, rest: 48 },
+  page: { cell: 84, figure: 46, rest: 84 },
+  pane: { cell: 72, figure: 40, rest: 76 },
 }
 
 /** One day on the grid: a button that picks it for the panel. */

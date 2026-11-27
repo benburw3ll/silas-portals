@@ -9,13 +9,18 @@ import type { Muscle } from '../muscles.ts'
 
 /** The silhouette under the plates, and the seams between them. */
 const SEAM = 'var(--wb-menu-bg)'
-/** A plate that is not lit. */
-const PLATE = 'var(--wb-control-hover-bg)'
-/** What is never lit: the head, the hands, the knees, the feet. */
-const BONE = 'var(--wb-control-bg)'
+/**
+ * A plate that is not lit, and what is never lit (the head, the hands, the knees, the feet): the
+ * text's colour, thinly, over the seam. The control tokens sat too close to the seam and to a
+ * day's card on the console, so an unlit figure all but vanished (the owner's console, 2026-11-26).
+ */
+const PLATE = { fill: 'var(--wb-text)', fillOpacity: 0.24 }
+const BONE = { fill: 'var(--wb-text)', fillOpacity: 0.12 }
 const LIT = 'var(--wb-tone-info)'
 const BAD = 'var(--wb-tone-bad)'
-const ASLEEP = 'var(--wb-text-faint)'
+const ASLEEP = 'var(--wb-text-muted)'
+/** A figure drawn faint, for a day whose training is not known: still plain on a day's card. */
+const DIM = 0.6
 
 /** One plate: the group it lights with (null: never), its path, and whether it has a twin. */
 type Plate = readonly [muscle: Muscle | null, d: string, mirrored: boolean]
@@ -32,15 +37,13 @@ const HAND =
 const FRONT: readonly Plate[] = [
   [null, 'M54.5,33 L65.5,33 L67,45.5 L53,45.5 Z', false],
   ['traps', 'M67.5,40 C72,45 78,48 83.5,48.6 L68.4,49.4 Z', true],
-  ['shoulders', SHOULDER, true],
+  ['frontDelts', SHOULDER, true],
   ['chest', 'M61.6,52 L82,50.6 C85,56 86,63 84.2,70 C80,77.5 70,80.5 61.6,77.5 Z', true],
+  ['abs', 'M61.2,83.6 C63.4,83.7 65.6,83.3 67.4,82.6 L67.2,93.4 L61.2,93.8 Z', true],
+  ['abs', 'M61.2,96.2 L67.1,95.8 L66.9,106.4 L61.2,106.8 Z', true],
+  ['abs', 'M61.2,109.2 L66.8,108.8 L66.6,117.6 C65.4,121.6 63.4,125.2 61.2,128.2 Z', true],
   [
-    'abs',
-    'M52.5,82 C57,84 63,84 67.5,82 L66.6,118 C65,124 62,128.5 60,131 C58,128.5 55,124 53.4,118 Z',
-    false,
-  ],
-  [
-    'abs',
+    'obliques',
     'M70.4,81.5 C76,80.5 81.5,77 84.6,73.6 C85,86 82.5,100 79.6,112 C77.6,118 74,121.5 70,122.6 Z',
     true,
   ],
@@ -53,8 +56,13 @@ const FRONT: readonly Plate[] = [
     true,
   ],
   [
+    'adductors',
+    'M62.2,138.6 C64.6,138.2 67,137.6 69.4,136.8 C69.6,148 68.6,160 66.4,171 C64.2,160 62,150 62.2,138.6 Z',
+    true,
+  ],
+  [
     'quads',
-    'M62.2,138.4 C69,137 77,134 83.6,130 C85.4,148 84,168 79.4,186 L65.4,186 C63.2,171 61.8,154 62.2,138.4 Z',
+    'M71.8,136 C76,134.6 80,132.4 83.6,130 C85.4,148 84,168 79.4,186 L66.2,186 C66.6,181.6 67.1,177.6 67.8,174 C70.4,162 72,149 71.8,136 Z',
     true,
   ],
   [null, 'M65.6,189.5 L79,189.5 C80,193 80,196 79,199 L66,199 C65,196 65,193 65.6,189.5 Z', true],
@@ -70,22 +78,23 @@ const BACK: readonly Plate[] = [
   [null, 'M54.5,31 L65.5,31 L66.4,37 L53.6,37 Z', false],
   [
     'traps',
-    'M60,37.4 C64,41 72,46.4 83.6,48.6 C78,52.4 70.4,55.6 66,60 L60,86 L54,60 C49.6,55.6 42,52.4 36.4,48.6 C48,46.4 56,41 60,37.4 Z',
+    'M60,37.4 C64,41 72,46.4 83.6,48.6 C78,52.4 70.4,55.6 66,60 L60,64.4 L54,60 C49.6,55.6 42,52.4 36.4,48.6 C48,46.4 56,41 60,37.4 Z',
     false,
   ],
-  ['shoulders', SHOULDER, true],
+  ['midBack', 'M60,67.4 L65.8,63.2 C65.4,72 63.4,81 60,89.6 C56.6,81 54.6,72 54.2,63.2 Z', false],
+  ['rearDelts', SHOULDER, true],
   [
-    'back',
-    'M68.6,61.6 C73.4,57.6 79.4,54.6 84.4,53 C86.6,61 86.4,71 84.4,80 C80.6,94 73,106 63,113.6 L62.2,89 Z',
+    'lats',
+    'M68.6,61.6 C73.4,57.6 79.4,54.6 84.4,53 C86.6,61 86.4,71 84.4,80 C80.6,94 73,106 63,113.6 L62.4,92 C65.4,82.6 67.6,72.4 68.6,61.6 Z',
     true,
   ],
-  ['back', 'M54.4,117.4 C58,114.6 62,114.6 65.6,117.4 L66.6,127 L53.4,127 Z', false],
+  ['lowerBack', 'M52.4,117.6 C57,113.8 63,113.8 67.6,117.6 L68.8,127.4 L51.2,127.4 Z', false],
   ['triceps', UPPER_ARM, true],
   ['forearms', FOREARM, true],
   [null, HAND, true],
   [
-    null,
-    'M69,116 C74,112 78.6,106 81.6,100 C82.8,107 83,114 82.6,121 C78,122.4 73,122.6 68.4,122 Z',
+    'obliques',
+    'M70.6,116 C75,112 79,106 81.6,100 C82.8,107 83,114 82.6,121 C78.6,122.4 74.6,122.6 70.6,122 Z',
     true,
   ],
   [
@@ -94,30 +103,51 @@ const BACK: readonly Plate[] = [
     true,
   ],
   [
+    'adductors',
+    'M62.2,153.8 C64,155.2 66,156.2 68,156.6 C68,164 67,172 65.6,179 C63.6,171 62.2,162 62.2,153.8 Z',
+    true,
+  ],
+  [
     'hamstrings',
-    'M62.2,153 C68,157.4 76.4,157 82.8,151.4 C84.6,163 83.4,175 79.4,186.6 L65.4,186.6 C63.2,176 62,164.6 62.2,153 Z',
+    'M70.4,156.8 C74.8,156.4 79,154.4 82.8,151.4 C84.6,163 83.4,175 79.4,186.6 L66,186.6 C66.4,184.6 66.8,182.6 67.2,180.6 C69,172.6 70.2,164.6 70.4,156.8 Z',
     true,
   ],
   [null, 'M65.8,190 L79,190 L79.2,194.6 L65.6,194.6 Z', true],
   [
     'calves',
-    'M65.4,198 C69,195.4 75.6,195.4 79.4,198 C84,208 83.2,221 78.6,232 C76.8,237 76.4,240 76.4,243.4 L69.4,243.4 C69.4,239 67.6,233 66.4,227 C63.6,216 63.4,206 65.4,198 Z',
+    'M65.4,198.4 C67.4,196.8 69.6,196 71.6,195.8 L71.6,224 C69.8,225.6 68,226.2 66.4,226 C63.6,216 63.4,206 65.4,198.4 Z',
+    true,
+  ],
+  [
+    'calves',
+    'M73.6,195.8 C75.8,196 77.8,196.8 79.4,198 C84,208 83.2,220 79,230.6 C77,229 75.2,226.6 73.6,224 Z',
+    true,
+  ],
+  [
+    null,
+    'M67.4,229 C69.4,228.6 71,227.6 72.6,226.4 C74,228.6 75.8,230.8 77.6,232.6 C76.8,236.6 76.4,240 76.4,243.4 L69.4,243.4 C69.4,239 68.4,234 67.4,229 Z',
     true,
   ],
   [null, 'M69.4,246.4 L77,246.4 L78.4,253.5 L68,253.5 Z', true],
 ]
 
-/** The figure's box: every drawing here is 120 wide by 260 tall, but the sleeper's 120 by 70. */
+/** The figure's box: every drawing here is 120 wide by 260 tall, but the sleeper's. */
 const BOX = { width: 120, height: 260 }
 const MIRROR = 'translate(120,0) scale(-1,1)'
 
-/** Each plate and its twin, filled as `fill` says (undefined: the group's own fill). */
-function plates(shapes: readonly Plate[], fill?: (m: Muscle | null) => string): ReactNode {
+/** A plate's paint: lit in the accent, a group's plate unlit, or bone. */
+interface Paint {
+  fill: string
+  fillOpacity?: number
+}
+
+/** Each plate and its twin, painted as `paint` says (undefined: the group's own paint). */
+function plates(shapes: readonly Plate[], paint?: (m: Muscle | null) => Paint): ReactNode {
   return shapes.flatMap(([m, d, mirrored], i) => {
-    const paint = fill === undefined ? {} : { fill: fill(m) }
-    const one = <path key={i} d={d} {...paint} />
+    const p = paint === undefined ? {} : paint(m)
+    const one = <path key={i} d={d} {...p} />
     if (!mirrored) return [one]
-    return [one, <path key={`${String(i)}m`} d={d} transform={MIRROR} {...paint} />]
+    return [one, <path key={`${String(i)}m`} d={d} transform={MIRROR} {...p} />]
   })
 }
 
@@ -149,14 +179,14 @@ export function BodyFigure(props: {
       height={props.height}
       aria-hidden="true"
       data-view={props.view}
-      style={{ display: 'block', flex: 'none', opacity: props.dim === true ? 0.45 : 1 }}
+      style={{ display: 'block', flex: 'none', opacity: props.dim === true ? DIM : 1 }}
     >
       <Fused>
         <ellipse {...head} />
         {plates(shapes)}
       </Fused>
-      <ellipse {...head} fill={BONE} />
-      {plates(shapes, (m) => (m === null ? BONE : props.lit.has(m) ? LIT : PLATE))}
+      <ellipse {...head} {...BONE} />
+      {plates(shapes, (m) => (m === null ? BONE : props.lit.has(m) ? { fill: LIT } : PLATE))}
     </svg>
   )
 }
@@ -174,7 +204,16 @@ export function BodyPair(props: { lit: ReadonlySet<Muscle>; height: number; dim?
   )
 }
 
-/** A rest day: a sleeper on its back in profile, feet up, under a crescent. `width` px wide. */
+/**
+ * The sleeper's box: its drawing is 120 by 70, cut to what it covers (the crescent down to the
+ * floor's line), so the sleeper takes all the width it is given.
+ */
+const SLEEPER = { x: 2, y: 4, width: 116, height: 60 }
+
+/**
+ * A rest day: a sleeper on its back in profile, feet up, under a crescent. `width` px wide at
+ * most: never wider than the room it is in (a calendar day's cell), its height to match.
+ */
 export function RestFigure({ width }: { width: number }) {
   const parts = (
     <>
@@ -188,12 +227,12 @@ export function RestFigure({ width }: { width: number }) {
   const pillow = { x: 5, y: 52.4, width: 28, height: 7, rx: 3.5 }
   return (
     <svg
-      viewBox="0 0 120 70"
+      viewBox={`${String(SLEEPER.x)} ${String(SLEEPER.y)} ${String(SLEEPER.width)} ${String(SLEEPER.height)}`}
       width={width}
-      height={(width * 70) / 120}
+      height={(width * SLEEPER.height) / SLEEPER.width}
       aria-hidden="true"
       data-view="rest"
-      style={{ display: 'block', flex: 'none' }}
+      style={{ display: 'block', flex: 'none', maxWidth: '100%', height: 'auto' }}
     >
       <path
         d="M93,6 C88.5,8 86,12.6 86.8,17.6 C87.6,22.6 91.6,26.4 96.6,27 C92.6,29.4 87.4,29 83.8,25.6 C79.6,21.6 79.4,15 83.4,10.8 C86,8 89.6,6.4 93,6 Z"
@@ -205,16 +244,21 @@ export function RestFigure({ width }: { width: number }) {
         <rect {...pillow} />
         {parts}
       </Fused>
-      <rect {...pillow} fill={BONE} />
-      <g fill={ASLEEP} opacity={0.7}>
-        {parts}
-      </g>
+      <rect {...pillow} {...BONE} />
+      <g fill={ASLEEP}>{parts}</g>
       <path
         d="M38,46.4 C46,45 55,46.4 62,49.4 C64.4,50.6 64.2,53.6 61.6,53.8 C53,54.2 44,53.4 37.6,51 Z"
         fill={SEAM}
         opacity={0.5}
       />
-      <path d="M3,61.6 H117" stroke={BONE} strokeWidth={2} strokeLinecap="round" fill="none" />
+      <path
+        d="M3,61.6 H117"
+        stroke={BONE.fill}
+        strokeOpacity={0.3}
+        strokeWidth={2}
+        strokeLinecap="round"
+        fill="none"
+      />
     </svg>
   )
 }
