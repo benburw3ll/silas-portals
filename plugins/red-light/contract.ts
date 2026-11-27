@@ -5,7 +5,7 @@
 import { defineAction, defineEvent, EventId, MAX_NAME_LENGTH, QUALIFIED_NAME } from '@silas/sdk'
 import { z } from 'zod'
 
-/** A day's bulb in the week's string: warm (dodged, no red), red (red time) or grey (nothing). */
+/** A day's bulb in a calendar week's string, for a caller that asks for a `week`. */
 export const Bulb = z.enum(['warm', 'red', 'grey'])
 export type Bulb = z.infer<typeof Bulb>
 
@@ -15,38 +15,93 @@ const Count = z.int().min(0)
 export const RecordMeasure = z.enum(['dodged', 'fixed'])
 export type RecordMeasure = z.infer<typeof RecordMeasure>
 
-export const Score = z.object({
+/**
+ * How a red light went, in the words every screen and Silas use. Dodged: the goal was done before
+ * its time, so no light went red. Late: done after the light went red (stored as `fixed`). Failed:
+ * never done, the run was dismissed or ran out (stored as `gave_up`, and a run whose end was lost).
+ * The stored values keep their names.
+ */
+export const Outcome = z.enum(['dodged', 'late', 'failed'])
+export type Outcome = z.infer<typeof Outcome>
+
+/**
+ * One day of the strip: its worst outcome (failed, then late, then dodged), `red` while a light
+ * the day's run holds is red now, `none` when nothing was due.
+ */
+export const DayMark = z.enum(['dodged', 'late', 'failed', 'red', 'none'])
+export type DayMark = z.infer<typeof DayMark>
+
+const Counts = z.object({ dodged: Count, late: Count, failed: Count })
+
+/** A calendar week's numbers and the older all-time names: only for a caller that sends `week`. */
+const WeekScore = z.object({
   /** The week's Monday, in the owner's days. */
   week: z.iso.date(),
   dodged: Count,
   fixed: Count,
   gaveUp: Count,
-  /** The quickest fix's seconds this week; null with no fix. */
+  /** The quickest fix's seconds that week; null with no fix. */
   fastestFixSeconds: Count.nullable(),
-  /** Red minutes this week and the seven days before its Monday: lower is better. */
+  /** Red minutes that week and the seven days before its Monday. */
   redMinutes: Count,
   lastWeekRedMinutes: Count,
   /** Monday to Sunday. */
   bulbs: z.array(z.object({ day: z.iso.date(), bulb: Bulb })).length(7),
-  /** Finished weeks with every bulb warm or grey and at least three warm. */
-  cleanWeeks: Count,
-  /** Whether any lock nudge has been counted yet: until then the portal shows nothing. */
-  anyRuns: z.boolean(),
-  /** All time, whatever the week asked (#588): lights turned off (fixed) and dodged. */
   fixedAllTime: Count,
   dodgedAllTime: Count,
-  /** Lights that stayed red over 4 hours, all time: a plain count, never a warning. */
-  longRed: Count,
-  /** The quickest fix's seconds ever; null with no fix. */
   fastestFixEverSeconds: Count.nullable(),
+})
+
+export const Score = z.object({
+  /** The rolling period every number in `last7` counts: today and the six days before. */
+  period: z.object({ from: z.iso.date(), to: z.iso.date() }),
+  /** The three outcomes in the period, by each run's own day. */
+  last7: Counts.extend({
+    /** Runs no light was held in: outside the three, shown quietly when not zero. */
+    unlit: Count,
+    /**
+     * How long the light was red in the period's late runs, in seconds: the middle one, the
+     * quickest and the longest. Null with no late run.
+     */
+    lateSeconds: z.object({ typical: Count, fastest: Count, longest: Count }).nullable(),
+  }),
+  /** The same three for the seven days before the period, to compare against. */
+  previous7: Counts,
+  /** The last 14 days, oldest first, ending today. */
+  days: z.array(z.object({ day: z.iso.date(), mark: DayMark })).length(14),
   /**
-   * The best week so far by one measure (`RECORD_MEASURE` on the server; dodged lights today):
-   * its Monday, the measure and its count; the earliest on a tie; null until a week has one.
+   * The newest ended runs, newest first, whatever the period: the day, the goal's nudge, how it
+   * went and how long the light was red (null for a dodge, and for a run whose end was lost).
    */
-  recordWeek: z.object({ week: z.iso.date(), measure: RecordMeasure, count: Count }).nullable(),
+  recent: z
+    .array(
+      z.object({
+        day: z.iso.date(),
+        nudge: EventId,
+        outcome: Outcome,
+        redSeconds: Count.nullable(),
+      }),
+    )
+    .max(10),
+  /** Since the first run. */
+  allTime: Counts.extend({
+    /** The quickest late run's red seconds ever; null with none. */
+    fastestLateSeconds: Count.nullable(),
+    /** Lights that stayed red over 4 hours: a plain count, never a warning. */
+    longRed: Count,
+    /** Finished calendar weeks with no late or failed day and at least three dodged days. */
+    cleanWeeks: Count,
+    /**
+     * The calendar week with the most dodged lights (`RECORD_MEASURE` on the server): its Monday,
+     * the measure and its count; the earliest on a tie; null until a week has one.
+     */
+    recordWeek: z.object({ week: z.iso.date(), measure: RecordMeasure, count: Count }).nullable(),
+  }),
+  /** Whether any lock nudge has been counted yet: until then the portal shows nothing. */
+  anyRuns: z.boolean(),
   /**
-   * Now, whatever the week asked: whether a light is red, since when, whether a lock run is open,
-   * and the open runs' nudge names, so the widget can name each goal.
+   * Now: whether a light is red, since when, whether a lock run is open, and the open runs'
+   * nudge names, so the widget can name each goal.
    */
   red: z
     .object({
@@ -61,19 +116,24 @@ export const Score = z.object({
    */
   overdue: z.array(EventId),
   at: z.iso.datetime(),
+  /** Present only when the caller sent `week`: the calendar week's numbers, as before. */
+  ...WeekScore.partial().shape,
 })
 export type Score = z.infer<typeof Score>
+export type WeekScore = z.infer<typeof WeekScore>
 
 export const score = defineAction({
   name: 'red-light.score',
   label: 'Show the score',
   description:
-    "The red-light score for a week: lights dodged, fixed and given up, the fastest fix, red minutes against the week before, the week's seven bulbs, the clean weeks, the all-time counts and the record week, and whether a light is red now. Call it when the owner asks how the red lights are going.",
+    'How the red lights went in the last 7 days (today and the six days before): dodged (the goal was done before its time, so no light went red), late (done after the light went red, with how long it was red) and failed (never done), against the 7 days before, with each of the last 14 days, the newest runs, the all-time counts, and whether a light is red now. Call it when the owner asks how the red lights are going, and say dodged, late and failed, with the period.',
   input: z.object({
     week: z.iso
       .date()
       .optional()
-      .describe('Any day of the week to score, as YYYY-MM-DD; this week when left out'),
+      .describe(
+        'Only for one calendar week: any day of it, as YYYY-MM-DD, adds that Monday-to-Sunday week. Leave it out for the last 7 days.',
+      ),
   }),
   output: Score,
 })
