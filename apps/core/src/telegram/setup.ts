@@ -12,6 +12,7 @@ import { ConfirmService } from '../confirm/service.ts'
 import type { Db } from '../db/client.ts'
 import type { EventBus } from '../events/bus.ts'
 import type { Logger } from '../log.ts'
+import type { MemoryStore } from '../memory/store.ts'
 import type { PluginHost } from '../plugins/host.ts'
 import type { Scrubber } from '../secrets/scrubber.ts'
 import type { SecretStore } from '../secrets/store.ts'
@@ -75,6 +76,8 @@ export function createTelegram(deps: {
   plans?: Pick<Plans, 'pressed' | 'cancelled' | 'sent' | 'belongs' | 'open' | 'end'>
   /** The turns' record (ADR-0065): a held question's Run and Cancel are kept on its turn (#1200). */
   turns?: Pick<TurnHistory, 'answered'>
+  /** Silas's memory (#152), which /memory lists and "forget …" asks to forget. */
+  memory?: Pick<MemoryStore, 'get' | 'list' | 'forget'>
 }): TelegramService {
   const { config } = deps
   const client = deps.client ?? createTelegramClient(config, deps.secrets, deps.scrubber)
@@ -135,6 +138,18 @@ export function createTelegram(deps: {
       confirms,
       proposals,
       ...(deps.plans === undefined ? {} : { plans: deps.plans }),
+      ...(deps.memory === undefined
+        ? {}
+        : {
+            memory: {
+              store: deps.memory,
+              portals: () =>
+                deps.host.registry.plugins.map((p) => ({
+                  id: p.manifest.id,
+                  name: p.manifest.name,
+                })),
+            },
+          }),
     }),
     log: deps.log,
   })

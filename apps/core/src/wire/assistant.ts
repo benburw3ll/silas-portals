@@ -16,6 +16,7 @@ import { desktopPlanHooks, desktopTools } from '../assistant/desktop.ts'
 import { ChatMemory } from '../assistant/memory.ts'
 import { ASSISTANT_PLUGIN, AUTOMATIONS_ACTION, RULES_ACTION } from '../assistant/prompt.ts'
 import { registerRuleChange, rulePlanHooks } from '../assistant/rule-change.ts'
+import { registerMemoryForget } from '../assistant/memory-forget.ts'
 import { TurnMarks } from '../assistant/marks.ts'
 import { TurnHistory } from '../assistant/turns.ts'
 import type { AutomationEngine } from '../automations/engine.ts'
@@ -168,6 +169,9 @@ export function wireAssistant(
   deps.ai.useOwnerFacts(async () =>
     assistantStore.get().aboutMeConverted ? await aboutOwnerFacts(memory) : null,
   )
+  // Silas's memory tool (#152): forgetting a fact waits in a question of its own for the owner's
+  // Confirm, as a rule's removal does.
+  registerMemoryForget(confirms, memory, log)
   // Silas's desktop tools (#977) and the plan's picture of them.
   const desktop = desktopTools({
     store: () => layout,
@@ -195,6 +199,8 @@ export function wireAssistant(
       log,
     },
     ruleChanges: { confirms, log },
+    // Lists, adds on the owner's "remember …" and asks to forget (#152).
+    memory: { store: memory, confirms, log },
     nudgeStats: new NudgeStatsReader({ db, timeZone }),
     // Read and switched by asking Silas (#292).
     automations: {

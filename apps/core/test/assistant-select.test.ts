@@ -128,6 +128,7 @@ describe('lean context (#140)', () => {
     const lights = [
       'lights_status',
       'assistant_rules',
+      'assistant_memory',
       'assistant_propose',
       'assistant_automations',
       'assistant_desktop',
@@ -145,6 +146,7 @@ describe('lean context (#140)', () => {
     expect(toolsOf(turns().at(-1))).toEqual([
       'habits_status',
       'assistant_rules',
+      'assistant_memory',
       'assistant_propose',
       'assistant_automations',
       'assistant_desktop',
@@ -172,6 +174,7 @@ describe('lean context (#140)', () => {
     expect(toolsOf(turns().at(-1))).toEqual([
       'lights_status',
       'assistant_rules',
+      'assistant_memory',
       'assistant_propose',
       'assistant_automations',
       'assistant_desktop',
@@ -187,6 +190,7 @@ describe('lean context (#140)', () => {
     expect(late.portalReason).toBe('router-none')
     expect(toolsOf(turns().at(-1))).toEqual([
       'assistant_rules',
+      'assistant_memory',
       'assistant_propose',
       'assistant_automations',
       'assistant_desktop',
@@ -221,6 +225,7 @@ describe('lean context (#140)', () => {
       expect(toolsOf(turns().at(-1))).toEqual([
         `${portal ?? ''}_status`,
         'assistant_rules',
+        'assistant_memory',
         'assistant_propose',
         'assistant_automations',
         'assistant_desktop',
@@ -261,6 +266,7 @@ describe('lean context (#140)', () => {
     expect(toolsOf(turns().at(-1))).toEqual([
       'meals_status',
       'assistant_rules',
+      'assistant_memory',
       'assistant_propose',
       'assistant_automations',
       'assistant_desktop',
@@ -287,7 +293,8 @@ describe('lean context (#140)', () => {
       expect(failed).toMatchObject({ allPortals: true, portalReason: 'router-failed' })
       // Every portal's tool is still sent: deferred, beside the API's search tool (ADR-0058).
       const sent = (turns().at(-1)?.tools ?? []).map((t) => ('name' in t ? t.name : ''))
-      expect(sent).toHaveLength(PORTALS.length + 6 + 1)
+      // Core's own seven (memory, #152, among them) and the search tool.
+      expect(sent).toHaveLength(PORTALS.length + 7 + 1)
       expect(sent.at(-1)).toBe('tool_search_tool_bm25')
     }
 

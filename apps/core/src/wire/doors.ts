@@ -59,7 +59,7 @@ export interface DoorsWiring {
     host: PluginHost
     daily: DailySummary
     automations: AutomationEngine
-    brain: Pick<AssistantWiring, 'proposals' | 'confirms' | 'findings'>
+    brain: Pick<AssistantWiring, 'proposals' | 'confirms' | 'findings' | 'memory'>
     silas: Silas
   }) => TelegramWiring
 }
@@ -130,6 +130,8 @@ export function wireDoors(
         confirms: brain.confirms,
         automations: { door: made.automations, timeZone },
         findings: brain.findings,
+        // /memory and "forget …" (#152).
+        memory: brain.memory,
         bus,
         trust,
         plans,

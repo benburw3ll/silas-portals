@@ -58,6 +58,7 @@ import { MemoryStore } from '../src/memory/store.ts'
 import { automationKind, checkinKind, memoryKind, ruleKind } from '../src/proposals/appliers.ts'
 import { ProposalService } from '../src/proposals/service.ts'
 import { registerRuleChange, rulePlanHooks } from '../src/assistant/rule-change.ts'
+import { registerMemoryForget } from '../src/assistant/memory-forget.ts'
 import { ConfirmService } from '../src/confirm/service.ts'
 import { ProposalStore } from '../src/proposals/store.ts'
 import { Scheduler } from '../src/jobs/scheduler.ts'
@@ -385,6 +386,8 @@ export async function testApp(
     portals: () => registry.plugins.map((p) => p.manifest.id),
     ...(opts.now === undefined ? {} : { now: opts.now }),
   })
+  // Forgetting a fact through Silas waits for the owner's Confirm (#152), as core wires it.
+  registerMemoryForget(confirms, memory, log)
   // Silas's desktop tools (#977), as core builds them; the layout store is made below.
   const desktop = desktopTools({
     store: () => layout,
@@ -432,6 +435,8 @@ export async function testApp(
           log,
         },
         ruleChanges: { confirms, log },
+        // Silas's memory tool (#152), as core wires it.
+        memory: { store: memory, confirms, log },
         // Read at call time: the engine is made below, when the test asks for it (#292).
         automations: {
           engine: () => automations,
@@ -583,6 +588,8 @@ export async function testApp(
     ...(opts.now === undefined ? {} : { now: opts.now }),
     ...(automations === undefined ? {} : { automations: { door: automations, timeZone } }),
     findings,
+    // /memory and "forget …" (#152).
+    memory,
     bus,
   })
   const app = createApp({

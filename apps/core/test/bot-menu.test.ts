@@ -19,6 +19,8 @@ const CORE_MENU = [
   // The list first, then one Save (#1002).
   'hold',
   'rules',
+  // What Silas keeps, beside the rules (#152).
+  'memory',
   // In /help's order, so the inbox is a tap away on the phone (#1077).
   'proposals',
   'day',
