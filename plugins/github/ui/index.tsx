@@ -1,13 +1,15 @@
 // GitHub's body (#948, #1246; docs/design/desktop-console.md sections 3 and 4, v1-screens.md
-// section 9): two views, Pulls and Board, the one shown last kept under the portal's body-view
-// key, which the console's rail key also writes from its own window. Pulls: the self-hosted
-// runners online, then the open pull requests by repository with their links, each with its
-// number, age, checks and one line of what it does, the day's merged ones folded under them, and
-// the repositories to watch folded at the foot. Board: board.tsx. Colour carries state: red only
-// for failing checks, runners all offline or a look that failed; amber only for what waits on the
-// owner; ready is quiet. A draft keeps its checks' mark but never counts as failing. In the panel family on its own; the page shows it in the console family
-// in the pane and kept open, where it fills the window's width and scrolls inside it. In the grown
-// console (ADR-0069) Pulls sets the repositories side by side and Board shows every lane's column.
+// section 9): three views, Pulls, Board and Runners, the one shown last kept under the portal's
+// body-view key, which the console's rail key also writes from its own window. Pulls: the open
+// pull requests by repository with their links, each with its number, age, checks and one line of
+// what it does, the day's merged ones folded under them, and the repositories to watch folded at
+// the foot. Board: board.tsx. Runners (runners.tsx): each runner and what it is doing, its tab
+// there only while a watched repository has a runner. Colour carries state: red only for failing
+// checks or a look that failed, never for a runner; amber only for what waits on the owner; ready
+// is quiet. A draft keeps its checks' mark but never counts as failing. In the panel family on its
+// own; the page shows it in the console family in the pane and kept open, where it fills the
+// window's width and scrolls inside it. In the grown console (ADR-0069) Pulls sets the
+// repositories side by side and Board shows every lane's column.
 import { bodyViewKey, NOT_SET_UP } from '@silas/sdk'
 import type { CoreError } from '@silas/sdk/client'
 import { useAction, useConnection, useLatest, useQuery } from '@silas/sdk/react'
@@ -32,6 +34,7 @@ import {
   refresh,
   refreshBoards,
   RepoName,
+  runners,
   setSettings,
   status,
   updated,
@@ -43,11 +46,11 @@ import {
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { BoardBody } from './board.tsx'
+import { RunnersBody } from './runners.tsx'
 import { TokenSetup } from './setup.tsx'
 import {
   age,
   BAD,
-  cap,
   Dots,
   ellipsis,
   ErrorLine,
@@ -63,8 +66,8 @@ import {
   type Formats,
 } from './shared.tsx'
 
-/** The body's two views, kept under `bodyViewKey('github')`. */
-export const VIEWS = ['pulls', 'board'] as const
+/** The body's three views, kept under `bodyViewKey('github')`. */
+export const VIEWS = ['pulls', 'board', 'runners'] as const
 export type View = (typeof VIEWS)[number]
 
 /**
@@ -114,13 +117,13 @@ const updatedAt = (at: string | null, formats: Formats): ReactNode =>
 
 export default function Widget() {
   const ids = useId()
-  const [view, setView] = useRememberedTab(bodyViewKey(manifest.id), VIEWS, 'pulls')
-  const onBoard = view === 'board'
+  const [chosen, setView] = useRememberedTab(bodyViewKey(manifest.id), VIEWS, 'pulls')
   const q = useQuery(status, {})
   const live = useLatest(updated)
   // What the owner's own refresh or save answered: the newest look until another arrives.
   const [answered, setAnswered] = useState<Snapshot | null>(null)
-  const look = useAction(refresh, { invalidates: [status] })
+  // A look reads the runners' list again, so the Runners view reads it back after one.
+  const look = useAction(refresh, { invalidates: [status, runners] })
   // The boards are read from core's tables, not GitHub: on the Pulls view too, for the Board
   // tab's amber mark.
   const boardsQ = useQuery(boards, { done: true }, { refreshOn: [boardsUpdated] })
@@ -131,9 +134,23 @@ export default function Widget() {
   const kept = useContext(WidgetKeepContext)?.kept === true
   const { page } = useWidgetPage()
   const data = newer(newer(q.data, live?.payload), answered)
+  // The Runners tab is there only while a watched repository has a runner; kept from before, its
+  // view gives way to Pulls once a look says there is none.
+  const hasRunners = data?.repos.some((r) => (r.runners?.total ?? 0) > 0) === true
+  const view: View = chosen === 'runners' && data !== undefined && !hasRunners ? 'pulls' : chosen
+  const onBoard = view === 'board'
+  const onRunners = view === 'runners'
+  // Read when the view opens and after the owner's refresh, never on a timer: a busy runner's job
+  // costs GitHub calls.
+  const runnersQ = useQuery(runners, {}, { enabled: onRunners })
   const boardsData = boardsQ.data
+  const runnersData = runnersQ.data
   const parts: ReactNode[] = []
-  const at = onBoard ? (boardsData?.checkedAt ?? null) : (data?.checkedAt ?? null)
+  const at = onBoard
+    ? (boardsData?.checkedAt ?? null)
+    : onRunners
+      ? (runnersData?.checkedAt ?? data?.checkedAt ?? null)
+      : (data?.checkedAt ?? null)
   if (at !== null) parts.push(updatedAt(at, formats))
   if (data?.callsLeft != null) {
     parts.push(
@@ -144,7 +161,9 @@ export default function Widget() {
   }
   const loading = onBoard
     ? boardsData === undefined && boardsQ.isPending
-    : data === undefined && q.isPending
+    : onRunners
+      ? runnersData === undefined && runnersQ.isPending
+      : data === undefined && q.isPending
   // One failure line: the owner's refresh's until a later look lands, else the first read's while
   // there is nothing to show.
   const refused =
@@ -181,6 +200,9 @@ export default function Widget() {
                 parts: [{ word: 'Board', mark: waits }],
                 label: waits ? 'Board, waits on you' : 'Board',
               },
+              ...(hasRunners || onRunners
+                ? [{ id: 'runners' as const, parts: [{ word: 'Runners' }], label: 'Runners' }]
+                : []),
             ]}
             tab={view}
             onTab={setView}
@@ -220,6 +242,13 @@ export default function Widget() {
               pending: lookBoards.isPending,
               error: boardsRefused,
             }}
+          />
+        ) : onRunners ? (
+          <RunnersBody
+            data={runnersData}
+            error={refused ?? (offline ? null : runnersQ.error)}
+            account={data?.account ?? null}
+            now={now}
           />
         ) : (
           <div data-gh-body="" style={{ display: 'grid', gap: 16, minWidth: 0 }}>
@@ -271,7 +300,6 @@ function Body({
       {data.error === null && data.checkedAt === null && (
         <p style={muted}>No look at GitHub yet.</p>
       )}
-      <RunnersPart data={data} />
       {data.checkedAt !== null && !anyOpen && (
         <p style={{ ...muted, fontSize: 13 }} data-empty="">
           No open pull requests.
@@ -302,76 +330,6 @@ function Body({
       )}
       <Watch settings={data.settings} onSaved={onSaved} />
     </>
-  )
-}
-
-/** The runners: one headline with the totals, then a line per repository that has any to read. */
-function RunnersPart({ data }: { data: Snapshot }) {
-  const repos = data.repos.filter((r) => r.runners !== null)
-  if (repos.length === 0) return null
-  const { runnersOnline: on, runnersTotal: all, runnersBusy: busy } = data.totals
-  return (
-    <section aria-label="Runners" style={{ display: 'grid', gap: 6, minWidth: 0 }}>
-      <p style={cap}>Runners</p>
-      <p
-        data-runners-total=""
-        style={{
-          margin: 0,
-          fontSize: 15,
-          fontWeight: 600,
-          color: all > 0 && on === 0 ? BAD : 'var(--wb-text)',
-        }}
-      >
-        {all === 0 ? (
-          'No self-hosted runners'
-        ) : (
-          <>
-            <Num>{on}</Num> of <Num>{all}</Num> runners online
-            {busy > 0 && (
-              <span style={{ color: 'var(--wb-text-muted)', fontWeight: 400 }}>
-                {' '}
-                · <Num>{busy}</Num> busy
-              </span>
-            )}
-          </>
-        )}
-      </p>
-      <ul style={list}>
-        {repos.map((repo, i) => {
-          const r = repo.runners
-          if (r === null) return null
-          const down = r.total > 0 && r.online === 0
-          return (
-            <li
-              key={repo.name}
-              data-runners={repo.name}
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'minmax(0, 1fr) auto',
-                gap: 12,
-                padding: '4px 0',
-                borderTop: i === 0 ? undefined : hairline,
-                fontSize: 12,
-              }}
-            >
-              <span style={{ ...ellipsis, color: 'var(--wb-text-secondary)' }} title={repo.name}>
-                {labelOf(repo, data.account)}
-              </span>
-              <span
-                style={{
-                  ...number,
-                  color: down ? BAD : r.total === 0 ? 'var(--wb-text-muted)' : 'var(--wb-text)',
-                }}
-              >
-                {r.total === 0
-                  ? 'No runners'
-                  : `${String(r.online)} of ${String(r.total)} online${r.busy > 0 ? ` · ${String(r.busy)} busy` : ''}`}
-              </span>
-            </li>
-          )
-        })}
-      </ul>
-    </section>
   )
 }
 

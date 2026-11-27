@@ -616,6 +616,90 @@ export const summarizeIssues = defineAction({
   tool: false,
 })
 
+// ---------------------------------------------------------------------------------------------
+// The runners one by one (the owner's finding, 2026-11-27): each runner's name and state from the
+// look's own read of the runners, and for a busy one the job it runs, read from GitHub only when
+// this is asked (the body's Runners view, or Silas), never on the poll. Nothing here is a failure:
+// a runner not started is parked, and none of it reaches the tile, the daily line or a red state.
+
+/** The most in-progress runs of a repository whose jobs one read looks through. */
+export const MAX_RUNS = 3
+
+/** A runner's state in a plain word: running a job, online and waiting for work, or not started. */
+export const RunnerState = z.enum(['busy', 'idle', 'offline'])
+export type RunnerState = z.infer<typeof RunnerState>
+
+/** The job a busy runner runs now. GitHub's text, cut to its limit. */
+export const RunnerJob = z.object({
+  name: z.string().max(200).describe("The job's name, as its workflow names it."),
+  workflow: z.string().max(200).describe("The workflow's name; empty when GitHub gave none."),
+  branch: z
+    .string()
+    .max(255)
+    .nullable()
+    .describe('The branch the run is for; null when GitHub gave none.'),
+  pull: z
+    .int()
+    .min(1)
+    .nullable()
+    .describe('The number of the pull request the run is for; null for a run on a branch alone.'),
+  startedAt: z.iso.datetime().nullable().describe('When the job started; null when unsaid.'),
+})
+export type RunnerJob = z.infer<typeof RunnerJob>
+
+/** One self-hosted runner. */
+export const RunnerRow = z.object({
+  name: z.string().max(100).describe("The runner's name as it is registered on GitHub."),
+  state: RunnerState.describe(
+    'busy: running a job now; idle: online and waiting for work; offline: registered but not started.',
+  ),
+  job: RunnerJob.nullable().describe(
+    'For a busy runner, the job it runs now; null when it is idle or offline, or when the job could not be read.',
+  ),
+})
+export type RunnerRow = z.infer<typeof RunnerRow>
+
+/** One repository's runners. */
+export const RepoRunners = z.object({
+  repo: RepoName,
+  runners: z.array(RunnerRow).max(100).describe("Its runners in GitHub's order, at least one."),
+})
+export type RepoRunners = z.infer<typeof RepoRunners>
+
+/** Every runner of the watched repositories, and what the busy ones run. */
+export const RunnerList = z.object({
+  repos: z
+    .array(RepoRunners)
+    .max(20)
+    .describe(
+      'Each watched repository that has runners, in the order github_status gives the repositories. Empty when none has any.',
+    ),
+  checkedAt: z.iso
+    .datetime()
+    .nullable()
+    .describe(
+      "When the runners' names and states were read from GitHub: the portal's last look, as a rule under a minute old. Null before the first look.",
+    ),
+  error: z
+    .string()
+    .max(200)
+    .nullable()
+    .describe(
+      "Why the busy runners' jobs couldn't be read just now, in plain words; null when they were, or when no runner was busy. The runners themselves are as last read.",
+    ),
+})
+export type RunnerList = z.infer<typeof RunnerList>
+
+export const runners = defineAction({
+  name: 'github.runners',
+  label: 'Show the runners',
+  description:
+    "Each self-hosted runner of the watched repositories by name, with its state: busy (running a job), idle (online, waiting for work) or offline (registered but not started); and for a busy one the job it runs now: the job's and its workflow's names, the branch or pull request it runs for, and when it started. Call it when the owner asks what the runners are doing, which runner runs what, or how runners work. Names and states come from the last look; only a busy runner's job is read from GitHub now. A runner missing from the list is parked, not broken: extra runners started for busy stretches are taken off the list when stopped.",
+  outside: true,
+  input: z.object({}),
+  output: RunnerList,
+})
+
 /** For the portal's own widget: the whole snapshot after every look. */
 export const updated = defineEvent({
   topic: 'github.updated',

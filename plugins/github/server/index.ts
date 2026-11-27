@@ -17,6 +17,7 @@ import {
   pullMerged,
   refresh,
   refreshBoards,
+  runners,
   runnersChanged,
   setSettings,
   status,
@@ -37,6 +38,7 @@ import {
   runCardMove,
   runIssueMove,
 } from './moves.ts'
+import { readRunners } from './runners.ts'
 import {
   boardAccess,
   emptyView,
@@ -131,6 +133,13 @@ export function githubPlugin(opts: { fetch?: Fetch } = {}) {
         await needToken(ctx)
         await lookAgain(ctx)
         return await view(ctx)
+      }),
+
+      // The runners one by one: names and states as the look kept them, and a busy one's job
+      // read from GitHub now (runners.ts). Never on the poll.
+      implement(runners, async (_input, ctx) => {
+        await needToken(ctx)
+        return await readRunners(ctx, http)
       }),
 
       implement(setSettings, async (input, ctx) => {

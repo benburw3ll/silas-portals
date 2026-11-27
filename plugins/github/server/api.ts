@@ -6,7 +6,7 @@
 // Errors carry an HTTP status and plain words, never the token or a response body.
 import type { PluginContext } from '@silas/sdk'
 import { z } from 'zod'
-import type { Checks, Runners, TokenKind } from '../contract.ts'
+import { RunnerState, type Checks, type TokenKind } from '../contract.ts'
 
 export const API = 'https://api.github.com'
 /** The token's short name: stored as "github.token". */
@@ -20,6 +20,8 @@ export const CALL_MS = 10_000
 export const LOOK_CACHE = 'v1'
 /** The boards' prefix (board-api.ts): the board read prunes only these, the look only its own. */
 export const BOARD_CACHE = 'b1'
+/** The runners' jobs' prefix (runners.ts): read on asking, pruned by that read alone. */
+export const RUNS_CACHE = 'r1'
 const SUMMARY_CHARS = 240
 /** The cache's ETag for a kept "not for this token" answer; GitHub's ETags are quoted. */
 const MISSING = '-'
@@ -165,22 +167,61 @@ const RawChecks = z
   })
   .transform((c) => ({ checks: sumChecks(c.check_runs) }))
 
-const StoredRunners = z.object({
+/**
+ * A repository's runners as the look keeps them: the counts the snapshot shows, and each runner's
+ * name and state for `github.runners`, which reads them back from this cache row (runners.ts).
+ */
+export const StoredRunners = z.object({
   total: z.int().min(0),
   online: z.int().min(0),
   busy: z.int().min(0),
+  list: z.array(z.object({ name: z.string(), state: RunnerState })),
 })
+export type StoredRunners = z.infer<typeof StoredRunners>
+
+const stateOf = (status: string, busy: boolean | null | undefined): RunnerState =>
+  status !== 'online' ? 'offline' : busy === true ? 'busy' : 'idle'
 
 const RawRunners = z
   .looseObject({
     total_count: z.int().min(0).optional(),
-    runners: z.array(z.looseObject({ status: z.string(), busy: z.boolean().nullish() })),
+    runners: z.array(
+      z.looseObject({
+        name: z.string().nullish(),
+        status: z.string(),
+        busy: z.boolean().nullish(),
+      }),
+    ),
   })
-  .transform((r): Runners => ({
-    total: Math.max(r.total_count ?? 0, r.runners.length),
-    online: r.runners.filter((x) => x.status === 'online').length,
-    busy: r.runners.filter((x) => x.status === 'online' && x.busy === true).length,
-  }))
+  .transform((r): StoredRunners => {
+    const list = r.runners.slice(0, 100).map((x) => ({
+      name: x.name == null || x.name.trim() === '' ? 'Unnamed runner' : cut(x.name.trim(), 100),
+      state: stateOf(x.status, x.busy),
+    }))
+    return {
+      total: Math.max(r.total_count ?? 0, r.runners.length),
+      online: list.filter((x) => x.state !== 'offline').length,
+      busy: list.filter((x) => x.state === 'busy').length,
+      list,
+    }
+  })
+
+/** The path of a repository's runners: the look's cache key for them, after LOOK_CACHE. */
+export const runnersPath = (repo: string): string => `/repos/${repo}/actions/runners?per_page=100`
+
+/**
+ * A repository's runners as the look last kept them, from that cache row; null with no row, a
+ * kept "not for this token", or a body from before the list was kept.
+ */
+export function keptRunners(row: Pick<Cached, 'etag' | 'body'> | undefined): StoredRunners | null {
+  if (row === undefined || row.etag === MISSING) return null
+  try {
+    const parsed = StoredRunners.safeParse(JSON.parse(row.body))
+    return parsed.success ? parsed.data : null
+  } catch {
+    return null
+  }
+}
 
 /** The token as GitHub showed it: its account, its kind and a classic token's scopes. */
 export interface TokenLook {
@@ -391,11 +432,11 @@ export function gitHubClient(
       return got?.checks ?? 'none'
     },
     /**
-     * The repository's self-hosted runners; null when the token may not read them, an answer kept
-     * for MISSING_MS before asking again.
+     * The repository's self-hosted runners, counted and one by one; null when the token may not
+     * read them, an answer kept for MISSING_MS before asking again.
      */
-    async runners(repo: string): Promise<Runners | null> {
-      return await get(`/repos/${repo}/actions/runners?per_page=100`, RawRunners, StoredRunners, {
+    async runners(repo: string): Promise<StoredRunners | null> {
+      return await get(runnersPath(repo), RawRunners, StoredRunners, {
         statuses: [403, 404],
         keepMs: MISSING_MS,
       })

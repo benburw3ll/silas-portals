@@ -102,7 +102,12 @@ async function lookRepo(client: GitHubClient, repo: StoredRepo, now: Date): Prom
     hidden: open === null || closed === null,
     open: (open ?? []).map((p, i) => ({ ...p, checks: checks[i] ?? 'none' })),
     merged,
-    runners,
+    // The snapshot keeps the counts; the names and states stay in the look's cache row, where
+    // github.runners reads them (runners.ts).
+    runners:
+      runners === null
+        ? null
+        : { total: runners.total, online: runners.online, busy: runners.busy },
   }
 }
 
