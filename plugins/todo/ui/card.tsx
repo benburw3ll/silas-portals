@@ -1,118 +1,89 @@
-// The console card (ADR-0032): the `card` glance view, "Overview", drawn in a 288 by 80 slot under
-// the portal's name, about 258 by 40 for this. Four equal panes in one row, each a number over a
-// short label: the Backlog, what was done from it this week, today's done of planned, and how many
-// days the oldest Backlog task has waited. The numbers are the board's `counts`; none of them
-// carries a state colour (the list never goes bad), and the running timer is the strip's (`now`).
+// The console card (ADR-0032, #1315): the `card` glance view, "Overview", drawn in the tile's slot
+// window under the portal's name. Two things worth a glance and nothing else. Left: how many
+// tasks were done today, as the one large figure, "of N" beside it when anything is planned, and
+// a thin line under it filled by done of planned. Right: what is on now with its countdown, or
+// the next pick with its length, or that today is clear; under it, how many wait in the Backlog.
+// No state colour but amber for time's up (the block waits on the owner): the list never goes
+// bad, and the tile has no button of its own (the whole tile opens the portal).
 import { useConnection } from '@silas/sdk/react'
 import { COMPACT_STATE_TEXT } from '@silas/ui'
-import type { CSSProperties, ReactNode } from 'react'
+import type { CSSProperties } from 'react'
 import type { Board } from '../contract.ts'
-import { useBoard } from './hooks.ts'
-import { ellipsis, muted, number, plainList } from './styles.ts'
+import { useBoard, useClock } from './hooks.ts'
+import { ellipsis, muted, number, warnText } from './styles.ts'
+import { blockTime, clockFace, picksOf } from './time.ts'
 
-type Counts = Board['counts']
-
-/** What a pane shows when it has no number: an empty Backlog has no oldest task. */
-const NONE = '--'
-
-interface Pane {
-  id: 'backlog' | 'week' | 'today' | 'oldest'
-  value: ReactNode
-  label: string
-  /** The pane's whole sentence, on hover. */
+/** What the card's right side says: a title, a quieter line under it, and whether it waits. */
+export interface CardNow {
   title: string
+  detail: string
+  /** True for time's up: the one amber state. */
+  waits: boolean
 }
 
-const row: CSSProperties = {
-  ...plainList,
+/**
+ * What is on now, for the card: the running block with its countdown (a paused one says so, an
+ * untimed one has no end to count to), else the next pick with its length, else that today is
+ * done, clear or empty. Worked out from the block's end at `now`, never counted down.
+ */
+export function cardNow(b: Board, now: number): CardNow {
+  const r = b.running
+  if (r !== null) {
+    const title = r.kind === 'break' ? 'Break' : r.title
+    if (r.pausedAt !== null) return { title, detail: 'paused', waits: false }
+    if (r.untimed) return { title, detail: 'on the timer', waits: false }
+    const left = blockTime(r, now).left
+    return left > 0
+      ? { title, detail: `${clockFace(left)} left`, waits: false }
+      : { title, detail: "time's up", waits: true }
+  }
+  if (b.today.closed) return { title: 'Done for today', detail: '', waits: false }
+  const next = picksOf(b)[0]
+  if (next !== undefined) {
+    return { title: next.title, detail: `next · ${String(next.blockMinutes)} min`, waits: false }
+  }
+  const title = b.counts.todayPlanned > 0 ? 'All clear for today' : 'Nothing on today'
+  return { title, detail: '', waits: false }
+}
+
+/** How much of today's list is done, 0 to 1; nothing planned is nothing to fill. */
+export const doneShare = (c: Board['counts']): number =>
+  c.todayPlanned === 0 ? 0 : Math.min(1, c.todayDone / c.todayPlanned)
+
+const card: CSSProperties = {
   display: 'grid',
-  gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+  gridTemplateColumns: 'auto minmax(0, 1fr)',
+  columnGap: 14,
   alignItems: 'center',
   minWidth: 0,
   height: '100%',
   overflow: 'hidden',
 }
-const pane = (first: boolean): CSSProperties => ({
-  display: 'grid',
-  gap: 2,
-  minWidth: 0,
-  paddingLeft: first ? 0 : 10,
-  borderLeft: first ? 'none' : '1px solid var(--wb-card-border)',
-})
-const value: CSSProperties = {
+const figure: CSSProperties = {
   ...number,
-  ...ellipsis,
-  fontSize: 18,
+  fontSize: 20,
   fontWeight: 500,
-  lineHeight: '22px',
+  lineHeight: '20px',
   color: 'var(--wb-text)',
+  whiteSpace: 'nowrap',
 }
-/** The quieter part of a value: "/4" of "1/4", the "d" of "12d". */
-const tail: CSSProperties = { color: 'var(--wb-text-muted)' }
-const label: CSSProperties = {
-  ...ellipsis,
-  fontSize: 11,
-  lineHeight: '14px',
-  color: 'var(--wb-text-muted)',
-}
-
-const tasks = (n: number) => `${String(n)} ${n === 1 ? 'task' : 'tasks'}`
-
-/** The four panes, in their order, from the board's counts. */
-export function panesOf(c: Counts): Pane[] {
-  const oldest = c.oldestBacklogDays
-  return [
-    {
-      id: 'backlog',
-      value: String(c.backlog),
-      label: 'Backlog',
-      title: c.backlog === 0 ? 'Nothing in the Backlog' : `${tasks(c.backlog)} in the Backlog`,
-    },
-    {
-      id: 'week',
-      value: String(c.backlogDoneWeek),
-      label: 'This week',
-      title: `${String(c.backlogDoneWeek)} done from the Backlog this week`,
-    },
-    {
-      id: 'today',
-      value: (
-        <>
-          {c.todayDone}
-          <span style={tail}>/{c.todayPlanned}</span>
-        </>
-      ),
-      label: 'Today',
-      title:
-        c.todayPlanned === 0
-          ? 'Nothing on today'
-          : `${String(c.todayDone)} of ${tasks(c.todayPlanned)} done today`,
-    },
-    {
-      id: 'oldest',
-      value:
-        oldest === null ? (
-          NONE
-        ) : (
-          <>
-            {oldest}
-            <span style={tail}>d</span>
-          </>
-        ),
-      label: 'Oldest',
-      title:
-        oldest === null
-          ? 'Nothing in the Backlog'
-          : oldest === 0
-            ? 'The oldest Backlog task was added today'
-            : `The oldest Backlog task has waited ${String(oldest)} ${oldest === 1 ? 'day' : 'days'}`,
-    },
-  ]
+/** The quieter part of the figure: "of 4". */
+const tail: CSSProperties = { fontSize: 12, color: 'var(--wb-text-muted)' }
+const small: CSSProperties = { ...muted, ...ellipsis, fontSize: 11, lineHeight: '13px' }
+/** The countdown's digits keep their width as they change, in the line's own face. */
+const steady: CSSProperties = { fontVariantNumeric: 'tabular-nums' }
+const track: CSSProperties = {
+  display: 'block',
+  height: 2,
+  borderRadius: 1,
+  background: 'var(--wb-track)',
+  overflow: 'hidden',
 }
 
 export function OverviewCard() {
   const q = useBoard()
   const offline = useConnection() === 'offline'
+  const now = useClock()
   const b = q.data
   if (b === undefined || offline) {
     const words = offline
@@ -122,14 +93,66 @@ export function OverviewCard() {
         : 'Connecting…'
     return <p style={{ ...muted, margin: 0 }}>{words}</p>
   }
+  const c = b.counts
+  const on = cardNow(b, now)
+  const waiting = c.backlog === 0 ? null : `${String(c.backlog)} in the Backlog`
+  const under = [on.detail === '' ? null : on.detail, waiting].filter((w) => w !== null)
   return (
-    <ul data-todo-card="" aria-label="To-do at a glance" style={row}>
-      {panesOf(b.counts).map((p, i) => (
-        <li key={p.id} data-pane={p.id} title={p.title} style={pane(i === 0)}>
-          <span style={value}>{p.value}</span>
-          <span style={label}>{p.label}</span>
-        </li>
-      ))}
-    </ul>
+    <div data-todo-card="" role="group" aria-label="To-do at a glance" style={card}>
+      <div
+        data-pane="done"
+        title={
+          c.todayPlanned === 0
+            ? `${String(c.todayDone)} done today`
+            : `${String(c.todayDone)} of ${String(c.todayPlanned)} done today`
+        }
+        style={{ display: 'grid', gap: 2, minWidth: 52 }}
+      >
+        <span style={figure}>
+          {c.todayDone}
+          {c.todayPlanned > 0 && <span style={tail}> of {c.todayPlanned}</span>}
+        </span>
+        <span aria-hidden style={track}>
+          <span
+            data-share=""
+            style={{
+              display: 'block',
+              height: '100%',
+              width: `${String(Math.round(doneShare(c) * 100))}%`,
+              background: 'var(--wb-text-secondary)',
+            }}
+          />
+        </span>
+        <span style={small}>done today</span>
+      </div>
+      <div
+        data-pane="now"
+        style={{
+          display: 'grid',
+          gap: 2,
+          minWidth: 0,
+          paddingLeft: 14,
+          borderLeft: '1px solid var(--wb-card-border)',
+        }}
+      >
+        <span
+          title={on.title}
+          style={{ ...ellipsis, fontSize: 13, lineHeight: '18px', color: 'var(--wb-text)' }}
+        >
+          {on.title}
+        </span>
+        {under.length > 0 && (
+          <span style={small}>
+            {on.detail !== '' && (
+              <span data-now-detail="" style={on.waits ? warnText : steady}>
+                {on.detail}
+              </span>
+            )}
+            {on.detail !== '' && waiting !== null && ' · '}
+            {waiting}
+          </span>
+        )}
+      </div>
+    </div>
   )
 }

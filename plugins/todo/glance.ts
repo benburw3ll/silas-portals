@@ -49,15 +49,15 @@ export function nowGlance(
 /**
  * The `line` view (#1042). Core's free line is the day's daily line, else "No data yet", so a list
  * with open tasks read as empty on any day before the first task was done. This says what the
- * `now` view says while a block runs or today's list has a next task; else the day's line (`day`,
- * the daily summary's, which stays the day's only); else how many tasks are open, on any day or
- * in the Backlog. Null with no task at all, which core shows as "No data yet". A title it names
- * is one the `now` view already shows.
+ * `now` view says while a block runs or today's list has a next task; else what was done today
+ * and what waits in the Backlog ("2 done today · 4 in the Backlog", #1315: the two counts worth a
+ * glance, where the day's summary sentence used to be); else how many tasks are open, on any day
+ * or in the Backlog. Null with no task at all, which core shows as "No data yet". A title it
+ * names is one the `now` view already shows.
  */
 export function lineGlance(
   board: Pick<Board, 'running' | 'next' | 'tasks' | 'today'>,
   now: Date,
-  day: string | null,
 ): LineGlance | null {
   if (board.running !== null) {
     const on = nowGlance(board, now)
@@ -67,7 +67,14 @@ export function lineGlance(
   const first = closed ? undefined : board.tasks.find((t) => t.id === board.next[0])
   if (first !== undefined) return { value: first.title, state: NOW_STATES.next, tone: 'neutral' }
   const state = closed ? NOW_STATES.closed : ''
-  if (day !== null) return { value: day, state, tone: 'neutral' }
+  // The board's done tasks are the ones done today.
+  const done = board.tasks.filter((t) => t.status === 'done').length
+  const waiting = board.tasks.filter((t) => t.status === 'open' && t.day === null).length
+  if (done > 0) {
+    const words = `${String(done)} done today`
+    const value = waiting > 0 ? `${words} · ${String(waiting)} in the Backlog` : words
+    return { value, state, tone: 'neutral' }
+  }
   const open = board.tasks.filter((t) => t.status === 'open').length
   if (open > 0) return { value: `${String(open)} open`, state, tone: 'neutral' }
   return closed ? { value: 'Done for today', state, tone: 'neutral' } : null
