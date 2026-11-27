@@ -45,15 +45,15 @@ export const manifest = defineManifest({
         'How often they buy each item, the last price and when they will likely buy it next',
         'What each thing on a list costs where, from hunts, receipts and Amazon',
       ],
-      // The data catalog (#106). Store prices, purchases and receipts are general: finance is the
-      // owner's bank money only.
+      // The data catalog (#106). Every table is finance, the class its README and schema record
+      // (what the owner buys and pays).
       data: [
         {
           name: 'deals_hunts',
           kind: 'table',
           about: 'Hunts for a product for less: what was asked, status, baseline, verdict and cost',
           granularity: 'moment',
-          class: 'general',
+          class: 'finance',
           readBy: [
             'deals.overview',
             'deals.find',
@@ -69,7 +69,7 @@ export const manifest = defineManifest({
           kind: 'table',
           about: 'Offers a hunt found: store, title, link, price, coupon, landed price and verdict',
           granularity: 'moment',
-          class: 'general',
+          class: 'finance',
           readBy: [
             'deals.overview',
             'deals.compare',
@@ -87,7 +87,7 @@ export const manifest = defineManifest({
           about:
             'Things the owner buys again: last price, how often, the store and whether watched',
           granularity: 'latest',
-          class: 'general',
+          class: 'finance',
           readBy: [
             'deals.overview',
             'deals.compare',
@@ -103,7 +103,7 @@ export const manifest = defineManifest({
           kind: 'table',
           about: 'Each purchase of an item: store, price, quantity, day and where it was noted',
           granularity: 'moment',
-          class: 'general',
+          class: 'finance',
           readBy: ['deals.compare', 'deals.items', 'deals.bought'],
         },
         {
@@ -112,7 +112,7 @@ export const manifest = defineManifest({
           about:
             'Receipts read: store, total, day, line count and what reading cost; never the image',
           granularity: 'moment',
-          class: 'general',
+          class: 'finance',
           readBy: [],
         },
       ],

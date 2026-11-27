@@ -50,4 +50,4 @@ One body from its own width (340 px, as a kept body) to the console's 656 px pan
 
 ## Data
 
-`red_light_runs`, one row per nudge and day: `day`, `nudge`, `portal`, `started_at`, `ended_at`, `outcome` (`dodged`, `fixed` for late, `gave_up` for failed, `unlit` when no lock held a light, or null while open), `seconds` (how long the lock held the light; the whole run from a core before #685), `hinted` (unused since #588, kept), `created_at`, `updated_at`. Ids, days, times and numbers only (sensitivity: `general`).
+`red_light_runs`, one row per nudge and day: `day`, `nudge`, `portal`, `started_at`, `ended_at`, `outcome` (`dodged`, `fixed` for late, `gave_up` for failed, `unlit` when no lock held a light, or null while open), `seconds` (how long the lock held the light; the whole run from a core before #685), `hinted` (unused since #588, kept), `created_at`, `updated_at`. Ids, days, times and numbers only (sensitivity: `health`: each run says whether a goal the owner set was done).

@@ -12,8 +12,8 @@ export const manifest = defineManifest({
   master: defineMaster({
     knows: {
       catalog: ['Home or away and since when, read with presence.status: no place or device.'],
-      // The data catalog (#106): where the owner is and when they came and went is activity
-      // (ADR-0036); only the away minutes and the pause are general.
+      // The data catalog (#106): every table is activity (ADR-0036), as its README and schema
+      // record, the away minutes and the pause too.
       data: [
         {
           name: 'presence_changes',
@@ -53,7 +53,7 @@ export const manifest = defineManifest({
           about:
             'The minutes with no sighting that count as away, and whether the portal is paused',
           granularity: 'latest',
-          class: 'general',
+          class: 'activity',
           readBy: ['presence.status'],
         },
       ],
