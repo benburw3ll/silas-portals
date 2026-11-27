@@ -23,6 +23,8 @@ export interface FakeIssue {
   updatedAt?: string
   /** Sub-issues of other repositories, after `subs`: GitHub lets a card hold them. */
   elsewhere?: { repo: string; number: number }[]
+  /** Why a closed issue closed: "completed" when left out. */
+  stateReason?: string
 }
 /** The last-changed stamp of an issue that names none. */
 export const DEFAULT_UPDATED = '2026-03-02T10:00:00Z'
@@ -175,8 +177,12 @@ export function boardWorld() {
       ],
       [GAMMA]: [],
     } as Record<string, { number: number; title: string; due_on: string | null }[]>,
-    /** A status every write answers with instead of doing it; null does them. */
+    /** A status every write answers with instead of doing it, from the `failAfter`-th write the
+     * world has taken on; null does them. */
     failWrites: null as number | null,
+    failAfter: 0,
+    /** The writes the world has taken. */
+    written: 0,
     /** GraphQL answers 200 with `errors`. */
     graphqlErrors: false,
   }
@@ -197,6 +203,7 @@ function issueJson(w: BoardWorld, i: FakeIssue) {
     number: i.number,
     title: i.title,
     state: i.open ? 'open' : 'closed',
+    state_reason: i.open ? null : (i.stateReason ?? 'completed'),
     html_url: `https://github.com/${i.repo}/issues/${String(i.number)}`,
     body: i.body,
     created_at: '2026-03-01T10:00:00Z',
@@ -302,6 +309,18 @@ function route(path: string, w: BoardWorld): unknown {
   const repo = m?.[1] ?? ''
   const rest = m?.[2] ?? ''
   if (rest === 'milestones') return w.milestones[repo] ?? 404
+  const milestone = /^milestones\/(\d+)$/.exec(rest)
+  if (milestone !== null) {
+    return w.milestones[repo]?.find((x) => x.number === Number(milestone[1])) ?? 404
+  }
+  // A repository's issues by milestone and state, as the deletes read them.
+  if (rest === 'issues') {
+    const wanted = Number(url.searchParams.get('milestone'))
+    const open = url.searchParams.get('state') === 'open'
+    return w.issues
+      .filter((i) => i.repo === repo && i.milestone === wanted && (!open || i.open))
+      .map((i) => issueJson(w, i))
+  }
   const sub = /^issues\/(\d+)\/sub_issues$/.exec(rest)
   if (sub !== null) {
     const parent = findIssue(w, repo, Number(sub[1]))
@@ -328,10 +347,22 @@ function link(path: string, w: BoardWorld): string | null {
   return `<${next.href}>; rel="next"`
 }
 
-/** The four writes, applied to the world. */
+/** The writes, applied to the world. */
 function write(method: string, path: string, body: unknown, w: BoardWorld): unknown {
-  if (w.failWrites !== null) return w.failWrites
+  if (w.failWrites !== null && w.written >= w.failAfter) return w.failWrites
+  w.written += 1
   const b = (body ?? {}) as Record<string, unknown>
+  const gone = /^\/repos\/([^/]+\/[^/]+)\/milestones\/(\d+)$/.exec(path)
+  if (method === 'DELETE' && gone !== null) {
+    const repo = gone[1] ?? ''
+    const number = Number(gone[2])
+    const list = w.milestones[repo] ?? []
+    if (!list.some((x) => x.number === number)) return 404
+    w.milestones[repo] = list.filter((x) => x.number !== number)
+    // GitHub takes a deleted milestone off its issues.
+    for (const i of w.issues) if (i.repo === repo && i.milestone === number) i.milestone = null
+    return {}
+  }
   if (method === 'POST' && path === '/graphql') {
     if (w.graphqlErrors) return { errors: [{ type: 'FORBIDDEN', message: 'Made-up refusal' }] }
     const v = (b.variables ?? {}) as { p?: string; i?: string; a?: string }
@@ -371,7 +402,11 @@ function write(method: string, path: string, body: unknown, w: BoardWorld): unkn
   if (one !== null) {
     const i = findIssue(w, one[1] ?? '', Number(one[2]))
     if (i === undefined) return 404
-    i.milestone = b.milestone as number
+    if ('milestone' in b) i.milestone = b.milestone as number | null
+    if (b.state === 'closed') {
+      i.open = false
+      i.stateReason = b.state_reason as string
+    }
     return issueJson(w, i)
   }
   return 404

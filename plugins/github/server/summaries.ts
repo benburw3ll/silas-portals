@@ -25,7 +25,7 @@ import {
   type summarizeIssues,
 } from '../contract.ts'
 import { BOARD_CACHE, GitHubError, gitHubClient, TOKEN_SECRET, type Fetch } from './api.ts'
-import { issueTextsOf, type IssueText } from './board-api.ts'
+import { inRepo, issueTextsOf, type IssueText } from './board-api.ts'
 import { boardRow, cardRows, oneAtATime, plainError } from './boards.ts'
 import { summaries } from './schema.ts'
 import { storeCallsLeft } from './store.ts'
@@ -169,13 +169,6 @@ async function readTexts(
 }
 
 /**
- * Whether an issue is in `repo` by GitHub's own `repository_url`: a card's sub-issues may live
- * in another repository, and its number would name a different issue under this one's key.
- */
-const inRepo = (i: IssueText, repo: string): boolean =>
-  i.repositoryUrl?.toLowerCase().endsWith(`/repos/${repo}`.toLowerCase()) === true
-
-/**
  * One press: reads the card's open issues with their bodies (the ones the board lists, at most
  * MAX_ISSUES, of the card's own repository), and asks the model about those with no summary or
  * one from before the issue's last change, SUMMARY_BATCH at a time. Each batch is kept when it
@@ -199,7 +192,8 @@ async function summarize(
   }
   const repo = row.repo
   const read = await oneAtATime(http, () => readTexts(ctx, http, repo, card.number))
-  const issues = read.filter((i) => inRepo(i, repo))
+  // A card's sub-issue may be another repository's: its number would name one of this one's.
+  const issues = read.filter((i) => inRepo(i.repositoryUrl, repo))
   const open = issues.filter((i) => i.open).slice(0, MAX_ISSUES)
   const closed = issues.filter((i) => !i.open).map((i) => i.number)
   const kept =

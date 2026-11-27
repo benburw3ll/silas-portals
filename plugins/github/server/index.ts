@@ -9,6 +9,8 @@ import {
   boards,
   boardsUpdated,
   checksFailed,
+  deleteIssue,
+  deleteMilestone,
   issueSummaries,
   moveCard,
   moveIssue,
@@ -25,6 +27,7 @@ import {
 import { manifest } from '../manifest.ts'
 import { TOKEN_SECRET, type Fetch } from './api.ts'
 import { boardTerms, readBoard, readBoards, readBoardsNow } from './boards.ts'
+import { runIssueDelete, runMilestoneDelete } from './deletes.ts'
 import { dailyLine, githubStatus, glance, SETUP_STEP } from './knows.ts'
 import { look } from './look.ts'
 import {
@@ -186,6 +189,17 @@ export function githubPlugin(opts: { fetch?: Fetch } = {}) {
         },
         { describe: describeIssueMove },
       ),
+
+      // The deletes (#1309, ADR-0072): the owner's press in the body alone.
+      implement(deleteIssue, async (input, ctx) => {
+        await needToken(ctx)
+        return await runIssueDelete(ctx, http, input)
+      }),
+
+      implement(deleteMilestone, async (input, ctx) => {
+        await needToken(ctx)
+        return await runMilestoneDelete(ctx, http, input)
+      }),
 
       // The issues' summaries (#1308): the panel's alone. Only the owner's press asks AI.
       implement(issueSummaries, async (input, ctx) => {

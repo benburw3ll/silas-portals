@@ -198,8 +198,16 @@ export const summaries = sqliteTable(
 
 /** Who pressed: the owner in the body, Silas's tool, or anything else (always refused). */
 export const DOORS = ['body', 'silas', 'other'] as const
-/** The four writes (ADR-0067 decision 2). */
-export const WRITE_KINDS = ['card-lane', 'card-place', 'issue-milestone', 'issue-place'] as const
+/** The writes (ADR-0067 decision 2), and the deletes' three (ADR-0072 decision 1). */
+export const WRITE_KINDS = [
+  'card-lane',
+  'card-place',
+  'issue-milestone',
+  'issue-place',
+  'issue-close',
+  'issue-drop',
+  'milestone-delete',
+] as const
 export const OUTCOMES = ['done', 'refused', 'failed'] as const
 
 /**

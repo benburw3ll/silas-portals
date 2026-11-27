@@ -42,8 +42,9 @@ import { write, type Write } from './writes.ts'
 const KEEP_MS = 30 * 24 * 60 * 60_000
 
 type Batch = [BatchItem<'sqlite'>, ...BatchItem<'sqlite'>[]]
-type Kind = (typeof WRITE_KINDS)[number]
-type Outcome = { outcome: 'done' | 'refused'; status: null } | { outcome: 'failed'; status: number }
+export type Kind = (typeof WRITE_KINDS)[number]
+export type Outcome =
+  { outcome: 'done' | 'refused'; status: null } | { outcome: 'failed'; status: number }
 
 const doorOf = (by: StartedBy) => (by === 'owner' ? 'body' : by === 'silas' ? 'silas' : 'other')
 const cardLabel = (c: Pick<CardRow, 'code' | 'number'>) => c.code ?? `#${String(c.number)}`
@@ -55,7 +56,7 @@ export async function pruneWrites(ctx: PluginContext): Promise<void> {
 }
 
 /** The statements that record writes or a refusal, after pruning what is past 30 days. */
-function recordWrites(
+export function recordWrites(
   ctx: PluginContext,
   repo: string,
   rows: readonly ({ kind: Kind; number: number } & Outcome)[],
@@ -84,7 +85,7 @@ function recordWrites(
 }
 
 /** Records the refusal, then throws it. */
-async function refuse(
+export async function refuse(
   ctx: PluginContext,
   at: { kind: Kind; repo: string; number: number },
   code: string,
@@ -101,7 +102,7 @@ async function refuse(
 }
 
 /** Why the stored token can't make this kind of write, in plain words; null when it can. */
-function scopeProblem(view: View, scope: string): string | null {
+export function scopeProblem(view: View, scope: string): string | null {
   if (view.tokenKind === 'unknown' || view.account === null) {
     return "GitHub hasn't been asked about the token yet: look again first."
   }
@@ -163,7 +164,7 @@ async function makeWrites(
 }
 
 /** After the writes: the board read again (its failure leaves the move done), and the event. */
-async function afterMove(ctx: PluginContext, again: () => Promise<void>): Promise<void> {
+export async function afterMove(ctx: PluginContext, again: () => Promise<void>): Promise<void> {
   try {
     await again()
   } catch (err) {

@@ -444,6 +444,86 @@ export const moveIssue = defineAction({
 })
 
 // ---------------------------------------------------------------------------------------------
+// The board's deletes (#1309, ADR-0072): an issue closed as not planned, or a whole milestone
+// gone. The owner's press in the body alone, after its "Are you sure?": never Silas (not tools,
+// and refused when called), an automation, another portal or a job. Nothing is deleted for good
+// but a milestone, and the portal edits no file of a repository.
+
+/** What Delete issue did: the issue closed as not planned and out of its milestone. */
+export const IssueDeleted = z.object({
+  /** Issues this press closed as not planned: 1. */
+  closed: z.int().min(0).max(1),
+  /** What happened, in one plain line ("#14 is closed as not planned and out of O2."). */
+  line: z.string().max(300),
+})
+export type IssueDeleted = z.infer<typeof IssueDeleted>
+
+/**
+ * What Delete milestone did, and how far it got: its steps run in order (its open issues closed
+ * as not planned, the milestone deleted, the card's own issue closed as not planned) and stop at
+ * the first GitHub refuses. A second press does only what is left.
+ */
+export const MilestoneDeleted = z.object({
+  /** The milestone's open issues this press closed as not planned. */
+  closed: z.int().min(0),
+  /** Its open issues still open after this press: those a stop left. */
+  open: z.int().min(0),
+  /** Whether the milestone is gone from GitHub now, by this press or an earlier one. */
+  milestoneGone: z.boolean(),
+  /** Whether the card's own issue is closed now, so the card is off the board. */
+  cardClosed: z.boolean(),
+  /** Every step done. False when GitHub refused one: `line` says how far it got and why. */
+  finished: z.boolean(),
+  line: z.string().max(300),
+})
+export type MilestoneDeleted = z.infer<typeof MilestoneDeleted>
+
+export const deleteIssue = defineAction({
+  name: 'github.deleteIssue',
+  label: 'Delete an issue',
+  description:
+    "Closes one open issue of a repository's board as not planned and clears its milestone, on GitHub; it can be reopened there. Only the owner's press in the board's issues panel, after its Are you sure?: never Silas, an automation, another portal or a job.",
+  outside: true,
+  // The owner's press alone (ADR-0072 decision 2).
+  automatable: false,
+  mutates: true,
+  risk: 'delete',
+  input: z.object({
+    repo: RepoName.describe('The repository the issue is in, as "<account>/<name>".'),
+    issue: z
+      .int()
+      .min(1)
+      .describe("The issue's number, one the board's issues panel lists under its card."),
+  }),
+  output: IssueDeleted,
+  tool: false,
+})
+
+export const deleteMilestone = defineAction({
+  name: 'github.deleteMilestone',
+  label: 'Delete a milestone',
+  description:
+    "Deletes one milestone of a repository's board on GitHub, for good: closes its open issues as not planned, deletes the milestone, then closes the card's own issue as not planned so the card leaves the board. Its closed issues are not touched. Stops at the first step GitHub refuses and says how far it got; a second press finishes. Only the owner's press in the board, after its Are you sure?: never Silas, an automation, another portal or a job.",
+  outside: true,
+  automatable: false,
+  mutates: true,
+  risk: 'delete',
+  // One call an open issue, then two more.
+  timeoutMs: 120_000,
+  input: z.object({
+    repo: RepoName.describe('The repository whose board the card is on, as "<account>/<name>".'),
+    card: z
+      .int()
+      .min(1)
+      .describe(
+        "The milestone's card: its `number` from the board, not the milestone's. The findings card has no milestone to delete.",
+      ),
+  }),
+  output: MilestoneDeleted,
+  tool: false,
+})
+
+// ---------------------------------------------------------------------------------------------
 // The issues' summaries (#1308): one or two plain sentences an issue, written by AI only when the
 // owner presses Summarize in the board's issues panel, and kept. A summary is model text made
 // from an issue's title and body, which are outside text: it never rides on BoardIssue or
