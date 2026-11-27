@@ -54,6 +54,69 @@ export const manifest = defineManifest({
   // until the owner says otherwise.
   // One question when a portal used most days goes quiet (#513).
   master: defineMaster({
+    // The data catalog (#106): the plan, its ticks and the days' records are food, supplements
+    // and training: all health.
+    knows: {
+      data: [
+        {
+          name: 'meal_plan_versions',
+          kind: 'table',
+          about:
+            'Every meal plan the owner has had: foods, folders, supplements and training split',
+          granularity: 'moment',
+          class: 'health',
+          readBy: ['meal.today', 'meal.plan', 'meal.check', 'meal.change_plan', 'meal.dashboard'],
+        },
+        {
+          name: 'meal_state',
+          kind: 'table',
+          about: 'The week and meal day in progress, the split chips and what was trained today',
+          granularity: 'latest',
+          class: 'health',
+          readBy: ['meal.today', 'meal.train', 'meal.end_day', 'meal.clear_week', 'meal.dashboard'],
+        },
+        {
+          name: 'meal_checks',
+          kind: 'table',
+          about: "The week's ticks, one per food and day, with the time of each",
+          granularity: 'day',
+          class: 'health',
+          readBy: ['meal.today', 'meal.check', 'meal.clear_week', 'meal.dashboard'],
+        },
+        {
+          name: 'meal_history',
+          kind: 'table',
+          about: 'One record per ended meal day: what was ticked, the training, perfect or failed',
+          granularity: 'day',
+          class: 'health',
+          readBy: ['meal.history', 'meal.end_day', 'meal.ask', 'meal.recent'],
+        },
+        {
+          name: 'meal_perfect',
+          kind: 'table',
+          about: 'The perfect days the streak counts',
+          granularity: 'day',
+          class: 'health',
+          readBy: ['meal.history', 'meal.dashboard', 'meal.recent'],
+        },
+        {
+          name: 'meal_fail_days',
+          kind: 'table',
+          about: 'The days the owner counted as off the plan',
+          granularity: 'day',
+          class: 'health',
+          readBy: ['meal.fail_day', 'meal.fail_days', 'meal.recent'],
+        },
+        {
+          name: 'meal_training',
+          kind: 'table',
+          about: "A past day's training put right on a day with no record",
+          granularity: 'day',
+          class: 'health',
+          readBy: ['meal.train', 'meal.recent'],
+        },
+      ],
+    },
     wants: z.object({
       remindAt: z
         .string()

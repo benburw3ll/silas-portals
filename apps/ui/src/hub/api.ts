@@ -30,6 +30,21 @@ export const AiUsage = z.object({
   reservedUsd: z.number(),
 })
 
+/** Each class of data against each destination: whether it may go there (#112). */
+const ConsentCells = z.record(z.string(), z.record(z.string(), z.boolean()))
+
+/**
+ * GET /v1/consent (admins only, #112): where each class of data may go, as the owner set it and as
+ * it ships. Secrets go nowhere and are no row of it. PATCH /v1/consent answers the same.
+ */
+export const ConsentView = z.object({
+  classes: z.array(z.string()),
+  destinations: z.array(z.string()),
+  grid: ConsentCells,
+  defaults: ConsentCells,
+})
+export type ConsentView = z.output<typeof ConsentView>
+
 export const Profile = z.object({
   profile: OwnerProfile,
   /** The export folders core uses now: the saved ones or the default (admins only). */

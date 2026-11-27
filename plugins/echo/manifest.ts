@@ -11,6 +11,41 @@ export const manifest = defineManifest({
   keywords: ['switch', 'voice'],
   scene: { glyph: 'speaker' },
   master: defineMaster({
+    // The data catalog (#106): names and switches only, never the words a saying speaks.
+    knows: {
+      data: [
+        {
+          name: 'echo_switches',
+          kind: 'table',
+          about: 'Named switches the Echo turns on and off by voice, and which are on',
+          granularity: 'latest',
+          class: 'general',
+          readBy: [
+            'echo.status',
+            'echo.switches',
+            'echo.addSwitch',
+            'echo.removeSwitch',
+            'echo.setSwitch',
+          ],
+        },
+        {
+          name: 'echo_sayings',
+          kind: 'table',
+          about: 'Named sayings an Echo routine speaks on, and when each was last said',
+          granularity: 'latest',
+          class: 'general',
+          readBy: ['echo.sayings', 'echo.addSaying', 'echo.removeSaying', 'echo.say'],
+        },
+        {
+          name: 'echo_settings',
+          kind: 'table',
+          about: 'The network adapter the bridge is pinned to, or none for every adapter',
+          granularity: 'latest',
+          class: 'general',
+          readBy: ['echo.status'],
+        },
+      ],
+    },
     // Every write waits for the owner's OK; the codes and the pairing are the owner's, in the widget.
     may: {
       'echo.addSwitch': 'ask',

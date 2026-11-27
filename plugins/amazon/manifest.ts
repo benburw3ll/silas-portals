@@ -53,6 +53,111 @@ export const manifest = defineManifest({
         // the whole line must fit the master's share.
         "Orders, usual buys, prices, wishes; Amazon's carts: main, Fresh, Whole Foods",
       ],
+      // The data catalog (#106). Every table is finance, the class its README and schema record
+      // (what the owner bought and paid). amazon.cart reads Amazon's carts live against the basket,
+      // and amazon.product reads product pages it never keeps, the same kind as a wish's candidates.
+      data: [
+        {
+          name: 'amazon_orders',
+          kind: 'table',
+          about: 'Amazon orders: day, total, status, expected and delivered day, and the store',
+          granularity: 'moment',
+          class: 'finance',
+          readBy: [
+            'amazon.overview',
+            'amazon.orders',
+            'amazon.arriving',
+            'amazon.order',
+            'amazon.orderList',
+          ],
+        },
+        {
+          name: 'amazon_lines',
+          kind: 'table',
+          about: 'The products on each order: name, quantity, price of one, status and picture',
+          granularity: 'moment',
+          class: 'finance',
+          readBy: [
+            'amazon.overview',
+            'amazon.orders',
+            'amazon.arriving',
+            'amazon.order',
+            'amazon.orderList',
+            'amazon.usual',
+            'amazon.prices',
+            'amazon.basketAdd',
+            'amazon.shop',
+          ],
+        },
+        {
+          name: 'amazon_unread',
+          kind: 'table',
+          about: 'Orders the reader saw but could not read yet: id, day and store',
+          granularity: 'moment',
+          class: 'finance',
+          readBy: ['amazon.orders'],
+        },
+        {
+          name: 'amazon_prices',
+          kind: 'table',
+          about: "Today's price of each product the owner bought, one per product and day",
+          unit: 'minor',
+          granularity: 'day',
+          class: 'finance',
+          readBy: ['amazon.usual', 'amazon.prices'],
+        },
+        {
+          name: 'amazon_basket',
+          kind: 'table',
+          about:
+            'The basket Silas keeps before Amazon: each product, how many, its state and price',
+          granularity: 'latest',
+          class: 'finance',
+          readBy: [
+            'amazon.overview',
+            'amazon.basket',
+            'amazon.cart',
+            'amazon.basketAdd',
+            'amazon.basketSet',
+            'amazon.basketClear',
+            'amazon.shop',
+            'amazon.wishPick',
+            'amazon.basketConfirm',
+          ],
+        },
+        {
+          name: 'amazon_wishes',
+          kind: 'table',
+          about:
+            'Things the owner asked to shop for, each with up to five candidates from the store',
+          granularity: 'moment',
+          class: 'finance',
+          readBy: [
+            'amazon.shop',
+            'amazon.product',
+            'amazon.wishes',
+            'amazon.wishPick',
+            'amazon.wishDrop',
+          ],
+        },
+        {
+          name: 'amazon_checkouts',
+          kind: 'table',
+          about:
+            "Checkouts reached for the owner's confirm: how far each got, its checks and total",
+          granularity: 'moment',
+          class: 'finance',
+          readBy: ['amazon.basketConfirm'],
+        },
+        {
+          name: 'amazon_state',
+          kind: 'table',
+          about: 'Where reading the store stands: the last reads, the attention line and counters',
+          granularity: 'latest',
+          class: 'finance',
+          readBy: ['amazon.overview', 'amazon.refresh'],
+        },
+      ],
     },
     wants: z.object({
       store: z

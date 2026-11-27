@@ -1,6 +1,7 @@
 // Builds the AI service from config. The caps are the home's setting (caps.ts) and count core's
 // own ledger, the ai_usage table.
 import type { Config } from '../config.ts'
+import type { Consent } from '../consent/consent.ts'
 import type { Db } from '../db/client.ts'
 import type { Logger } from '../log.ts'
 import type { ProfileStore } from '../profile/store.ts'
@@ -21,6 +22,8 @@ export function createAiService(deps: {
   secrets: SecretStore
   profile: ProfileStore
   log: Logger
+  /** The owner's consent by class (#112): a portal's request with a class kept from the AI. */
+  consent?: Consent
 }): AiService {
   const { config, profile, log } = deps
   const caps = new CapsStore(deps.db)
@@ -47,5 +50,6 @@ export function createAiService(deps: {
     }),
     owner: () => profile.get(),
     log,
+    ...(deps.consent === undefined ? {} : { consent: deps.consent }),
   })
 }

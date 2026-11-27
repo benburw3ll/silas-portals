@@ -72,6 +72,9 @@ describe('the /v1 route walk', () => {
         'GET /v1/findings',
         'GET /v1/findings/:id/capture',
         'DELETE /v1/findings/:id',
+        // #112: the consent grid is the admin's alone.
+        'GET /v1/consent',
+        'PATCH /v1/consent',
         // #151: Silas's memory is the admin's alone.
         'GET /v1/memory',
         'POST /v1/memory',

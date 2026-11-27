@@ -156,7 +156,7 @@ describe('assistant.days (#1000)', () => {
         {
           zorb: line('Glow at three.'),
           den: line('The den was dim.'),
-          // A class keeps a line out of AI context until #112 says which may go.
+          // A switched-off portal's line stays out whatever its class.
           lab: line('A blorp was weighed.', 'health'),
         },
       ],
@@ -171,6 +171,8 @@ describe('assistant.days (#1000)', () => {
 
   it('names a running portal whose class is refused', async () => {
     const t = await testApp({ plugins: [zorb, lab] })
+    // The owner keeps health from the AI (#112).
+    await t.consent.store.set('health', 'ai', false)
     await days(t, [[1, { lab: line('A blorp was weighed.', 'health') }]])
     const week = await read(t, { last: 2 })
     expect(week.leftOut).toEqual(['Example Lab (not shared with AI)'])

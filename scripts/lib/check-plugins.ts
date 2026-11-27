@@ -54,6 +54,50 @@ export function createdNames(sql: string): string[] {
 }
 
 /**
+ * The tables a plugin's migrations leave once all have run, given each migration's SQL in the
+ * order they run: what CREATE TABLE makes, less what DROP TABLE drops, after each ALTER TABLE …
+ * RENAME TO. drizzle-kit rebuilds a table as `__new_<name>`, drops the old one and renames the new.
+ * Line (`-- …`) and block (`/* … *\/`) comments are dropped first: a statement in one is no table.
+ */
+export function liveTables(sqls: readonly string[]): string[] {
+  const name = '[`"\\[]?([A-Za-z_]\\w*)[`"\\]]?'
+  const statement = new RegExp(
+    [
+      `\\bCREATE\\s+(?:VIRTUAL\\s+)?TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?${name}`,
+      `\\bDROP\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?${name}`,
+      `\\bALTER\\s+TABLE\\s+${name}\\s+RENAME\\s+TO\\s+${name}`,
+    ].join('|'),
+    'gi',
+  )
+  const live = new Set<string>()
+  for (const sql of sqls) {
+    const code = sql.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/--[^\n]*/g, '')
+    for (const [, created, dropped, from, to] of code.matchAll(statement)) {
+      if (created !== undefined) live.add(created)
+      else if (dropped !== undefined) live.delete(dropped)
+      else if (from !== undefined && to !== undefined) {
+        live.delete(from)
+        live.add(to)
+      }
+    }
+  }
+  return [...live]
+}
+
+/** Each migration's SQL under `dir` (plugins/<id>/migrations), in the order they run. */
+async function migrationSql(dir: string): Promise<string[]> {
+  const folders = (await readdir(dir, { withFileTypes: true }).catch(() => []))
+    .filter((e) => e.isDirectory())
+    .map((e) => e.name)
+    .sort()
+  const sqls: string[] = []
+  for (const folder of folders) {
+    sqls.push(await readFile(join(dir, folder, 'migration.sql'), 'utf8').catch(() => ''))
+  }
+  return sqls
+}
+
+/**
  * Core's tables a plugin must never touch through the database it shares: the settings (the AI
  * caps, alerts, the assistant...) and the AI ledger the caps count. Only core, its admin routes
  * and the command line change them.
@@ -640,6 +684,52 @@ export function labelProblems(def: LoadedPlugin): string[] {
   })
 }
 
+/** The data catalog's entries a plugin's master declares (#106), as far as these checks read them. */
+function dataEntriesOf(def: LoadedPlugin): { name?: unknown; kind?: unknown; readBy?: unknown }[] {
+  const master = def.manifest?.master as { knows?: { data?: unknown } } | undefined
+  const data = master?.knows?.data
+  return Array.isArray(data) ? (data as { name?: unknown; kind?: unknown; readBy?: unknown }[]) : []
+}
+
+/**
+ * The data catalog's refusals (#106, ADR-0020 rule 8): every table the plugin's migrations leave
+ * (`tables`, from liveTables()) has a `kind: 'table'` entry in its master's `knows.data`, every
+ * table entry names one of those tables, and every tool is in some entry's `readBy`, so #112 can
+ * tell what a tool's result carries. The entries' own shape (kind, unit, class, a `readBy` that
+ * names its own actions) is masterProblems()', which core's registry runs in checkDefinition().
+ */
+export function dataCatalogProblems(def: LoadedPlugin, tables: readonly string[]): string[] {
+  const id = String(def.manifest?.id)
+  const entries = dataEntriesOf(def)
+  const problems: string[] = []
+  const named = new Set(entries.filter((e) => e.kind === 'table').map((e) => e.name))
+  for (const table of tables) {
+    if (!named.has(table)) {
+      problems.push(
+        `${id}: table "${table}" has no data catalog entry; add one with kind 'table', its class and the actions that read it to the master's knows.data (#106)`,
+      )
+    }
+  }
+  for (const name of named) {
+    if (typeof name === 'string' && !tables.includes(name)) {
+      problems.push(
+        `${id}: the data catalog entry "${name}" names no table its migrations leave; fix the name or remove the entry (#106)`,
+      )
+    }
+  }
+  // Timeline metrics and event kinds (#105) are not built: nothing to check their entries against.
+  const readBy = new Set<unknown>(
+    entries.flatMap((e): unknown[] => (Array.isArray(e.readBy) ? (e.readBy as unknown[]) : [])),
+  )
+  for (const { contract } of def.actions ?? []) {
+    if (contract?.tool !== true || readBy.has(contract.name)) continue
+    problems.push(
+      `${id}: tool "${contract.name}" is in no data catalog entry's readBy; add it to the entries whose data its result carries (#106)`,
+    )
+  }
+  return problems
+}
+
 /**
  * Problems with the plugin's definition: imports server/index.ts and manifest.ts, then runs
  * core's registry checks (names, prefixes, schemas) on it.
@@ -677,6 +767,9 @@ export async function checkDefinition(dir: string, id: string): Promise<string[]
   problems.push(...keepPhotoProblems(def))
   problems.push(...riskProblems(def))
   problems.push(...labelProblems(def))
+  problems.push(
+    ...dataCatalogProblems(def, liveTables(await migrationSql(join(dir, 'migrations')))),
+  )
   if (def.migrations instanceof URL && !(await exists(def.migrations))) {
     problems.push('the migrations folder it names does not exist')
   }

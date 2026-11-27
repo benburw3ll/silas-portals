@@ -20,5 +20,28 @@ export const manifest = defineManifest({
   callbackPorts: [8767],
   // The portal master (ADR-0025): no goals, nudges or automations shipped; reads are auto and
   // writes ask, until the owner says otherwise.
-  master: defineMaster({}),
+  master: defineMaster({
+    // The data catalog (#106): recovery, strain and sleep are the body: health.
+    knows: {
+      data: [
+        {
+          name: 'whoop_snapshot',
+          kind: 'table',
+          about: "WHOOP's latest data: recovery, HRV, resting heart rate, strain, sleep and 7 days",
+          granularity: 'latest',
+          class: 'health',
+          readBy: ['whoop.data', 'whoop.dashboard'],
+        },
+        {
+          name: 'whoop_days',
+          kind: 'table',
+          about:
+            'One row per day woken into: recovery, day strain, hours slept and sleep performance',
+          granularity: 'day',
+          class: 'health',
+          readBy: ['whoop.days'],
+        },
+      ],
+    },
+  }),
 })

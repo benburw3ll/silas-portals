@@ -9,6 +9,7 @@ import { z } from 'zod'
 import { coreKey, Hotkeys, Layout, Profile, useCoreGet } from './api.ts'
 import styles from './Hub.module.css'
 import { BrowserLinkCard } from './BrowserLinkCard.tsx'
+import { ConsentCard } from './ConsentCard.tsx'
 import { LoadLine } from './LoadLine.tsx'
 
 const TIME_ZONES = Intl.supportedValuesOf('timeZone')
@@ -19,7 +20,9 @@ export function SettingsPage() {
   return (
     <>
       <h1>Settings</h1>
-      <p className={styles.lead}>Who you are, and the keys that open things.</p>
+      <p className={styles.lead}>
+        Who you are, the keys that open things, and where your data may go.
+      </p>
       <LoadLine read={profile} />
       <div className={styles.cards}>
         {/* The form starts from the first profile loaded and keeps its own edits from there. */}
@@ -30,6 +33,7 @@ export function SettingsPage() {
           />
         )}
         <HotkeysCard />
+        <ConsentCard />
         <BrowserLinkCard />
       </div>
     </>

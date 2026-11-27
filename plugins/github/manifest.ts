@@ -49,6 +49,85 @@ export const manifest = defineManifest({
         'AI summaries of a milestone’s open issues, made on the owner’s press for the board’s panel only, never for Silas',
         'Which milestones and issues wait on the owner',
       ],
+      // The data catalog (#106): all general. The pull requests and the write log feed the daily
+      // line and the knows hook, not an action.
+      data: [
+        {
+          name: 'github_snapshot',
+          kind: 'table',
+          about:
+            'The last look at GitHub: pull requests, checks and runners, and how the look went',
+          granularity: 'latest',
+          class: 'general',
+          readBy: ['github.status', 'github.runners'],
+        },
+        {
+          name: 'github_settings',
+          kind: 'table',
+          about: 'Which repositories it watches, and the words a board is found by',
+          granularity: 'latest',
+          class: 'general',
+          readBy: ['github.status'],
+        },
+        {
+          name: 'github_etags',
+          kind: 'table',
+          about: "GitHub's answers by address with their ETags, so a repeat look costs no call",
+          granularity: 'latest',
+          class: 'general',
+          readBy: ['github.runners'],
+        },
+        {
+          name: 'github_pulls',
+          kind: 'table',
+          about: 'Each pull request seen: its checks, and when it opened and merged',
+          granularity: 'moment',
+          class: 'general',
+          readBy: [],
+        },
+        {
+          name: 'github_boards',
+          kind: 'table',
+          about: "Each repository's board: its lanes, open milestones and what waits on the owner",
+          granularity: 'latest',
+          class: 'general',
+          readBy: ['github.boards', 'github.board', 'github.moveCard'],
+        },
+        {
+          name: 'github_board_cards',
+          kind: 'table',
+          about:
+            'Each milestone card on a board: code, name, lane, place, and issues closed and in all',
+          granularity: 'latest',
+          class: 'general',
+          readBy: ['github.boards', 'github.board', 'github.moveCard'],
+        },
+        {
+          name: 'github_board_issues',
+          kind: 'table',
+          about: 'The issues read under a card: number, title, open or closed, and their place',
+          granularity: 'latest',
+          class: 'general',
+          readBy: ['github.board', 'github.moveIssue'],
+        },
+        {
+          name: 'github_issue_summaries',
+          kind: 'table',
+          about: "AI summaries of a card's open issues, for the board's panel only",
+          granularity: 'latest',
+          class: 'general',
+          readBy: ['github.issueSummaries'],
+        },
+        {
+          name: 'github_writes',
+          kind: 'table',
+          about:
+            'Each move or delete on a board: kind, repository, number and outcome, never a title',
+          granularity: 'moment',
+          class: 'general',
+          readBy: [],
+        },
+      ],
     },
     may: {
       'github.status': 'auto',

@@ -45,5 +45,84 @@ export const manifest = defineManifest({
   ],
   // The portal master (ADR-0025): no goals or nudges shipped, and its automations ship off;
   // reads are auto and writes ask, until the owner says otherwise.
-  master: defineMaster({}),
+  master: defineMaster({
+    // The data catalog (#106): ids, times and the lights' own states, all general. Silas's tools
+    // read the bridge live, so they name the rooms on, the nearest stored view of the lights.
+    knows: {
+      data: [
+        {
+          name: 'hue_onsince',
+          kind: 'table',
+          about: 'The rooms and zones that are on, and since when',
+          granularity: 'latest',
+          class: 'general',
+          readBy: ['hue.status', 'hue.set', 'hue.paint', 'hue.dashboard'],
+        },
+        {
+          name: 'hue_locks',
+          kind: 'table',
+          about: 'Locks holding a room or lights in a colour: room, colour, fade, state and times',
+          granularity: 'latest',
+          class: 'general',
+          readBy: ['hue.dashboard', 'hue.lights'],
+        },
+        {
+          name: 'hue_lock_rooms',
+          kind: 'table',
+          about: "A locked room's lights as they were before its lock",
+          granularity: 'latest',
+          class: 'general',
+          readBy: [],
+        },
+        {
+          name: 'hue_after_lock',
+          kind: 'table',
+          about: 'The state a rule gave a locked light, put on it when its lock ends',
+          granularity: 'latest',
+          class: 'general',
+          readBy: [],
+        },
+        {
+          name: 'hue_kept_lights',
+          kind: 'table',
+          about: 'Saved states of lights a restore gave up on, kept for a week',
+          granularity: 'latest',
+          class: 'general',
+          readBy: [],
+        },
+        {
+          name: 'hue_holds',
+          kind: 'table',
+          about: 'Rooms an automation turned on for some minutes, and when they turn off',
+          granularity: 'latest',
+          class: 'general',
+          readBy: [],
+        },
+        {
+          name: 'hue_all_off',
+          kind: 'table',
+          about: 'The lights the all-lights switch turned off, each as it was',
+          granularity: 'latest',
+          class: 'general',
+          readBy: ['hue.dashboard'],
+        },
+        {
+          name: 'hue_effects',
+          kind: 'table',
+          about: 'Animations running in a room: effect, theme, speed, times and the lights before',
+          granularity: 'latest',
+          class: 'general',
+          readBy: [],
+        },
+        {
+          name: 'hue_themes',
+          kind: 'table',
+          about: "The owner's own light themes: name, colours, white and brightness",
+          granularity: 'latest',
+          class: 'general',
+          readBy: ['hue.themes'],
+        },
+      ],
+    },
+  }),
 })

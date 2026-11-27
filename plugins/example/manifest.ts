@@ -24,7 +24,21 @@ export const manifest = defineManifest({
   // The SDK's showcase of a portal master (ADR-0025): every section, everything shipped off or
   // "no goal". The owner's values live in the home's settings, never here.
   master: defineMaster({
-    knows: { catalog: ['Notes are short lines of text, newest first'] },
+    knows: {
+      catalog: ['Notes are short lines of text, newest first'],
+      // The data catalog (#106): one entry per table. Echo and convert keep nothing, so they name
+      // the general entry, as a tool that returns only general state does.
+      data: [
+        {
+          name: 'example_notes',
+          kind: 'table',
+          about: 'Short test notes, newest first',
+          granularity: 'moment',
+          class: 'general',
+          readBy: ['example.notes', 'example.addNote', 'example.echo', 'example.convert'],
+        },
+      ],
+    },
     wants: z.object({
       notesPerDay: z.int().min(1).max(50).nullable().default(null).describe('Notes a day'),
       quietAfter: z

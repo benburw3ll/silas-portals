@@ -82,8 +82,8 @@ export type MemoryPolicy = (sensitivity: MemoryClass, to: MemoryDestination) => 
 export const everyClassEverywhere: MemoryPolicy = () => true
 
 /**
- * The class a portal's facts default to. #106 will answer from the catalog (the most sensitive
- * class the portal's data has); until then every portal's facts default to `general`.
+ * The class a portal's facts default to. Core answers from the data catalog (#106,
+ * `memoryClassDefault`); a store made without one defaults every portal's facts to `general`.
  */
 export type ClassOfPortal = (portal: string) => MemoryClass
 export const generalForEveryPortal: ClassOfPortal = () => 'general'

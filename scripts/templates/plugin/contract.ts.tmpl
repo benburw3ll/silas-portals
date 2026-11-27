@@ -18,6 +18,11 @@ export const status = defineAction({
     "__DQNAME__'s status as one short line, and when it was worked out. Call it whenever the owner asks how __DQNAME__ stands.",
   input: z.object({}),
   output: Summary,
+//#if !table
+  // Not Silas's tool yet: every tool is named by the data catalog entry of the data its result
+  // carries (#106), and this portal keeps none. Drop this line once its table's entry names it.
+  tool: false,
+//#end
 })
 //#if table
 

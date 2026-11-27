@@ -198,6 +198,20 @@ export {
   type PluginLoopback,
 } from './loopback.ts'
 export {
+  DATA_CLASSES,
+  DATA_GRANULARITIES,
+  DATA_KINDS,
+  DATA_UNITS,
+  dataEntryProblems,
+  MAX_DATA_ABOUT_CHARS,
+  mostSensitiveClass,
+  type DataClass,
+  type DataEntry,
+  type DataGranularity,
+  type DataKind,
+  type DataUnit,
+} from './data-catalog.ts'
+export {
   DEFAULT_LISTENER_TIMEOUT_MS,
   defineListener,
   listenerTimeoutProblem,

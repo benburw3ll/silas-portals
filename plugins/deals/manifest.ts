@@ -45,6 +45,77 @@ export const manifest = defineManifest({
         'How often they buy each item, the last price and when they will likely buy it next',
         'What each thing on a list costs where, from hunts, receipts and Amazon',
       ],
+      // The data catalog (#106). Every table is finance, the class its README and schema record
+      // (what the owner buys and pays).
+      data: [
+        {
+          name: 'deals_hunts',
+          kind: 'table',
+          about: 'Hunts for a product for less: what was asked, status, baseline, verdict and cost',
+          granularity: 'moment',
+          class: 'finance',
+          readBy: [
+            'deals.overview',
+            'deals.find',
+            'deals.compare',
+            'deals.findMany',
+            'deals.results',
+            'deals.hunts',
+            'deals.cancel',
+          ],
+        },
+        {
+          name: 'deals_offers',
+          kind: 'table',
+          about: 'Offers a hunt found: store, title, link, price, coupon, landed price and verdict',
+          granularity: 'moment',
+          class: 'finance',
+          readBy: [
+            'deals.overview',
+            'deals.compare',
+            'deals.results',
+            'deals.hunts',
+            'deals.items',
+            'deals.watch',
+            'deals.bought',
+            'deals.rate',
+          ],
+        },
+        {
+          name: 'deals_items',
+          kind: 'table',
+          about:
+            'Things the owner buys again: last price, how often, the store and whether watched',
+          granularity: 'latest',
+          class: 'finance',
+          readBy: [
+            'deals.overview',
+            'deals.compare',
+            'deals.findMany',
+            'deals.items',
+            'deals.watch',
+            'deals.bought',
+            'deals.forget',
+          ],
+        },
+        {
+          name: 'deals_purchases',
+          kind: 'table',
+          about: 'Each purchase of an item: store, price, quantity, day and where it was noted',
+          granularity: 'moment',
+          class: 'finance',
+          readBy: ['deals.compare', 'deals.items', 'deals.bought'],
+        },
+        {
+          name: 'deals_receipts',
+          kind: 'table',
+          about:
+            'Receipts read: store, total, day, line count and what reading cost; never the image',
+          granularity: 'moment',
+          class: 'finance',
+          readBy: [],
+        },
+      ],
     },
     may: {
       'deals.find': 'ask',

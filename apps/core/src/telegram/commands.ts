@@ -13,6 +13,7 @@ import {
 } from '@silas/sdk'
 import { abortable, timedOut } from '../abort.ts'
 import type { SentNote } from '../assistant/notes.ts'
+import { NEUTRAL_LINE, type Consent } from '../consent/consent.ts'
 import type { Logger } from '../log.ts'
 import type { PluginHost } from '../plugins/host.ts'
 import { portalOffMessage, type PluginCommand } from '../plugins/registry.ts'
@@ -55,10 +56,17 @@ export function toTelegram(reply: CommandReply): Reply {
 export class PluginCommands {
   readonly #host: PluginHost
   readonly #log: Logger
+  readonly #consent: Pick<Consent, 'forPortal'> | undefined
 
-  constructor(host: PluginHost, log: Logger) {
+  /**
+   * `consent` (#112): a portal with a class the owner keeps off Telegram answers there with one
+   * neutral line, no photo and no button. The command bar, on the hub PC's screen, is never
+   * limited. Without it every reply goes as written, as before #112.
+   */
+  constructor(host: PluginHost, log: Logger, consent?: Pick<Consent, 'forPortal'>) {
     this.#host = host
     this.#log = log.child({ component: 'telegram' })
+    this.#consent = consent
   }
 
   /** The commands that answer: every plugin's. */
@@ -224,15 +232,40 @@ export class PluginCommands {
     return reply
   }
 
-  /** The reply as a Telegram message; once sent, it joins the owner's conversation (#208). */
-  #telegram({ def, pluginId }: PluginCommand, reply: CommandReply): Reply {
+  /**
+   * The reply as a Telegram message; once sent, it joins the owner's conversation (#208). A
+   * portal whose class the owner keeps off Telegram answers with the neutral line alone (#112).
+   */
+  #telegram(command: PluginCommand, written: CommandReply): Reply {
+    const { def, pluginId } = command
+    const refusal = this.#consent?.forPortal(pluginId, ['telegram']) ?? null
+    if (refusal !== null) {
+      this.#log.info(
+        { class: refusal.class, destination: refusal.to, command: def.command },
+        "a command's reply went as a neutral line: the owner keeps its class off Telegram",
+      )
+    }
+    // The yes to asking Silas stays: it is the owner's own caption that goes, not the portal's.
+    const reply: CommandReply =
+      refusal === null
+        ? written
+        : { text: NEUTRAL_LINE, ...(written.ask === true ? { ask: true as const } : {}) }
+    // The next turn's model reads the note (#208): it keeps to the AI's cell too.
+    const fromAi = refusal === null ? (this.#consent?.forPortal(pluginId, ['ai']) ?? null) : null
+    if (fromAi !== null) {
+      this.#log.info(
+        { class: fromAi.class, destination: fromAi.to, command: def.command },
+        "a command's note went as a neutral line: the owner keeps its class from the AI",
+      )
+    }
+    const noted: CommandReply = fromAi === null ? reply : { text: NEUTRAL_LINE }
     const note: SentNote = {
       kind: 'reply',
       portal: pluginId,
       about: `/${def.command}`,
-      text: reply.text,
-      buttons: (reply.buttons ?? []).flat().map((b) => b.text),
-      photo: reply.photo !== undefined,
+      text: noted.text,
+      buttons: (noted.buttons ?? []).flat().map((b) => b.text),
+      photo: noted.photo !== undefined,
     }
     // A claimed photo's yes to asking Silas (#1120) rides along; the door asks with the caption.
     return { ...toTelegram(reply), note, ...(reply.ask === true ? { ask: true as const } : {}) }

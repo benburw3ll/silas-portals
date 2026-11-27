@@ -44,6 +44,73 @@ export const manifest = defineManifest({
         'Contact details: addresses, phones, emails, other dates and links',
         'Dated notes about each person, and gift ideas from them on request',
       ],
+      // The data catalog (#106). ADR-0020 has no class for what the owner keeps about other
+      // people, so it is general, as its list says. The gift ideas the job works out are read by
+      // the birthday text's hook, not an action.
+      data: [
+        {
+          name: 'people_people',
+          kind: 'table',
+          about: 'The people the owner knows: name, nickname, circle, how they met and birthday',
+          granularity: 'latest',
+          class: 'general',
+          readBy: [
+            'people.find',
+            'people.upcoming',
+            'people.get',
+            'people.list',
+            'people.circles',
+            'people.add',
+            'people.update',
+            'people.remove',
+          ],
+        },
+        {
+          name: 'people_circles',
+          kind: 'table',
+          about: 'The circles people are grouped in, such as Family or Work',
+          granularity: 'latest',
+          class: 'general',
+          readBy: [
+            'people.find',
+            'people.get',
+            'people.list',
+            'people.circles',
+            'people.setCircle',
+            'people.removeCircle',
+          ],
+        },
+        {
+          name: 'people_details',
+          kind: 'table',
+          about: "A person's contact details: addresses, phones, emails, other dates and links",
+          granularity: 'latest',
+          class: 'general',
+          readBy: ['people.get', 'people.setDetail', 'people.removeDetail'],
+        },
+        {
+          name: 'people_notes',
+          kind: 'table',
+          about: 'Dated notes about a person, such as something they said, like or want',
+          granularity: 'moment',
+          class: 'general',
+          readBy: [
+            'people.find',
+            'people.get',
+            'people.note',
+            'people.removeNote',
+            'people.giftIdeas',
+          ],
+        },
+        {
+          name: 'people_gift_ideas',
+          kind: 'table',
+          about: 'Gift ideas worked out ahead of a birthday text, one row per person and day',
+          granularity: 'day',
+          class: 'general',
+          readBy: [],
+        },
+      ],
     },
     wants: z.object({
       textAt: z

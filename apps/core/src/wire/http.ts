@@ -35,7 +35,7 @@ export interface HttpDeps {
     PluginsWiring,
     'compiled' | 'registry' | 'pluginIds' | 'widgets' | 'switches' | 'audit'
   >
-  stores: Pick<Stores, 'tokens' | 'profile' | 'layout' | 'masters'>
+  stores: Pick<Stores, 'tokens' | 'profile' | 'layout' | 'masters' | 'consent'>
   browser: Pick<BrowserWiring, 'service' | 'source' | 'link' | 'launcher'>
   ai: AiService
   auto: Pick<AutomationsWiring, 'nudgeSettings'>
@@ -114,6 +114,7 @@ export async function wireHttp(base: CoreBase, deps: HttpDeps): Promise<HttpWiri
     confirms: deps.brain.confirms,
     findings: deps.brain.findings,
     memory: deps.brain.memory,
+    consent: stores.consent.store,
     switches: portals.switches,
     allowedOrigins: config.allowedOrigins,
     port: () => port,

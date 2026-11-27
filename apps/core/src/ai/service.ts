@@ -10,6 +10,7 @@ import {
   AI_IMAGE_TYPES,
   MAX_AI_DOCUMENT_BYTES,
   AI_MODELS,
+  DATA_CLASSES,
   type AiEffort,
   type AiEstimate,
   type AiJsonReply,
@@ -22,6 +23,7 @@ import {
   type PluginAi,
 } from '@silas/sdk'
 import { z } from 'zod'
+import type { Consent } from '../consent/consent.ts'
 import type { Logger } from '../log.ts'
 import type { CallSite, CallVia } from '../plugins/host.ts'
 import { strictSchema, toJsonSchema } from '../plugins/tools.ts'
@@ -294,6 +296,11 @@ export interface AiServiceOptions {
     settings: () => Promise<VoiceSettings>
     transcriber: (name: Exclude<TranscriberName, 'off'>) => Transcriber
   }
+  /**
+   * The owner's consent by class (#112): a portal's request that carries a class kept from the
+   * AI is refused before anything is reserved. Without it, every request goes, as before #112.
+   */
+  consent?: Pick<Consent, 'forPortal'>
 }
 
 /** The caller voice notes are charged to (ADR-0028). */
@@ -317,10 +324,12 @@ export class AiService {
   readonly #now: () => Date
   readonly #slots = new Semaphore(MAX_CONCURRENT)
   readonly #voice: NonNullable<AiServiceOptions['voice']> | null
+  readonly #consent: AiServiceOptions['consent']
   /** Set once Silas's memory is built, after this service (#153): none, "about me" as before. */
   #ownerFacts: OwnerFacts | null = null
 
   constructor(opts: AiServiceOptions) {
+    this.#consent = opts.consent
     this.#client = opts.client
     this.#budget = opts.budget
     this.#log = opts.log
@@ -445,10 +454,12 @@ export class AiService {
     return {
       ask: async (request) => {
         allowed()
+        this.#consented(pluginId, request, feature)
         return await this.ask(pluginId, request, signal, feature)
       },
       askJson: async (schema, request) => {
         allowed()
+        this.#consented(pluginId, request, feature)
         return await this.askJson(pluginId, schema, request, signal, feature)
       },
       usage: async () => {
@@ -470,6 +481,30 @@ export class AiService {
           resolve(estimateUsd(pluginId, estimate))
         }),
     }
+  }
+
+  /**
+   * A portal's request may go to the AI only with the classes it carries (#112): those it
+   * declares, or else every class of its data. One the owner keeps from the AI refuses it, before
+   * anything is reserved or spent. The log names the class, the portal and what the call was for.
+   */
+  #consented(pluginId: string, request: AiRequest, feature: string | undefined): void {
+    if (this.#consent === undefined) return
+    // A class that isn't one is never allowed, and is logged as "unknown", not as written.
+    const declared = (request.classes as readonly unknown[] | undefined)?.map((c) =>
+      (DATA_CLASSES as readonly unknown[]).includes(c) ? String(c) : 'unknown',
+    )
+    const refusal = this.#consent.forPortal(pluginId, ['ai'], declared)
+    if (refusal === null) return
+    this.#log.info(
+      { class: refusal.class, destination: refusal.to, portal: pluginId, feature },
+      'an AI request was refused: the owner keeps its class from the AI',
+    )
+    throw new ActionError(
+      'class_blocked',
+      `The owner keeps ${refusal.class} data from the AI, so this request wasn't sent.`,
+      409,
+    )
   }
 
   ask(

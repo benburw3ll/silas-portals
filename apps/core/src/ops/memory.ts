@@ -8,6 +8,7 @@ import { dirname, resolve } from 'node:path'
 import { PLUGIN_ID } from '@silas/sdk'
 import { pino } from 'pino'
 import type { Config } from '../config.ts'
+import { ConsentStore } from '../consent/store.ts'
 import type { Db } from '../db/client.ts'
 import { MemoryStore } from '../memory/store.ts'
 import { resolvePaths } from '../paths.ts'
@@ -20,13 +21,17 @@ import { landsIn, NETWORK, writeOver } from './findings.ts'
 const silent = pino({ level: 'silent' })
 
 // Export and forget check no text, so an empty scrubber does; any compiled-in portal is known.
-const storeOf = (db: Db) =>
-  new MemoryStore({
+// The owner's consent (#112) is read from the home first, as core reads it when it starts.
+const storeOf = async (db: Db) => {
+  const consent = await ConsentStore.open(db)
+  return new MemoryStore({
     db,
     log: silent,
     secrets: new Scrubber(),
     portals: () => PLUGINS.map((p) => p.manifest.id),
+    policy: (cls, to) => consent.allows(cls, to),
   })
+}
 
 /**
  * Writes every fact as JSON to `file` (its folder made if needed), refusing a file that is or
@@ -51,7 +56,7 @@ export async function exportMemory(
   }
   refuseInside()
   return withDatabase(config, async (db) => {
-    const all = await storeOf(db).export()
+    const all = await (await storeOf(db)).export()
     // Made first, then checked again with links followed, so a junction made in between is seen.
     await mkdir(dirname(dest), { recursive: true })
     refuseInside()
@@ -94,7 +99,7 @@ export function forgetMemory(
   ask: (prompt: string) => Promise<string>,
 ): Promise<number | null> {
   return withDatabase(config, async (db) => {
-    const store = storeOf(db)
+    const store = await storeOf(db)
     const scope = opts.portal === null ? {} : { portal: opts.portal }
     const n = await store.count(opts.portal ?? undefined)
     if (n === 0) return 0
