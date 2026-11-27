@@ -277,6 +277,13 @@ export const BoardIssue = z.object({
   open: z.boolean(),
   openedAt: z.iso.datetime(),
   waitsOnOwner: z.boolean(),
+  /** Whether it carries the `bug` label (#1307). Left out by a read from before the field. */
+  bug: z.boolean().optional(),
+  /**
+   * When it last changed on GitHub (#1308): what a kept summary is compared with, to say it was
+   * written before the issue's last change. Left out by a read from before the field.
+   */
+  updatedAt: z.iso.datetime().optional(),
 })
 export type BoardIssue = z.infer<typeof BoardIssue>
 
