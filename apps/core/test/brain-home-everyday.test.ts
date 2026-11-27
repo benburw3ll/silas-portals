@@ -106,17 +106,23 @@ describe("the fixture home's everyday portals (#1149)", () => {
     )
     expect(checkins).toMatchObject({ total: 1, checkins: [{ photos: 0, weight: CHECKIN.lbs }] })
 
-    // Red Light: the rule on its goal's master, and this week's and last week's runs.
+    // Red Light: the rule on its goal's master, and the last 7 days' runs and the 7 before.
     expect(t.masters.values(LIGHT_RULE.portal)).toMatchObject({
       wants: { [LIGHT_RULE.want]: LIGHT_RULE.time },
       nudges: { [LIGHT_RULE.nudge]: { on: true, lock: { on: true, lights: [LIGHT_RULE.light] } } },
     })
-    expect(await read('red-light.score')).toMatchObject({
-      dodged: 3,
-      gaveUp: 1,
-      redMinutes: LIGHT_RULE.redMinutes,
-      lastWeekRedMinutes: 3 * LIGHT_RULE.redMinutes,
+    const light = await read<{ recent: object[] }>('red-light.score')
+    expect(light).toMatchObject({
+      period: { to: TODAY },
+      last7: { dodged: 4, late: 0, failed: 2, lateSeconds: null },
+      previous7: { dodged: 5, late: 0, failed: 2 },
       red: null,
+    })
+    expect(light.recent).toContainEqual({
+      day: '2030-03-13',
+      nudge: LIGHT_RULE.nudge,
+      outcome: 'failed',
+      redSeconds: LIGHT_RULE.redMinutes * 60,
     })
   })
 })

@@ -1,14 +1,16 @@
 // The console card (ADR-0032, #1315): the `card` glance view, "Overview", drawn in the tile's slot
 // window under the portal's name. Two things worth a glance and nothing else. Left: how many
 // tasks were done today, as the one large figure, "of N" beside it when anything is planned, and
-// a thin line under it filled by done of planned. Right: what is on now with its countdown, or
-// the next pick with its length, or that today is clear; under it, how many wait in the Backlog.
-// No state colour but amber for time's up (the block waits on the owner): the list never goes
-// bad, and the tile has no button of its own (the whole tile opens the portal).
+// a thin line under it filled by done of planned. Right: what is on now with its countdown, else
+// the Backlog task that has waited longest with how long (as the `line` and `now` views say it),
+// else the next pick with its length, or that today is clear; under it, how many wait in the
+// Backlog. No state colour but amber for time's up (the block waits on the owner): the list never
+// goes bad, and the tile has no button of its own (the whole tile opens the portal).
 import { useConnection } from '@silas/sdk/react'
 import { COMPACT_STATE_TEXT } from '@silas/ui'
 import type { CSSProperties } from 'react'
 import type { Board } from '../contract.ts'
+import { waitingPick } from '../glance.ts'
 import { useBoard, useClock } from './hooks.ts'
 import { ellipsis, muted, number, warnText } from './styles.ts'
 import { blockTime, clockFace, picksOf } from './time.ts'
@@ -23,8 +25,9 @@ export interface CardNow {
 
 /**
  * What is on now, for the card: the running block with its countdown (a paused one says so, an
- * untimed one has no end to count to), else the next pick with its length, else that today is
- * done, clear or empty. Worked out from the block's end at `now`, never counted down.
+ * untimed one has no end to count to); else the Backlog task that has waited longest, with how
+ * long; else, with an empty Backlog, the next pick with its length, or that today is done, clear
+ * or empty. Worked out from the block's end at `now`, never counted down.
  */
 export function cardNow(b: Board, now: number): CardNow {
   const r = b.running
@@ -37,6 +40,8 @@ export function cardNow(b: Board, now: number): CardNow {
       ? { title, detail: `${clockFace(left)} left`, waits: false }
       : { title, detail: "time's up", waits: true }
   }
+  const waiting = waitingPick(b)
+  if (waiting !== null) return { title: waiting.task.title, detail: waiting.words, waits: false }
   if (b.today.closed) return { title: 'Done for today', detail: '', waits: false }
   const next = picksOf(b)[0]
   if (next !== undefined) {

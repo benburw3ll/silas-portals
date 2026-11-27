@@ -1,8 +1,9 @@
 // A task's row, the same on a day and in the Backlog (ADR-0055): its category's 3 px bar, a tick
-// box, the title, a start control that shows its length ("▶ 15 min"), and "more", which opens the
-// row's moves under it. The first open row of today carries the one gold action, "Start timer ·
-// 15 min". Also the folds that keep the body short, and the segmented tabs. Skip counts and the
-// block log are never shown.
+// box, the title, on a day a start control that shows its length ("▶ 15 min"), and "more", which
+// opens the row's moves under it, the timer wheel among them (ui/wheel.tsx): a Backlog row starts
+// from there, with no start of its own. The first open row of today carries the one gold action,
+// "Start timer · 15 min". Also the folds that keep the body short, and the segmented tabs. Skip
+// counts and the block log are never shown.
 import { Button, Num } from '@silas/ui'
 import {
   createContext,
@@ -14,7 +15,6 @@ import {
   type ReactNode,
 } from 'react'
 import {
-  BLOCK_PRESETS,
   done,
   MAX_TITLE_CHARS,
   plan,
@@ -39,7 +39,6 @@ import {
   bar,
   buttons,
   cap,
-  chip,
   ellipsis,
   field,
   iconButton,
@@ -48,6 +47,7 @@ import {
   quiet,
 } from './styles.ts'
 import { addDays } from './time.ts'
+import { TimerWheel, useSettledLength, wheelMinutes } from './wheel.tsx'
 
 /** A select in the body's look: its size and shape; its colours come from the one select rule. */
 export const select: CSSProperties = {
@@ -184,7 +184,8 @@ export function TaskRow({
   const startIt = () => {
     starting.mutate({ id: t.id })
   }
-  const quietStart = !isDone && !running && !primary
+  // A Backlog row starts from its moves' timer wheel: a start on every one of them was too much.
+  const quietStart = !isDone && !running && !primary && place !== 'backlog'
   const gold = primary && !isDone && !running && (
     <Button variant="primary" disabled={busy} style={startGold} onClick={startIt}>
       Start timer · <Num>{minutes}</Num> min
@@ -400,10 +401,10 @@ function MoveLine(props: { label: string; beside: boolean; group?: string; child
 }
 
 /**
- * A row's moves, under it: move it to today, tomorrow, a picked day or the Backlog; its length;
- * its category; its room once rooms are set up; then Rename, Just 5 min, Not now (today's
- * rows), Shrink it and Drop. Each label sits beside its controls where a whole line fits, else
- * over them (MOVES_BESIDE_FROM).
+ * A row's moves, under it: move it to today, tomorrow, a picked day or the Backlog; its timer,
+ * the wheel that sets its length and Start beside it; its category; its room once rooms are set
+ * up; then Rename, Just 5 min, Not now (today's rows), Shrink it and Drop. Each label sits beside
+ * its controls where a whole line fits, else over them (MOVES_BESIDE_FROM).
  */
 function Moves(props: {
   t: Task
@@ -423,6 +424,13 @@ function Moves(props: {
   const calls = [planning, changing, skipping, shrinking, dropping, starting]
   const busy = calls.some((c) => c.isPending)
   const failed = calls.find((c) => c.error !== null)?.error ?? null
+  // The wheel's minutes keep the length the panel opened on, so turning away and back finds it.
+  const [opened] = useState(t.blockMinutes)
+  const length = useSettledLength(t.blockMinutes, (minutes) => {
+    changing.mutate({ id: t.id, minutes })
+  })
+  // Start waits on nothing but another start or move: a length still saving goes with it.
+  const startBusy = calls.some((c) => c !== changing && c.isPending)
   const today = b.day
   const tomorrow = addDays(today, 1)
   const closing = { onSuccess: onDone }
@@ -489,21 +497,25 @@ function Moves(props: {
           </Button>
         )}
       </MoveLine>
-      <MoveLine label="Length" beside={beside} group={`Length of ${t.title}`}>
-        {BLOCK_PRESETS.map((m) => (
-          <Button
-            key={m}
-            aria-pressed={t.blockMinutes === m}
-            aria-label={`${String(m)} min`}
-            disabled={busy}
-            style={chip(t.blockMinutes === m)}
-            onClick={() => {
-              changing.mutate({ id: t.id, minutes: m })
-            }}
-          >
-            <Num>{m}</Num>
-          </Button>
-        ))}
+      <MoveLine label="Timer" beside={beside} group={`Timer for ${t.title}`}>
+        <TimerWheel
+          value={length.pick}
+          options={wheelMinutes(opened, t.blockMinutes, length.pick)}
+          onChange={length.turn}
+        />
+        <span aria-hidden style={{ ...muted, fontSize: 12 }}>
+          min
+        </span>
+        <Button
+          disabled={startBusy}
+          title={`Start a ${String(length.pick)}-minute timer`}
+          onClick={() => {
+            length.flush()
+            starting.mutate({ id: t.id, minutes: length.pick }, closing)
+          }}
+        >
+          Start
+        </Button>
       </MoveLine>
       <MoveLine label="Category" beside={beside}>
         <select

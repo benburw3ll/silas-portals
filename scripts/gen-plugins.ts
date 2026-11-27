@@ -15,17 +15,23 @@ import {
   renderWidgetsModule,
   WIDGETS_MODULE,
   type WidgetScene,
+  type WidgetWide,
 } from './lib/plugins.ts'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const pluginsDir = join(root, 'plugins')
 const widgets = await findWidgets(pluginsDir)
-// Each widget's scene declaration (#388), read from its manifest as core reads it.
+// Each widget's scene declaration (#388), read from its manifest as core reads it, and its
+// `sizes.wide` (ADR-0069), which the focus view weighs against the pane to offer Expand.
 const scenes: Record<string, WidgetScene> = {}
+const wides: Record<string, WidgetWide> = {}
 for (const id of widgets) {
   const url = pathToFileURL(join(pluginsDir, id, 'manifest.ts')).href
-  const { manifest } = (await import(url)) as { manifest: { scene?: SceneDeclaration } }
+  const { manifest } = (await import(url)) as {
+    manifest: { scene?: SceneDeclaration; sizes?: { wide: WidgetWide } }
+  }
   scenes[id] = sceneOf(manifest.scene, true)
+  if (manifest.sizes !== undefined) wides[id] = manifest.sizes.wide
 }
 // Every host a portal declares in `browserHosts`: the extension's optional host permissions. And
 // every one it reads drawn (`browserDrawnHosts`, ADR-0052): the sites the extension's drawn
@@ -50,7 +56,7 @@ for (const id of await findPlugins(pluginsDir)) {
 }
 const files = [
   { path: PLUGINS_MODULE, expected: renderPluginsModule(await findPlugins(pluginsDir), widgets) },
-  { path: WIDGETS_MODULE, expected: renderWidgetsModule(widgets, scenes) },
+  { path: WIDGETS_MODULE, expected: renderWidgetsModule(widgets, scenes, wides) },
   { path: HOSTS_MODULE, expected: renderHostsModule([...hosts], [...drawnHosts], [...actHosts]) },
 ]
 

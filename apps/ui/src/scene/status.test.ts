@@ -24,6 +24,8 @@ describe('the console status rule (#697)', () => {
     )
     expect(s).toMatchObject({ level: 'red', chip: '1 RED', name: 'Example b' })
     expect(s.words).toBe('Not responding')
+    // The chip's list counts the red ones alone, never the one waiting.
+    expect(s.counted.map((p) => p.id)).toEqual(['b'])
     expect(s.count?.sign).toBe('+')
     expect(span(s.count?.at ?? NOW, NOW)).toBe('00:01:30')
     // A red from its tone alone, with no due view past its time, counts nothing.
@@ -35,6 +37,7 @@ describe('the console status rule (#697)', () => {
     expect(s).toMatchObject({ level: 'waiting', chip: '1 WAITING', name: 'Example c' })
     expect(s.words).toBe('Set up')
     expect(s.portal?.id).toBe('c')
+    expect(s.counted.map((p) => p.id)).toEqual(['c'])
   })
 
   it('neither is ALL CLEAR with the nearest due item still to come', () => {

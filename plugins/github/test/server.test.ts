@@ -247,26 +247,56 @@ describe('github on the server', () => {
 
     const ctx = t.make().ctx
     expect(await t.plugin.status?.(ctx)).toEqual({ state: 'ready' })
-    expect(await t.plugin.knows?.dailyLine('2026-03-10', ctx)).toBe(
-      'Merged 1 and opened 2 pull requests; 1 of 3 runners down.',
-    )
+    // One runner is offline: only github.status says so, never the line, its tone or the day.
+    const day = 'Merged 1 and opened 2 pull requests.'
+    const line = { value: '3', state: '3 open · 1 failing', tone: 'bad' }
+    expect(await t.plugin.knows?.dailyLine('2026-03-10', ctx)).toBe(day)
     expect(await t.plugin.knows?.dailyLine('2026-03-01', ctx)).toBeNull()
-    expect(await t.plugin.glance?.('pulls', ctx)).toEqual({
+    expect(await t.plugin.glance?.('pulls', ctx)).toEqual(line)
+
+    // Every runner back online, or every one offline: the line and the day are the same.
+    for (const status of ['online', 'offline']) {
+      t.s.runners[ALPHA] = [
+        { status, busy: false },
+        { status, busy: false },
+        { status, busy: false },
+      ]
+      await t.call('github.refresh')
+      expect(await t.plugin.knows?.dailyLine('2026-03-10', t.make().ctx)).toBe(day)
+      expect(await t.plugin.glance?.('pulls', t.make().ctx)).toEqual(line)
+    }
+  })
+
+  it('never counts a draft’s failing checks: no checksFailed and no red, while a failing pull request still counts', async () => {
+    const t = setup()
+    await t.poll()
+    // Pull request 2, a draft, fails; 3, no draft, was failing already.
+    t.s.checks.b2 = [run('failure')]
+    expect(t.named(await t.poll(later(1)))).toEqual([])
+    const snap = await t.call('github.status', {}, later(1))
+    // Its row still has its checks as they are, marked a draft.
+    expect(snap.repos[0]?.open.find((p) => p.number === 2)).toMatchObject({
+      draft: true,
+      checks: 'failing',
+    })
+    expect(snap.totals.failing).toBe(1)
+    expect(await t.plugin.glance?.('pulls', t.make(later(1)).ctx)).toEqual({
       value: '3',
-      state: '3 open · 1 failing, 1 of 3 runners down',
+      state: '3 open · 1 failing',
       tone: 'bad',
     })
-
-    // Every runner back online: the daily line leaves runners out (#1249).
-    t.s.runners[ALPHA] = [
-      { status: 'online', busy: true },
-      { status: 'online', busy: false },
-      { status: 'online', busy: false },
-    ]
-    await t.call('github.refresh')
-    expect(await t.plugin.knows?.dailyLine('2026-03-10', t.make().ctx)).toBe(
-      'Merged 1 and opened 2 pull requests.',
-    )
+    // With 3 passing, only the draft fails: GitHub is not red.
+    t.s.checks.c3 = [run('success')]
+    await t.call('github.refresh', {}, later(2))
+    expect(await t.plugin.glance?.('pulls', t.make(later(2)).ctx)).toEqual({
+      value: '3',
+      state: 'pull requests open',
+      tone: 'good',
+    })
+    // Marked ready with its checks still failing: it counts from now, and says so once.
+    ;(t.s.pulls[ALPHA]?.open[1] as Record<string, unknown>).draft = false
+    expect(t.named(await t.poll(later(3))).map((e) => e.topic)).toEqual(['github.checksFailed'])
+    expect(t.named(await t.poll(later(4)))).toEqual([])
   })
 
   it('reuses the stored answers when GitHub says nothing changed (304)', async () => {
@@ -286,10 +316,12 @@ describe('github on the server', () => {
   it('sends checksFailed, pullMerged and runnersChanged once each', async () => {
     const t = setup()
     await t.poll()
-    // Pull request 2's checks fail, 1 merges and the offline runner comes back.
+    // Pull request 2 is no draft any more and its checks fail, 1 merges and the offline runner
+    // comes back.
     t.s.checks.b2 = [run('failure')]
     const alpha = t.s.pulls[ALPHA]
     const one = alpha?.open.shift() as Record<string, unknown>
+    ;(alpha?.open[0] as Record<string, unknown>).draft = false
     alpha?.closed.unshift({ ...one, merged_at: '2026-03-10T15:00:30Z' })
     t.s.runners[ALPHA] = [
       { status: 'online', busy: true },
@@ -384,19 +416,20 @@ describe('the rail line', () => {
     runnersTotal: 6,
     runnersBusy: 1,
   }
-  it('names the runners only while some are down, and then reads red', () => {
+  it('never names the runners, and never reads red for one offline', () => {
     expect(pullsLine(totals)).toEqual({ value: '2', state: 'pull requests open', tone: 'good' })
-    expect(pullsLine({ ...totals, runnersOnline: 4 })).toEqual({
-      value: '2',
-      state: '2 open · 2 of 6 runners down',
-      tone: 'bad',
+    expect(pullsLine({ ...totals, runnersOnline: 4 })).toEqual(pullsLine(totals))
+    expect(pullsLine({ ...totals, open: 0, runnersOnline: 0 })).toEqual({
+      value: '0',
+      state: 'pull requests open',
+      tone: 'neutral',
     })
   })
 
   it('keeps the word for its count when something is failing (#1280)', () => {
     expect(pullsLine({ ...totals, open: 4, failing: 2, runnersOnline: 5 })).toEqual({
       value: '4',
-      state: '4 open · 2 failing, 1 of 6 runners down',
+      state: '4 open · 2 failing',
       tone: 'bad',
     })
   })

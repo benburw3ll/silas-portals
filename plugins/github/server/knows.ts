@@ -39,16 +39,10 @@ export async function githubStatus(ctx: PluginContext): Promise<PortalStatus> {
 
 const pullsWord = (n: number) => (n === 1 ? 'pull request' : 'pull requests')
 
-/** "2 of 6 runners down" while some runners are offline; null while every one is online. */
-function runnersDown(totals: View['totals']): string | null {
-  const down = totals.runnersTotal - totals.runnersOnline
-  return down > 0 ? `${String(down)} of ${String(totals.runnersTotal)} runners down` : null
-}
-
 /**
- * "Merged 3 and opened 5 pull requests; 2 of 6 runners down.", from the pull requests seen on
- * the owner's `day`, and today the runners of the last look while some are down. Null when there
- * is nothing.
+ * "Merged 3 and opened 5 pull requests.", from the pull requests seen on the owner's `day`; null
+ * when there is nothing. The runners are never in it (the owner, 2026-11-27: a runner offline on
+ * purpose is nothing to report); Silas still reads them in `github.status`.
  */
 export async function dailyLine(day: string, ctx: PluginContext): Promise<string | null> {
   const [m] = await ctx.db.select({ n: count() }).from(pulls).where(eq(pulls.mergedDay, day))
@@ -63,39 +57,24 @@ export async function dailyLine(day: string, ctx: PluginContext): Promise<string
         : opened > 0
           ? `Opened ${String(opened)} ${pullsWord(opened)}`
           : null
-  let runners: string | null = null
-  if (day === ctx.dayOf()) {
-    const last = (await readStored(ctx))?.view
-    if (last !== undefined && last.checkedAt !== null) runners = runnersDown(last.totals)
-  }
-  if (prs === null) return runners === null ? null : `${runners}.`
-  return runners === null ? `${prs}.` : `${prs}; ${runners}.`
+  return prs === null ? null : `${prs}.`
 }
 
 /**
- * The `pulls` line: the open count, then what is failing, and the runners only while some are
- * down ("1 failing, 2 of 6 runners down"), which reads red. The state keeps the count's word
- * ahead of them ("2 open · 1 failing"), since a tile shows the bare count beside the state (#1280);
- * the rail row shows the count alone.
+ * The `pulls` line: the open count, then how many are failing, which reads red. `failing` leaves
+ * drafts out (look.ts), so a parked draft's failing checks never turn GitHub red, and the runners
+ * never reach the line or its tone. The state keeps the count's word ahead of the failing count
+ * ("2 open · 1 failing"), since a tile shows the bare count beside the state (#1280); the rail row
+ * shows the count alone.
  */
 export function pullsLine(totals: View['totals']): LineGlance {
-  const parts: string[] = []
-  if (totals.failing > 0) parts.push(`${String(totals.failing)} failing`)
-  const down = runnersDown(totals)
-  if (down !== null) parts.push(down)
-  const tone =
-    totals.failing > 0 || down !== null
-      ? 'bad'
-      : totals.open > 0 || totals.runnersTotal > 0
-        ? 'good'
-        : 'neutral'
+  const failing = totals.failing > 0
   return {
     value: String(totals.open),
-    state:
-      parts.length > 0
-        ? `${String(totals.open)} open · ${parts.join(', ')}`
-        : `${pullsWord(totals.open)} open`,
-    tone,
+    state: failing
+      ? `${String(totals.open)} open · ${String(totals.failing)} failing`
+      : `${pullsWord(totals.open)} open`,
+    tone: failing ? 'bad' : totals.open > 0 ? 'good' : 'neutral',
   }
 }
 

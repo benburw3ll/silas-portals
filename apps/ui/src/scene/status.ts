@@ -63,6 +63,13 @@ export function wanting(portals: Portal[]): Portal[] {
   return [...on.filter((p) => p.state.tone === 'bad'), ...on.filter((p) => p.state.tone === 'warn')]
 }
 
+/**
+ * Why a portal wants the owner, in its own words: its line's state text, else its value. The
+ * Overview's "Wants something" and the chip's list say it the same way.
+ */
+export const reasonOf = (p: Portal): string =>
+  p.state.word === '' ? (p.value ?? '') : p.state.word
+
 const pad = (n: number) => String(n).padStart(2, '0')
 /** "10:05", in this machine's zone. */
 export const clockTime = (at: Date) => `${pad(at.getHours())}:${pad(at.getMinutes())}`
@@ -83,6 +90,8 @@ export interface ConsoleStatus {
   level: 'red' | 'waiting' | 'clear' | 'offline'
   /** The chip: `<n> RED`, `<n> WAITING`, `ALL CLEAR` or `OFFLINE`. */
   chip: string
+  /** The portals the chip counts, in rail order: the red ones, or the waiting ones; else none. */
+  counted: Portal[]
   /** The portal the ticker names, which its click opens; null when it names none. */
   portal: Portal | null
   /** The ticker: what it names (a portal, or the next due item's title; '' for nothing), the
@@ -94,7 +103,7 @@ export interface ConsoleStatus {
   count: { sign: '+' | '−'; at: Date } | null
 }
 
-const QUIET = { portal: null, name: '', words: '', time: null, count: null }
+const QUIET = { counted: [], portal: null, name: '', words: '', time: null, count: null }
 
 /**
  * The strip's status from the portals in rail order, their `due` views, whether core is reached
@@ -115,11 +124,12 @@ export function consoleStatus(
   if (first !== undefined) {
     const named = { portal: first, name: first.name, words: first.state.word, time: null }
     if (red.length === 0) {
-      return { ...named, level: 'waiting', chip: `${String(waiting.length)} WAITING`, count: null }
+      const chip = `${String(waiting.length)} WAITING`
+      return { ...named, level: 'waiting', chip, counted: waiting, count: null }
     }
     const late = dues.find((d) => d.portal === first.id && d.at !== null && d.at <= now)?.at ?? null
     const count = late === null ? null : { sign: '+' as const, at: late }
-    return { ...named, level: 'red', chip: `${String(red.length)} RED`, count }
+    return { ...named, level: 'red', chip: `${String(red.length)} RED`, counted: red, count }
   }
   const next = nextDue(dues, now)
   const clear = { level: 'clear', chip: 'ALL CLEAR' } as const

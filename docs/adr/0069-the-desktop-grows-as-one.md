@@ -1,6 +1,6 @@
 # 0069. A portal lives in the console, and the desktop grows and falls as one
 
-- Status: Accepted (2026-11-26: the owner's answers, and the ask to build them); superseded in part by [0070](0070-a-window-is-never-resized-on-its-way.md) and [0071](0071-tiles-keep-their-rows.md)
+- Status: Accepted (2026-11-26: the owner's answers, and the ask to build them); superseded in part by [0070](0070-a-window-is-never-resized-on-its-way.md) and [0071](0071-tiles-keep-their-rows.md); amended in part by [0073](0073-expand-only-when-it-grows.md) (decisions 2 and 6)
 - Date: 2026-11-26
 - Deciders: Benny (owner: walked the desktop on 2026-11-26, asked for it to grow as one and for the tiles to fall into place, and answered ten questions that day); drafted by Claude from those answers and the code as built
 - Supersedes in part: [0030](0030-the-desktop-scene.md) (the stage as a body's place), [0031](0031-the-hub-screen.md) (a portal's page on the hub screen), [0038](0038-the-console-and-pinned-bodies.md) (decision 6: where kept bodies sit; decision 8: motion only stops under reduced motion), [0040](0040-one-list-for-what-sits-on-the-desktop.md) (rows of three, the four-row cap) and [0046](0046-a-kept-body-can-be-moved.md) (decision 3: the flow ignores placed bodies)

@@ -1,15 +1,16 @@
 // Red Light's widget (#491, #588; the console's Red Light pane, #701): first the alarm (what is
 // red, since when, the time since counting every second, and what ends it; with nothing red, what
-// is next and when), then its rule as three chips, the rules as a table, every bulb by room as a
-// lamp, the last 14 days, and the score folded under one line when the body is narrow. The same
-// body from a 340 px widget to the console's 656 px pane. It never ends a lock and has no Not
-// today: giving up lives in Telegram and the hub.
+// is next and when) with its rule as three chips, then the last 7 days' outcomes (dodged, late and
+// failed, the 14 days' strip and the newest runs), the rules as a table, every bulb by room as a
+// lamp, and all time folded under one button. The same body from a 340 px widget to the console's
+// 656 px pane. It never ends a lock and has no Not today: giving up lives in Telegram and the hub.
 import { CoreError } from '@silas/sdk/client'
 import { useConnection, useCore, useOwner, useQuery } from '@silas/sdk/react'
 import {
   Button,
   COMPACT_STATE_TEXT,
   COMPACT_STATE_TONE,
+  Num,
   StaleBadge,
   Stat,
   useWidgetPage,
@@ -18,10 +19,10 @@ import {
 } from '@silas/ui'
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { z } from 'zod'
-import { score, updated, type Bulb, type Score } from '../contract.ts'
-import { duration, scoreLine } from '../line.ts'
+import { score, updated, type DayMark, type Outcome, type Score } from '../contract.ts'
+import { redTime, scoreLine } from '../line.ts'
 import { manifest } from '../manifest.ts'
-import { quiet, Rules } from './rules.tsx'
+import { plainChip, quiet, Rules } from './rules.tsx'
 
 /** Core's nudge list as a portal that listens to core's nudge events reads it (#145, #588). */
 const NudgeList = z.object({
@@ -164,25 +165,46 @@ function useWide(page: boolean): [boolean, (el: HTMLDivElement | null) => void] 
 
 const SOON_MS = 30 * 60_000
 const DAY_LETTERS = ['S', 'M', 'T', 'W', 'T', 'F', 'S']
-/** A day of the last 14: red, dodged (warm), nothing; never green, a dodged day is plain light. */
-const DAY_FILL: Record<Bulb, string> = {
-  red: 'var(--wb-tone-bad)',
-  warm: 'color-mix(in srgb, var(--wb-text) 24%, transparent)',
-  grey: 'var(--wb-track)',
+const OUTCOMES: readonly Outcome[] = ['dodged', 'late', 'failed']
+const OUTCOME_WORD: Record<Outcome, string> = { dodged: 'Dodged', late: 'Late', failed: 'Failed' }
+const OUTCOME_SUB: Record<Outcome, string> = {
+  dodged: 'done before the time',
+  late: 'done after the light went red',
+  failed: 'never done',
 }
-const MEASURE_WORD = { dodged: 'Dodged', fixed: 'Turned off' } as const
-const weekDay = new Intl.DateTimeFormat(undefined, {
+/** Colour is state: late is amber, failed red; a dodge stays plain text, never green. */
+const OUTCOME_TONE = { dodged: undefined, late: 'warn', failed: 'bad' } as const
+/** A day of the strip by its mark; a dodged day is plain light, never green. */
+const MARK_FILL: Record<DayMark, string> = {
+  dodged: 'color-mix(in srgb, var(--wb-text) 24%, transparent)',
+  late: 'var(--wb-tone-warn)',
+  failed: 'var(--wb-tone-bad)',
+  red: 'var(--wb-tone-bad)',
+  none: 'var(--wb-track)',
+}
+const MARK_WORD: Record<DayMark, string> = {
+  dodged: 'dodged',
+  late: 'late',
+  failed: 'failed',
+  red: 'red now',
+  none: 'nothing due',
+}
+const MEASURE_WORD = { dodged: 'dodged', fixed: 'late' } as const
+/** How many recent runs show before "Show N more". */
+const RECENT_SHOWN = 5
+// A "YYYY-MM-DD" day read at UTC midnight and written in UTC, so it stays that day anywhere.
+const dayMonth = new Intl.DateTimeFormat(undefined, {
   day: 'numeric',
   month: 'short',
   timeZone: 'UTC',
 })
-
-const fastest = (seconds: number | null) =>
-  seconds === null
-    ? '--'
-    : seconds < 60
-      ? `${String(seconds)} s`
-      : duration(Math.ceil(seconds / 60))
+const weekdayOf = new Intl.DateTimeFormat(undefined, {
+  weekday: 'short',
+  day: 'numeric',
+  month: 'short',
+  timeZone: 'UTC',
+})
+const utc = (day: string) => new Date(`${day}T00:00:00Z`)
 
 /** "01:02:03": hours, minutes and seconds between two times, never below zero. */
 export function hms(from: number, to: number): string {
@@ -191,12 +213,12 @@ export function hms(from: number, to: number): string {
     .map((n) => String(n).padStart(2, '0'))
     .join(':')
 }
-/** "2026-11-19" in the owner's zone. */
-const dayIn = (at: Date, timeZone: string | undefined) =>
-  new Intl.DateTimeFormat('en-CA', { timeZone }).format(at)
 /** The day `days` after a "YYYY-MM-DD" day. */
 const addDays = (day: string, days: number) =>
   new Date(Date.parse(`${day}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10)
+/** "Today", "Yesterday", else "Mon 23 Nov". */
+const dayWord = (day: string, today: string) =>
+  day === today ? 'Today' : day === addDays(today, -1) ? 'Yesterday' : weekdayOf.format(utc(day))
 
 const muted: CSSProperties = { color: 'var(--wb-text-muted)', margin: 0, fontSize: 12 }
 const capStyle: CSSProperties = {
@@ -314,134 +336,270 @@ function Alarm({
   )
 }
 
-/** The last 14 days from the score, red or dodged, with the counts in the number face. */
-function Days({ s, today }: { s: Score; today: string }) {
-  const week1 = useQuery(score, { week: addDays(today, -7) })
-  const week2 = useQuery(score, { week: addDays(today, -14) })
-  const byDay = new Map<string, Bulb>()
-  for (const w of [week2.data, week1.data, s])
-    for (const b of w?.bulbs ?? []) byDay.set(b.day, b.bulb)
-  const days = [...byDay]
-    .filter(([day]) => day <= today)
-    .sort(([a], [b]) => a.localeCompare(b))
-    .slice(-14)
-  const red = days.filter(([, b]) => b === 'red').length
-  const dodged = days.filter(([, b]) => b === 'warm').length
-  const columns = `repeat(${String(Math.max(days.length, 1))}, minmax(0, 1fr))`
+/** One outcome's count: amber or red by its tone above zero, a zero muted, a dodge plain text. */
+function OutcomeStat({ outcome, count }: { outcome: Outcome; count: number }) {
+  const tone = count > 0 ? OUTCOME_TONE[outcome] : undefined
   return (
-    <section aria-label="Last 14 days" data-days="" style={{ display: 'grid', gap: 6 }}>
-      <p style={{ ...capStyle, display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-        <span>Last 14 days</span>
-        <span style={{ ...number, letterSpacing: 0, textTransform: 'none' }} data-days-count="">
-          {dodged} dodged · {red} red
-        </span>
-      </p>
-      <div style={{ display: 'grid', gridTemplateColumns: columns, gap: 3 }}>
-        {days.map(([day, bulb]) => (
-          <span
-            key={day}
-            title={day}
-            data-day={bulb}
-            style={{
-              height: 22,
-              borderRadius: 2,
-              background: day === today && bulb === 'grey' ? 'transparent' : DAY_FILL[bulb],
-              boxShadow:
-                day === today && bulb === 'grey'
-                  ? 'inset 0 0 0 1px var(--wb-text-muted)'
-                  : undefined,
-            }}
-          />
+    <div data-outcome={outcome} data-tone={count === 0 ? 'muted' : (tone ?? 'plain')}>
+      <Stat
+        label={OUTCOME_WORD[outcome]}
+        value={count === 0 ? <span style={{ color: 'var(--wb-text-muted)' }}>0</span> : count}
+        sub={OUTCOME_SUB[outcome]}
+        {...(tone === undefined ? {} : { tone })}
+      />
+    </div>
+  )
+}
+
+/** A run's outcome as a small chip in its tone; a dodge's plain. */
+function OutcomeChip({ outcome }: { outcome: Outcome }) {
+  const tone = OUTCOME_TONE[outcome]
+  const color = tone === undefined ? null : `var(--wb-tone-${tone})`
+  return (
+    <span
+      data-chip={outcome}
+      style={{
+        ...plainChip,
+        minHeight: 20,
+        fontSize: 11,
+        fontWeight: 600,
+        ...(color === null
+          ? {}
+          : { color, borderColor: `color-mix(in srgb, ${color} 40%, transparent)` }),
+      }}
+    >
+      {OUTCOME_WORD[outcome]}
+    </span>
+  )
+}
+
+/**
+ * The 14 days as blocks, each filled by its worst outcome (red with a ring while its light is red
+ * now), today outlined, the newest 7 (the period) set apart from the 7 before, the day letters
+ * under them and a legend of the three fills.
+ */
+function Strip({ days, today }: { days: Score['days']; today: string }) {
+  const week: CSSProperties = {
+    display: 'grid',
+    gridTemplateColumns: 'repeat(7, minmax(0, 1fr))',
+    gap: 3,
+  }
+  const halves = [
+    { key: 'before', days: days.slice(0, 7) },
+    { key: 'period', days: days.slice(7) },
+  ]
+  return (
+    <div data-days="" style={{ display: 'grid', gap: 6 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12 }}>
+        {halves.map((half) => (
+          <div key={half.key} style={week}>
+            {half.days.map(({ day, mark }) => (
+              <span
+                key={day}
+                title={`${weekdayOf.format(utc(day))}: ${MARK_WORD[mark]}`}
+                data-day={mark}
+                data-today={day === today ? '' : undefined}
+                style={{
+                  height: 22,
+                  borderRadius: 2,
+                  background: MARK_FILL[mark],
+                  outline:
+                    mark === 'red'
+                      ? '1.5px solid var(--wb-tone-bad)'
+                      : day === today
+                        ? '1px solid var(--wb-text-muted)'
+                        : undefined,
+                  outlineOffset: 1,
+                }}
+              />
+            ))}
+            {half.days.map(({ day }) => (
+              <span
+                key={`${day} letter`}
+                aria-hidden
+                style={{
+                  ...number,
+                  fontSize: 10,
+                  color: 'var(--wb-text-muted)',
+                  textAlign: 'center',
+                }}
+              >
+                {DAY_LETTERS[utc(day).getUTCDay()]}
+              </span>
+            ))}
+          </div>
         ))}
       </div>
-      <div
-        aria-hidden
-        style={{ ...number, display: 'grid', gridTemplateColumns: columns, gap: 3, fontSize: 10 }}
-      >
-        {days.map(([day]) => (
-          <span key={day} style={{ color: 'var(--wb-text-muted)', textAlign: 'center' }}>
-            {DAY_LETTERS[new Date(`${day}T00:00:00Z`).getUTCDay()]}
+      <p style={{ ...muted, display: 'flex', flexWrap: 'wrap', gap: 12 }} data-legend="">
+        {OUTCOMES.map((o) => (
+          <span key={o} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            <span
+              aria-hidden
+              style={{ width: 10, height: 10, borderRadius: 2, background: MARK_FILL[o] }}
+            />
+            {OUTCOME_WORD[o]}
           </span>
         ))}
+      </p>
+    </div>
+  )
+}
+
+/**
+ * The newest runs, one row each: the day, the goal, how it went and, for late and failed, how
+ * long its light was red. Where the owner finds the lights turned off and the goals never done.
+ */
+function Recent({
+  runs,
+  today,
+  nudges,
+}: {
+  runs: Score['recent']
+  today: string
+  nudges: readonly Nudge[] | null
+}) {
+  const [all, setAll] = useState(false)
+  if (runs.length === 0) return null
+  const more = runs.length - RECENT_SHOWN
+  const cell: CSSProperties = { padding: '3px 0 3px 10px', verticalAlign: 'middle' }
+  return (
+    <div data-recent="" style={{ display: 'grid', gap: 6 }}>
+      <p style={capStyle}>Recent</p>
+      <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: 12 }}>
+        <tbody>
+          {(all ? runs : runs.slice(0, RECENT_SHOWN)).map((r) => (
+            <tr key={`${r.nudge} ${r.day}`} data-run={r.outcome}>
+              <td style={{ ...cell, ...muted, paddingLeft: 0, whiteSpace: 'nowrap' }}>
+                {dayWord(r.day, today)}
+              </td>
+              <td style={{ ...cell, width: '100%', overflowWrap: 'anywhere' }}>
+                {goalsOf([r.nudge], nudges)}
+              </td>
+              <td style={cell}>
+                <OutcomeChip outcome={r.outcome} />
+              </td>
+              <td style={{ ...cell, ...muted, whiteSpace: 'nowrap', textAlign: 'right' }}>
+                {r.redSeconds !== null && (
+                  <>
+                    red <Num>{redTime(r.redSeconds)}</Num>
+                  </>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {more > 0 && (
+        <Button
+          style={{ ...quiet, justifySelf: 'start' }}
+          aria-expanded={all}
+          onClick={() => {
+            setAll(!all)
+          }}
+        >
+          {all ? 'Show fewer' : `Show ${String(more)} more`}
+        </Button>
+      )}
+    </div>
+  )
+}
+
+/**
+ * The last 7 days (the owner's finding of 2026-11-27): the three outcomes in one row at every
+ * width, how long the late lights were red, the 7 days before, the runs no light was held in, the
+ * 14 days' strip and the newest runs. Every number is the server's.
+ */
+function Outcomes({ s, nudges }: { s: Score; nudges: readonly Nudge[] | null }) {
+  const { period, last7, previous7 } = s
+  const late = last7.lateSeconds
+  return (
+    <section aria-label="Last 7 days" data-outcomes="" style={{ display: 'grid', gap: 10 }}>
+      <p style={{ ...capStyle, display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+        <span>Last 7 days</span>
+        <span style={{ fontWeight: 400, letterSpacing: 0, textTransform: 'none' }} data-period="">
+          {dayMonth.format(utc(period.from))} to {dayMonth.format(utc(period.to))}
+        </span>
+      </p>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10 }}>
+        {OUTCOMES.map((o) => (
+          <OutcomeStat key={o} outcome={o} count={last7[o]} />
+        ))}
       </div>
+      {late !== null && (
+        <p style={muted} data-late="">
+          {last7.late === 1 ? (
+            <>
+              The late light was red <Num>{redTime(late.typical)}</Num>
+            </>
+          ) : (
+            <>
+              Late lights were red <Num>{redTime(late.typical)}</Num> typically · fastest{' '}
+              <Num>{redTime(late.fastest)}</Num> · longest <Num>{redTime(late.longest)}</Num>
+            </>
+          )}
+        </p>
+      )}
+      {previous7.dodged + previous7.late + previous7.failed > 0 && (
+        <p style={muted} data-previous="">
+          The 7 days before: <Num>{previous7.dodged}</Num> dodged · <Num>{previous7.late}</Num> late
+          · <Num>{previous7.failed}</Num> failed
+        </p>
+      )}
+      {last7.unlit > 0 && (
+        <p style={muted} data-unlit="">
+          <Num>{last7.unlit}</Num> more came due with no light held
+        </p>
+      )}
+      <Strip days={s.days} today={period.to} />
+      <Recent runs={s.recent} today={period.to} nudges={nudges} />
     </section>
   )
 }
 
-/** The score: one line with the week's numbers; its panels open from it, or show when wide. */
-function ScorePart({ s, wide }: { s: Score; wide: boolean }) {
+/** All time, folded behind one quiet button at every width. */
+function AllTime({ s, wide }: { s: Score; wide: boolean }) {
   const [open, setOpen] = useState(false)
-  const record = s.recordWeek
-  const measure = record?.measure ?? 'dodged'
-  const shown = wide || open
+  const all = s.allTime
+  const record = all.recordWeek
   return (
-    <section aria-label="Score" data-score="" style={{ display: 'grid', gap: 10 }}>
-      <p
-        data-strip=""
-        style={{
-          ...muted,
-          display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          gap: 10,
-          color: 'var(--wb-text-secondary)',
+    <section aria-label="All time" data-all-time="" style={{ display: 'grid', gap: 10 }}>
+      <Button
+        style={{ ...quiet, justifySelf: 'start' }}
+        aria-expanded={open}
+        onClick={() => {
+          setOpen(!open)
         }}
       >
-        <span style={capStyle}>Score</span>
-        <span>
-          <span style={{ ...number, color: 'var(--wb-text)' }}>{s.dodged}</span> dodged
-        </span>
-        <span>
-          <span style={{ ...number, color: 'var(--wb-text)' }}>{s.redMinutes}</span> red min
-        </span>
-        <span>
-          <span style={{ ...number, color: 'var(--wb-text)' }}>{s.fixed}</span> fixed
-        </span>
-        {!wide && (
-          <Button
-            style={{ ...quiet, marginLeft: 'auto' }}
-            aria-expanded={open}
-            onClick={() => {
-              setOpen(!open)
-            }}
-          >
-            {open ? 'Less' : 'Score ›'}
-          </Button>
-        )}
-      </p>
-      {shown && (
+        {open ? 'Less' : 'All time ›'}
+      </Button>
+      {open && (
         <div
+          data-panels=""
           style={{
             display: 'grid',
-            gridTemplateColumns: `repeat(${wide ? '3' : '2'}, minmax(0, 1fr))`,
+            gridTemplateColumns: `repeat(${wide ? '4' : '2'}, minmax(0, 1fr))`,
             gap: 10,
           }}
-          data-panels=""
         >
+          <Stat label="Dodged" value={all.dodged} />
+          <Stat label="Late" value={all.late} />
+          <Stat label="Failed" value={all.failed} />
           <Stat
-            label={`${MEASURE_WORD[measure]} this week`}
-            value={s[measure]}
+            label="Fastest late"
+            value={all.fastestLateSeconds === null ? '--' : redTime(all.fastestLateSeconds)}
+          />
+          <Stat label="Red over 4 h" value={all.longRed} />
+          <Stat
+            label="Best week"
+            value={record === null ? '--' : record.count}
             sub={
               record === null
-                ? 'no record week yet'
-                : `record ${String(record.count)}, week of ${weekDay.format(new Date(`${record.week}T00:00:00Z`))}`
+                ? 'no week yet'
+                : `${MEASURE_WORD[record.measure]}, week of ${dayMonth.format(utc(record.week))}`
             }
           />
-          <Stat
-            label="Red minutes"
-            value={s.redMinutes}
-            sub={`last week ${String(s.lastWeekRedMinutes)}`}
-          />
-          <Stat label="Turned off" value={s.fixedAllTime} sub="all time" />
-          <Stat label="Dodged" value={s.dodgedAllTime} sub="all time" />
-          <Stat label="Fastest fix" value={fastest(s.fastestFixEverSeconds)} sub="ever" />
-          <Stat label="Red over 4 h" value={s.longRed} sub="all time" />
+          <Stat label="Clean weeks" value={all.cleanWeeks} />
         </div>
-      )}
-      {shown && (
-        <p style={muted}>
-          This week: fixed {s.fixed} · gave up {s.gaveUp} · clean weeks {s.cleanWeeks}
-        </p>
       )}
     </section>
   )
@@ -466,7 +624,7 @@ export default function Widget() {
         : { value: '--' }
       : empty
         ? { value: '--', state: COMPACT_STATE_TEXT.empty, tone: COMPACT_STATE_TONE.empty }
-        : { value: line.value, tone: line.tone }
+        : line
   // The next deadline of a nudge whose lock is on, and its goal.
   const next = (nudges ?? [])
     .filter((n) => n.lock && n.nextStart !== null)
@@ -512,9 +670,9 @@ export default function Widget() {
             now={now}
             timeZone={owner?.timeZone}
             wide={wide}
+            beforeRules={!empty && <Outcomes s={s} nudges={nudges} />}
           />
-          {!empty && <Days s={s} today={dayIn(now, owner?.timeZone)} />}
-          {!empty && <ScorePart s={s} wide={wide} />}
+          {!empty && <AllTime s={s} wide={wide} />}
         </div>
       )}
     </WidgetFrame>

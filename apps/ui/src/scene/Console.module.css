@@ -61,7 +61,9 @@
   color: var(--wb-text-faint);
 }
 
+/* Over the rail and the pane, so the chip's list, which it holds, is over the rail's rows. */
 .strip {
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: var(--strip-gap);
@@ -131,6 +133,107 @@
 
 .chip[data-level='offline'] {
   color: var(--wb-tone-neutral);
+}
+
+/* The status the chip says, one item of the strip whether the chip is a button or not. */
+.status {
+  display: inline-flex;
+  flex: none;
+}
+
+/* While it counts portals the chip is a button (chip.tsx): its tint deepens under the pointer and
+   while its list is open; its focus ring is the strip's. */
+button.chip {
+  background: none;
+  font-family: inherit;
+  line-height: inherit;
+  cursor: pointer;
+}
+
+button.chip[data-level='red']:hover,
+.chip[data-level='red'][aria-expanded='true'] {
+  border-color: color-mix(in srgb, var(--wb-tone-bad) 70%, transparent);
+  background: color-mix(in srgb, var(--wb-tone-bad) 20%, transparent);
+}
+
+button.chip[data-level='waiting']:hover,
+.chip[data-level='waiting'][aria-expanded='true'] {
+  border-color: color-mix(in srgb, var(--wb-tone-warn) 65%, transparent);
+  background: color-mix(in srgb, var(--wb-tone-warn) 16%, transparent);
+}
+
+/* The chip's list (chip.tsx): under the strip, in the rail's column, over the rail's rows and
+   never over the pane, where a body's window or the prompt's result sits. A floating surface: an
+   opaque plate, a hairline, the card's radius and the window's one soft shadow. */
+.chipList {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-sizing: border-box;
+  padding: 10px 6px 6px;
+  overflow-y: auto;
+  border: 1px solid var(--wb-window-border);
+  border-radius: var(--wb-card-radius);
+  background: var(--wb-menu-bg);
+  box-shadow: var(--wb-window-shadow);
+  white-space: normal;
+}
+
+.chipList .cap {
+  padding: 0 6px;
+}
+
+.chipList ul {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A row: the portal's glyph, then its name over its own line in its tone. It opens the portal. */
+.chipRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 6px;
+  border: 0;
+  border-radius: var(--wb-control-radius);
+  background: none;
+  color: var(--wb-text-secondary);
+  font: 500 13px/1.35 var(--wb-font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+
+.chipRow:hover {
+  background: var(--wb-control-hover-bg);
+}
+
+.chipRow > svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--wb-text-muted);
+}
+
+.chipWhy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.chipWhy b {
+  font-weight: 600;
+  color: var(--wb-text);
+}
+
+.chipWhy > span {
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
 
 .dot {

@@ -6,8 +6,16 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { WIDGETS } from '../widgets.gen.ts'
-import { FOCUS_CHANNEL, FocusChrome, PLACE_EVENT, viewOf, type FocusPlace } from './focus.ts'
+import { WIDE, WIDGETS } from '../widgets.gen.ts'
+import {
+  expands,
+  FOCUS_CHANNEL,
+  FocusChrome,
+  PLACE_EVENT,
+  viewOf,
+  type FocusPlace,
+  type WideSize,
+} from './focus.ts'
 
 /** The widest a frame's own width may be under a slot, its plate's padding round it (#472). */
 const SLOT_ROOM = 720 - 2 * 16
@@ -94,7 +102,7 @@ describe('the focus view (#392)', () => {
       document.body.append(root)
       render(
         <CoreProvider client={client()} queryClient={createQueryClient()}>
-          <FocusChrome plugin={id} root={root} place={place}>
+          <FocusChrome plugin={id} root={root} place={place} wide={WIDE[id]}>
             <Widget />
           </FocusChrome>
         </CoreProvider>,
@@ -103,11 +111,15 @@ describe('the focus view (#392)', () => {
       expect(await screen.findByRole('button', { name: /^Close / })).toBeTruthy()
       expect(root.querySelector('[data-place]')?.getAttribute('data-place')).toBe(place)
       expect(root.querySelector('section h1')?.textContent).toBeTruthy()
+      // Every body declares its `sizes.wide` (ADR-0069), which the generated list carries.
+      expect(WIDE[id]).toBeDefined()
       // In the console, one Expand control, pressed while grown, where it reads Shrink (ADR-0069);
-      // under a slot there is no console round it to grow.
+      // in the pane only when growing changes the console's shape; under a slot there is no
+      // console round it to grow.
       const expand = screen.queryAllByRole('button', { name: /^(Expand|Shrink)$/ })
-      if (place === 'slot') expect(expand).toHaveLength(0)
-      else {
+      if (place === 'slot' || (place === 'pane' && !expands(WIDE[id]))) {
+        expect(expand).toHaveLength(0)
+      } else {
         expect(expand.length).toBeGreaterThan(0)
         for (const b of expand) {
           expect(b.textContent).toBe('⤢')
@@ -139,7 +151,10 @@ describe('the focus view (#392)', () => {
     },
   )
 
-  const zorbulon = (place: FocusPlace, width = 300) => {
+  /** A synthetic portal that asks for more than the pane grown, as most do. */
+  const BIGGER: WideSize = { width: 1000, height: 800 }
+  /** `wide` null: a portal with no sizes. */
+  const zorbulon = (place: FocusPlace, width = 300, wide: WideSize | null = BIGGER) => {
     const root = document.createElement('div')
     document.body.append(root)
     function Body() {
@@ -153,7 +168,7 @@ describe('the focus view (#392)', () => {
       )
     }
     render(
-      <FocusChrome plugin="zorbulon" root={root} place={place}>
+      <FocusChrome plugin="zorbulon" root={root} place={place} wide={wide ?? undefined}>
         <Body />
       </FocusChrome>,
       { container: root },
@@ -207,6 +222,35 @@ describe('the focus view (#392)', () => {
     expect(at()).toBe('pane')
     expect(screen.getByLabelText<HTMLInputElement>('Draft')).toBe(draft)
     expect(draft.value).toBe('Habit A')
+  })
+
+  it('offers Expand only when the portal asks for more than the pane, and a grown body keeps Shrink', () => {
+    // The pane's own 656 by 632 (SIZES_WIDE.least): wider or taller grows the console.
+    expect(expands({ width: 656, height: 632 })).toBe(false)
+    expect(expands({ width: 657, height: 632 })).toBe(true)
+    expect(expands({ width: 656, height: 633 })).toBe(true)
+    expect(expands(undefined)).toBe(false)
+    for (const wide of [{ width: 656, height: 632 }, null]) {
+      // In the pane: growing would change nothing, so the frame draws no control for it.
+      const at = zorbulon('pane', 300, wide)
+      expect(screen.queryByRole('button', { name: /^(Expand|Shrink)$/ })).toBeNull()
+      expect(screen.getByRole('button', { name: 'Close Zorbulon' })).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Keep open' })).toBeTruthy()
+      // A body the shell grew all the same (a home whose sizes changed) keeps its way back.
+      shellSays('grown')
+      expect(at()).toBe('grown')
+      const shrink = screen.getByRole('button', { name: 'Shrink' })
+      expect(shrink.getAttribute('aria-pressed')).toBe('true')
+      fireEvent.click(shrink)
+      expect(at()).toBe('pane')
+      expect(screen.queryByRole('button', { name: /^(Expand|Shrink)$/ })).toBeNull()
+      cleanup()
+    }
+    // Larger: the control is there in the pane.
+    zorbulon('pane', 300, { width: 656, height: 760 })
+    expect(screen.getByRole('button', { name: 'Expand' }).getAttribute('aria-pressed')).toBe(
+      'false',
+    )
   })
 
   it('opens under a slot as an opaque plate with no Expand (#472)', async () => {

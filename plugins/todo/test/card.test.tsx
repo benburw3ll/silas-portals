@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // To-do's console card (ADR-0032, #1315), the `card` glance view: what was done today of what is
-// planned, with a thin line filled by it, and what is on now or next with how many wait in the
-// Backlog. Time's up is the one amber state. Synthetic data only.
+// planned, with a thin line filled by it, and what is on now, else the Backlog task that has
+// waited longest, else next, with how many wait in the Backlog. Time's up is the one amber state.
+// Synthetic data only.
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
@@ -10,6 +11,7 @@ import { createElement } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { z } from 'zod'
 import { board, Board, type Session, type Task } from '../contract.ts'
+import { lineGlance, nowGlance } from '../glance.ts'
 import { manifest } from '../manifest.ts'
 import { cardNow, doneShare } from '../ui/card.tsx'
 import { cards } from '../ui/index.tsx'
@@ -108,9 +110,70 @@ const RUNNING: Session = {
   pausedAt: null,
 }
 
+/** Backlog tasks: the one made first has waited longest; a done one waits no more. */
+const OLDEST: Task = {
+  ...NEXT,
+  id: 't7',
+  title: 'Oldest example',
+  day: null,
+  createdAt: '2026-02-18T09:00:00.000Z',
+}
+const NEWER: Task = {
+  ...OLDEST,
+  id: 't3',
+  title: 'Newer example',
+  createdAt: '2026-02-25T09:00:00.000Z',
+}
+const DONE_EARLIER: Task = {
+  ...OLDEST,
+  id: 't0',
+  title: 'Done example',
+  status: 'done',
+  createdAt: '2026-01-05T09:00:00.000Z',
+  doneAt: '2026-03-02T10:00:00.000Z',
+}
+
 describe("To-do's console card", () => {
-  it('shows what is done today of what is planned, and the next task with its length', async () => {
-    showCard(COUNTS, { tasks: [NEXT], next: ['t1'] })
+  it('names the Backlog task that has waited longest, with how long, as the line and now views do', async () => {
+    showCard(COUNTS, { tasks: [NEXT, NEWER, OLDEST, DONE_EARLIER], next: ['t1'] })
+    const card = await screen.findByRole('group', { name: 'To-do at a glance' })
+    expect(panes(card)).toEqual([
+      { pane: 'done', text: ['1 of 4', 'done today'] },
+      { pane: 'now', text: ['Oldest example', 'waiting 12 days · 7 in the Backlog'] },
+    ])
+    // On its first day; the console's line and its `now` view say the same.
+    const first = Board.parse(
+      boardOf({ ...COUNTS, oldestBacklogDays: 0 }, { tasks: [NEXT, OLDEST], next: ['t1'] }),
+    )
+    const now = Date.parse('2026-03-02T14:25:00.000Z')
+    expect(cardNow(first, now)).toEqual({
+      title: 'Oldest example',
+      detail: 'waiting since today',
+      waits: false,
+    })
+    expect(lineGlance(first, new Date(now))).toEqual({
+      value: 'Oldest example',
+      state: 'waiting since today',
+      tone: 'neutral',
+    })
+    expect(nowGlance(first, new Date(now))).toEqual({
+      title: 'Oldest example',
+      at: null,
+      state: 'waiting since today',
+    })
+    // A running timer still wins while it runs.
+    const running = { ...first, running: RUNNING }
+    expect(cardNow(running, now)).toEqual({
+      title: 'Example task',
+      detail: '10:00 left',
+      waits: false,
+    })
+    expect(lineGlance(running, new Date(now))?.value).toBe('Example task')
+    expect(nowGlance(running, new Date(now)).title).toBe('Example task')
+  })
+
+  it('shows what is done today of what is planned, and with an empty Backlog the next task with its length', async () => {
+    showCard(COUNTS, { tasks: [NEXT, DONE_EARLIER], next: ['t1'] })
     const card = await screen.findByRole('group', { name: 'To-do at a glance' })
     expect(panes(card)).toEqual([
       { pane: 'done', text: ['1 of 4', 'done today'] },

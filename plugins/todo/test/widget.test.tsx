@@ -226,7 +226,7 @@ const dayTitle = (container: HTMLElement) =>
   container.querySelector('[data-day-title]')?.textContent ?? ''
 
 describe('the To-do widget at the pane width', () => {
-  it("shows today's list and the Backlog, each row with its length, and steps one day at a time", async () => {
+  it("shows today's list with each row's length and the Backlog, and steps one day at a time", async () => {
     atWidth(PANE)
     const core = coreWith()
     const { container } = show(core, createElement(Widget))
@@ -244,11 +244,10 @@ describe('the To-do widget at the pane width', () => {
       name: 'Start timer on Second example · 10 min',
     })
     expect(second.textContent).toBe('10 min')
-    // The Backlog beside it, with its own lengths, and nothing from the Backlog on today.
-    const later = within(backlogCol).getByRole('button', {
-      name: 'Start timer on Backlog example · 25 min',
-    })
-    expect(later.textContent).toBe('25 min')
+    // The Backlog beside it, its rows with no start of their own (it is in their moves), and
+    // nothing from the Backlog on today.
+    expect(within(backlogCol).getByText('Backlog example')).toBeTruthy()
+    expect(within(backlogCol).queryByRole('button', { name: /^Start timer/ })).toBeNull()
     expect(within(dayCol).queryByText('Backlog example')).toBeNull()
     expect(container.querySelectorAll('[data-primary]')).toHaveLength(1)
 
@@ -294,16 +293,47 @@ describe('the To-do widget at the pane width', () => {
     expect(dayTitle(container)).toMatch(/^Yesterday · Sun, /)
   })
 
-  it('starts a Backlog task on its timer in one press', async () => {
+  it("turns a Backlog task's timer wheel to set its length, and starts it from there", async () => {
     atWidth(PANE)
-    const core = coreWith().handle(start, ({ id }) => ({ ...RUNNING, taskId: id ?? null }))
-    show(core, createElement(Widget))
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'Start timer on Backlog example · 25 min' }),
-    )
+    const backlogTask = must(TASKS[2])
+    const core = coreWith()
+      .handle(update, ({ minutes }) => ({ ...backlogTask, blockMinutes: minutes ?? 15 }))
+      .handle(start, ({ id }) => ({ ...RUNNING, taskId: id ?? null }))
+    const { container } = show(core, createElement(Widget))
+    fireEvent.click(await screen.findByRole('button', { name: 'More for Backlog example' }))
+    const row = within(rowOf(container, 't3'))
+    const wheel = row.getByRole('listbox', { name: 'Timer length, minutes' })
+    const picked = () => within(wheel).getByRole('option', { selected: true }).textContent
+    // 5 to 120 in fives, the task's 25 marked as the pick.
+    expect(within(wheel).getAllByRole('option')).toHaveLength(24)
+    expect(picked()).toBe('25')
+    // The keys turn it a row at a time, or to either end; a click picks a row.
+    fireEvent.keyDown(wheel, { key: 'ArrowDown' })
+    expect(picked()).toBe('30')
+    fireEvent.keyDown(wheel, { key: 'End' })
+    expect(picked()).toBe('120')
+    fireEvent.keyDown(wheel, { key: 'Home' })
+    expect(picked()).toBe('5')
+    fireEvent.keyDown(wheel, { key: 'ArrowUp' })
+    expect(picked()).toBe('5')
+    // A mouse wheel's notch is one row.
+    fireEvent.wheel(wheel, { deltaY: 100 })
+    expect(picked()).toBe('10')
+    fireEvent.click(within(wheel).getByRole('option', { name: '45' }))
+    expect(picked()).toBe('45')
+    // Saved once the wheel rests, as one change of length, not one a row.
     await waitFor(() => {
-      expect(callsOf(core, 'todo.start')).toEqual([{ id: 't3' }])
+      expect(callsOf(core, 'todo.update')).toEqual([{ id: 't3', minutes: 45 }])
     })
+    // Start runs its timer at the pick.
+    fireEvent.click(row.getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(callsOf(core, 'todo.start')).toEqual([{ id: 't3', minutes: 45 }])
+    })
+    // A day's row keeps its own start.
+    expect(
+      screen.getByRole('button', { name: 'Start timer on Second example · 10 min' }),
+    ).toBeTruthy()
   })
 
   it('renames, changes the length, moves to another day or the Backlog, and drops from a row', async () => {
@@ -328,7 +358,9 @@ describe('the To-do widget at the pane width', () => {
     let row = await more()
     // Today's row offers no "Today": it is there already.
     expect(row.queryByRole('button', { name: 'Today' })).toBeNull()
-    fireEvent.click(row.getByRole('button', { name: '25 min' }))
+    // The timer wheel sets the length as the old chips did: one row, one change.
+    const wheel = row.getByRole('listbox', { name: 'Timer length, minutes' })
+    fireEvent.click(within(wheel).getByRole('option', { name: '25' }))
     await waitFor(() => {
       expect(callsOf(core, 'todo.update')).toEqual([{ id: 't2', minutes: 25 }])
     })

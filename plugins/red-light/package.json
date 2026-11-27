@@ -2,7 +2,7 @@
   "name": "@silas/plugin-red-light",
   "version": "0.1.0",
   "private": true,
-  "description": "Keeps the score of red lights dodged and fixed.",
+  "description": "Keeps the score of red lights dodged, late and failed.",
   "type": "module",
   "scripts": {
     "db:generate": "drizzle-kit generate",

@@ -1,16 +1,23 @@
 // The red-light score (#491), counted from the runs table and never judged. Pure functions over the
 // rows and the owner's days ("YYYY-MM-DD", already in the owner's time zone), so the tests pin
-// every rule with synthetic rows.
-import type { Bulb, RecordMeasure, Score } from '../contract.ts'
+// every rule with synthetic rows. It counts three outcomes over a rolling 7 days; a calendar
+// week's numbers (`weekOf`) are only for a caller that asks for a week.
+import type { Bulb, DayMark, Outcome, RecordMeasure, Score, WeekScore } from '../contract.ts'
+import { redTime } from '../line.ts'
 
 export interface Run {
   day: string
+  nudge: string
   startedAt: string | null
+  endedAt: string | null
   outcome: 'dodged' | 'fixed' | 'gave_up' | 'unlit' | null
   seconds: number | null
 }
 
 const DAY_MS = 86_400_000
+
+/** A run with no end is open this long from its start, a nudge's longest window; then it is lost. */
+export const OPEN_FOR_MS = DAY_MS
 
 /** `day` moved by `n` days. */
 export const addDays = (day: string, n: number): string =>
@@ -20,23 +27,117 @@ export const addDays = (day: string, n: number): string =>
 export const mondayOf = (day: string): string =>
   addDays(day, -((new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7))
 
-/** Red time counts in whole minutes, rounded up: a light that went red never counts as 0. */
-export const minutesOf = (seconds: number): number => Math.ceil(seconds / 60)
+/**
+ * How a run went, in the contract's words: stored `fixed` is late, `gave_up` failed. A run with no
+ * end is `open` while it started at `openFrom` or later (an ISO time, OPEN_FOR_MS before now);
+ * older, its end was lost, and a goal never recorded done failed. `unlit`: no light was held, so
+ * it is none of the three.
+ */
+export function wentOf(r: Run, openFrom: string): Outcome | 'open' | 'unlit' {
+  switch (r.outcome) {
+    case 'dodged':
+      return 'dodged'
+    case 'fixed':
+      return 'late'
+    case 'gave_up':
+      return 'failed'
+    case 'unlit':
+      return 'unlit'
+    case null:
+      return r.startedAt !== null && r.startedAt >= openFrom ? 'open' : 'failed'
+  }
+}
 
-const redSeconds = (rows: readonly Run[]): number =>
-  rows.reduce(
-    (n, r) => n + (r.outcome === 'fixed' || r.outcome === 'gave_up' ? (r.seconds ?? 0) : 0),
-    0,
-  )
+/** How long a late or failed run's light was red; null for a dodge, an unlit run or a lost end. */
+const redOf = (r: Run): number | null =>
+  r.outcome === 'fixed' || r.outcome === 'gave_up' ? r.seconds : null
+
+const redSeconds = (rows: readonly Run[]): number => rows.reduce((n, r) => n + (redOf(r) ?? 0), 0)
+
+/** The late runs' red seconds. */
+const lateSeconds = (rows: readonly Run[]): number[] =>
+  rows.flatMap((r) => (r.outcome === 'fixed' && r.seconds !== null ? [r.seconds] : []))
+
+/** The three outcomes and the unlit runs among `rows`; an open run counts in none. */
+export function countsOf(
+  rows: readonly Run[],
+  openFrom: string,
+): Omit<Score['last7'], 'lateSeconds'> {
+  const n = { dodged: 0, late: 0, failed: 0, unlit: 0 }
+  for (const r of rows) {
+    const went = wentOf(r, openFrom)
+    if (went !== 'open') n[went]++
+  }
+  return n
+}
+
+/** The middle of `ns`, the mean of the middle two rounded up for an even count; null for none. */
+export function median(ns: readonly number[]): number | null {
+  const sorted = [...ns].sort((a, b) => a - b)
+  const mid = Math.floor(sorted.length / 2)
+  if (sorted.length === 0) return null
+  if (sorted.length % 2 === 1) return sorted[mid] ?? null
+  return Math.ceil(((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2)
+}
+
+/** How long the late runs' lights were red: the middle one, the quickest, the longest; or null. */
+export function lateSecondsOf(rows: readonly Run[]): Score['last7']['lateSeconds'] {
+  const seconds = lateSeconds(rows)
+  const typical = median(seconds)
+  if (typical === null) return null
+  return { typical, fastest: Math.min(...seconds), longest: Math.max(...seconds) }
+}
 
 /**
- * A day's bulb: red for red seconds or a run still open, warm when a light was dodged and none went
- * red, grey when nothing was due or the day hasn't come. Today, an open run makes it red only while
- * a light is red now (`redNow`, #685): a run whose lock step was skipped holds no light. An open
- * run on an earlier day stays red, as before. A run's end stores how long its lock held as red
- * seconds, and a run no lock held is `unlit` (#685).
+ * A day's mark from its runs, worst first: `red` while one of them is open and a light is red
+ * now; else failed, late, dodged, or `none` when none of the three ended that day.
  */
-export function bulbOf(rows: readonly Run[], day: string, today: string, redNow = true): Bulb {
+export function markOf(rows: readonly Run[], openFrom: string, redNow: boolean): DayMark {
+  const went = new Set(rows.map((r) => wentOf(r, openFrom)))
+  if (redNow && went.has('open')) return 'red'
+  return (['failed', 'late', 'dodged'] as const).find((o) => went.has(o)) ?? 'none'
+}
+
+/** The 14 days ending `today`, oldest first, each with its mark. */
+export function daysOf(
+  rows: readonly Run[],
+  today: string,
+  openFrom: string,
+  redNow: boolean,
+): Score['days'] {
+  return Array.from({ length: 14 }, (_, i) => {
+    const day = addDays(today, i - 13)
+    const mine = rows.filter((r) => r.day === day)
+    return { day, mark: markOf(mine, openFrom, redNow) }
+  })
+}
+
+/** How many ended runs `recent` keeps (the contract's most). */
+const RECENT_RUNS = 10
+
+/**
+ * The newest ended runs, lost ones included (they failed), never an open or unlit one: newest
+ * first by day, then by when each ended (a lost one by its start).
+ */
+export function recentOf(rows: readonly Run[], openFrom: string): Score['recent'] {
+  const when = (r: Run) => r.endedAt ?? r.startedAt ?? ''
+  return rows
+    .flatMap((r) => {
+      const outcome = wentOf(r, openFrom)
+      return outcome === 'open' || outcome === 'unlit' ? [] : [{ r, outcome }]
+    })
+    .sort((a, b) => b.r.day.localeCompare(a.r.day) || when(b.r).localeCompare(when(a.r)))
+    .slice(0, RECENT_RUNS)
+    .map(({ r, outcome }) => ({ day: r.day, nudge: r.nudge, outcome, redSeconds: redOf(r) }))
+}
+
+/**
+ * A day's bulb in a calendar week's string (the `week` path, and the clean weeks' rule): red for
+ * red seconds or a run still open, warm when a light was dodged and none went red, grey when
+ * nothing was due or the day hasn't come. Today, an open run makes it red only while a light is
+ * red now (`redNow`, #685).
+ */
+function bulbOf(rows: readonly Run[], day: string, today: string, redNow = true): Bulb {
   if (day > today) return 'grey'
   const mine = rows.filter((r) => r.day === day)
   const open = mine.some((r) => r.outcome === null) && (day !== today || redNow)
@@ -45,12 +146,12 @@ export function bulbOf(rows: readonly Run[], day: string, today: string, redNow 
 }
 
 /** The week from `monday`: Monday to Sunday, each with its bulb. */
-export function bulbsOf(
+function bulbsOf(
   rows: readonly Run[],
   monday: string,
   today: string,
   redNow = true,
-): Score['bulbs'] {
+): WeekScore['bulbs'] {
   return Array.from({ length: 7 }, (_, i) => {
     const day = addDays(monday, i)
     return { day, bulb: bulbOf(rows, day, today, redNow) }
@@ -59,7 +160,7 @@ export function bulbsOf(
 
 /**
  * What the record week is measured by (#588): the week with the most dodged lights. It only grows
- * by meeting goals before their time; "most fixed" would grow by missing them. Change it here
+ * by meeting goals before their time; "most late" would grow by missing them. Change it here
  * alone to measure the record another way.
  */
 export const RECORD_MEASURE: RecordMeasure = 'dodged'
@@ -74,12 +175,12 @@ const smallest = (ns: readonly number[]): number | null =>
 export function recordWeekOf(
   rows: readonly Run[],
   measure: RecordMeasure = RECORD_MEASURE,
-): Score['recordWeek'] {
+): Score['allTime']['recordWeek'] {
   const counts = new Map<string, number>()
   for (const r of rows) {
     if (r.outcome === measure) counts.set(mondayOf(r.day), (counts.get(mondayOf(r.day)) ?? 0) + 1)
   }
-  let best: Score['recordWeek'] = null
+  let best: Score['allTime']['recordWeek'] = null
   for (const [week, count] of [...counts].sort(([a], [b]) => a.localeCompare(b))) {
     if (best === null || count > best.count) best = { week, measure, count }
   }
@@ -87,32 +188,9 @@ export function recordWeekOf(
 }
 
 /**
- * The all-time numbers (#588). `longRed` counts ended runs (fixed or given up) red over 4 hours:
- * an open run counts once it ends, so the number only ever grows. The open light's time is the
- * timer's.
- */
-export function allTimeOf(
-  rows: readonly Run[],
-): Pick<
-  Score,
-  'fixedAllTime' | 'dodgedAllTime' | 'longRed' | 'fastestFixEverSeconds' | 'recordWeek'
-> {
-  const fixes = rows.filter((r) => r.outcome === 'fixed')
-  return {
-    fixedAllTime: fixes.length,
-    dodgedAllTime: rows.filter((r) => r.outcome === 'dodged').length,
-    longRed: rows.filter(
-      (r) =>
-        (r.outcome === 'fixed' || r.outcome === 'gave_up') && (r.seconds ?? 0) > LONG_RED_SECONDS,
-    ).length,
-    fastestFixEverSeconds: smallest(fixes.flatMap((r) => (r.seconds === null ? [] : [r.seconds]))),
-    recordWeek: recordWeekOf(rows),
-  }
-}
-
-/**
- * Finished weeks (before this one) with every bulb warm or grey and at least three warm. Rows are
- * only added and closed, and an open run already counts red, so a finished week keeps its count.
+ * Finished calendar weeks (before this one) with every bulb warm or grey and at least three warm.
+ * Rows are only added and closed, and an open run already counts red, so a finished week keeps
+ * its count.
  */
 export function cleanWeeksOf(rows: readonly Run[], today: string): number {
   const current = mondayOf(today)
@@ -125,47 +203,96 @@ export function cleanWeeksOf(rows: readonly Run[], today: string): number {
   return clean
 }
 
-/** The week's numbers. */
+/**
+ * The all-time numbers (#588). `longRed` counts ended runs (late or failed) red over 4 hours: an
+ * open run counts once it ends, so the number only ever grows.
+ */
+export function allTimeOf(rows: readonly Run[], today: string, openFrom: string): Score['allTime'] {
+  const { dodged, late, failed } = countsOf(rows, openFrom)
+  return {
+    dodged,
+    late,
+    failed,
+    fastestLateSeconds: smallest(lateSeconds(rows)),
+    longRed: rows.filter((r) => (redOf(r) ?? 0) > LONG_RED_SECONDS).length,
+    cleanWeeks: cleanWeeksOf(rows, today),
+    recordWeek: recordWeekOf(rows),
+  }
+}
+
+/**
+ * The score's rolling part: today and the six days before by each run's own day, the seven before
+ * those to compare, the 14 days' marks, the newest runs and all time.
+ */
+export function rollingOf(
+  rows: readonly Run[],
+  today: string,
+  openFrom: string,
+  /** Whether a light is red now: an open run marks its day red only then. */
+  redNow: boolean,
+): Pick<Score, 'period' | 'last7' | 'previous7' | 'days' | 'recent' | 'allTime'> {
+  const from = addDays(today, -6)
+  const period = rows.filter((r) => r.day >= from && r.day <= today)
+  const before = rows.filter((r) => r.day >= addDays(from, -7) && r.day < from)
+  const { dodged, late, failed } = countsOf(before, openFrom)
+  return {
+    period: { from, to: today },
+    last7: { ...countsOf(period, openFrom), lateSeconds: lateSecondsOf(period) },
+    previous7: { dodged, late, failed },
+    days: daysOf(rows, today, openFrom, redNow),
+    recent: recentOf(rows, openFrom),
+    allTime: allTimeOf(rows, today, openFrom),
+  }
+}
+
+/** Red time counts in whole minutes, rounded up: a light that went red never counts as 0. */
+const minutesOf = (seconds: number): number => Math.ceil(seconds / 60)
+
+/**
+ * A calendar week's numbers, for a caller that sends `week`: exactly what the score answered
+ * before it counted a rolling 7 days, with the older all-time names taken from `allTime`.
+ */
 export function weekOf(
   rows: readonly Run[],
   monday: string,
   today: string,
   /** Whether a light is red now: today's open runs make its bulb red only then (#685). */
-  redNow = true,
-): Pick<
-  Score,
-  | 'week'
-  | 'dodged'
-  | 'fixed'
-  | 'gaveUp'
-  | 'fastestFixSeconds'
-  | 'redMinutes'
-  | 'lastWeekRedMinutes'
-  | 'bulbs'
-> {
+  redNow: boolean,
+  allTime: Score['allTime'],
+): WeekScore {
   const sunday = addDays(monday, 6)
   const week = rows.filter((r) => r.day >= monday && r.day <= sunday)
   const lastMonday = addDays(monday, -7)
   const last = rows.filter((r) => r.day >= lastMonday && r.day < monday)
-  const fixes = week.filter((r) => r.outcome === 'fixed' && r.seconds !== null)
   return {
     week: monday,
     dodged: week.filter((r) => r.outcome === 'dodged').length,
     fixed: week.filter((r) => r.outcome === 'fixed').length,
     gaveUp: week.filter((r) => r.outcome === 'gave_up').length,
-    fastestFixSeconds: smallest(fixes.map((r) => r.seconds ?? 0)),
+    fastestFixSeconds: smallest(lateSeconds(week)),
     redMinutes: minutesOf(redSeconds(week)),
     lastWeekRedMinutes: minutesOf(redSeconds(last)),
     bulbs: bulbsOf(rows, monday, today, redNow),
+    fixedAllTime: allTime.late,
+    dodgedAllTime: allTime.dodged,
+    fastestFixEverSeconds: allTime.fastestLateSeconds,
+    cleanWeeks: allTime.cleanWeeks,
+    longRed: allTime.longRed,
+    recordWeek: allTime.recordWeek,
   }
 }
 
-/** "Red lights: 2 dodged, 1 fixed, 14 minutes red.", or null for a day with no runs. */
-export function dailyLineOf(rows: readonly Run[], day: string): string | null {
+/**
+ * The day's line: "Red lights: 2 dodged, 1 late, 0 failed, red for 14 min." when a light was red
+ * that day, else the counts alone. An open run counts in none, and a day with none of the three
+ * (no runs, or only open and unlit ones) has no line.
+ */
+export function dailyLineOf(rows: readonly Run[], day: string, openFrom: string): string | null {
   const mine = rows.filter((r) => r.day === day)
-  if (mine.length === 0) return null
-  const dodged = mine.filter((r) => r.outcome === 'dodged').length
-  const fixed = mine.filter((r) => r.outcome === 'fixed').length
-  const minutes = minutesOf(redSeconds(mine))
-  return `Red lights: ${String(dodged)} dodged, ${String(fixed)} fixed, ${String(minutes)} ${minutes === 1 ? 'minute' : 'minutes'} red.`
+  const { dodged, late, failed } = countsOf(mine, openFrom)
+  // A day whose only runs are still open or held no light has none of the three to say.
+  if (dodged + late + failed === 0) return null
+  const counts = `Red lights: ${String(dodged)} dodged, ${String(late)} late, ${String(failed)} failed`
+  const red = redSeconds(mine)
+  return red > 0 ? `${counts}, red for ${redTime(red)}.` : `${counts}.`
 }

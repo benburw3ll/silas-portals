@@ -5,7 +5,7 @@
 // number, age, checks and one line of what it does, the day's merged ones folded under them, and
 // the repositories to watch folded at the foot. Board: board.tsx. Colour carries state: red only
 // for failing checks, runners all offline or a look that failed; amber only for what waits on the
-// owner; ready is quiet. In the panel family on its own; the page shows it in the console family
+// owner; ready is quiet. A draft keeps its checks' mark but never counts as failing. In the panel family on its own; the page shows it in the console family
 // in the pane and kept open, where it fills the window's width and scrolls inside it. In the grown
 // console (ADR-0069) Pulls sets the repositories side by side and Board shows every lane's column.
 import { bodyViewKey, NOT_SET_UP } from '@silas/sdk'
@@ -28,6 +28,7 @@ import {
   board,
   boards,
   boardsUpdated,
+  countsAsFailing,
   refresh,
   refreshBoards,
   RepoName,
@@ -387,7 +388,8 @@ function RepoPart({
   formats: Formats
 }) {
   const [merged, setMerged] = useState(false)
-  const failing = repo.open.filter((p) => p.checks === 'failing').length
+  // As the tile counts them: a draft's failing checks show on its row, never in the count.
+  const failing = repo.open.filter(countsAsFailing).length
   const counts: ReactNode[] = []
   if (repo.open.length > 0) {
     counts.push(
