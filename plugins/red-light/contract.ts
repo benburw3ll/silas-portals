@@ -50,6 +50,9 @@ const WeekScore = z.object({
   fixedAllTime: Count,
   dodgedAllTime: Count,
   fastestFixEverSeconds: Count.nullable(),
+  cleanWeeks: Count,
+  longRed: Count,
+  recordWeek: z.object({ week: z.iso.date(), measure: RecordMeasure, count: Count }).nullable(),
 })
 
 export const Score = z.object({

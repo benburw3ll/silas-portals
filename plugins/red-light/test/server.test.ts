@@ -25,6 +25,9 @@ const WEEK_KEYS = [
   'fixedAllTime',
   'dodgedAllTime',
   'fastestFixEverSeconds',
+  'cleanWeeks',
+  'longRed',
+  'recordWeek',
 ]
 
 function setup(calls?: Record<string, () => unknown>, timeZone = 'UTC') {
@@ -151,6 +154,9 @@ describe('red-light on the server', () => {
       fixedAllTime: 2,
       dodgedAllTime: 3,
       fastestFixEverSeconds: 300,
+      cleanWeeks: 0,
+      longRed: 0,
+      recordWeek: { measure: 'dodged' },
       // The rolling part comes too.
       last7: { dodged: 3, late: 1, failed: 1 },
     })

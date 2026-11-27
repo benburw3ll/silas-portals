@@ -276,6 +276,9 @@ export function weekOf(
     fixedAllTime: allTime.late,
     dodgedAllTime: allTime.dodged,
     fastestFixEverSeconds: allTime.fastestLateSeconds,
+    cleanWeeks: allTime.cleanWeeks,
+    longRed: allTime.longRed,
+    recordWeek: allTime.recordWeek,
   }
 }
 
