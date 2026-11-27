@@ -35,6 +35,7 @@ export const Strain = z.object({
 
 /** One day of the 7-day history; a day with no cycle has nulls. */
 export const HistoryDay = z.object({
+  /** The local date the cycle started on, at sleep onset: WHOOP's chart's day, as v0.1 dated it. */
   date: z.iso.date(),
   weekday: z.string(),
   cycle_id: id,
@@ -42,6 +43,11 @@ export const HistoryDay = z.object({
   strain: num,
   hrv_ms: num,
   resting_hr: num,
+  /**
+   * The day the owner woke into from the cycle's night: its local start plus 12 hours (#1296).
+   * Only a day with a cycle has one, and none in a snapshot stored before it was added.
+   */
+  day: z.iso.date().optional(),
 })
 
 export const Sleep = z.object({

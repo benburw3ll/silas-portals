@@ -22,7 +22,10 @@ export const snapshots = sqliteTable('whoop_snapshot', {
  * snapshot: read through whoop.days only, never logged. A row a day is small, so none is pruned.
  */
 export const days = sqliteTable('whoop_days', {
-  /** The history day (YYYY-MM-DD): the local date its WHOOP cycle started on. */
+  /**
+   * The day (YYYY-MM-DD) the owner woke into from the WHOOP cycle's night: the cycle's local
+   * start, at sleep onset, plus 12 hours (#1296), never the date it started.
+   */
   date: text('date').primaryKey(),
   /** Recovery score, 0-100. */
   recovery: real('recovery'),

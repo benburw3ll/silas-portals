@@ -17,12 +17,16 @@ export interface DayRow {
 }
 
 /**
- * The days a snapshot holds. Recovery and strain come from its 7-day history: a day per WHOOP
- * cycle, dated by the local date the cycle started on (server/snapshot.ts, as v0.1's WHistory).
- * The snapshot keeps one sleep, the last main sleep (naps skipped), and it goes on the history day
- * of the latest recovery's cycle, with that recovery: WHOOP opens a cycle when the owner falls
- * asleep and scores the cycle's recovery from that night's sleep, so the two share a day. With no
- * history day for that cycle, the sleep is kept nowhere. A day with no number at all is left out.
+ * The days a snapshot holds. Recovery and strain come from its 7-day history, a day per WHOOP
+ * cycle, each kept on the day the owner woke into from the cycle's night (`day`: its local start
+ * plus 12 hours, server/snapshot.ts), never on the date it started: WHOOP starts a cycle at sleep
+ * onset, so a night begun before midnight would put the morning's recovery and the day's strain
+ * on the day before. A history day with no `day` (one with no cycle, or a snapshot stored before
+ * the rule) is skipped, so no row is ever kept by its start date. The snapshot keeps one sleep,
+ * the last main sleep (naps skipped), and it goes on the day of the latest recovery's cycle, with
+ * that recovery: WHOOP scores a cycle's recovery from the night's sleep that opens it. Two cycles
+ * on one day (a nap read as a cycle) give the later one's numbers, a null never over a number. A
+ * day with no number at all is left out.
  */
 export function daysOf(data: Data): DayRow[] {
   const cycle = data.recovery.cycle_id
@@ -30,21 +34,34 @@ export function daysOf(data: Data): DayRow[] {
     cycle === null
       ? undefined
       : data.history.find((h) => h.cycle_id !== null && String(h.cycle_id) === String(cycle))
-  return data.history
-    .map((h) => {
-      const own = h === latest
-      return {
-        date: h.date,
-        recovery: h.recovery ?? (own ? data.recovery.score : null),
-        strain: h.strain,
-        sleepHours: own ? data.sleep.hours_slept : null,
-        sleepPct: own ? data.sleep.performance_pct : null,
-      }
-    })
-    .filter(
-      (d) =>
-        d.recovery !== null || d.strain !== null || d.sleepHours !== null || d.sleepPct !== null,
+  const byDay = new Map<string, DayRow>()
+  for (const h of data.history) {
+    if (h.day === undefined) continue
+    const own = h === latest
+    const row = {
+      date: h.day,
+      recovery: h.recovery ?? (own ? data.recovery.score : null),
+      strain: h.strain,
+      sleepHours: own ? data.sleep.hours_slept : null,
+      sleepPct: own ? data.sleep.performance_pct : null,
+    }
+    const was = byDay.get(h.day)
+    byDay.set(
+      h.day,
+      was === undefined
+        ? row
+        : {
+            date: h.day,
+            recovery: row.recovery ?? was.recovery,
+            strain: row.strain ?? was.strain,
+            sleepHours: row.sleepHours ?? was.sleepHours,
+            sleepPct: row.sleepPct ?? was.sleepPct,
+          },
     )
+  }
+  return [...byDay.values()].filter(
+    (d) => d.recovery !== null || d.strain !== null || d.sleepHours !== null || d.sleepPct !== null,
+  )
 }
 
 /**

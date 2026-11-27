@@ -121,6 +121,12 @@ function offsetMinutes(offset: string | null | undefined): number {
 }
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+/**
+ * How far into a cycle its day is woken into (#1296): WHOOP starts a cycle at sleep onset, so its
+ * local start plus 12 hours falls on the day the owner wakes into, whichever side of midnight
+ * the night began (22:40 and 00:30 both give the morning after).
+ */
+const WAKE_MS = 12 * 3_600_000
 const dayOf = (d: Date) => d.toISOString().slice(0, 10)
 const weekdayOf = (d: Date) => WEEKDAYS[d.getUTCDay()] ?? ''
 
@@ -149,6 +155,8 @@ export async function history(get: WhoopGet, now: Date): Promise<HistoryDay[]> {
         strain: roundIf(c.score, c.score?.strain, 1),
         hrv_ms: roundIf(r?.score, r?.score?.hrv_rmssd_milli, 1),
         resting_hr: r?.score?.resting_heart_rate ?? null,
+        // Not v0.1's: the day woken into, which whoop_days keys a day by (server/days.ts).
+        day: dayOf(new Date(local.getTime() + WAKE_MS)),
       }
     })
   const last = days.at(-1)
