@@ -41,6 +41,14 @@ export const Pull = z.object({
 })
 export type Pull = z.infer<typeof Pull>
 
+/**
+ * A pull request that counts as failing: its checks fail and it is no draft. A parked draft's
+ * failing checks never count or turn GitHub red (the owner, 2026-11-27); its row still shows
+ * them, marked as a draft.
+ */
+export const countsAsFailing = (p: Pick<Pull, 'checks' | 'draft'>): boolean =>
+  p.checks === 'failing' && !p.draft
+
 /** A repository's self-hosted runners: how many, how many online, how many on a job now. */
 export const Runners = z.object({
   total: z.int().min(0),
@@ -125,6 +133,7 @@ export const Snapshot = z.object({
   repos: z.array(Repo),
   totals: z.object({
     open: z.int().min(0),
+    /** Open pull requests whose checks fail, drafts left out (`countsAsFailing`). */
     failing: z.int().min(0),
     merged: z.int().min(0),
     runnersOnline: z.int().min(0),
@@ -620,7 +629,7 @@ export const updated = defineEvent({
 export const checksFailed = defineEvent({
   topic: 'github.checksFailed',
   description:
-    "Sent once when an open pull request's checks turn to failing, with its number and how many open pull requests are failing now.",
+    "Sent once when an open pull request's checks turn to failing, with its number and how many open pull requests are failing now. A draft's checks never send it or count.",
   payload: z.object({ number: z.int().min(1), failing: z.int().min(1), at: z.iso.datetime() }),
   retain: false,
 })

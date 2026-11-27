@@ -8,6 +8,7 @@ import { and, eq, like, notInArray } from 'drizzle-orm'
 import type { BatchItem } from 'drizzle-orm/batch'
 import {
   checksFailed,
+  countsAsFailing,
   pullMerged,
   RepoName,
   runnersChanged,
@@ -162,7 +163,7 @@ function totalsOf(repos: readonly Repo[]): View['totals'] {
   const runners = repos.flatMap((r) => (r.runners === null ? [] : [r.runners]))
   return {
     open: repos.reduce((n, r) => n + r.open.length, 0),
-    failing: repos.reduce((n, r) => n + r.open.filter((p) => p.checks === 'failing').length, 0),
+    failing: repos.reduce((n, r) => n + r.open.filter(countsAsFailing).length, 0),
     merged: repos.reduce((n, r) => n + r.merged.length, 0),
     runnersOnline: runners.reduce((n, r) => n + r.online, 0),
     runnersTotal: runners.reduce((n, r) => n + r.total, 0),
@@ -172,9 +173,9 @@ function totalsOf(repos: readonly Repo[]): View['totals'] {
 
 /**
  * The pull requests' rows after this look, the writes that get them there, and what turned:
- * open ones whose checks turned failing, and merges seen for the first time. A repository in
- * `quiet` (the first look, or one newly watched) is recorded without events, so switching the
- * portal on doesn't announce the past.
+ * open ones, no draft, whose checks turned failing, and merges seen for the first time. A
+ * repository in `quiet` (the first look, or one newly watched) is recorded without events, so
+ * switching the portal on doesn't announce the past.
  */
 function notePulls(
   ctx: PluginContext,
@@ -220,7 +221,7 @@ function notePulls(
           ? fresh(r.name, p, p.checks)
           : { ...old, checks: p.checks, updatedAt: at },
       )
-      if (p.checks === 'failing' && (old !== undefined || !quiet(r.name))) failed.push(p.number)
+      if (countsAsFailing(p) && (old !== undefined || !quiet(r.name))) failed.push(p.number)
     }
     for (const p of r.merged) {
       const old = rows.get(keyOf(r.name, p.number))

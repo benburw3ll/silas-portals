@@ -130,7 +130,7 @@ The master lets Silas call `github.status`, `github.boards` and `github.board` w
 
 - `github.updated` (retained): the whole snapshot after every look, worked or failed, for the body.
 - Named events (ADR-0026), for other portals, automations and nudges, none retained. Numbers and times only: never a repository's name, a title or a login.
-  - `github.checksFailed`: `{ number, failing, at }`, once when an open pull request's checks turn to failing: its number, how many open pull requests are failing now, and when the look saw it.
+  - `github.checksFailed`: `{ number, failing, at }`, once when an open pull request's checks turn to failing: its number, how many open pull requests are failing now, and when the look saw it. A draft's checks never send it, and drafts are left out of the count.
   - `github.pullMerged`: `{ number, today, at }`, once for each pull request seen merged: its number, the merges counted on the owner's day it merged, and when it merged.
   - `github.runnersChanged`: `{ online, total, at }`, when the number of runners online across the watched repositories changes.
   - `github.boardsUpdated`: `{ boards, at }`, after every board read (worked or failed) and every move: how many boards there are. The body reads the boards again on it.
@@ -143,8 +143,8 @@ The master lets Silas call `github.status`, `github.boards` and `github.board` w
 
 ## In the scene and Silas's day
 
-- The glance view `pulls` ("Pull requests", a `line`): the open count, then how many are failing, and the runners only while some are offline ("1 failing, 2 of 6 runners down"); red with a failing pull request or a runner down. While every runner is online it says nothing of them. Not ready, or before the first look, it shows the portal's state words. The rail row's **Board** key (`railKey`) opens the body on Board.
-- The daily line: "Merged 3 and opened 5 pull requests; 2 of 6 runners down.", from the pull requests seen on that day (the runners only for today, and only while some are down), or null when there is nothing.
+- The glance view `pulls` ("Pull requests", a `line`): the open count, then how many are failing ("3 open · 1 failing"); red only with a failing pull request. **A draft never counts as failing** (the owner, 2026-11-27: a parked draft kept GitHub red for days): the snapshot's `totals.failing`, the line, its tone and a repository's count in the body leave drafts out, while the draft's row in the body keeps its checks' mark beside its Draft tag. **The runners never reach the line, its tone or the daily line**: a runner offline, parked on purpose or not, turns nothing red. Silas still reads them in `github.status`, and `github.runnersChanged` still goes. Not ready, or before the first look, the line shows the portal's state words. The rail row's **Board** key (`railKey`) opens the body on Board.
+- The daily line: "Merged 3 and opened 5 pull requests.", from the pull requests seen on that day, or null when there is nothing.
 - Kept open on the desktop its window may be 820 by 880 (`kept`), the body 760 wide; elsewhere the body is 640 wide.
 
 ## Data

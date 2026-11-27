@@ -317,7 +317,7 @@ The owner's words: the button "will go from [delete milestone] or issue and then
   - "Store it" (`cli secrets set github.token`);
   - "Check again" (gold).
   - A token that can't read a board says which scope is missing, in amber.
-- **The rail row:** the GitHub row in the console's rail shows a **Board** key and the pull-request line. The Board key opens the body on Board, at the repo looked at last. The runners count leaves the row, and comes back only as red words while some runners are offline ("2 of 6 runners down").
+- **The rail row:** the GitHub row in the console's rail shows a **Board** key and the pull-request line. The Board key opens the body on Board, at the repo looked at last. The runners never reach the row, its line or its tone: a runner offline (parked on purpose, 2026-11-27) turns nothing red. Nor does a draft pull request's failing checks: the line's failing count leaves drafts out.
 
 ### Where it lands
 
