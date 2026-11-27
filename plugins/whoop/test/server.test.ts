@@ -10,6 +10,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { Dashboard, Snapshot } from '../contract.ts'
 import { API, TOKEN_URL, type Fetch } from '../server/api.ts'
 import { CONNECT_STEP, whoopPlugin } from '../server/index.ts'
+import { days } from '../server/schema.ts'
 import { roundHalfEven } from '../server/snapshot.ts'
 import { normalized } from './golden/normalized.ts'
 
@@ -196,6 +197,58 @@ describe('whoop.recoveryScored', () => {
     expect(scored(await job('whoop.fetch'))).toEqual([])
     secrets.set('tokens', tokens)
     expect(scored(await job('whoop.fetch'))).toEqual([])
+  })
+})
+
+describe('whoop.days', () => {
+  const range = { from: '2026-03-01', to: '2026-03-10' }
+  const read = async (s: ReturnType<typeof setup>) => {
+    const a = s.plugin.actions.find((x) => x.contract.name === 'whoop.days')
+    if (a === undefined) throw new Error('whoop.days')
+    return a.contract.output.parse(await a.run(a.contract.input.parse(range), s.make().ctx))
+  }
+  const at = '2026-03-02T00:00:00.000Z'
+  const blank = { recovery: null, strain: null, sleepHours: null, sleepPct: null }
+
+  it('keeps each stored snapshot’s days, the night’s sleep on its recovery’s day, never a number lost to a null', async () => {
+    const s = setup(fakeWhoop(golden('typical.api.json') as ApiScenario).http)
+    // Kept from earlier snapshots: a day past the 7, a recovery the 6th now lacks, a strain the 9th
+    // has none of yet.
+    await s
+      .make()
+      .ctx.db.insert(days)
+      .values([
+        {
+          date: '2026-03-01',
+          recovery: 70,
+          strain: 8,
+          sleepHours: 6.5,
+          sleepPct: 75,
+          updatedAt: at,
+        },
+        { date: '2026-03-06', ...blank, recovery: 50, updatedAt: at },
+        { date: '2026-03-09', ...blank, strain: 8.1, updatedAt: at },
+      ])
+    await s.job('whoop.fetch')
+    // The 4th and the 5th had no cycle: nothing to keep. The latest recovery's cycle (1009) is the
+    // 9th's, so last night's sleep is the 9th's.
+    expect(await read(s)).toEqual({
+      days: [
+        { date: '2026-03-01', recovery: 70, strain: 8, sleepHours: 6.5, sleepPct: 75 },
+        { date: '2026-03-03', ...blank, recovery: 66, strain: 9.4 },
+        { date: '2026-03-06', ...blank, recovery: 50, strain: 15 },
+        { date: '2026-03-07', ...blank, recovery: 33, strain: 10.8 },
+        { date: '2026-03-08', ...blank, recovery: 34, strain: 12.2 },
+        { date: '2026-03-09', recovery: 67, strain: 8.1, sleepHours: 7.12, sleepPct: 88 },
+      ],
+    })
+  })
+
+  it('answers "not set up" without a sign-in', async () => {
+    const s = setup(fakeWhoop(golden('typical.api.json') as ApiScenario).http, {
+      seed: { client: CLIENT },
+    })
+    await expect(read(s)).rejects.toMatchObject({ code: 'not_set_up', step: CONNECT_STEP })
   })
 })
 

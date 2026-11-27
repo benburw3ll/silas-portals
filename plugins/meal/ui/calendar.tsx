@@ -53,6 +53,39 @@ const dateIn = (week: string, day: Day): string =>
 /** A weigh-in as it reads: one decimal at most. */
 const weightText = (w: number) => String(Math.round(w * 10) / 10)
 
+/**
+ * WHOOP's recovery zones, copied from the WHOOP portal (`recoveryTone` in plugins/whoop/scores.ts,
+ * which its body in plugins/whoop/ui/index.tsx colours the recovery by): green from 67, yellow
+ * from 34, red below. Copied, never imported: portals reach each other through core only.
+ */
+const recoveryColour = (score: number): string => (score >= 67 ? GOOD : score >= 34 ? WARN : BAD)
+
+/** Hours slept as whole hours and minutes. */
+const hoursMinutes = (hours: number) => {
+  const minutes = Math.round(hours * 60)
+  return { h: Math.floor(minutes / 60), m: minutes % 60 }
+}
+
+/** Hours slept in words: "7 h 10 min", "7 h", "45 min". */
+function sleepWords(hours: number): string {
+  const { h, m } = hoursMinutes(hours)
+  if (h === 0) return `${String(m)} min`
+  return m === 0 ? `${String(h)} h` : `${String(h)} h ${String(m)} min`
+}
+
+/**
+ * A day's WHOOP numbers in words, the parts WHOOP has: "recovery 62%", "sleep 7 h 10 min" (or the
+ * sleep performance with no hours), "strain 11.4". Empty with none, and when WHOOP is off.
+ */
+function whoopWords(d: RecentDay): string[] {
+  const parts: string[] = []
+  if (d.recovery !== null) parts.push(`recovery ${String(Math.round(d.recovery))}%`)
+  if (d.sleepHours !== null) parts.push(`sleep ${sleepWords(d.sleepHours)}`)
+  else if (d.sleepPct !== null) parts.push(`sleep ${String(Math.round(d.sleepPct))}%`)
+  if (d.strain !== null) parts.push(`strain ${d.strain.toFixed(1)}`)
+  return parts
+}
+
 /** What a day's figure is. */
 type Look =
   { kind: 'fail' } | { kind: 'rest' } | { kind: 'body'; lit: ReadonlySet<Muscle>; dim: boolean }
@@ -105,7 +138,10 @@ function trainedWords(trained: readonly string[]): string | null {
   return isRestDay(trained) ? 'rest day' : `trained ${trained.join(' + ')}`
 }
 
-/** A day in words, for its button: "Wed 25 Nov: perfect, 12 of 12, trained Pull, 81.4 kg". */
+/**
+ * A day in words, for its button: "Wed 25 Nov: perfect, 12 of 12, trained Pull, 81.4 kg,
+ * recovery 62%, sleep 7 h 10 min, strain 11.4".
+ */
 export function dayWords(d: RecentDay, unit: Unit): string {
   const { dom, month } = partsOf(d.date)
   const parts = [STATE_WORDS[d.state]]
@@ -113,6 +149,7 @@ export function dayWords(d: RecentDay, unit: Unit): string {
   const trained = trainedWords(d.trained)
   if (trained !== null) parts.push(trained)
   if (d.weight !== null && unit !== null) parts.push(`${weightText(d.weight)} ${unit}`)
+  parts.push(...whoopWords(d))
   return `${d.day} ${String(dom)} ${month}: ${parts.join(', ')}`
 }
 
@@ -287,6 +324,72 @@ const STATE_COLOUR: Partial<Record<State, string>> = { perfect: GOOD, failed: BA
 /** How many missed items the panel names before "and N more". */
 const MISSED_SHOWN = 6
 
+/**
+ * The day's recovery, sleep and strain from WHOOP, numbers in the number face and the recovery in
+ * WHOOP's zones: "Recovery 62% · Sleep 7 h 10 min · Strain 11.4", the parts WHOOP lacks left out.
+ * Nothing for a day with none, and when WHOOP is off. Only the numbers: no advice or judgement.
+ */
+function WhoopLine({ d, style }: { d: RecentDay; style: CSSProperties }) {
+  const parts: ReactNode[] = []
+  if (d.recovery !== null) {
+    parts.push(
+      <span key="recovery">
+        <span style={muted}>Recovery</span>{' '}
+        <span style={{ color: recoveryColour(d.recovery) }}>
+          <Num>{Math.round(d.recovery)}</Num>%
+        </span>
+      </span>,
+    )
+  }
+  if (d.sleepHours !== null) {
+    const { h, m } = hoursMinutes(d.sleepHours)
+    parts.push(
+      <span key="sleep">
+        <span style={muted}>Sleep</span>{' '}
+        {h > 0 && (
+          <>
+            <Num>{h}</Num> h
+          </>
+        )}
+        {h > 0 && m > 0 && ' '}
+        {(m > 0 || h === 0) && (
+          <>
+            <Num>{m}</Num> min
+          </>
+        )}
+      </span>,
+    )
+  } else if (d.sleepPct !== null) {
+    parts.push(
+      <span key="sleep">
+        <span style={muted}>Sleep</span> <Num>{Math.round(d.sleepPct)}</Num>%
+      </span>,
+    )
+  }
+  if (d.strain !== null) {
+    parts.push(
+      <span key="strain">
+        <span style={muted}>Strain</span> <Num>{d.strain.toFixed(1)}</Num>
+      </span>,
+    )
+  }
+  if (parts.length === 0) return null
+  return (
+    <p style={style}>
+      {parts.flatMap((p, i) =>
+        i === 0
+          ? [p]
+          : [
+              <span key={`dot${String(i)}`} style={muted}>
+                {' · '}
+              </span>,
+              p,
+            ],
+      )}
+    </p>
+  )
+}
+
 /** The pressed day: its figure large with what was trained, and its food, misses and weigh-in. */
 function DayPanel(props: {
   d: RecentDay
@@ -419,6 +522,7 @@ function DayPanel(props: {
                 <span style={muted}>Weight</span> <Num>{weightText(d.weight)}</Num> {unit}
               </p>
             ))}
+          <WhoopLine d={d} style={line} />
           {thisWeek && (
             <div>
               <Quiet

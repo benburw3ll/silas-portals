@@ -1,6 +1,7 @@
 // meal.recent: what the widget's History tab shows. Four weeks of days, Monday first, from the
-// ended days' records, plus a few of meal.history's stats over the same weeks, what was trained
-// and the Weight portal's weigh-ins (through core, `uses`). No AI.
+// ended days' records, plus a few of meal.history's stats over the same weeks, what was trained,
+// the Weight portal's weigh-ins and the WHOOP portal's recovery, strain and sleep (both through
+// core, `uses`). No AI; no value from either portal reaches a log line.
 import type { PluginContext } from '@silas/sdk'
 import { z } from 'zod'
 import { DAYS, type Recent } from '../contract.ts'
@@ -61,6 +62,55 @@ export async function weighInsOf(
   }
 }
 
+/** A day's recovery %, day strain, hours slept and sleep performance % from WHOOP. */
+export interface WhoopDay {
+  recovery: number | null
+  strain: number | null
+  sleepHours: number | null
+  sleepPct: number | null
+}
+
+const NO_SCORES: WhoopDay = { recovery: null, strain: null, sleepHours: null, sleepPct: null }
+
+/** What Meal reads of whoop.days's answer; the rest is ignored, a number it lacks is null. */
+const score = z.number().nullable().catch(null)
+const WhoopDays = z.looseObject({
+  days: z.array(
+    z.looseObject({
+      date: z.string(),
+      recovery: score,
+      strain: score,
+      sleepHours: score,
+      sleepPct: score,
+    }),
+  ),
+})
+
+/**
+ * WHOOP's days from `from` to `to` in one call through core (`uses`), by date; null when the WHOOP
+ * portal is off, not connected or can't be read.
+ */
+export async function whoopDaysOf(
+  ctx: PluginContext,
+  from: string,
+  to: string,
+): Promise<ReadonlyMap<string, WhoopDay> | null> {
+  try {
+    const w = await ctx.call('whoop.days', { from, to }, { output: WhoopDays })
+    const byDate = new Map<string, WhoopDay>()
+    for (const d of w.days) {
+      const { recovery, strain, sleepHours, sleepPct } = d
+      byDate.set(d.date.slice(0, 10), { recovery, strain, sleepHours, sleepPct })
+    }
+    return byDate
+  } catch {
+    // WHOOP off, disabled for this home, not signed in or failing: never an error here, and
+    // never logged with its message, which may carry values.
+    ctx.log.debug({ state: 'unavailable' }, 'WHOOP days for the calendar')
+    return null
+  }
+}
+
 /**
  * The split days trained over `days`, in the split's order with rest days last and names the
  * split no longer has after them (most days first): how many days each, and the last one's date.
@@ -105,6 +155,8 @@ export function recentOf(input: {
   failed: ReadonlySet<string>
   /** Weight's weigh-ins over the four weeks; null when Weight is off or can't be read. */
   weighIns: WeighIns | null
+  /** WHOOP's days over the four weeks, by date; null when WHOOP is off or can't be read. */
+  whoop: ReadonlyMap<string, WhoopDay> | null
 }): Recent {
   const { today } = input
   const first = recentFrom(today)
@@ -115,6 +167,7 @@ export function recentOf(input: {
     if (r.success && r.data.date >= first && r.data.date < today) byDate.set(r.data.date, r.data)
   }
   const weightOn = (date: string) => input.weighIns?.byDate.get(date) ?? null
+  const scoresOn = (date: string): WhoopDay => ({ ...(input.whoop?.get(date) ?? NO_SCORES) })
   const need = input.due.filter((e) => !optionalForPerfect(e))
   const days = Array.from({ length: WEEKS * DAYS.length }, (_, i) => {
     const date = addDays(first, i)
@@ -130,17 +183,19 @@ export function recentOf(input: {
         trained: [...input.trained],
         missed: [],
         weight: weightOn(date),
+        ...scoresOn(date),
       }
     }
     if (date > today) {
       const none = { done: null, due: null, trained: [], missed: [], weight: null }
-      return { date, day, state: 'future' as const, ...none }
+      return { date, day, state: 'future' as const, ...none, ...NO_SCORES }
     }
     const r = byDate.get(date)
     const kept = {
       trained: [...(r?.trained ?? [])],
       missed: [...(r?.missed ?? [])],
       weight: weightOn(date),
+      ...scoresOn(date),
     }
     if (input.failed.has(date)) {
       const counts = { done: r?.doneCount ?? null, due: r?.dueCount ?? null }

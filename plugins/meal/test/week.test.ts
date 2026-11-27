@@ -267,6 +267,7 @@ describe('the History tab', () => {
       split: [],
       failed: new Set(),
       weighIns: null,
+      whoop: null,
     })
     expect(r.donePct).toBe(75)
     expect(r.weightUnit).toBeNull()
@@ -308,6 +309,7 @@ describe('the History tab', () => {
           ['2026-03-05', 80.8],
         ]),
       },
+      whoop: null,
     })
     const on = (date: string) => r.days.find((d) => d.date === date)
     expect(on('2026-03-03')).toMatchObject({

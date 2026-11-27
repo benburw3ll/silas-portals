@@ -72,7 +72,7 @@ import {
 } from './plan.ts'
 import { met, nudgeText } from './remind.ts'
 import { checks, failDays, history, perfect, state } from './schema.ts'
-import { recentFrom, recentOf, weighInsOf } from './recent.ts'
+import { recentFrom, recentOf, weighInsOf, whoopDaysOf } from './recent.ts'
 import { historyStats } from './stats.ts'
 import {
   isRest,
@@ -912,11 +912,13 @@ export function mealPlugin() {
 
       implement(dashboard, async (_input, ctx) => await dashboardOf(ctx)),
 
-      // The calendar's four weeks, with the Weight portal's weigh-ins when it is on (`uses`).
+      // The calendar's four weeks, with the Weight portal's weigh-ins and WHOOP's recovery,
+      // strain and sleep when they are on (`uses`): one call each for the four weeks.
       implement(recent, async (_input, ctx) => {
         const s = await readState(ctx)
         const plan = await readPlan(ctx)
         const date = dayDate(s.week, s.cur)
+        const from = recentFrom(date)
         return recentOf({
           today: date,
           records: await readHistory(ctx),
@@ -925,7 +927,8 @@ export function mealPlugin() {
           trained: s.trained,
           split: plan.split,
           failed: new Set(await readFailDates(ctx)),
-          weighIns: await weighInsOf(ctx, recentFrom(date), date),
+          weighIns: await weighInsOf(ctx, from, date),
+          whoop: await whoopDaysOf(ctx, from, date),
         })
       }),
 

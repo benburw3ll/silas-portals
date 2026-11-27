@@ -45,9 +45,10 @@ export const manifest = defineManifest({
     'cheat day',
     'off plan',
   ],
-  // Weight's history, for each day's weigh-in on the calendar (the owner's ask, 2026-11-26),
-  // through core only; when Weight is off the calendar shows no weights.
-  uses: ['weight.history'],
+  // Weight's history and WHOOP's days, for each day's weigh-in and its recovery, strain and sleep
+  // on the calendar (the owner's asks, 2026-11-26), through core only; when either portal is off
+  // the calendar shows none of its numbers.
+  uses: ['weight.history', 'whoop.days'],
   // The portal master (ADR-0025): a reminder time with no goal set and its nudge (#782), and the
   // training question's two times and its nudge, all shipped off; reads are auto and writes ask,
   // until the owner says otherwise.

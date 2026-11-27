@@ -115,10 +115,49 @@ describe('the calendar (meal.recent)', () => {
     expect(r.training).toEqual([{ split: 'Push', days: 2, last: '2026-03-04' }])
   })
 
-  it('still answers with Weight off or failing: no weights and no unit', async () => {
+  it('gives a day the WHOOP portal’s recovery, strain and sleep in one call, and nulls where it has none', async () => {
+    const asked: unknown[] = []
+    const lines: string[] = []
+    const log = (obj: object, msg?: string) => {
+      lines.push(JSON.stringify({ obj, msg }))
+    }
+    const s = await setup({
+      log: { debug: log, info: log, warn: log, error: log },
+      calls: {
+        'whoop.days': (input) => {
+          asked.push(input)
+          return {
+            days: [
+              { date: '2026-03-02', recovery: 62, strain: 11.4, sleepHours: 7.17, sleepPct: 81 },
+              { date: '2026-03-03', recovery: 41, strain: null, sleepHours: null, sleepPct: null },
+            ],
+          }
+        },
+      },
+    })
+    const r = recentContract.output.parse(await s.run('meal.recent', {}))
+    expect(asked).toEqual([{ from: '2026-02-09', to: '2026-03-04' }])
+    const on = (date: string) => r.days.find((d) => d.date === date)
+    expect(on('2026-03-02')).toMatchObject({
+      state: 'perfect',
+      recovery: 62,
+      strain: 11.4,
+      sleepHours: 7.17,
+      sleepPct: 81,
+    })
+    expect(on('2026-03-03')).toMatchObject({ recovery: 41, strain: null, sleepHours: null })
+    expect(on('2026-03-04')).toMatchObject({ recovery: null, strain: null, sleepPct: null })
+    // No WHOOP value in any log line.
+    expect(lines.join('\n')).not.toMatch(/62|11\.4|7\.17|81/)
+  })
+
+  it('still answers with Weight or WHOOP off or failing: no weights, no unit, no WHOOP numbers', async () => {
     const failing = {
       'weight.history': () => {
         throw new Error('Weight is off')
+      },
+      'whoop.days': () => {
+        throw new Error('WHOOP is not connected')
       },
     }
     for (const opts of [{}, { calls: failing }]) {
@@ -126,6 +165,15 @@ describe('the calendar (meal.recent)', () => {
       const r = recentContract.output.parse(await s.run('meal.recent', {}))
       expect(r.weightUnit).toBeNull()
       expect(r.days.every((d) => d.weight === null)).toBe(true)
+      expect(
+        r.days.every(
+          (d) =>
+            d.recovery === null &&
+            d.strain === null &&
+            d.sleepHours === null &&
+            d.sleepPct === null,
+        ),
+      ).toBe(true)
       expect(r.days.find((d) => d.date === '2026-03-02')?.state).toBe('perfect')
     }
   })

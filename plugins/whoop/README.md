@@ -30,6 +30,7 @@ Without a sign-in, Connect WHOOP takes the body's place. There's no stress dial:
 | `whoop.data {}`              | v0.1's `whoop_data`: `{ ok: true, ...snapshot }`, the snapshot in `latest.json`'s shape and field names (`recovery`, `strain`, `history`, `stress`, `sleep`, or an error with `last_good`). A Claude tool.          |
 | `whoop.dashboard {}`         | The snapshot, its source (`core`, or `v0.1` before the first fetch after the cutover), and whether WHOOP is connected. Not a tool.                                                                                  |
 | `whoop.refresh {}`           | Fetches now. Not a tool.                                                                                                                                                                                            |
+| `whoop.days { from, to }`    | The days kept from `from` to `to`, one row a day: `recovery`, `strain`, `sleepHours`, `sleepPct`, each null when WHOOP has none. Read from `whoop_days`, never fetched; for Meal's calendar (`uses`). Not a tool.   |
 | `whoop.connect {}`           | Opens WHOOP's sign-in page with v0.1's scopes, waits up to 10 minutes for the callback on port 8767, stores the tokens and fetches. Not a tool.                                                                     |
 | `whoop.updated`              | Sent when the snapshot is stored. It carries a time and a status, never a value.                                                                                                                                    |
 | `whoop.recoveryScored`       | Named event (ADR-0026), not retained: a fetch found a newly scored recovery, usually soon after waking. `{ cycleId, at }`: WHOOP's cycle id and when WHOOP made the recovery. Never the score: `whoop.data` has it. |
@@ -38,6 +39,7 @@ Without a sign-in, Connect WHOOP takes the body's place. There's no stress dial:
 ## Data and secrets
 
 - `whoop_snapshot`, one row: the latest snapshot as JSON, its source and when it was stored. It lives in the database only (ADR-0013); WHOOP's data can always be fetched again, so there's no export.
+- `whoop_days`, one row a day (`server/days.ts`): each snapshot stored (a fetch, a refresh, a sign-in, or a failing fetch's last good data) upserts its history days' recovery and strain, and its one main sleep on the day of the latest recovery's cycle (WHOOP opens a cycle at sleep and scores its recovery from that night). A day is dated as the history dates it, by the local date its cycle started on. A kept number is never overwritten with null; nothing is pruned.
 - The secrets, as `ctx.secrets` names them:
   - `client`: `{ client_id, client_secret }`, stored with `cli secrets set whoop.client` (the value on stdin);
   - `tokens`: v0.1's `whoop-tokens.json` fields, stored by `whoop.connect` and its refreshes.

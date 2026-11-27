@@ -89,6 +89,34 @@ export const data = defineAction({
   output: z.intersection(z.object({ ok: z.literal(true) }), Snapshot),
 })
 
+/** A day's recovery, strain and sleep as whoop.days gives it; each null when WHOOP has none. */
+export const DayScores = z.object({
+  date: z.iso.date(),
+  /** Recovery score, 0-100. */
+  recovery: num,
+  /** Day strain, 0-21. */
+  strain: num,
+  /** Hours slept, as a decimal (7.5 is 7 h 30 min). */
+  sleepHours: num,
+  /** Sleep performance, 0-100. */
+  sleepPct: num,
+})
+
+export const days = defineAction({
+  name: 'whoop.days',
+  description:
+    "The days WHOOP has kept, one row a day from `from` to `to`: recovery %, day strain, hours slept and sleep performance %, each null when WHOOP has none. Read from what WHOOP stored, never fetched; for another portal's calendar.",
+  input: z.object({
+    from: z.iso.date().describe('First day, inclusive (YYYY-MM-DD)'),
+    to: z.iso.date().describe('Last day, inclusive (YYYY-MM-DD)'),
+  }),
+  output: z.object({
+    /** The days kept in the range, oldest first; a day WHOOP has nothing for is left out. */
+    days: z.array(DayScores),
+  }),
+  tool: false,
+})
+
 export const Dashboard = z.object({
   /** What the widget shows; null before the first fetch. */
   snapshot: Snapshot.nullable(),

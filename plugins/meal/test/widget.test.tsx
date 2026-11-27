@@ -121,7 +121,15 @@ function eight(): Data {
 type Weeks = z.input<typeof recent.output>
 
 function history(): Weeks {
-  const none = { trained: [], missed: [], weight: null }
+  const none = {
+    trained: [],
+    missed: [],
+    weight: null,
+    recovery: null,
+    strain: null,
+    sleepHours: null,
+    sleepPct: null,
+  }
   const days = Array.from({ length: 28 }, (_, i) => {
     const date = new Date(Date.UTC(2026, 1, 9 + i)).toISOString().slice(0, 10)
     const day = DAYS[i % 7] ?? 'Mon'
@@ -160,7 +168,14 @@ function trainedWeeks(): Weeks {
   set('2026-02-27', { state: 'partial', done: 3, due: 4, trained: ['Zumba'], missed: ['Gone'] })
   set('2026-02-28', { state: 'failed', done: 1, due: 4, missed: ['Gone'] })
   set('2026-03-01', { state: 'perfect', done: 4, due: 4, trained: ['Rest'] })
-  set('2026-03-02', { trained: ['Pull'], weight: 180.44 })
+  set('2026-03-02', {
+    trained: ['Pull'],
+    weight: 180.44,
+    recovery: 62,
+    strain: 11.4,
+    sleepHours: 7 + 10 / 60,
+    sleepPct: 81,
+  })
   set('2026-03-03', {
     state: 'partial',
     done: 2,
@@ -168,7 +183,7 @@ function trainedWeeks(): Weeks {
     trained: ['Back & Traps'],
     missed: ['Lunch box: Frobnut rice (1 cup)', 'Wibble soup (1 bowl)'],
   })
-  set('2026-03-04', { trained: ['Push'], weight: 179.9 })
+  set('2026-03-04', { trained: ['Push'], weight: 179.9, strain: 3.2 })
   w.weightUnit = 'lb'
   w.training = [
     { split: 'Push', days: 1, last: '2026-03-04' },
@@ -802,6 +817,8 @@ describe('the calendar under This week', () => {
     expect(await screen.findByText('Wednesday · Mar 4')).toBeTruthy()
     expect(panel().getByText('Today · 1 of 4')).toBeTruthy()
     expect(panel().getByText(reads('Weight 179.9 lb'))).toBeTruthy()
+    // Only the parts WHOOP has: today's strain so far.
+    expect(panel().getByText(reads('Strain 3.2'))).toBeTruthy()
     expect(dayButton('Wed 4 Mar').getAttribute('aria-pressed')).toBe('true')
     // The checklist shows today already.
     expect(panel().queryByRole('button', { name: "Show this day's list" })).toBeNull()
@@ -819,11 +836,20 @@ describe('the calendar under This week', () => {
     expect(panel().getByText('Wibble soup')).toBeTruthy()
     expect(panel().getByText('Back & Traps')).toBeTruthy()
     expect(panel().getByText('No weigh-in')).toBeTruthy()
+    // WHOOP has nothing for the day: no line.
+    expect(panel().queryByText(/Recovery|Strain/)).toBeNull()
 
     fireEvent.click(dayButton('Mon 2 Mar'))
     expect(panel().getByText('Perfect')).toBeTruthy()
     expect(panel().getByText('Nothing missed')).toBeTruthy()
     expect(panel().getByText(reads('Weight 180.4 lb'))).toBeTruthy()
+    // WHOOP's numbers in the number face, the recovery in its zone (62: yellow).
+    const whoop = panel().getByText(reads('Recovery 62% · Sleep 7 h 10 min · Strain 11.4'))
+    expect(nums(whoop)).toEqual(['62', '7', '10', '11.4'])
+    expect(within(whoop).getByText('62').closest('[style*="--wb-tone-warn"]')).not.toBeNull()
+    expect(dayButton('Mon 2 Mar').getAttribute('aria-label')).toBe(
+      'Mon 2 Mar: perfect, 4 of 4, trained Pull, 180.4 lb, recovery 62%, sleep 7 h 10 min, strain 11.4',
+    )
     // A day of this week shows its list on the checklist above.
     fireEvent.click(panel().getByRole('button', { name: "Show this day's list" }))
     expect(screen.getByRole('meter', { name: '1 of 6 foods on Mon' })).toBeTruthy()
@@ -886,8 +912,9 @@ describe('the calendar under This week', () => {
         'No training logged yet. Tap what you trained under the checklist, or tell Silas.',
       ),
     ).toBeTruthy()
-    // Weight off: no weight line at all.
+    // Weight and WHOOP off: no weight line and no WHOOP line at all.
     expect(panel().queryByText(/weigh-in|Weight/)).toBeNull()
+    expect(panel().queryByText(/Recovery|Strain/)).toBeNull()
   })
 })
 

@@ -436,6 +436,15 @@ export const Recent = z.object({
        * day, and on every day when Weight is off or can't be read.
        */
       weight: z.number().nullable(),
+      /**
+       * The day's recovery %, day strain, hours slept and sleep performance % from the WHOOP
+       * portal (`uses`): each null when WHOOP has none for the day, and on every day when WHOOP is
+       * off, not connected or can't be read.
+       */
+      recovery: z.number().nullable(),
+      strain: z.number().nullable(),
+      sleepHours: z.number().nullable(),
+      sleepPct: z.number().nullable(),
     }),
   ),
   /** The weigh-ins' unit; null when Weight is off or can't be read. */
