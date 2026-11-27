@@ -28,6 +28,8 @@ const FACTS = {
   honey: 'Zorbulon tea needs honey.',
   lamp: 'The blue lamp hums at night.',
   race: 'The owner trains for a zorbulon race in spring.',
+  office: 'Zorbulon office lights glow green.',
+  steak: 'Zorbulon steak night is on Friday.',
 }
 
 let ids = 0
@@ -235,6 +237,24 @@ describe('"forget …" (#152)', () => {
     expect(lastEdit(t)).toBe('🗑 Forgot 2.')
     expect(await texts(t)).toEqual([FACTS.lamp])
     expect(t.fakeAi.requests.length).toBe(before)
+  })
+
+  it('takes "forget it …" with no comma as never mind, and matches whole words only', async () => {
+    const t = await door()
+    for (const words of [FACTS.office, FACTS.steak]) {
+      tick()
+      await t.memory.add({ text: words, portal: 'general', source: 'owner' })
+    }
+    const goesToSilas = async (words: string) => {
+      const asked = t.fakeAi.requests.length
+      await text(t, words)
+      expect(t.fakeAi.requests.length).toBeGreaterThan(asked)
+      expect(last(t)?.text ?? '').not.toContain('Forget')
+    }
+    // "it" is never mind; "off" isn't "office", nor "tea" "steak".
+    await goesToSilas('forget it lights off')
+    await goesToSilas('forget tea')
+    expect(await t.memory.count()).toBe(2)
   })
 })
 

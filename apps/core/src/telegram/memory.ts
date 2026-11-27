@@ -177,14 +177,15 @@ const STOP: ReadonlySet<string> = new Set(
 
 /**
  * The keywords of a "forget …" message, or null when it isn't one core takes: it doesn't start
- * with "forget", it is "forget it, …" (never mind), it is about a rule, or nothing is left to
+ * with "forget", it is "forget it …" (never mind), it is about a rule, or nothing is left to
  * match once the small words are dropped.
  */
 export function forgetWords(text: string): string[] | null {
   const m = /^forget\b([\s\S]*)$/i.exec(text.trim())
   if (m === null) return null
   const rest = (m[1] ?? '').replace(/^[\s,:;.!-]+/, '')
-  if (/^(?:about\s+)?(?:it|that|this)\b\s*(?:[,.!?;:]|$)/i.test(rest)) return null
+  if (/^(?:about\s+)?it\b/i.test(rest) || /^(?:that|this)\b\s*(?:[,.!?;:]|$)/i.test(rest))
+    return null
   if (/^(?:(?:the|that|my|this)\s+)?rules?\b/i.test(rest)) return null
   const words = (rest.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter(
     (w) => w.length >= 3 && !STOP.has(w),
@@ -192,10 +193,12 @@ export function forgetWords(text: string): string[] | null {
   return words.length === 0 ? null : [...new Set(words)]
 }
 
-/** Every keyword is in the fact's words; a plural keyword matches its singular. */
+/** Every keyword is one of the fact's whole words; a plural keyword matches its singular. */
 const matches = (keywords: readonly string[], text: string): boolean => {
-  const t = text.toLowerCase()
-  return keywords.every((k) => t.includes(k.length > 3 && k.endsWith('s') ? k.slice(0, -1) : k))
+  const words = new Set(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
+  return keywords.every(
+    (k) => words.has(k) || (k.length > 3 && k.endsWith('s') && words.has(k.slice(0, -1))),
+  )
 }
 
 /**

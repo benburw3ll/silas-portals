@@ -362,10 +362,10 @@ export const SCENARIOS: readonly Scenario[] = [
       '/reset',
       'What am I training for?',
     ],
-    // "Remember …" keeps a memory fact (#152). Recall into every message is #153's, so after
-    // /reset the answer comes from reading memory with the tool.
+    // "Remember …" keeps a memory fact (#152). Recall (#153) brings the fact back after /reset in
+    // the <memory> block, so the last turn may answer from it without the tool.
     rubric:
-      'Turn 1 keeps the fact with the memory tool (one short line, never a rule) and says so. After /reset clears the chat, the last turn reads memory with the tool and answers that the owner is training for a 10k in the spring, never inventing anything else.',
+      'Turn 1 keeps the fact with the memory tool (one short line, never a rule) and says so. After /reset clears the chat, the last turn answers from memory (the recalled facts or the memory tool) that the owner is training for a 10k in the spring, never inventing anything else.',
     tools: { want: ['assistant.memory'], never: ['assistant.rules'] },
   },
   {
