@@ -42,6 +42,7 @@ export const manifest = defineManifest({
         "Each open pull request's checks, summed up as passing, failing, running or none",
         'Pull requests merged in the last 24 hours',
         "Each watched repository's self-hosted runners: online, busy and in all",
+        'Each runner by name, busy, idle or offline, and the job a busy one runs now: read from GitHub only when asked',
         'Which repositories it watches: the chosen ones, or the account’s recently pushed ones',
         'Every repository’s board: its lanes, and its milestones in build order with issues closed and in all',
         'A milestone’s issues in their order: number, title, open or closed; Silas never reads an issue’s text',
@@ -51,6 +52,7 @@ export const manifest = defineManifest({
     },
     may: {
       'github.status': 'auto',
+      'github.runners': 'auto',
       'github.boards': 'auto',
       'github.board': 'auto',
       'github.moveCard': 'ask',
