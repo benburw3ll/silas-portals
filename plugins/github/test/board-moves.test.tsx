@@ -222,6 +222,9 @@ describe('moving an issue', () => {
     expect(callsOf(mock, moveCard.name)).toEqual([])
     answers[0]?.resolve({ line: 'Moved.' })
     const down = await within(pane()).findByRole('button', { name: 'Move the issue down' })
+    // The tools are the picked row's own, on its second line.
+    expect(down.closest('[data-issue]')?.getAttribute('data-issue')).toBe('1172')
+    expect(within(pane()).getAllByRole('group', { name: 'Move the issue' })).toHaveLength(1)
     await waitFor(() => {
       expect(down).toHaveProperty('disabled', false)
     })

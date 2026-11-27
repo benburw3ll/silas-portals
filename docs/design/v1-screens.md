@@ -249,13 +249,13 @@ Pop-out, close, the score control; per goal Change time, then each bulb's Delete
 
 ## 9. The GitHub portal's board (O38)
 
-The owner's picks of 2026-11-26. The GitHub body gets a second view, **Board**, beside the pull requests. It has a tab for every repo that has a board on one of the owner's GitHub Projects. Each tab is a board as on GitHub Projects: a column per lane, a card per milestone, and a card's issues in a panel that slides in over the board's right side (the owner's three sketches, #1305). The names below are examples; code and tests use made-up repos.
+The owner's picks of 2026-11-26. The GitHub body gets a second view, **Board**, beside the pull requests. It has a tab for every repo that has a board on one of the owner's GitHub Projects. Each tab is a board as on GitHub Projects: a column per lane, a card per milestone, and a card's issues in a panel that slides in over the board's right side (the owner's three sketches, #1305). Colour says a card's and an issue's state at a glance, and an issue's title opens it on GitHub (#1307, the owner's "ill take your design choices"). The names below are examples; code and tests use made-up repos.
 
 ```
  GITHUB          Pulls  [Board]        Updated 16:09 · 4,812 left    ↻  ▣  ×
  1 Example App •   2 Example Tools   3 Example Site
  ━━━━━━━━━━━━━
- EVERYDAY               7   ADVANCED               8    5   9
+ ■ EVERYDAY             7   ■ ADVANCED             8    5   9
  ┌──────────────────────┐   ┌──────────────────────┐    L   D
  │ Findings             │   │ O29                • │    A   O
  │ 4 open, no milestone │   │ A conversation       │    T   N
@@ -274,26 +274,29 @@ The owner's picks of 2026-11-26. The GitHub body gets a second view, **Board**, 
 
 ### The board: a column per lane
 
-- **Columns:** the lanes come from the Project's Lane field options, in their order, one column each, side by side. A column's heading is the lane's name and its milestones' count. Cards with no lane make a last column, "No lane". A lane that starts folded (Later and Done) is a thin column with its count and its name on end, and a press opens it; a press on an open column's heading folds it again. Done is read-only, because a milestone gets there by closing.
-- **Cards:** one per milestone, in the Project's order, which is the build order. A card shows the code, the name on up to two lines (whole on hover), and a bar with closed of all; an amber dot when something on it waits on the owner, and its due date in red once it is past. The findings card (open bugs with no milestone) stays first in its lane: nothing is placed above it.
+- **Columns:** the lanes come from the Project's Lane field options, in their order, one column each, side by side. A column's heading is a small square in the lane's own colour, the lane's name and its milestones' count. Cards with no lane make a last column, "No lane". A lane that starts folded (Later and Done) is a thin column with its count and its name on end, and a press opens it; a press on an open column's heading folds it again. Done is read-only, because a milestone gets there by closing.
+- **Cards:** one per milestone, in the Project's order, which is the build order. A card shows the code in its lane's colour, the name on up to two lines (whole on hover), and a bar with closed of all; an amber dot when something on it waits on the owner, and its due date in red while it is past due.
+- **A card's state** is one colour, on its bar and a 3 px left edge: every issue closed, good (and the count, "12/12", too); some closed, info; none closed, neutral; past its due date, bad. Complete wins over a passed date, and past due wins over started and untouched. The panel's bar says the same.
+- **A lane's colour** only tells the columns apart: the chart series tokens by the lane's place among the lanes that aren't Done, the good tone for a lane marked done. State keeps the tone tokens. The findings card (open bugs with no milestone) stays first in its lane: nothing is placed above it.
 - **Sizes:** in the console's pane each column keeps 220 px, and the board scrolls sideways inside itself, stopping at a column's edge. In the grown console the columns share the width, at least 200 px and at most 340 px each, so four lanes show side by side in a 951 px pane with no sideways scroll.
 - **Picking:** ↑ ↓ (or j k) pick a card in its column. ← → change column, to the same row or the column's last card. Home and End go to a column's ends. 1–9 switch repos. `o` opens the picked milestone or issue on GitHub.
 - **Moving:** Shift+↑ ↓ moves the picked card in the build order; at the top or bottom of a lane it moves into the lane before or after. Shift+← → moves it into the lane beside it, at the same row. A card can be dragged within its column or onto another one: a violet line shows where it will land, and it lands there, the lane and the place in one move. A drop on a column's heading, or on the room under its cards, puts the card at that lane's end. Each move saves at once. A failure puts the card back and shows one red line. Nothing moves a card but the owner's drag, key or press.
 
 ### The panel: a card's issues
 
-- **Opening and closing:** a press on a card, or Enter, slides a panel in over the board's right side. It is about 420 px wide, and never so wide that it hides the first column. The board is dimmed under it but stays a drop target. With reduced motion the panel is there at once, with no slide. Enter puts the keys on the issues and ← takes them back to the board; while it is open the panel follows the pick. Escape, the × control, a click on the board outside a card, or a second press on the card closes it.
-- **Header:** the milestone's name, a bare progress bar (neutral; never `levelTone`, so a new milestone at 2/40 does not read as failing), its place ("Everyday 1 of 7"), and GitHub ↗.
-- **Issues:** the open issues in the card's order, each with its number, title and age. Closed issues are folded under "Closed n". A card's issues are read from GitHub only while its panel is open.
-- **Moving issues:** an issue moves within the milestone with Shift+↑ ↓, the ↑ ↓ buttons or a drag, and to another milestone with "Move to O__" (a picker of the repo's open milestones) or by dragging it out of the panel onto that milestone's card. A moved issue lands under its new milestone's card within a minute, through the repo's own milestone-cards workflow.
+- **Opening and closing:** a press on a card, or Enter, slides a panel in over the board's right side in 160 ms, the board area's full height. It is about 420 px wide, and never so wide that it hides the first column; it sits on the menu surface, with a border and a soft shadow, and what it holds stays in sight while the body scrolls. The board is dimmed under it but stays a drop target. With reduced motion the panel is there at once, with no slide. Enter puts the keys on the issues and ← takes them back to the board; while it is open the panel follows the pick. Escape, the × control, a click on the board outside a card, or a second press on the card closes it.
+- **Header:** the code as a chip in the lane's colour, GitHub ↗ and the × control; the milestone's name; its lane and place ("Advanced · 5 of 9") over a progress bar in the card's state colour (never `levelTone`, so a new milestone at 2/40 does not read as failing) with "4/9 · 5 open".
+- **Issues:** the open issues in the card's order, one row each on a hairline, with a surface under the pointer: a state mark (open, an info ring; waiting on the owner, a warn dot), the number in the number face, the title, a small "bug" chip in the bad tone for an issue labelled `bug`, and the age at the right, in warn past 30 days. Closed issues are folded under "Closed n", each with a good tick and its title muted. A card's issues are read from GitHub only while its panel is open.
+- **Titles:** an issue's title is a link: a click opens the issue on GitHub in the browser, as GitHub ↗ does, with ↗ shown while it is pointed at or has the keyboard. It neither picks its row nor drags it; the rest of the row picks it, and drags it.
+- **Moving issues:** the picked row carries its tools (↑ ↓ and "Move to…") on a line of its own under its title. An issue moves within the milestone with Shift+↑ ↓, the ↑ ↓ buttons or a drag, and to another milestone with "Move to O__" (a picker of the repo's open milestones) or by dragging it out of the panel onto that milestone's card. A moved issue lands under its new milestone's card within a minute, through the repo's own milestone-cards workflow.
 
 ### Colour, set-up and the rail row
 
-- **Colour carries state only:**
-  - amber for an issue or milestone waiting on the owner (the `•` mark);
-  - red for a read or a move that failed, and for a milestone past its due date;
+- **Colour carries state,** and the lanes' own colours only tell the columns apart:
+  - a card's state on its bar and edge: good complete, info started, neutral untouched, bad past due;
+  - amber for an issue or milestone waiting on the owner (the `•` mark), and an open issue's age past 30 days;
+  - red for a read or a move that failed, a milestone past its due date, and a bug;
   - violet for the pick and for where a drop will land;
-  - nothing green;
   - no gold on the board, since every move saves at once and there is no single main action.
 - **Set-up:** shown in the body as steps with one button each, the way every portal does it:
   - "Make a classic token" opens GitHub's new-token page with the `project` and `repo` scopes ticked;
@@ -304,4 +307,4 @@ The owner's picks of 2026-11-26. The GitHub body gets a second view, **Board**, 
 
 ### Where it lands
 
-The O38 issues build this section: the reads, the body, the moves, drag, the rail row's key, and Silas behind Run. #1305 turns the first build's list of milestones and its side pane into the board of columns and the panel.
+The O38 issues build this section: the reads, the body, the moves, drag, the rail row's key, and Silas behind Run. #1305 turns the first build's list of milestones and its side pane into the board of columns and the panel; #1307 colours the board by state and redraws the panel with linked titles.

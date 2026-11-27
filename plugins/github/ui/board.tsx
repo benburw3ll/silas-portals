@@ -1,20 +1,23 @@
-// The GitHub body's Board view (#1246, #1247, #1305; docs/design/v1-screens.md section 9): a tab
-// for every repo with a board on the owner's GitHub Projects, and under it the board as on GitHub
-// Projects: a column per lane in the board's order, a card per milestone in build order. A press on
-// a card opens its issues in a panel over the board's right side. ↑ ↓ (or j k) pick a card in its
-// column and ← → change column; Home and End jump to a column's ends; Enter opens the panel with
-// the keys on its issues, ← takes them back to the board, Escape closes it; 1–9 switch repos; o
-// opens the picked milestone or issue on GitHub. Shift with an arrow moves the picked card (↑ ↓ in
-// the build order, ← → into the next lane) or issue (moves.ts), as does a native drag (#1248): a
-// move shows at once, goes back with one red line when it fails, and moves (drags too) are off
-// while one is out. The keys stay out of a field, and Escape is the frame's while the panel is
-// shut. Colour carries state only: amber for what waits on the owner, red for a failure and a
-// milestone past its due day, violet for the pick and where a drop lands; nothing green and no gold.
+// The GitHub body's Board view (#1246, #1247, #1305, #1307; docs/design/v1-screens.md section 9):
+// a tab for every repo with a board on the owner's GitHub Projects, and under it the board as on
+// GitHub Projects: a column per lane in the board's order, a card per milestone in build order. A
+// press on a card opens its issues in a panel the board's height at its right. ↑ ↓ (or j k) pick a
+// card in its column and ← → change column; Home and End jump to a column's ends; Enter opens the
+// panel with the keys on its issues, ← takes them back to the board, Escape closes it; 1–9 switch
+// repos; o opens the picked milestone or issue on GitHub, as an issue's title does. Shift with an
+// arrow moves the picked card (↑ ↓ in the build order, ← → into the next lane) or issue (moves.ts),
+// as does a native drag (#1248): a move shows at once, goes back with one red line when it fails,
+// and moves (drags too) are off while one is out. The keys stay out of a field, and Escape is the
+// frame's while the panel is shut. Colour carries state: a card's state on its bar and edge (good
+// complete, info started, neutral untouched, bad past due), amber for what waits on the owner, red
+// for a failure and a bug, violet for the pick and where a drop lands; no gold. A lane's own colour
+// (its heading's square and its cards' codes) only tells the columns apart.
 import { NOT_SET_UP } from '@silas/sdk'
 import type { CoreError } from '@silas/sdk/client'
 import { useAction, useQuery } from '@silas/sdk/react'
 import {
   Button,
+  Chip,
   Num,
   panelId,
   ProgressBar,
@@ -24,6 +27,7 @@ import {
   useWidgetPage,
   WidgetKeepContext,
   type TabItem,
+  type Tone,
 } from '@silas/ui'
 import {
   useContext,
@@ -118,16 +122,67 @@ export function groupsOf(board: Pick<Board, 'lanes' | 'cards'>): Group[] {
 export const groupOf = (groups: readonly Group[], card: number): Group | undefined =>
   groups.find((g) => g.cards.some((c) => c.number === card))
 
-/** "Everyday 1 of 7": a milestone's place among its lane's milestones. */
+/** "Everyday · 1 of 7": a milestone's lane and place among its lane's milestones. */
 export function placeOf(group: Group, card: BoardCard): string {
   const milestones = group.cards.filter((c) => !isFindings(c))
   const at = milestones.findIndex((c) => c.number === card.number)
-  return at < 0 ? group.name : `${group.name} ${String(at + 1)} of ${String(milestones.length)}`
+  return at < 0 ? group.name : `${group.name} · ${String(at + 1)} of ${String(milestones.length)}`
 }
 
 /** Past its due day and not done. */
 export const pastDue = (card: BoardCard, group: Group | undefined, now: number): boolean =>
   card.dueOn !== null && group?.lane?.done !== true && Date.parse(card.dueOn) < now
+
+/**
+ * A card's state, the one thing its bar, its edge, its count and its panel's bar say: every issue
+ * closed, some, none, or past its due day. Complete wins over a passed date; past due wins over
+ * started and untouched.
+ */
+export type CardState = 'complete' | 'started' | 'untouched' | 'late'
+export function cardState(card: BoardCard, group: Group | undefined, now: number): CardState {
+  if (card.total > 0 && card.closed >= card.total) return 'complete'
+  if (pastDue(card, group, now)) return 'late'
+  return card.closed > 0 ? 'started' : 'untouched'
+}
+const STATE_TONE: Record<CardState, Tone> = {
+  complete: 'good',
+  started: 'info',
+  untouched: 'neutral',
+  late: 'bad',
+}
+/** The tone of a card's state. */
+export const stateTone = (card: BoardCard, group: Group | undefined, now: number): Tone =>
+  STATE_TONE[cardState(card, group, now)]
+const toneVar = (tone: Tone) => `var(--wb-tone-${tone})`
+
+/**
+ * A lane's own colour, only to tell the columns apart: the chart series by the lane's place among
+ * the lanes that aren't Done, the good tone for a lane marked done, and faint for "No lane".
+ */
+export function laneColour(lanes: readonly BoardLane[], lane: BoardLane | null): string {
+  if (lane === null) return 'var(--wb-text-faint)'
+  if (lane.done) return toneVar('good')
+  const at = lanes.filter((l) => !l.done).findIndex((l) => l.id === lane.id)
+  return `var(--wb-chart-series-${String((Math.max(0, at) % 4) + 1)})`
+}
+
+/** A lane's small square, in its own colour: on its heading and on its code's chip. */
+function LaneMark({ colour }: { colour: string }) {
+  return (
+    <span
+      aria-hidden
+      data-lane-mark=""
+      style={{
+        display: 'inline-block',
+        flex: 'none',
+        width: 8,
+        height: 8,
+        borderRadius: 2,
+        background: colour,
+      }}
+    />
+  )
+}
 
 /** A repo's name on its tab: the short name when it is the token's account's. */
 const repoLabel = (repo: string, account: string | null) =>
@@ -513,6 +568,11 @@ function RepoBoard(props: {
   const runIssue = (plan: IssuePlan | null) => {
     if (plan === null || moving || cardNo === null) return
     setFailure(null)
+    // The issue picked by default is the first one: pin it, so the pick (and the tools on its
+    // row) stays on the issue that moved.
+    if (picked.issue === null && issueNo === plan.input.issue) {
+      props.onPicked({ card: cardNo, issue: issueNo, zone: 'issues', open: true })
+    }
     setIssuesOver({ card: cardNo, open: plan.issues })
     setMovingRow({ kind: 'issue', number: plan.input.issue })
     moveI.mutate(plan.input, {
@@ -643,6 +703,10 @@ function RepoBoard(props: {
   const onKey = (e: KeyboardEvent) => {
     if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || typing(e.target)) return
     const key = e.key
+    // Enter on a link (an issue's title) or a control in the panel is theirs.
+    if (key === 'Enter' && e.target instanceof Element && e.target.closest('a, [data-pane]')) {
+      return
+    }
     const digit = /^[1-9]$/.test(key) ? Number(key) : null
     if (digit !== null) {
       const to = props.repos[digit - 1]
@@ -765,9 +829,9 @@ function RepoBoard(props: {
           This board has no milestone cards yet
         </p>
       ) : (
-        // The board and the panel share one cell: the panel lies over the board's right side,
-        // and the board stays a drop target under it. The cell clips sideways, so the panel
-        // slides in from its edge and never widens the page.
+        // The board and the panel share one cell: the panel lies over the board's right side, as
+        // tall as the cell, and the board stays a drop target under it. The cell clips sideways,
+        // so the panel slides in from its edge and never widens the page.
         <div
           aria-busy={moving}
           data-gh-stage=""
@@ -780,6 +844,7 @@ function RepoBoard(props: {
         >
           <Lanes
             groups={groups}
+            colourOf={(g) => laneColour(board.lanes, g.lane)}
             folded={folded}
             onFold={(g) => {
               props.onFolds({ ...folds, [foldKey(repo, g.key)]: !folded(g) })
@@ -801,6 +866,7 @@ function RepoBoard(props: {
               repo={repo}
               card={card}
               group={groupOf(groups, card.number)}
+              colour={laneColour(board.lanes, groupOf(groups, card.number)?.lane ?? null)}
               open={open}
               closed={closed}
               more={(issues?.openIssues ?? 0) - (issues?.issues.filter((i) => i.open).length ?? 0)}
@@ -840,6 +906,8 @@ function RepoBoard(props: {
  */
 function Lanes(props: {
   groups: readonly Group[]
+  /** A lane's own colour: its heading's square and its cards' codes. */
+  colourOf: (g: Group) => string
   folded: (g: Group) => boolean
   onFold: (g: Group) => void
   picked: number | null
@@ -899,6 +967,7 @@ function Lanes(props: {
         const fold = () => {
           props.onFold(g)
         }
+        const colour = props.colourOf(g)
         if (props.folded(g)) {
           return (
             <section
@@ -932,6 +1001,7 @@ function Lanes(props: {
                   padding: '10px 0',
                 }}
               >
+                <LaneMark colour={colour} />
                 <span style={{ ...number, fontSize: 11, color: 'var(--wb-text-muted)' }}>
                   {count}
                 </span>
@@ -974,13 +1044,14 @@ function Lanes(props: {
               style={{
                 ...plain,
                 display: 'grid',
-                gridTemplateColumns: 'minmax(0, 1fr) auto',
-                alignItems: 'baseline',
+                gridTemplateColumns: 'auto minmax(0, 1fr) auto',
+                alignItems: 'center',
                 columnGap: 8,
                 width: '100%',
                 padding: '8px 4px 9px',
               }}
             >
+              <LaneMark colour={colour} />
               <span style={{ ...cap, ...ellipsis }} title={g.name}>
                 {g.name}
               </span>
@@ -996,7 +1067,9 @@ function Lanes(props: {
                 <CardTile
                   key={c.number}
                   card={c}
-                  late={pastDue(c, g, props.now)}
+                  late={cardState(c, g, props.now) === 'late'}
+                  tone={stateTone(c, g, props.now)}
+                  colour={colour}
                   picked={c.number === props.picked}
                   dim={
                     c.number === props.moving
@@ -1033,6 +1106,17 @@ function WaitsMark({ on }: { on: boolean }) {
   )
 }
 
+/** "12/12": closed of all, in the good tone once every issue is closed. */
+function Count({ card, tone }: { card: BoardCard; tone: Tone }) {
+  return (
+    <span data-count="" style={tone === 'good' ? { color: toneVar('good') } : undefined}>
+      <Num>
+        {card.closed}/{card.total}
+      </Num>
+    </span>
+  )
+}
+
 /** A card's name for a screen reader: its code, name and counts, and what marks it. */
 function cardLabel(card: BoardCard, late: boolean): string {
   const name = isFindings(card)
@@ -1042,13 +1126,18 @@ function cardLabel(card: BoardCard, late: boolean): string {
 }
 
 /**
- * One milestone's card: its code, the amber mark when it waits on the owner and its due day in
- * red once past it, its name on up to two lines, and its bar with closed of all. The findings card:
- * its name and how many are open.
+ * One milestone's card: its code in its lane's colour, the amber mark when it waits on the owner
+ * and its due day in red once past it, its name on up to two lines, and its bar with closed of
+ * all. Its state's tone is on the bar and a 3 px left edge, and on the count once complete. The
+ * findings card: its name and how many are open.
  */
 function CardTile(props: {
   card: BoardCard
   late: boolean
+  /** The tone of its state (stateTone). */
+  tone: Tone
+  /** Its lane's own colour (laneColour). */
+  colour: string
   picked: boolean
   /** Faint: its move is out, it is being dragged, or it lies under the open panel. */
   dim: 'moving' | 'dragged' | 'under' | null
@@ -1106,6 +1195,7 @@ function CardTile(props: {
           background: 'var(--wb-card-bg)',
           border: `1px solid ${props.picked || marked === 'into' ? PICK : 'var(--wb-card-border)'}`,
           borderRadius: 'var(--wb-card-radius)',
+          boxShadow: `inset 3px 0 0 ${toneVar(props.tone)}`,
           cursor: props.draggable && dnd.can ? 'grab' : 'pointer',
           opacity,
         }}
@@ -1114,7 +1204,10 @@ function CardTile(props: {
           {findings ? (
             <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--wb-text)' }}>Findings</span>
           ) : (
-            <span style={{ ...codeFace, fontSize: 12, color: 'var(--wb-text-muted)' }}>
+            <span
+              data-code=""
+              style={{ ...codeFace, fontSize: 12, fontWeight: 600, color: props.colour }}
+            >
               {card.code ?? ''}
             </span>
           )}
@@ -1149,14 +1242,10 @@ function CardTile(props: {
             </span>
             <ProgressBar
               value={card.total === 0 ? 0 : (card.closed / card.total) * 100}
-              tone="neutral"
+              tone={props.tone}
               label={`${String(card.closed)} of ${String(card.total)} closed`}
               caption=""
-              valueText={
-                <Num>
-                  {card.closed}/{card.total}
-                </Num>
-              }
+              valueText={<Count card={card} tone={props.tone} />}
             />
           </>
         )}
@@ -1169,36 +1258,29 @@ function CardTile(props: {
 /** A small quiet control in the panel's lines of buttons. */
 const tool: CSSProperties = { ...quiet, padding: '2px 8px' }
 
-/** The picked issue's moves: its number, ↑ ↓, "Move to" a milestone, and GitHub ↗. */
+/** The picked issue's moves, on its row's own line under its title: ↑ ↓ and "Move to". */
 function IssueTools(props: {
-  repo: string
-  issue: number | null
-  moves: IssueMoves | null
+  moves: IssueMoves
   busy: boolean
   onIssue: (plan: IssuePlan | null) => void
   onIssueTo: (milestone: number) => void
 }) {
-  const { moves, busy, issue } = props
-  if (issue === null || moves === null) {
-    return (
-      <p
-        style={{ ...muted, minHeight: 26, display: 'flex', alignItems: 'center' }}
-        data-issue-tools=""
-      >
-        Pick an issue to move it: Enter or a click.
-      </p>
-    )
-  }
+  const { moves, busy } = props
   return (
     <div
       role="group"
       aria-label="Move the issue"
       data-issue-tools=""
-      style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4, minHeight: 26 }}
+      style={{
+        gridColumn: '3 / -1',
+        display: 'flex',
+        flexWrap: 'wrap',
+        alignItems: 'center',
+        gap: 4,
+        marginTop: 6,
+        cursor: 'default',
+      }}
     >
-      <span style={{ ...number, fontSize: 12, color: 'var(--wb-text-muted)', marginRight: 6 }}>
-        #{issue}
-      </span>
       <Button
         style={tool}
         aria-label="Move the issue up"
@@ -1249,47 +1331,42 @@ function IssueTools(props: {
           ))}
         </select>
       )}
-      <a
-        href={issueUrl(props.repo, issue)}
-        {...out}
-        style={{
-          marginLeft: 'auto',
-          fontSize: 12,
-          color: 'var(--wb-text-secondary)',
-          textDecoration: 'none',
-          whiteSpace: 'nowrap',
-        }}
-      >
-        GitHub ↗
-      </a>
     </div>
   )
 }
 
+/** The panel's slide in from the board's right edge. */
+const SLIDE_MS = 160
+
 /**
- * The panel slides in from the board's right edge as it opens, over the family's toggle time;
- * under reduced motion that time is 0 (tokens.css) and it is simply there.
+ * The panel slides in as it opens. Reduced motion sets the family's motion times to 0
+ * (tokens.css), and then it is simply there.
  */
 function useSlideIn(ref: { current: HTMLElement | null }): void {
   useEffect(() => {
     const el = ref.current
     if (el === null || typeof el.animate !== 'function') return
     const style = getComputedStyle(el)
-    const ms = Number.parseFloat(style.getPropertyValue('--wb-motion-toggle'))
-    if (!(ms > 0)) return
+    if (!(Number.parseFloat(style.getPropertyValue('--wb-motion-toggle')) > 0)) return
     const easing = style.getPropertyValue('--wb-ease-out').trim()
     el.animate([{ transform: 'translateX(100%)' }, { transform: 'none' }], {
-      duration: ms,
+      duration: SLIDE_MS,
       ...(easing === '' ? {} : { easing }),
     })
   }, [ref])
 }
 
-/** The panel: the picked milestone's name, progress and place, then its issues. */
+/**
+ * The panel: the board's height at its right, on the menu surface. Its head: the code as a chip
+ * in the lane's colour, GitHub ↗ and ×, the name, then the lane and place over the bar in the
+ * card's state colour. Then the open issues, a row each, and the closed ones folded.
+ */
 function Panel(props: {
   repo: string
   card: BoardCard
   group: Group | undefined
+  /** The card's lane's own colour (laneColour). */
+  colour: string
   open: readonly BoardIssue[]
   closed: readonly BoardIssue[]
   /** Open issues past the ones listed (the read gives at most 50). */
@@ -1316,7 +1393,9 @@ function Panel(props: {
   const ref = useRef<HTMLElement>(null)
   useSlideIn(ref)
   const findings = isFindings(card)
-  const late = pastDue(card, group, now)
+  // Its due day shows in red only while it is the card's state: complete wins over a passed date.
+  const late = cardState(card, group, now) === 'late'
+  const tone = stateTone(card, group, now)
   const caption: ReactNode[] = [group === undefined ? '' : placeOf(group, card)]
   if (late && card.dueOn !== null) {
     caption.push(
@@ -1333,209 +1412,356 @@ function Panel(props: {
       style={{
         gridArea: '1 / 1',
         justifySelf: 'end',
-        alignSelf: 'start',
-        position: 'sticky',
-        top: 8,
+        alignSelf: 'stretch',
         zIndex: 1,
         boxSizing: 'border-box',
         width: `min(${String(PANEL)}px, calc(100% - ${String(PANEL_LEAVES)}px))`,
         minWidth: 0,
-        maxHeight: 'calc(100vh - 16px)',
-        overflowY: 'auto',
-        overscrollBehavior: 'contain',
-        display: 'grid',
-        gap: 10,
-        alignContent: 'start',
-        marginTop: 6,
-        padding: '12px 14px 14px',
         background: 'var(--wb-menu-bg)',
-        border: '1px solid var(--wb-window-border)',
+        border: '1px solid var(--wb-menu-border)',
         borderRadius: 'var(--wb-window-radius)',
         boxShadow: 'var(--wb-window-shadow)',
       }}
     >
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, minWidth: 0 }}>
+      {/* What it holds stays in sight while the body scrolls, and scrolls on its own when long. */}
+      <div
+        style={{
+          position: 'sticky',
+          top: 0,
+          boxSizing: 'border-box',
+          maxHeight: '100vh',
+          overflowY: 'auto',
+          overscrollBehavior: 'contain',
+          display: 'grid',
+          gap: 12,
+          alignContent: 'start',
+          padding: '14px 16px 16px',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+          {!findings && card.code !== null && (
+            <span data-code-chip="">
+              <Chip glyph={<LaneMark colour={props.colour} />}>
+                <span style={{ ...codeFace, color: props.colour }}>{card.code}</span>
+              </Chip>
+            </span>
+          )}
+          <span style={{ flex: 1 }} />
+          <a
+            href={cardUrl(repo, card)}
+            {...out}
+            style={{
+              fontSize: 12,
+              color: 'var(--wb-text-secondary)',
+              textDecoration: 'none',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            GitHub ↗
+          </a>
+          <Button
+            style={tool}
+            aria-label="Close the panel"
+            title="Close (Esc)"
+            onClick={props.onClose}
+          >
+            ×
+          </Button>
+        </div>
         <h2
           style={{
-            flex: 1,
-            minWidth: 0,
             margin: 0,
-            fontSize: 15,
+            minWidth: 0,
+            fontSize: 16,
             fontWeight: 600,
             lineHeight: 1.3,
             overflowWrap: 'anywhere',
             color: 'var(--wb-text)',
           }}
         >
-          {findings ? (
-            'Findings'
-          ) : (
-            <>
-              {card.code !== null && (
-                <span style={{ ...codeFace, marginRight: 8 }}>{card.code}</span>
-              )}
-              {card.title}
-              {card.waitsOnOwner && (
-                <span style={{ color: WARN, marginLeft: 6 }} title="Waits on you">
-                  •
-                </span>
-              )}
-            </>
+          {findings ? 'Findings' : card.title}
+          {card.waitsOnOwner && (
+            <span style={{ color: WARN, marginLeft: 6 }} title="Waits on you">
+              •
+            </span>
           )}
         </h2>
-        <a
-          href={cardUrl(repo, card)}
-          {...out}
-          style={{
-            fontSize: 12,
-            color: 'var(--wb-text-secondary)',
-            textDecoration: 'none',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          GitHub ↗
-        </a>
-        <Button
-          style={{ ...tool, alignSelf: 'flex-start' }}
-          aria-label="Close the panel"
-          title="Close (Esc)"
-          onClick={props.onClose}
-        >
-          ×
-        </Button>
-      </div>
-      {findings ? (
-        <p style={muted}>
-          Open bugs with no milestone: <Num>{card.total - card.closed}</Num>
-        </p>
-      ) : (
-        <ProgressBar
-          value={card.total === 0 ? 0 : (card.closed / card.total) * 100}
-          tone="neutral"
-          label={`${String(card.closed)} of ${String(card.total)} issues closed`}
-          caption={
-            <span data-place="">
-              {caption.map((part, i) => (
-                <span key={i}>
-                  {i > 0 && ' · '}
-                  {part}
-                </span>
-              ))}
-            </span>
-          }
-          valueText={
-            <>
-              <Num>
-                {card.closed}/{card.total}
-              </Num>{' '}
-              · <Num>{card.total - card.closed}</Num> open
-            </>
-          }
-        />
-      )}
-      {!findings && group?.lane?.done === true && (
-        <p style={muted}>Done is read-only: a milestone gets there by closing.</p>
-      )}
-      <div style={{ borderTop: hairline, paddingTop: 6, display: 'grid', gap: 4 }}>
-        {open.length > 0 && (
-          <IssueTools
-            repo={repo}
-            issue={props.picked}
-            moves={props.issueMoves}
-            busy={props.busy}
-            onIssue={props.onIssue}
-            onIssueTo={props.onIssueTo}
+        {findings ? (
+          <p style={muted}>
+            Open bugs with no milestone: <Num>{card.total - card.closed}</Num>
+          </p>
+        ) : (
+          <ProgressBar
+            value={card.total === 0 ? 0 : (card.closed / card.total) * 100}
+            tone={tone}
+            label={`${String(card.closed)} of ${String(card.total)} issues closed`}
+            caption={
+              <span data-place="">
+                {caption.map((part, i) => (
+                  <span key={i}>
+                    {i > 0 && ' · '}
+                    {part}
+                  </span>
+                ))}
+              </span>
+            }
+            valueText={
+              <>
+                <Count card={card} tone={tone} /> · <Num>{card.total - card.closed}</Num> open
+              </>
+            }
           />
         )}
-        {props.error !== null ? (
-          <ErrorLine error={props.error} />
-        ) : props.pending ? (
-          <p style={muted}>Reading the issues…</p>
-        ) : open.length === 0 ? (
-          <p style={muted}>No open issues.</p>
-        ) : (
-          <ul style={list} aria-label="Open issues">
-            {open.map((i) => (
-              <IssueRow
-                key={i.number}
-                issue={i}
-                repo={repo}
-                picked={i.number === props.picked}
-                active={props.active}
-                dim={i.number === props.moving}
-                dnd={props.dnd}
-                onPick={() => {
-                  props.onPick(i.number)
+        {!findings && group?.lane?.done === true && (
+          <p style={muted}>Done is read-only: a milestone gets there by closing.</p>
+        )}
+        <div style={{ borderTop: hairline, paddingTop: 4, display: 'grid', gap: 4 }}>
+          {props.error !== null ? (
+            <ErrorLine error={props.error} />
+          ) : props.pending ? (
+            <p style={{ ...muted, padding: '8px 0' }}>Reading the issues…</p>
+          ) : open.length === 0 ? (
+            <p style={{ ...muted, padding: '8px 0' }}>No open issues.</p>
+          ) : (
+            <ul style={list} aria-label="Open issues">
+              {open.map((i, at) => (
+                <IssueRow
+                  key={i.number}
+                  issue={i}
+                  repo={repo}
+                  first={at === 0}
+                  picked={i.number === props.picked}
+                  active={props.active}
+                  dim={i.number === props.moving}
+                  dnd={props.dnd}
+                  onPick={() => {
+                    props.onPick(i.number)
+                  }}
+                  tools={
+                    i.number === props.picked && props.issueMoves !== null ? (
+                      <IssueTools
+                        moves={props.issueMoves}
+                        busy={props.busy}
+                        onIssue={props.onIssue}
+                        onIssueTo={props.onIssueTo}
+                      />
+                    ) : null
+                  }
+                  now={now}
+                  formats={formats}
+                />
+              ))}
+            </ul>
+          )}
+          {props.more > 0 && (
+            <p style={muted}>
+              <Num>{props.more}</Num> more open on GitHub
+            </p>
+          )}
+          {props.closedIssues > 0 && (
+            <div>
+              <Button
+                style={quiet}
+                aria-expanded={closedOpen}
+                onClick={() => {
+                  setClosedOpen(!closedOpen)
                 }}
-                now={now}
-                formats={formats}
-              />
-            ))}
-          </ul>
-        )}
-        {props.more > 0 && (
-          <p style={muted}>
-            <Num>{props.more}</Num> more open on GitHub
-          </p>
-        )}
-        {props.closedIssues > 0 && (
-          <div>
-            <Button
-              style={quiet}
-              aria-expanded={closedOpen}
-              onClick={() => {
-                setClosedOpen(!closedOpen)
-              }}
-            >
-              <span aria-hidden>{closedOpen ? '▾' : '▸'}</span> Closed{' '}
-              <Num>{props.closedIssues}</Num>
-            </Button>
-            {closedOpen && (
-              <ul style={list} aria-label="Closed issues">
-                {props.closed.map((i) => (
-                  <li key={i.number} data-closed-issue={i.number}>
-                    <a
-                      href={issueUrl(repo, i.number)}
-                      {...out}
-                      style={{
-                        display: 'grid',
-                        gridTemplateColumns: '52px minmax(0, 1fr)',
-                        columnGap: 8,
-                        padding: '4px 0 4px 10px',
-                        fontSize: 12,
-                        color: 'var(--wb-text-muted)',
-                        textDecoration: 'none',
-                      }}
-                    >
-                      <span style={number}>#{i.number}</span>
-                      <span style={ellipsis} title={i.title}>
-                        {i.title}
-                      </span>
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
+              >
+                <span aria-hidden>{closedOpen ? '▾' : '▸'}</span> Closed{' '}
+                <Num>{props.closedIssues}</Num>
+              </Button>
+              {closedOpen && (
+                <ul style={list} aria-label="Closed issues">
+                  {props.closed.map((i, at) => (
+                    <ClosedRow
+                      key={i.number}
+                      issue={i}
+                      repo={repo}
+                      first={at === 0}
+                      now={now}
+                      formats={formats}
+                    />
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </div>
       </div>
     </section>
   )
 }
 
-/** One open issue: its number, its title, the amber mark when it waits on the owner, its age. */
+/**
+ * An issue row's columns: its state mark, its number, its title (with, from #1308, a summary of a
+ * few muted lines under it), then its bug chip and age. Lines under the title start at its column.
+ */
+const ROW: CSSProperties = {
+  display: 'grid',
+  gridTemplateColumns: '14px 46px minmax(0, 1fr) auto',
+  columnGap: 8,
+  alignItems: 'start',
+  padding: '8px 6px 8px 8px',
+  borderRadius: 4,
+}
+/** Every cell of a row's first line sits on an 18 px line, so they line up. */
+const LINE = 18
+
+/**
+ * An issue's state, first in its row: open, an info ring; waiting on the owner, a warn dot;
+ * closed, a good tick.
+ */
+function StateMark({ issue }: { issue: BoardIssue }) {
+  const kind = !issue.open ? 'closed' : issue.waitsOnOwner ? 'waits' : 'open'
+  const label = kind === 'closed' ? 'Closed' : kind === 'waits' ? 'Waits on you' : 'Open'
+  return (
+    <span
+      role="img"
+      aria-label={label}
+      title={label}
+      data-mark={kind}
+      style={{ display: 'grid', placeItems: 'center', height: LINE }}
+    >
+      {kind === 'closed' ? (
+        <span style={{ fontSize: 12, lineHeight: 1, color: toneVar('good') }}>✓</span>
+      ) : (
+        <span
+          style={{
+            boxSizing: 'border-box',
+            width: 9,
+            height: 9,
+            borderRadius: '50%',
+            ...(kind === 'waits'
+              ? { background: WARN }
+              : { boxShadow: `inset 0 0 0 1.5px ${toneVar('info')}` }),
+          }}
+        />
+      )}
+    </span>
+  )
+}
+
+/**
+ * An issue's title: a link that opens it on GitHub, as GitHub ↗ does, with ↗ shown while it is
+ * pointed at or has the keyboard. It neither picks its row nor drags it.
+ */
+function IssueTitle({ repo, issue }: { repo: string; issue: BoardIssue }) {
+  const [lit, setLit] = useState(false)
+  return (
+    <span style={{ display: 'flex', alignItems: 'baseline', gap: 4, minWidth: 0 }}>
+      <a
+        href={issueUrl(repo, issue.number)}
+        {...out}
+        title={issue.title}
+        data-issue-title=""
+        onDragStart={(e) => {
+          e.preventDefault()
+          e.stopPropagation()
+        }}
+        onMouseEnter={() => {
+          setLit(true)
+        }}
+        onMouseLeave={() => {
+          setLit(false)
+        }}
+        onFocus={() => {
+          setLit(true)
+        }}
+        onBlur={() => {
+          setLit(false)
+        }}
+        style={{
+          minWidth: 0,
+          fontSize: 13,
+          lineHeight: `${String(LINE)}px`,
+          color: issue.open ? 'var(--wb-text)' : 'var(--wb-text-muted)',
+          textDecoration: lit ? 'underline' : 'none',
+          textUnderlineOffset: 2,
+          overflowWrap: 'anywhere',
+          display: '-webkit-box',
+          WebkitBoxOrient: 'vertical',
+          WebkitLineClamp: 2,
+          overflow: 'hidden',
+        }}
+      >
+        {issue.title}
+      </a>
+      <span
+        aria-hidden
+        data-out=""
+        style={{
+          flex: 'none',
+          fontSize: 11,
+          color: 'var(--wb-text-secondary)',
+          visibility: lit ? 'visible' : 'hidden',
+        }}
+      >
+        ↗
+      </span>
+    </span>
+  )
+}
+
+/** Days past which an open issue's age is in the warn tone. */
+const OLD_DAYS = 30
+
+/** A row's end: the bug chip when it is one, and its age (warn past OLD_DAYS while open). */
+function RowEnd(props: { issue: BoardIssue; now: number; formats: Formats }) {
+  const { issue, now } = props
+  const old = issue.open && now - Date.parse(issue.openedAt) > OLD_DAYS * 86_400_000
+  return (
+    <span style={{ display: 'flex', alignItems: 'center', gap: 8, height: LINE }}>
+      {issue.bug === true && (
+        <span data-bug="">
+          <Chip tone="bad">bug</Chip>
+        </span>
+      )}
+      <span
+        data-age=""
+        data-old={old ? '' : undefined}
+        title={`Opened ${props.formats.full.format(Date.parse(issue.openedAt))}`}
+        style={{
+          ...number,
+          minWidth: 24,
+          textAlign: 'right',
+          fontSize: 12,
+          color: old ? WARN : 'var(--wb-text-muted)',
+        }}
+      >
+        {age(issue.openedAt, now)}
+      </span>
+    </span>
+  )
+}
+
+/** An issue's number in the number face. */
+const issueNumber: CSSProperties = {
+  ...number,
+  fontSize: 12,
+  lineHeight: `${String(LINE)}px`,
+  color: 'var(--wb-text-muted)',
+}
+
+/**
+ * One open issue: a row on a hairline with a surface under the pointer. A click on it picks it,
+ * but for its title, which opens it on GitHub, and its tools; it drags to another place or onto
+ * another milestone's card. Picked, its tools take a line of their own under its title.
+ */
 function IssueRow(props: {
   issue: BoardIssue
   repo: string
+  first: boolean
   picked: boolean
   active: boolean
   dim: boolean
   dnd: Dnd
   onPick: () => void
+  tools: ReactNode
   now: number
   formats: Formats
 }) {
   const { issue, dnd } = props
+  const [hover, setHover] = useState(false)
   const spot = `issue:${String(issue.number)}`
   return (
     <li
@@ -1551,57 +1777,63 @@ function IssueRow(props: {
       onDrop={(e) => {
         dnd.dropIssue(e, issue)
       }}
+      onMouseEnter={() => {
+        setHover(true)
+      }}
+      onMouseLeave={() => {
+        setHover(false)
+      }}
+      onClick={(e) => {
+        if (e.target instanceof Element && e.target.closest('a, [data-issue-tools]') !== null) {
+          return
+        }
+        props.onPick()
+      }}
       data-drop={dnd.marker?.spot === spot ? dnd.marker.edge : undefined}
-      style={markerStyle(dnd.marker, spot)}
+      style={{
+        ...ROW,
+        borderTop: props.first ? 'none' : hairline,
+        cursor: 'pointer',
+        ...(hover ? { background: 'var(--wb-control-bg)' } : {}),
+        ...(props.dim ? { opacity: 0.5 } : {}),
+        ...pickedRow(props.picked, props.active),
+        ...markerStyle(dnd.marker, spot),
+      }}
     >
+      <StateMark issue={issue} />
       <button
         type="button"
         aria-current={props.picked ? 'true' : undefined}
         aria-label={`#${String(issue.number)} ${issue.title}${issue.waitsOnOwner ? ', waits on you' : ''}`}
-        onClick={props.onPick}
-        onDoubleClick={() => {
-          openOnGitHub(issueUrl(props.repo, issue.number))
-        }}
-        style={{
-          ...plain,
-          display: 'grid',
-          gridTemplateColumns: '52px minmax(0, 1fr) 8px auto',
-          alignItems: 'baseline',
-          columnGap: 8,
-          width: '100%',
-          padding: '6px 4px 6px 10px',
-          borderRadius: 4,
-          ...(props.dim ? { opacity: 0.5 } : {}),
-          ...pickedRow(props.picked, props.active),
-        }}
+        style={{ ...plain, ...issueNumber }}
       >
-        <span style={{ ...number, fontSize: 12, color: 'var(--wb-text-muted)' }}>
-          #{issue.number}
-        </span>
-        <span
-          title={issue.title}
-          style={{
-            minWidth: 0,
-            fontSize: 13,
-            lineHeight: 1.35,
-            color: 'var(--wb-text)',
-            overflowWrap: 'anywhere',
-            display: '-webkit-box',
-            WebkitBoxOrient: 'vertical',
-            WebkitLineClamp: 2,
-            overflow: 'hidden',
-          }}
-        >
-          {issue.title}
-        </span>
-        <WaitsMark on={issue.waitsOnOwner} />
-        <span
-          title={`Opened ${props.formats.full.format(Date.parse(issue.openedAt))}`}
-          style={{ ...number, fontSize: 12, color: 'var(--wb-text-muted)', textAlign: 'right' }}
-        >
-          {age(issue.openedAt, props.now)}
-        </span>
+        #{issue.number}
       </button>
+      <IssueTitle repo={props.repo} issue={issue} />
+      <RowEnd issue={issue} now={props.now} formats={props.formats} />
+      {props.tools}
+    </li>
+  )
+}
+
+/** One closed issue: a good tick, its number, its title muted and linked, a bug chip, its age. */
+function ClosedRow(props: {
+  issue: BoardIssue
+  repo: string
+  first: boolean
+  now: number
+  formats: Formats
+}) {
+  const { issue } = props
+  return (
+    <li
+      data-closed-issue={issue.number}
+      style={{ ...ROW, borderTop: props.first ? 'none' : hairline }}
+    >
+      <StateMark issue={issue} />
+      <span style={issueNumber}>#{issue.number}</span>
+      <IssueTitle repo={props.repo} issue={issue} />
+      <RowEnd issue={issue} now={props.now} formats={props.formats} />
     </li>
   )
 }

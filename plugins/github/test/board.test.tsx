@@ -162,33 +162,38 @@ describe('the Board view', () => {
     expect(within(pane()).getByRole('heading').textContent).toContain('A prompt on the zorb')
     key('ArrowRight')
     expect(pickedCard()).toBe('111')
-    expect(within(pane()).getByRole('heading').textContent).toBe('O21Quux portal')
+    expect(within(pane()).getByRole('heading').textContent).toBe('Quux portal')
   })
 
-  it('opens a card’s panel over the board’s right side: its name, a neutral bar, its place, GitHub ↗ and its issues', async () => {
+  it('opens a card’s panel over the board’s right side: its code, name, place, a bar in its state, GitHub ↗ and its issues', async () => {
     show(boardCore())
     await lanes()
     const p = await openPanel(101)
-    // It shares the board's cell, at its right side, about 420 px wide.
+    // It shares the board's cell, at its right side, about 420 px wide, and as tall as the cell.
     expect(p.style.gridArea).toBe('1 / 1')
     expect(p.style.justifySelf).toBe('end')
+    expect(p.style.alignSelf).toBe('stretch')
     expect(p.style.width).toContain('420px')
-    expect(within(p).getByRole('heading').textContent).toBe('O12Gizmo console')
+    expect(p.style.background).toBe('var(--wb-menu-bg)')
+    expect(p.querySelector('[data-code-chip]')?.textContent).toBe('O12')
+    expect(within(p).getByRole('heading').textContent).toBe('Gizmo console')
     expect(within(p).getByRole('link', { name: 'GitHub ↗' }).getAttribute('href')).toBe(
       `https://github.com/${ALPHA}/milestone/12`,
     )
     const meter = within(p).getByRole('meter', { name: '70 of 75 issues closed' })
     expect(meter.getAttribute('aria-valuenow')).toBe('93')
-    // Neutral, whatever the share: never levelTone's colours.
+    // The card's state, as on its card: started is info, never levelTone's colours.
     const fill = meter.firstElementChild as HTMLElement
-    expect(fill.style.background).toContain('--wb-tone-neutral')
-    expect(p.querySelector('[data-place]')?.textContent).toBe('Everyday 1 of 3')
+    expect(fill.style.background).toContain('--wb-tone-info')
+    expect(p.querySelector('[data-place]')?.textContent).toBe('Everyday · 1 of 3')
     expect(p.textContent).toContain('70/75 · 5 open')
     const open = within(p).getByRole('list', { name: 'Open issues' })
     const rows = within(open).getAllByRole('listitem')
     expect(rows.map((r) => r.getAttribute('data-issue'))).toEqual(['1172', '1166', '1140'])
-    expect(rows[0]?.textContent).toBe('#1172Tiles redraw on a display change2d')
+    expect(rows[0]?.textContent).toBe('#1172Tiles redraw on a display change↗2d')
     expect(rows[1]?.textContent).toContain('5h')
+    // No tool row above the list: the tools come with a picked row.
+    expect(within(p).queryByRole('group', { name: 'Move the issue' })).toBeNull()
     // The closed ones are folded under their count.
     const fold = within(p).getByRole('button', { name: /Closed 70/ })
     expect(fold.getAttribute('aria-expanded')).toBe('false')
@@ -201,14 +206,138 @@ describe('the Board view', () => {
     // Under the panel the other cards are dimmed; the picked one is not.
     expect(row(102).style.opacity).toBe('0.55')
     expect(row(101).style.opacity).toBe('1')
-    // A new milestone at 2 of 40 is not red: beta's bar is neutral too.
+    // A new milestone at 2 of 40 is not red: beta's bar says started.
     key('2')
     await waitFor(() => {
       expect(pickedCard()).toBe('201')
     })
     fireEvent.click(row(201))
     const beta = within(pane()).getByRole('meter')
-    expect((beta.firstElementChild as HTMLElement).style.background).toContain('--wb-tone-neutral')
+    expect((beta.firstElementChild as HTMLElement).style.background).toContain('--wb-tone-info')
+  })
+
+  it('colours a card’s bar and edge by its state: complete good, started info, untouched neutral, past due bad', async () => {
+    // O21 is complete and past its due day too: complete wins.
+    const cards = ALPHA_BOARD.cards.map((c) => (c.number === 111 ? { ...c, dueOn: ago(48) } : c))
+    show(boardCore({ boards: [{ ...ALPHA_BOARD, cards }, BETA_BOARD] }))
+    const board = await lanes()
+    fireEvent.click(
+      within(within(board).getByRole('region', { name: 'Later' })).getByRole('button'),
+    )
+    const states: [number, string][] = [
+      [111, 'good'],
+      [101, 'info'],
+      [120, 'neutral'],
+      [103, 'bad'],
+    ]
+    for (const [n, tone] of states) {
+      const bar = within(row(n)).getByRole('meter').firstElementChild as HTMLElement
+      expect(bar.style.background, String(n)).toContain(`--wb-tone-${tone}`)
+      expect(row(n).style.boxShadow, String(n)).toBe(`inset 3px 0 0 var(--wb-tone-${tone})`)
+    }
+    // The count takes the good tone once complete, and only then.
+    expect(row(111).querySelector<HTMLElement>('[data-count]')?.style.color).toBe(
+      'var(--wb-tone-good)',
+    )
+    expect(row(101).querySelector<HTMLElement>('[data-count]')?.style.color).toBe('')
+    expect(row(111).querySelector('[data-late]')).toBeNull()
+    // The panel's bar says the same as its card.
+    fireEvent.click(row(103))
+    const meter = within(pane()).getByRole('meter')
+    expect((meter.firstElementChild as HTMLElement).style.background).toContain('--wb-tone-bad')
+  })
+
+  it('gives each lane its own colour on its heading’s square and its cards’ codes, Done the good tone', async () => {
+    show(boardCore())
+    const board = await lanes()
+    const mark = (lane: string) =>
+      within(board)
+        .getByRole('region', { name: lane })
+        .querySelector<HTMLElement>('[data-lane-mark]')?.style.background
+    expect(mark('Everyday')).toBe('var(--wb-chart-series-1)')
+    expect(mark('Advanced')).toBe('var(--wb-chart-series-2)')
+    expect(mark('Later')).toBe('var(--wb-chart-series-3)')
+    expect(mark('Done')).toBe('var(--wb-tone-good)')
+    const code = (n: number) => row(n).querySelector<HTMLElement>('[data-code]')?.style.color
+    expect(code(101)).toBe('var(--wb-chart-series-1)')
+    expect(code(110)).toBe('var(--wb-chart-series-2)')
+    fireEvent.click(within(within(board).getByRole('region', { name: 'Done' })).getByRole('button'))
+    expect(code(130)).toBe('var(--wb-tone-good)')
+    // The panel's code chip is in its lane's colour too.
+    fireEvent.click(row(110))
+    const chip = pane().querySelector('[data-code-chip]')
+    expect(chip?.innerHTML).toContain('var(--wb-chart-series-2)')
+  })
+
+  it('shows each issue row’s state mark, a bug chip when it is one, and its age, warn past 30 days', async () => {
+    show(boardCore())
+    await lanes()
+    const p = await openPanel(101)
+    const item = (n: number) => {
+      const li = p.querySelector<HTMLElement>(`[data-issue="${String(n)}"]`)
+      if (li === null) throw new Error(`No row for ${String(n)}`)
+      return li
+    }
+    const mark = (n: number) => item(n).querySelector<HTMLElement>('[data-mark]')
+    // Open: an info ring; waiting on the owner: a warn dot.
+    expect(mark(1172)?.getAttribute('data-mark')).toBe('open')
+    expect(mark(1172)?.innerHTML).toContain('--wb-tone-info')
+    expect(mark(1140)?.getAttribute('aria-label')).toBe('Waits on you')
+    expect(mark(1140)?.innerHTML).toContain('--wb-tone-warn')
+    // A bug carries its chip in the bad tone; the others none.
+    expect(item(1166).querySelector('[data-bug]')?.textContent).toBe('bug')
+    expect(item(1166).querySelector('[data-bug]')?.innerHTML).toContain('--wb-tone-bad')
+    expect(item(1172).querySelector('[data-bug]')).toBeNull()
+    // The age, warn once it is past 30 days.
+    const ageOf = (n: number) => item(n).querySelector<HTMLElement>('[data-age]')
+    expect(ageOf(1140)?.textContent).toBe('40d')
+    expect(ageOf(1140)?.style.color).toBe('var(--wb-tone-warn)')
+    expect(ageOf(1172)?.textContent).toBe('2d')
+    expect(ageOf(1172)?.style.color).toBe('var(--wb-text-muted)')
+    // A closed one: a good tick, its title muted.
+    fireEvent.click(within(p).getByRole('button', { name: /Closed 70/ }))
+    const closed = p.querySelector<HTMLElement>('[data-closed-issue="1100"]')
+    expect(closed?.querySelector('[data-mark]')?.getAttribute('data-mark')).toBe('closed')
+    expect(closed?.querySelector('[data-mark]')?.innerHTML).toContain('--wb-tone-good')
+    expect(closed?.querySelector<HTMLElement>('a')?.style.color).toBe('var(--wb-text-muted)')
+  })
+
+  it('opens an issue’s page from its title without picking its row; a click elsewhere on the row picks it', async () => {
+    // jsdom has no browser to open the page in: the test stops the link's own navigation.
+    const stay = (e: Event) => {
+      e.preventDefault()
+    }
+    document.addEventListener('click', stay)
+    try {
+      show(boardCore())
+      await lanes()
+      const p = await openPanel(101)
+      const li = p.querySelector<HTMLElement>('[data-issue="1166"]')
+      if (li === null) throw new Error('No row for 1166')
+      const title = within(li).getByRole('link', { name: 'A rail value cut mid-word' })
+      expect(title.getAttribute('href')).toBe(`https://github.com/${ALPHA}/issues/1166`)
+      expect(title.getAttribute('target')).toBe('_blank')
+      // ↗ shows while it is pointed at, and while it has the keyboard.
+      const arrow = li.querySelector<HTMLElement>('[data-out]')
+      expect(arrow?.style.visibility).toBe('hidden')
+      fireEvent.mouseEnter(title)
+      expect(arrow?.style.visibility).toBe('visible')
+      fireEvent.mouseLeave(title)
+      fireEvent.focus(title)
+      expect(arrow?.style.visibility).toBe('visible')
+      fireEvent.click(title)
+      expect(pickedIssue()).toBeNull()
+      // Dragging from the title moves nothing.
+      expect(fireEvent.dragStart(title)).toBe(false)
+      // Anywhere else on the row picks it, and its tools come under its title.
+      const ageCell = li.querySelector<HTMLElement>('[data-age]')
+      if (ageCell === null) throw new Error('No age')
+      fireEvent.click(ageCell)
+      expect(pickedIssue()).toBe('1166')
+      expect(within(li).getByRole('group', { name: 'Move the issue' })).toBeTruthy()
+    } finally {
+      document.removeEventListener('click', stay)
+    }
   })
 
   it('reads a card’s issues by its number once its panel opens, the findings card’s too', async () => {
@@ -310,7 +439,7 @@ describe('the Board view', () => {
     expect(key('Escape')).toBe(true)
   })
 
-  it('marks what waits on the owner in amber and a milestone past its due day in red, and nothing green or gold', async () => {
+  it('marks what waits on the owner in amber and a milestone past its due day in red, green only when complete, and no gold', async () => {
     show(boardCore())
     await lanes()
     expect(row(102).getAttribute('aria-label')).toBe(
@@ -327,11 +456,14 @@ describe('the Board view', () => {
     expect(await within(pane()).findByText('No open issues.')).toBeTruthy()
     fireEvent.click(row(101))
     const issues = await within(pane()).findByRole('list', { name: 'Open issues' })
-    expect(within(issues).getByRole('button', { name: /waits on you/ }).innerHTML).toContain(
-      '--wb-tone-warn',
-    )
+    const waiting = within(issues)
+      .getByRole('button', { name: /waits on you/ })
+      .closest('li')
+    expect(waiting?.querySelector('[data-mark]')?.innerHTML).toContain('--wb-tone-warn')
+    // Green says complete: O21's 25 of 25, and nothing on a card still under way.
+    expect(row(111).innerHTML).toContain('--wb-tone-good')
+    for (const n of [101, 102, 103, 110]) expect(row(n).innerHTML).not.toContain('--wb-tone-good')
     const board = document.querySelector('[data-gh-board]')
-    expect(board?.innerHTML).not.toContain('--wb-tone-good')
     expect(board?.innerHTML).not.toContain('--wb-control-primary')
   })
 })

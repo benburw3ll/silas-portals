@@ -150,11 +150,14 @@ const issue = (number: number, over: Partial<BoardIssue> = {}): BoardIssue => ({
   ...over,
 })
 
-/** Milestone 12's issues (card 101): three open (one waiting on the owner), one of its 70 closed. */
+/**
+ * Milestone 12's issues (card 101): three open (a bug, and one waiting on the owner for 40 days),
+ * and one of its 70 closed.
+ */
 export const ISSUES_12: BoardIssue[] = [
   issue(1172, { title: 'Tiles redraw on a display change' }),
-  issue(1166, { title: 'A rail value cut mid-word', openedAt: ago(5) }),
-  issue(1140, { title: 'Second monitor at 150%', waitsOnOwner: true }),
+  issue(1166, { title: 'A rail value cut mid-word', openedAt: ago(5), bug: true }),
+  issue(1140, { title: 'Second monitor at 150%', waitsOnOwner: true, openedAt: ago(40 * 24) }),
   issue(1100, { title: 'An old fixed thing', open: false }),
 ]
 
