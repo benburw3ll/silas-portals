@@ -1,7 +1,7 @@
 // To-do's line on the console's rail (#1042): its own `line` view, from the glance hook core asks.
-// A running block, else today's next task, else what was done today and what waits in the Backlog,
-// else how many tasks are open;
-// nothing with no task at all, which core shows as "No data yet". Invented titles only.
+// A running block, else the Backlog task that has waited longest, else today's next task, else
+// what was done today, else how many tasks are open; nothing with no task at all, which core
+// shows as "No data yet". Invented titles only.
 import { COMPACT_STATE_TEXT, freeLine, LinePayload, sceneOf, type PluginContext } from '@silas/sdk'
 import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
@@ -51,15 +51,14 @@ describe("To-do's rail line", () => {
     expect((await railLine(ctx)).state).toBe(COMPACT_STATE_TEXT.empty)
   })
 
-  it('counts the open tasks, names the next one, then the running block, with nothing done', async () => {
+  it('counts the open tasks, names the next one, then the running block, with an empty Backlog', async () => {
     const db = testDb(plugin.migrations)
     const at = (min: number) => fakeContext({ now: new Date(T0 + min * 60_000), db }).ctx
     const ctx = at(0)
-    // One for tomorrow and one in the Backlog: nothing on today's list, nothing done today.
+    // One for tomorrow: nothing on today's list, nothing done today, nothing in the Backlog.
     await action(add).run({ title: 'example task one', day: TOMORROW }, ctx)
-    await action(add).run({ title: 'example task two', day: null }, ctx)
     expect(await plugin.knows?.dailyLine(ctx.dayOf(), ctx)).toBeNull()
-    expect(await railLine(ctx)).toEqual({ value: '2 open', state: '', tone: 'neutral' })
+    expect(await railLine(ctx)).toEqual({ value: '1 open', state: '', tone: 'neutral' })
 
     await action(add).run({ title: 'example task three' }, ctx)
     expect(await railLine(ctx)).toEqual({
@@ -75,12 +74,36 @@ describe("To-do's rail line", () => {
       tone: 'info',
     })
 
-    // Done, and nothing left on today's list: what was done today and what waits in the Backlog.
+    // Done, and nothing left on today's list: what was done today.
     await action(stop).run({ outcome: 'done' }, at(20))
-    expect(await railLine(at(21))).toEqual({
-      value: '1 done today · 1 in the Backlog',
-      state: '',
+    expect(await railLine(at(21))).toEqual({ value: '1 done today', state: '', tone: 'neutral' })
+  })
+
+  it('names the Backlog task that has waited longest, in owner days, until a timer runs', async () => {
+    const db = testDb(plugin.migrations)
+    const at = (min: number) => fakeContext({ now: new Date(T0 + min * 60_000), db }).ctx
+    const ctx = at(0)
+    await action(add).run({ title: 'example task one' }, ctx)
+    await action(add).run({ title: 'example task two', day: null }, ctx)
+    await action(add).run({ title: 'example task four', day: null }, at(1))
+    // Today's next task waits behind it: the Backlog's oldest is the tile's pick.
+    expect(await railLine(at(2))).toEqual({
+      value: 'example task two',
+      state: 'waiting since today',
       tone: 'neutral',
     })
+    const twoDays = at(2 * 24 * 60)
+    expect(await railLine(twoDays)).toMatchObject({
+      value: 'example task two',
+      state: 'waiting 2 days',
+    })
+    expect(await plugin.glance?.('now', twoDays)).toEqual({
+      title: 'example task two',
+      at: null,
+      state: 'waiting 2 days',
+    })
+    // A running timer wins while it runs.
+    await action(start).run({ minutes: 20 }, twoDays)
+    expect(await railLine(twoDays)).toMatchObject({ value: 'example task one', state: 'running' })
   })
 })
