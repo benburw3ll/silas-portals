@@ -127,9 +127,8 @@ describe('the console (#697)', () => {
       expect(chip().textContent).toBe('1 WAITING')
     })
     // Its count, and the Overview's counts, in the number face, in spans of their own (section 3).
-    expect([...chip().querySelectorAll(':scope > span > span')].map((n) => n.textContent)).toEqual([
-      '1',
-    ])
+    const face = chip().querySelectorAll(':scope > [data-level] > span > span')
+    expect([...face].map((n) => n.textContent)).toEqual(['1'])
     const states = screen.getByRole('region', { name: 'Overview' }).querySelector('h3')
     expect(states?.querySelectorAll('span').length).toBeGreaterThan(0)
     cleanup()
@@ -297,6 +296,47 @@ describe('the console (#697)', () => {
     expect(closed.shell.console).toHaveBeenCalledWith(true)
     const [asked] = closed.shell.console.mock.invocationCallOrder
     expect(asked).toBeLessThan(nth(closed.shell.focus.mock.invocationCallOrder, 0))
+  })
+
+  it('makes the red chip a button that says what is red and why; a row opens it, Escape and a press outside close it', async () => {
+    const values = { 'portal-e': '2 checks failing' }
+    const open = renderConsole({ views: true, values, tones: { 'portal-e': 'bad' } })
+    const button = await within(strip()).findByRole('button', { name: '1 red: show what' })
+    expect(button.textContent).toBe('1 RED')
+    expect(button.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(button)
+    // At once, under the chip: the red portal by its name and its own line, in its tone.
+    const list = screen.getByRole('dialog', { name: 'What’s red' })
+    expect(button.getAttribute('aria-expanded')).toBe('true')
+    expect(button.getAttribute('aria-controls')).toBe(list.id)
+    const [row, ...more] = within(list).getAllByRole('button')
+    expect(more).toEqual([])
+    expect(row?.textContent).toBe('Portal E2 checks failing')
+    expect(row?.querySelector('[data-tone="bad"]')?.textContent).toBe('2 checks failing')
+    // Escape closes the list alone, back on the chip, and leaves the console open.
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(button)
+    expect(open.shell.console).not.toHaveBeenCalled()
+    // A press outside closes it; a row opens its portal and closes it.
+    fireEvent.click(button)
+    fireEvent.pointerDown(document.body)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(button)
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button'))
+    await waitFor(() => {
+      expect(open.shell.focus).toHaveBeenCalledWith('portal-e')
+    })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    cleanup()
+    // Closed, a press opens the console first; the list waits for it.
+    const closed = renderConsole({ failing: ['portal-e'], rects: rectsFor(false) })
+    fireEvent.click(await within(strip()).findByRole('button', { name: '1 red: show what' }))
+    expect(closed.shell.console).toHaveBeenCalledWith(true)
+    closed.redraw(rectsFor(true))
+    expect(
+      within(screen.getByRole('dialog', { name: 'What’s red' })).getByRole('button').textContent,
+    ).toBe('Portal ENot responding')
   })
 
   it('marks a kept portal’s row, whose click asks for nothing (#700)', async () => {

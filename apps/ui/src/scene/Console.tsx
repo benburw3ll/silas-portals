@@ -8,11 +8,13 @@
 // page reads, writes nothing to core, calls no portal and reads no art slot. A portal's rail key
 // (#1249) keeps the view its body opens on in the window's own storage, which every window shares.
 // A row whose line changed while its portal was not open keeps a dot until it is opened (#1300),
-// in the page's memory only.
+// in the page's memory only. The status chip, while it counts portals, opens a list of them with
+// their reasons (chip.tsx).
 import { bodyViewKey } from '@silas/sdk'
 import { KeepGlyph, LineText, Num } from '@silas/ui'
-import { useEffect, useState, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { seeRows, type Seen } from './changed.ts'
+import { chipLabel, chipListTitle, ChipListPanel, useChipList } from './chip.tsx'
 import styles from './Console.module.css'
 import { consoleRects } from './console.ts'
 import { STATE_WORDS, type BarKeys, type Portal, type SceneData } from './data.ts'
@@ -24,7 +26,16 @@ import { place, useReducedMotion, type Rects, type SceneShell } from './Scene.ts
 import { SlotRail, useOwnCore, type Rect } from './slots/SlotRail.tsx'
 import { useSlotViews, type SlotCore } from './slots/useSlotViews.ts'
 import { MOTION, useBlock, type Motion } from './spring.ts'
-import { beltSummary, clockTime, consoleStatus, dueOf, nextDue, span, wanting } from './status.ts'
+import {
+  beltSummary,
+  clockTime,
+  consoleStatus,
+  dueOf,
+  nextDue,
+  reasonOf,
+  span,
+  wanting,
+} from './status.ts'
 
 const HUB_PAGE = 'portals'
 /** How many portals the Overview lists under "Wants something" before it says how many more. */
@@ -176,6 +187,8 @@ function useNow(clock: () => Date): Date {
 
 /** The panel's hairline: its parts are placed inside it (layout.rs, `console::BORDER`). */
 const HAIRLINE = 1
+/** The chip's list sits this far inside the rail's column, as the rail's rows do. */
+const CHIP_LIST_INSET = 8
 
 /**
  * A part of the console (the strip, the rail, the pane) inside the panel, which clips it: placed
@@ -258,6 +271,9 @@ export function Console({
     return d === null ? [] : [{ ...d, portal: v.portal }]
   })
   const status = consoleStatus(rail, dues, data.online, now)
+  const chipRef = useRef<HTMLButtonElement>(null)
+  const chipListRef = useRef<HTMLDivElement>(null)
+  const chipList = useChipList(status.counted.length, open, chipRef, chipListRef)
   const focus = useFocusView(rects.focusOpen, shell)
   const {
     controlRef,
@@ -280,11 +296,14 @@ export function Console({
     }
     if (!data.kept.includes(p.id)) void openRow(p.id)
   }
-  // Escape closes the body, then the console, then the hub.
+  // Escape closes the chip's list, back on the chip; else the body, then the console, then the hub.
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.key !== 'Escape') return
-      if (rects.focusOpen !== null) shell.focus(null)
+      if (chipList.shown) {
+        chipList.close()
+        chipRef.current?.focus()
+      } else if (rects.focusOpen !== null) shell.focus(null)
       else if (open) void setOpen(false)
       else if (rects.hubOpen) void shell.enter(null)
     }
@@ -349,6 +368,16 @@ export function Console({
           (status.words === '' ? '' : ` · ${status.words}`) +
           (status.time === null ? '' : ` by ${clockTime(status.time)}`) +
           (counted === '' ? '' : ` · ${counted}`)
+  // The chip's dot and words, the same whether it is a button or not.
+  const chipFace = (
+    <>
+      <i className={styles.dot} data-pulse={status.level === 'red' && !reduced} />
+      {/* One flex item, so the chip's gap stays between the dot and the words. */}
+      <span>
+        <LineText text={status.chip} />
+      </span>
+    </>
+  )
   const { parts } = beltSummary(rail)
   // While core is away every tone is neutral, so nothing is listed as wanting the owner.
   const wants = wanting(rail)
@@ -382,13 +411,48 @@ export function Console({
             SILAS
           </span>
           <i className={styles.sep} />
-          <span className={styles.chip} data-level={status.level} role="status">
-            <i className={styles.dot} data-pulse={status.level === 'red' && !reduced} />
-            {/* One flex item, so the chip's gap stays between the dot and the words. */}
-            <span>
-              <LineText text={status.chip} />
-            </span>
+          {/* The status, said again when it changes; while it counts portals the chip is a button
+              whose press shows them under it, in the rail's column (chip.tsx). */}
+          <span className={styles.status} role="status">
+            {status.counted.length === 0 ? (
+              <span className={styles.chip} data-level={status.level}>
+                {chipFace}
+              </span>
+            ) : (
+              <button
+                ref={chipRef}
+                type="button"
+                className={styles.chip}
+                data-level={status.level}
+                aria-label={chipLabel(status)}
+                title={chipListTitle(status.level)}
+                aria-expanded={chipList.shown}
+                aria-controls={chipList.shown ? chipList.id : undefined}
+                onClick={() => {
+                  // Closed, the console opens first: the list sits over the rail's rows.
+                  if (!chipList.shown && !open) void setOpen(true)
+                  chipList.toggle()
+                }}
+              >
+                {chipFace}
+              </button>
+            )}
           </span>
+          {chipList.shown && (
+            <ChipListPanel
+              status={status}
+              list={chipList}
+              listRef={chipListRef}
+              kept={data.kept}
+              style={{
+                top: c.rail.y - c.strip.y + CHIP_LIST_INSET,
+                left: c.rail.x - c.strip.x + CHIP_LIST_INSET,
+                width: Math.max(0, c.rail.width - 2 * CHIP_LIST_INSET),
+                maxHeight: Math.max(0, c.rail.height - 2 * CHIP_LIST_INSET),
+              }}
+              onOpen={(id) => void openRow(id)}
+            />
+          )}
           {status.portal === null ? (
             <span className={styles.ticker} title={tickerTitle}>
               {status.level === 'offline' ? OFFLINE_LINE : ticker}
@@ -559,7 +623,7 @@ export function Console({
                 <p key={p.id} className={styles.line}>
                   <b>{p.name}</b>
                   <span data-tone={p.state.tone}>
-                    <LineText text={p.state.word === '' ? (p.value ?? '') : p.state.word} />
+                    <LineText text={reasonOf(p)} />
                   </span>
                 </p>
               ))}
