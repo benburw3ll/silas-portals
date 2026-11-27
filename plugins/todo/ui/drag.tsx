@@ -1,11 +1,14 @@
 // Dragging a task between a day and the Backlog (#1311): one more way to do what a row's "Move to"
 // does. An open row pressed with a mouse or a pen and moved a few pixels lifts as a small label
 // that follows the pointer; the day or the Backlog under it is marked with a hairline; letting go
-// there calls todo.plan with that day, or null for the Backlog. A drop where the task already is,
-// a release anywhere else, or Escape changes nothing. Built on pointer events, not on `draggable`:
-// the desktop shell's webviews keep their native drop handler, which swallows HTML5 drag events on
-// Windows. Touch never drags (a touch scrolls), and a drag never reorders a list: the order stays
-// the server's.
+// there calls todo.plan with that day, or null for the Backlog. A row of a photo's loose list
+// (ui/loose.tsx) lifts the same way and is not a task yet: let go on a day or the Backlog, it
+// becomes one there, and on a room's chip, one in that room's Backlog (todo.suggestionAdd with its
+// number only). A drop where the task already is, a release anywhere else, or Escape changes
+// nothing. Built on pointer events, not on `draggable`: the desktop shell's webviews keep their
+// native drop handler, which swallows HTML5 drag events on Windows. Touch never drags (a touch
+// scrolls), and a drag never reorders a list: the order stays the server's.
+import { useAction } from '@silas/sdk/react'
 import {
   createContext,
   useCallback,
@@ -18,22 +21,36 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react'
-import { plan, type Task } from '../contract.ts'
+import { board, days, plan, suggestion, suggestionAdd, type Task } from '../contract.ts'
 import { useChange } from './hooks.ts'
 import { alertLine, ellipsis } from './styles.ts'
 
 /** The Backlog's drop target; a day's is its "YYYY-MM-DD" key. */
 export const BACKLOG_ZONE = 'backlog'
+/** A room chip's drop target is this and the room's id (ui/loose.tsx): its Backlog, in that room. */
+export const ROOM_ZONE = 'room:'
+/** Where a row of a photo's list is lifted from: no day, no Backlog, nothing yet. */
+const LOOSE = 'loose'
 /** How far a press moves before it is a drag, so a click stays a click. */
 const SLOP = 6
 /** What a press must not start on: the row's own controls keep their presses. */
 const CONTROLS = 'button, input, select, textarea, a, [role="checkbox"], [data-task-more]'
 
+/** A row of a photo's list (ui/loose.tsx): its list, its number there and its title. */
+export interface LooseRow {
+  list: string
+  n: number
+  title: string
+}
+
 interface Dragging {
+  /** The task's id, or the photo's list's id and the row's number. */
   id: string
   title: string
-  /** Where the task is now: its day's key, or the Backlog's. */
+  /** Where it is now: a task's day's key or the Backlog's; a loose row's LOOSE. */
   from: string
+  /** The row of a photo's list being dragged; null for a task. */
+  loose: LooseRow | null
 }
 
 interface Drag {
@@ -41,12 +58,25 @@ interface Drag {
   /** The drop target under the pointer. */
   over: string | null
   begin: (t: Task, e: ReactPointerEvent) => void
+  /** Lifts a row of a photo's list. */
+  lift: (row: LooseRow, e: ReactPointerEvent) => void
 }
 
 const DragContext = createContext<Drag | null>(null)
 
 /** The drag, for a row; null outside the lists (a row then never lifts). */
 export const useDrag = (): Drag | null => useContext(DragContext)
+
+/**
+ * Where a row of a photo's list goes when let go on `zone`, as todo.suggestionAdd takes it: a day,
+ * the Backlog (null), or a room's chip, which is the Backlog in that room (a room says where, not
+ * when).
+ */
+export function looseTo(zone: string): { day: string | null; room?: string } {
+  if (zone === BACKLOG_ZONE) return { day: null }
+  if (zone.startsWith(ROOM_ZONE)) return { day: null, room: zone.slice(ROOM_ZONE.length) }
+  return { day: zone }
+}
 
 // The hairline a pointed row has (ui/list.tsx): the accent, never a state colour.
 const lit: CSSProperties = {
@@ -56,8 +86,8 @@ const lit: CSSProperties = {
 }
 
 /**
- * A drop target's props: `zone` is a day's key or BACKLOG_ZONE, null for a place that takes no
- * drop (a day gone by). Lit while a task from somewhere else is held over it.
+ * A drop target's props: `zone` is a day's key, BACKLOG_ZONE or a room's chip, null for a place
+ * that takes no drop (a day gone by). Lit while something from somewhere else is held over it.
  */
 export function useDropZone(zone: string | null): { 'data-drop'?: string; style: CSSProperties } {
   const drag = useDrag()
@@ -97,13 +127,17 @@ function zoneAt(e: PointerEvent): string | null {
   return el?.closest('[data-drop]')?.getAttribute('data-drop') ?? null
 }
 
-/** Round the lists: holds the one drag and plans the task where it is dropped. */
+/**
+ * Round the lists (and the photo's loose list over them): holds the one drag, plans a task where
+ * it is dropped, and adds a loose row there.
+ */
 export function DragProvider({ children }: { children: ReactNode }) {
   const planning = useChange(plan)
+  const adding = useAction(suggestionAdd, { invalidates: [suggestion, board, days] })
   const [dragging, setDragging] = useState<Dragging | null>(null)
   const [over, setOver] = useState<string | null>(null)
   // The press that may become a drag, and the listeners that follow it.
-  const press = useRef<{ task: Dragging; x: number; y: number; lifted: boolean } | null>(null)
+  const press = useRef<{ item: Dragging; x: number; y: number; lifted: boolean } | null>(null)
   const label = useRef<HTMLDivElement | null>(null)
   // Where the pointer is: the label is put there the moment it shows, and by hand after that,
   // so its place is never part of a render.
@@ -113,7 +147,8 @@ export function DragProvider({ children }: { children: ReactNode }) {
     if (el !== null) el.style.transform = beside(at.current)
   }, [])
   const stop = useRef<(() => void) | null>(null)
-  const mutate = planning.mutate
+  const plant = planning.mutate
+  const add = adding.mutate
 
   const end = useCallback(() => {
     stop.current?.()
@@ -124,13 +159,26 @@ export function DragProvider({ children }: { children: ReactNode }) {
   }, [])
   useEffect(() => end, [end])
 
-  const begin = useCallback(
-    (t: Task, e: ReactPointerEvent) => {
-      if (e.button !== 0 || e.pointerType === 'touch' || t.status !== 'open') return
+  /** Lets go of `item` on `zone`: a task is planned there, a loose row added there. */
+  const drop = useCallback(
+    (item: Dragging, zone: string) => {
+      if (item.loose !== null) {
+        add({ id: item.loose.list, only: [item.loose.n], ...looseTo(zone) })
+        return
+      }
+      // A room's chip shows for a loose row only: a task keeps its room on a drag.
+      if (zone.startsWith(ROOM_ZONE)) return
+      plant({ id: item.id, day: zone === BACKLOG_ZONE ? null : zone })
+    },
+    [add, plant],
+  )
+
+  const hold = useCallback(
+    (item: Dragging, e: ReactPointerEvent) => {
+      if (e.button !== 0 || e.pointerType === 'touch') return
       if (e.target instanceof Element && e.target.closest(CONTROLS) !== null) return
       end()
-      const task = { id: t.id, title: t.title, from: t.day ?? BACKLOG_ZONE }
-      press.current = { task, x: e.clientX, y: e.clientY, lifted: false }
+      press.current = { item, x: e.clientX, y: e.clientY, lifted: false }
       const place = (m: PointerEvent) => {
         at.current = { x: m.clientX, y: m.clientY }
         // Moved by hand between renders, so a move redraws nothing but the label.
@@ -147,7 +195,7 @@ export function DragProvider({ children }: { children: ReactNode }) {
           window.getSelection()?.removeAllRanges()
           document.body.style.userSelect = 'none'
           document.body.style.cursor = 'grabbing'
-          setDragging(p.task)
+          setDragging(p.item)
         }
         setOver(zoneAt(m))
       }
@@ -155,8 +203,8 @@ export function DragProvider({ children }: { children: ReactNode }) {
         const p = press.current
         const zone = p?.lifted === true ? zoneAt(m) : null
         end()
-        if (p === null || zone === null || zone === p.task.from) return
-        mutate({ id: p.task.id, day: zone === BACKLOG_ZONE ? null : zone })
+        if (p === null || zone === null || zone === p.item.from) return
+        drop(p.item, zone)
       }
       const key = (k: KeyboardEvent) => {
         if (k.key === 'Escape') end()
@@ -174,10 +222,25 @@ export function DragProvider({ children }: { children: ReactNode }) {
         document.body.style.cursor = ''
       }
     },
-    [end, mutate],
+    [end, drop],
   )
 
-  const value = useMemo(() => ({ dragging, over, begin }), [dragging, over, begin])
+  const begin = useCallback(
+    (t: Task, e: ReactPointerEvent) => {
+      if (t.status !== 'open') return
+      hold({ id: t.id, title: t.title, from: t.day ?? BACKLOG_ZONE, loose: null }, e)
+    },
+    [hold],
+  )
+  const lift = useCallback(
+    (row: LooseRow, e: ReactPointerEvent) => {
+      hold({ id: `${row.list}#${String(row.n)}`, title: row.title, from: LOOSE, loose: row }, e)
+    },
+    [hold],
+  )
+
+  const value = useMemo(() => ({ dragging, over, begin, lift }), [dragging, over, begin, lift])
+  const failed = planning.error ?? adding.error
   return (
     <DragContext.Provider value={value}>
       {children}
@@ -186,9 +249,9 @@ export function DragProvider({ children }: { children: ReactNode }) {
           {dragging.title}
         </div>
       )}
-      {planning.error !== null && (
+      {failed !== null && (
         <p role="alert" style={alertLine}>
-          {planning.error.message}
+          {failed.message}
         </p>
       )}
     </DragContext.Provider>
