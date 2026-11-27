@@ -127,15 +127,9 @@ describe('the GitHub body', () => {
     expect(beta.textContent).toContain('3d')
     within(beta).getByRole('img', { name: 'Checks running' })
 
-    // Runners: the totals, alpha's line, and gamma's in red with none online.
-    expect(screen.getByRole('region', { name: 'Runners' }).textContent).toContain(
-      '6 of 8 runners online · 2 busy',
-    )
-    expect(document.querySelector('[data-runners="example-account/alpha"]')?.textContent).toContain(
-      '6 of 6 online · 2 busy',
-    )
-    const gamma = document.querySelector('[data-runners="example-account/gamma"]')
-    expect(gamma?.innerHTML).toContain('--wb-tone-bad')
+    // The runners have their own view (runners-view.test.tsx): Pulls neither counts them nor reads red
+    // for gamma's, none of which is online.
+    expect(screen.queryByRole('region', { name: 'Runners' })).toBeNull()
     expect(screen.getByText('No pull requests: gamma')).toBeTruthy()
     // The header: when GitHub last answered, in the owner's clock, and the calls left.
     expect(document.querySelector('header')?.textContent).toMatch(/Updated .+ · 4.?210 calls left/)
