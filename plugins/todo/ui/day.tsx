@@ -4,10 +4,12 @@
 // Backlog all), then the ones ticked today, still ticked. Another day reads todo.days. The
 // Backlog: the open tasks on no day, each with its length and a one-press start.
 import { Button, Num } from '@silas/ui'
-import { useId, type CSSProperties } from 'react'
+import { useContext, useId, type CSSProperties } from 'react'
 import { settle, type Board, type Task } from '../contract.ts'
+import { BACKLOG_ZONE, useDropZone } from './drag.tsx'
 import { useChange, useDay } from './hooks.ts'
-import { Rows } from './list.tsx'
+import { AreaFilter, Rows, useNarrowed } from './list.tsx'
+import { DoneTally } from './numbers.tsx'
 import {
   alertLine,
   cap,
@@ -103,14 +105,28 @@ function Carried(props: { tasks: Task[]; b: Board; pointed: string | null; stack
 }
 
 /** Today's rows from the board; stacked in a narrow column (the week's today). */
-export function TodayRows(props: { b: Board; pointed: string | null; stacked?: boolean }) {
+export function TodayRows(props: {
+  b: Board
+  pointed: string | null
+  stacked?: boolean
+  /** The lists show one category only (the strip's pressed chip): an empty list says so. */
+  narrowed?: boolean
+}) {
   const { b, pointed } = props
   const stacked = props.stacked ?? false
   const tasks = todaysTasks(b)
   const open = tasks.filter((t) => t.status === 'open' && !t.carried)
   const carried = tasks.filter((t) => t.status === 'open' && t.carried)
   const ticked = tasks.filter((t) => t.status === 'done')
-  if (tasks.length === 0) return <p style={muted}>Nothing on the bench. Add one line to start.</p>
+  if (tasks.length === 0) {
+    return (
+      <p style={muted}>
+        {props.narrowed === true
+          ? 'Nothing in this category today.'
+          : 'Nothing on the bench. Add one line to start.'}
+      </p>
+    )
+  }
   return (
     <>
       {open.length > 0 && (
@@ -139,8 +155,9 @@ export function TodayRows(props: { b: Board; pointed: string | null; stacked?: b
 /** Another day's rows, from todo.days. */
 function OtherRows({ b, day, pointed }: { b: Board; day: string; pointed: string | null }) {
   const q = useDay(day)
-  const tasks = q.data?.days.find((d) => d.day === day)?.tasks
-  if (tasks === undefined)
+  const read = q.data?.days.find((d) => d.day === day)?.tasks
+  const tasks = useNarrowed(read ?? [])
+  if (read === undefined)
     return <p style={muted}>{q.isError ? "Couldn't read that day." : 'Loading…'}</p>
   if (tasks.length === 0)
     return (
@@ -168,8 +185,16 @@ export function DayColumn(props: {
   const go = (next: string) => {
     onStep(next === b.day ? null : next)
   }
+  // A task dropped here is planned for this day; a day gone by takes none (ui/drag.tsx).
+  const zone = useDropZone(day >= b.day ? day : null)
+  const only = useContext(AreaFilter)
   return (
-    <section aria-labelledby={id} data-day={day} style={{ display: 'grid', gap: 2, minWidth: 0 }}>
+    <section
+      aria-labelledby={id}
+      data-day={day}
+      {...zone}
+      style={{ display: 'grid', gap: 2, minWidth: 0, alignContent: 'start', ...zone.style }}
+    >
       <div style={head}>
         <Button
           style={step}
@@ -207,9 +232,10 @@ export function DayColumn(props: {
             Today
           </Button>
         )}
+        {isToday && <DoneTally b={b} />}
       </div>
       {isToday ? (
-        <TodayRows b={b} pointed={pointed} />
+        <TodayRows b={b} pointed={pointed} narrowed={only !== null} />
       ) : (
         <OtherRows b={b} day={day} pointed={pointed} />
       )}
@@ -221,8 +247,16 @@ export function DayColumn(props: {
 export function BacklogColumn(props: { b: Board; pointed: string | null; stacked?: boolean }) {
   const { b, pointed } = props
   const tasks = backlogOf(b)
+  // A task dropped here goes to the Backlog (ui/drag.tsx).
+  const zone = useDropZone(BACKLOG_ZONE)
+  const only = useContext(AreaFilter)
   return (
-    <section aria-label="Backlog" data-backlog="" style={{ display: 'grid', gap: 2, minWidth: 0 }}>
+    <section
+      aria-label="Backlog"
+      data-backlog=""
+      {...zone}
+      style={{ display: 'grid', gap: 2, minWidth: 0, alignContent: 'start', ...zone.style }}
+    >
       {props.stacked === true ? (
         // Beside the week's days: headed as a day is (a label over a line), so the rows line up.
         <h2 style={weekHead}>
@@ -240,7 +274,13 @@ export function BacklogColumn(props: { b: Board; pointed: string | null; stacked
         </div>
       )}
       {tasks.length === 0 ? (
-        <p style={muted}>Nothing put off. End a line with &ldquo;backlog&rdquo; to put it here.</p>
+        <p style={muted}>
+          {only === null ? (
+            <>Nothing put off. End a line with &ldquo;backlog&rdquo; to put it here.</>
+          ) : (
+            'Nothing in this category here.'
+          )}
+        </p>
       ) : (
         <Rows
           tasks={tasks}

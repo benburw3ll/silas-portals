@@ -581,18 +581,13 @@ describe('the rest of the body', () => {
     const folds = [...container.querySelectorAll('[data-folds] > [data-fold]')].map((f) =>
       f.getAttribute('data-fold'),
     )
-    expect(folds).toEqual([
-      'Shopping',
-      'Numbers',
-      'Categories',
-      'Rooms',
-      'Photo to list',
-      'Done and dropped',
-    ])
+    // The categories are the strip over the lists and a photo starts from its room (#1313,
+    // #1314); the numbers are the last fold (#1312).
+    expect(folds).toEqual(['Shopping', 'Rooms and photos', 'Done and dropped', 'Numbers'])
     expect(container.querySelector('[data-numbers]')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Numbers' }))
     await waitFor(() => {
-      expect(container.querySelector('[data-panels]')?.textContent).toContain('Done all time31')
+      expect(container.querySelector('[data-panels]')?.textContent).toContain('All time31')
     })
     expect(container.querySelector('[data-tally="area-a"]')?.textContent).toContain('Example Area')
   })
@@ -609,7 +604,7 @@ describe('the rest of the body', () => {
         (el.hasAttribute('data-day') ? 'day' : '') +
         (el.hasAttribute('data-folds') ? 'folds' : ''),
     )
-    expect(order).toEqual(['Add a task', 'day', 'Backlog', 'folds'])
+    expect(order).toEqual(['Add a task', 'Categories', 'day', 'Backlog', 'folds'])
   })
 
   it('opens the full page as the week, the timer strip still on top (week.test.tsx has the rest)', async () => {
@@ -691,5 +686,110 @@ describe('the add line', () => {
     await waitFor(() => {
       expect(callsOf(core, 'todo.add')[2]).toEqual({ title: 'Third example', day: TOMORROW })
     })
+  })
+})
+
+describe('dragging a row (#1311)', () => {
+  const MOUSE = { clientX: 80, clientY: 80, pointerType: 'mouse' }
+  const press = (on: Element, pointerType = 'mouse') => {
+    fireEvent.pointerDown(on, { button: 0, clientX: 10, clientY: 10, pointerType })
+  }
+  /** A press on `from`, a move to `to` and a release there. */
+  const drag = (from: Element, to: Element) => {
+    press(from)
+    fireEvent.pointerMove(to, MOUSE)
+    fireEvent.pointerUp(to, MOUSE)
+  }
+  const titleOf = (container: HTMLElement, id: string) =>
+    must(rowOf(container, id).querySelector('[title]') ?? undefined)
+  const zone = (container: HTMLElement, selector: string) =>
+    must(container.querySelector(selector) ?? undefined)
+  const moving = () =>
+    coreWith().handle(plan, ({ id, day }) => task(id, 'Moved example', { day: day ?? null }))
+
+  it('plans a Backlog row for today when dropped on the day, and a row of today for the Backlog', async () => {
+    atWidth(PANE)
+    const core = moving()
+    const { container } = show(core, createElement(Widget))
+    await screen.findByText('Backlog example')
+    drag(titleOf(container, 't3'), zone(container, '[data-day]'))
+    drag(titleOf(container, 't1'), zone(container, '[data-backlog]'))
+    await waitFor(() => {
+      expect(callsOf(core, 'todo.plan')).toEqual([
+        { id: 't3', day: DAY },
+        { id: 't1', day: null },
+      ])
+    })
+  })
+
+  it('changes nothing on a press with no move, a drop where the task is, Escape, a done row or a touch', async () => {
+    atWidth(PANE)
+    const core = moving()
+    const { container } = show(core, createElement(Widget))
+    await screen.findByText('Backlog example')
+    const backlog = zone(container, '[data-backlog]')
+    const first = titleOf(container, 't1')
+    // A press and a release in place is a click, not a drag.
+    press(first)
+    fireEvent.pointerUp(first, { clientX: 10, clientY: 10, pointerType: 'mouse' })
+    // Dropped on the day it is already on.
+    drag(first, zone(container, '[data-day]'))
+    // Held over the Backlog, which lights, then let go of with Escape.
+    press(first)
+    fireEvent.pointerMove(backlog, MOUSE)
+    expect(container.querySelector('[data-drag-label]')?.textContent).toBe('Example task')
+    expect(rowOf(container, 't1').hasAttribute('data-lifted')).toBe(true)
+    expect((backlog as HTMLElement).style.outline).not.toBe('')
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(container.querySelector('[data-drag-label]')).toBeNull()
+    fireEvent.pointerUp(backlog, MOUSE)
+    // A done row never lifts, and a touch scrolls.
+    drag(titleOf(container, 't5'), backlog)
+    press(first, 'touch')
+    fireEvent.pointerMove(backlog, { ...MOUSE, pointerType: 'touch' })
+    fireEvent.pointerUp(backlog, { ...MOUSE, pointerType: 'touch' })
+    expect(callsOf(core, 'todo.plan')).toEqual([])
+  })
+})
+
+describe("today's tally and the categories strip (#1312, #1313)", () => {
+  it("shows what was done today in today's header with the last seven days, and on no other day", async () => {
+    atWidth(PANE)
+    const { container } = show(coreWith(), createElement(Widget))
+    await screen.findByText('Example task')
+    const tally = () => container.querySelector('[data-done-tally]')
+    await waitFor(() => {
+      expect(tally()?.textContent).toBe('1done today5 this week')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Next day' }))
+    await screen.findByText('Tomorrow example')
+    expect(tally()).toBeNull()
+  })
+
+  it('narrows the lists to one category from its chip and back, with the editor one press away', async () => {
+    atWidth(PANE)
+    const { container } = show(coreWith(), createElement(Widget))
+    await screen.findByText('Example task')
+    const strip = within(screen.getByRole('region', { name: 'Categories' }))
+    expect(strip.getAllByRole('button').map((b) => b.textContent)).toEqual([
+      'Example Area2',
+      'Second Area1',
+      'Edit',
+    ])
+    const chip = strip.getByRole('button', { name: /Second Area/ })
+    fireEvent.click(chip)
+    expect(chip.getAttribute('aria-pressed')).toBe('true')
+    expect(screen.queryByText('Example task')).toBeNull()
+    expect(screen.queryByText('Backlog example')).toBeNull()
+    expect(screen.getByText('Second example')).toBeTruthy()
+    fireEvent.click(chip)
+    expect(screen.getByText('Example task')).toBeTruthy()
+    // The editor is under the strip, one press away, and closes again.
+    expect(container.querySelector('[data-category-editor]')).toBeNull()
+    fireEvent.click(strip.getByRole('button', { name: 'Edit' }))
+    expect(strip.getByRole('textbox', { name: 'New category name' })).toBeTruthy()
+    expect(strip.getByRole('combobox', { name: 'Timer length for Second Area' })).toBeTruthy()
+    fireEvent.click(strip.getByRole('button', { name: 'Done' }))
+    expect(container.querySelector('[data-category-editor]')).toBeNull()
   })
 })

@@ -1,27 +1,28 @@
 // To-do's widget (#1096, ADR-0055): an easy list of the day, with the Backlog beside it. It reads
 // todo.board (again on every todo.updated), and todo.days for a day other than today. From the
-// top: one add line, the timer strip while a timer runs, then the day (‹ and › step one day at a
-// time) and the Backlog, two columns from 520 px (the console's pane is 656) and one below. Under
-// them, folded and one press away each: Shopping, the numbers and today's blocks, one finding,
-// the categories, photo to list, and done and dropped. On the portal's full page (#1098) the
-// add line and the strip stay on top, the week takes the middle (ui/week.tsx: seven days side by
-// side and the Backlog), and the same folds sit under it, with the patterns and notes. The
-// console card is `cards.card` (ui/card.tsx).
+// top: one add line, the timer strip while a timer runs, the categories as a strip of chips that
+// narrows the lists (ui/areas.tsx), then the day (‹ and › step one day at a time) and the Backlog,
+// two columns from 520 px (the console's pane is 656) and one below; a row drags between them
+// (ui/drag.tsx). Under them, folded and one press away each: Shopping, one finding, the rooms with
+// their photos, done and dropped, and last the numbers with today's blocks. On the portal's full
+// page (#1098) the add line, the strip and the categories stay on top, the week takes the middle
+// (ui/week.tsx: seven days side by side and the Backlog), and the same folds sit under it, with
+// the patterns and notes. The console card is `cards.card` (ui/card.tsx).
 import { useConnection, useOwner } from '@silas/sdk/react'
 import { COMPACT_STATE_TEXT, StaleBadge, useWidgetPage, WidgetFrame } from '@silas/ui'
 import { useState, type ReactNode } from 'react'
 import type { Board, Finding } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { AddLine } from './add.tsx'
-import { AreasPanel } from './areas.tsx'
+import { CategoryStrip } from './areas.tsx'
 import { OverviewCard } from './card.tsx'
 import { BacklogColumn, DayColumn } from './day.tsx'
+import { DragProvider } from './drag.tsx'
 import { useBoard, useShopping, useWidth } from './hooks.ts'
-import { Fold } from './list.tsx'
+import { AreaFilter, Fold } from './list.tsx'
 import { TimerStrip, Trail } from './now.tsx'
 import { Numbers, PastTasks } from './numbers.tsx'
 import { FindingCard, PatternsPanel, useOneFinding } from './patterns.tsx'
-import { PhotoPanel } from './photo.tsx'
 import { RoomsFold } from './rooms.tsx'
 import { ShoppingSection } from './shopping.tsx'
 import { muted, stack } from './styles.ts'
@@ -62,8 +63,15 @@ function Body(props: { b: Board; cols: Layout; width: number; timeZone: string |
       <AddLine b={b} viewDay={day} onPoint={setPointed} onShow={setViewing} />
     )
   const strip = <TimerStrip b={b} timeZone={timeZone} />
-  const dayCol = <DayColumn b={b} day={day} onStep={setViewing} pointed={pointed} />
-  const backlog = <BacklogColumn b={b} pointed={pointed} />
+  // The category the lists are narrowed to (the strip's pressed chip): the screen's only, and
+  // gone with its category.
+  const [chosen, setChosen] = useState<string | null>(null)
+  const only = chosen !== null && b.areas.some((a) => a.id === chosen) ? chosen : null
+  // What the day, the Backlog and the week draw: the board, with only that category's tasks.
+  const shown = only === null ? b : { ...b, tasks: b.tasks.filter((t) => t.areaId === only) }
+  const categories = <CategoryStrip areas={b.areas} only={only} onOnly={setChosen} />
+  const dayCol = <DayColumn b={shown} day={day} onStep={setViewing} pointed={pointed} />
+  const backlog = <BacklogColumn b={shown} pointed={pointed} />
 
   const shopping = (
     <Fold label="Shopping" count={shop.data?.items.length}>
@@ -84,16 +92,6 @@ function Body(props: { b: Board; cols: Layout; width: number; timeZone: string |
     <FindingCard finding={f} areas={b.areas} tasks={b.tasks} day={b.day} />
   )
   const noticed = finding !== null && <Fold label="About your list">{() => found(finding)}</Fold>
-  const categories = (
-    <Fold label="Categories" count={b.areas.length}>
-      {() => <AreasPanel areas={b.areas} />}
-    </Fold>
-  )
-  const photo = (
-    <Fold label="Photo to list">
-      {(close) => <PhotoPanel areas={b.areas} rooms={b.rooms} onDone={close} />}
-    </Fold>
-  )
   const past = <Fold label="Done and dropped">{() => <PastTasks areas={b.areas} />}</Fold>
   // On the full page only: the patterns, the notes and "What am I missing?".
   const patternsAndNotes = (
@@ -102,13 +100,11 @@ function Body(props: { b: Board; cols: Layout; width: number; timeZone: string |
   const folds = (
     <div style={stack(0)} data-folds="">
       {shopping}
-      {numbers}
       {noticed}
       {cols === 'week' && patternsAndNotes}
-      {categories}
       <RoomsFold b={b} />
-      {photo}
       {past}
+      {numbers}
     </div>
   )
 
@@ -116,14 +112,25 @@ function Body(props: { b: Board; cols: Layout; width: number; timeZone: string |
     <>
       {adding}
       {strip}
+      {categories}
     </>
+  )
+  // The lists, inside the one drag (a row dragged to a day or the Backlog) and the one category.
+  const lists = (inner: ReactNode) => (
+    <DragProvider>
+      <AreaFilter.Provider value={only}>{inner}</AreaFilter.Provider>
+    </DragProvider>
   )
   if (cols === 1)
     return (
       <div style={stack(14)} data-col="only">
         {top}
-        {dayCol}
-        {backlog}
+        {lists(
+          <>
+            {dayCol}
+            {backlog}
+          </>,
+        )}
         {folds}
       </div>
     )
@@ -132,7 +139,9 @@ function Body(props: { b: Board; cols: Layout; width: number; timeZone: string |
     return (
       <div style={stack(14)}>
         {top}
-        <Week b={b} from={from} onWeek={setWeek} pointed={pointed} width={props.width} />
+        {lists(
+          <Week b={shown} from={from} onWeek={setWeek} pointed={pointed} width={props.width} />,
+        )}
         {folds}
       </div>
     )
@@ -140,23 +149,26 @@ function Body(props: { b: Board; cols: Layout; width: number; timeZone: string |
   return (
     <div style={stack(14)}>
       {top}
-      <div
-        style={{
-          display: 'grid',
-          // The day leads; the Backlog keeps room for its titles beside their starts.
-          gridTemplateColumns: 'minmax(0, 1.15fr) minmax(0, 1fr)',
-          gap: 20,
-          alignItems: 'start',
-          minWidth: 0,
-        }}
-      >
-        <div style={stack(14)} data-col="day">
-          {dayCol}
-        </div>
-        <div style={stack(14)} data-col="backlog">
-          {backlog}
-        </div>
-      </div>
+      {lists(
+        <div
+          style={{
+            display: 'grid',
+            // The day leads; the Backlog keeps room for its titles beside their starts.
+            gridTemplateColumns: 'minmax(0, 1.15fr) minmax(0, 1fr)',
+            gap: 20,
+            // Both as tall as the taller one, so a task can be dropped under a short list.
+            alignItems: 'stretch',
+            minWidth: 0,
+          }}
+        >
+          <div style={{ display: 'grid', minWidth: 0 }} data-col="day">
+            {dayCol}
+          </div>
+          <div style={{ display: 'grid', minWidth: 0 }} data-col="backlog">
+            {backlog}
+          </div>
+        </div>,
+      )}
       {folds}
     </div>
   )
