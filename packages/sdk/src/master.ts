@@ -4,6 +4,7 @@
 // calls AI and never talks to another master. The plugin ships defaults; the owner's values
 // (wants, `may`, nudge and memory switches) live in the home's settings, never here.
 import { z } from 'zod'
+import { dataEntryProblems, type DataEntry } from './data-catalog.ts'
 import { nudgeProblems, type MasterNudge } from './nudge.ts'
 
 /** The owner's permission for one action, on top of its `mutates`. */
@@ -35,8 +36,12 @@ export interface MasterCheckIn {
 export const isCheckIn = (n: MasterCheckIn | MasterNudge): n is MasterCheckIn => 'checkIn' in n
 
 export interface PortalMaster {
-  /** What the portal knows besides its daily line: catalog entries (#106). */
-  knows?: { catalog?: readonly string[] }
+  /**
+   * What the portal knows besides its daily line: `catalog`, up to 20 prose lines Silas reads in
+   * its prompt; `data`, the data catalog (#106): one structured entry per table it keeps, with
+   * no cap (data-catalog.ts).
+   */
+  knows?: { catalog?: readonly string[]; data?: readonly DataEntry[] }
   /**
    * Goals, as a zod object. Each field is a number, a switch, an enum or a time of day
    * ("HH:MM"), with a `.describe()`, and defaults to "no goal" (`null` or off).
@@ -180,6 +185,14 @@ export function masterProblems(
     problems.push(
       `master "knows.catalog" holds at most ${String(MAX_MASTER_ITEMS)} one-line entries`,
     )
+  }
+  // The data catalog's entries (#106): their shape here; that every table and tool has one is
+  // `pnpm check`'s (scripts/lib/check-plugins.ts).
+  const data: unknown = master.knows?.data
+  if (data !== undefined && !Array.isArray(data))
+    problems.push('master "knows.data" must be a list')
+  else if (data !== undefined) {
+    problems.push(...dataEntryProblems(id, data as readonly DataEntry[], [...actions.keys()]))
   }
   const wants = master.wants
   if (wants === undefined) return problems

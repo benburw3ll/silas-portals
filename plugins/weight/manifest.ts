@@ -15,6 +15,20 @@ export const manifest = defineManifest({
   // The portal master (ADR-0025): a weigh-in time with no goal set, and its lock nudge (#490,
   // ADR-0033), shipped off; reads are auto and writes ask, until the owner says otherwise.
   master: defineMaster({
+    // The data catalog (#106). Its weights are in pounds, a known exception to ADR-0020's units,
+    // so the entry names no unit.
+    knows: {
+      data: [
+        {
+          name: 'weight_entries',
+          kind: 'table',
+          about: 'Weigh-ins, one per owner day, in pounds',
+          granularity: 'day',
+          class: 'health',
+          readBy: ['weight.history', 'weight.log', 'weight.dashboard'],
+        },
+      ],
+    },
     wants: z.object({
       weighInBy: z
         .string()

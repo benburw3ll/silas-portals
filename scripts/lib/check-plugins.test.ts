@@ -11,6 +11,7 @@ import {
   checkFiles,
   coreTablesNamed,
   createdNames,
+  dataCatalogProblems,
   experimentalProblems,
   importsOf,
   internalUses,
@@ -19,6 +20,7 @@ import {
   namedEventPresenceProblems,
   placeholderDescription,
   labelProblems,
+  liveTables,
   riskProblems,
   scenePresenceProblems,
   serviceProblems,
@@ -502,5 +504,87 @@ describe('browserHosts (ADR-0051)', () => {
     expect(browserActHostsCheck(['www.example.co.uk'], drawn)).toHaveLength(1)
     expect(browserActHostsCheck(['shop.example.com'], undefined)).toHaveLength(1)
     expect(browserActHostsCheck('shop.example.com', drawn)).toHaveLength(1)
+  })
+})
+
+describe('the data catalog (#106)', () => {
+  const entry = (name: string, readBy: string[] = [], more: object = {}) => ({
+    name,
+    kind: 'table',
+    about: 'Synthetic rows',
+    granularity: 'moment',
+    class: 'general',
+    readBy,
+    ...more,
+  })
+  const tool = (name: string, isTool = true) => ({
+    contract: { name, description: 'A synthetic action.', tool: isTool },
+  })
+  /** A fixture portal whose migrations leave zorbulon_moods and zorbulon_rooms. */
+  const fixture = async (data: object[], actions: object[]) => {
+    await write(
+      'migrations/0001_init/migration.sql',
+      'CREATE TABLE `zorbulon_moods` (`id` text);\nCREATE TABLE `zorbulon_old` (`id` text);',
+    )
+    await write(
+      'migrations/0002_more/migration.sql',
+      'CREATE TABLE `zorbulon_rooms` (`id` text);\nDROP TABLE `zorbulon_old`;',
+    )
+    const def = {
+      manifest: { id: 'zorbulon', name: 'Zorbulon', apiVersion: 1, master: { knows: { data } } },
+      actions,
+      ...Object.fromEntries(
+        ['events', 'jobs', 'commands', 'alerts', 'listeners', 'automations'].map((k) => [k, []]),
+      ),
+    }
+    await write(
+      'server/index.ts',
+      `export default { ...${JSON.stringify(def)}, status: () => ({ state: 'ready' }) }`,
+    )
+    return checkDefinition(dir, 'zorbulon')
+  }
+
+  it('follows the migrations to the tables they leave: creates, drops and renames', () => {
+    expect(
+      liveTables([
+        'CREATE TABLE `notes_a` (`id` integer);\nCREATE TABLE IF NOT EXISTS "notes_b" (id);',
+        'CREATE TABLE `__new_notes_a` (`id` text);\n--> statement-breakpoint\nDROP TABLE `notes_a`;\nALTER TABLE `__new_notes_a` RENAME TO `notes_a`;',
+        'DROP TABLE IF EXISTS notes_b;\nCREATE VIRTUAL TABLE notes_fts USING fts5(text);\nALTER TABLE notes_a RENAME COLUMN x TO y;',
+      ]),
+    ).toEqual(['notes_a', 'notes_fts'])
+  })
+
+  it('refuses a fixture portal with a table or a tool no entry names, and an entry for no table', async () => {
+    const problems = await fixture(
+      [entry('zorbulon_moods', ['zorbulon.moods']), entry('zorbulon_gone')],
+      [tool('zorbulon.moods'), tool('zorbulon.rooms'), tool('zorbulon.hidden', false)],
+    )
+    const ours = problems.filter((p) => p.includes('data catalog'))
+    expect(ours).toEqual([
+      `zorbulon: table "zorbulon_rooms" has no data catalog entry; add one with kind 'table', its class and the actions that read it to the master's knows.data (#106)`,
+      'zorbulon: the data catalog entry "zorbulon_gone" names no table its migrations leave; fix the name or remove the entry (#106)',
+      `zorbulon: tool "zorbulon.rooms" is in no data catalog entry's readBy; add it to the entries whose data its result carries (#106)`,
+    ])
+  })
+
+  it('passes the same fixture once every table and tool has its entry', async () => {
+    const problems = await fixture(
+      [entry('zorbulon_moods', ['zorbulon.moods']), entry('zorbulon_rooms', ['zorbulon.rooms'])],
+      [tool('zorbulon.moods'), tool('zorbulon.rooms')],
+    )
+    expect(problems.filter((p) => p.includes('data catalog'))).toEqual([])
+    expect(
+      dataCatalogProblems({ manifest: { id: 'zorbulon' }, actions: [tool('zorbulon.a')] }, []),
+    ).toHaveLength(1)
+  })
+
+  it("reports the master's own refusals of an entry, such as a secret one", async () => {
+    const problems = await fixture(
+      [entry('zorbulon_moods', [], { class: 'secret' }), entry('zorbulon_rooms')],
+      [],
+    )
+    expect(problems).toContainEqual(
+      expect.stringMatching(/master "knows\.data" entry "zorbulon_moods" is secret/),
+    )
   })
 })

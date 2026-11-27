@@ -1,10 +1,13 @@
 // Writes the compiled-in plugin lists: core's servers, the UI app's widgets and the hosts the
-// browser extension may ask the owner for (ADR-0051). With --check it only reports whether they
-// are current; pnpm check runs it that way.
+// browser extension may ask the owner for (ADR-0051), and docs/catalog.md, the data catalog
+// (#106). With --check it only reports whether they are current; pnpm check runs it that way.
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { format, resolveConfig } from 'prettier'
+import { CORE_DATA } from '../apps/core/src/db/schema/data-catalog.ts'
 import { sceneOf, type SceneDeclaration } from '../packages/sdk/src/glance.ts'
+import { DATA_CATALOG_DOC, renderDataCatalog, type CatalogSection } from './lib/data-catalog-doc.ts'
 import {
   findPlugins,
   findWidgets,
@@ -54,10 +57,26 @@ for (const id of await findPlugins(pluginsDir)) {
   for (const h of manifest.browserDrawnHosts ?? []) drawnHosts.add(h)
   for (const h of manifest.browserActHosts ?? []) actHosts.add(h)
 }
+// The data catalog's page (#106): core's entries, then each portal's `knows.data`, laid out by
+// prettier as `pnpm format:check` wants it.
+const sections: CatalogSection[] = []
+for (const id of await findPlugins(pluginsDir)) {
+  const url = pathToFileURL(join(pluginsDir, id, 'manifest.ts')).href
+  const { manifest } = (await import(url)) as {
+    manifest: { name: string; master?: { knows?: { data?: CatalogSection['entries'] } } }
+  }
+  sections.push({ id, name: manifest.name, entries: manifest.master?.knows?.data ?? [] })
+}
+const catalogPath = join(root, DATA_CATALOG_DOC)
+const catalogDoc = await format(renderDataCatalog(CORE_DATA, sections), {
+  ...(await resolveConfig(catalogPath)),
+  filepath: catalogPath,
+})
 const files = [
   { path: PLUGINS_MODULE, expected: renderPluginsModule(await findPlugins(pluginsDir), widgets) },
   { path: WIDGETS_MODULE, expected: renderWidgetsModule(widgets, scenes, wides) },
   { path: HOSTS_MODULE, expected: renderHostsModule([...hosts], [...drawnHosts], [...actHosts]) },
+  { path: DATA_CATALOG_DOC, expected: catalogDoc },
 ]
 
 let stale = false

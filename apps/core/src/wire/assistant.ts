@@ -26,6 +26,7 @@ import { ownOf, Plans } from '../confirm/plan.ts'
 import { ConfirmService } from '../confirm/service.ts'
 import type { CoreBase } from '../core.ts'
 import type { DailySummary } from '../daily/summary.ts'
+import { memoryClassDefault } from '../data-catalog/read.ts'
 import { FindingsStore } from '../findings/store.ts'
 import { nudgeViews } from '../http/routes/nudges.ts'
 import { publishScene } from '../layout/scene.ts'
@@ -143,13 +144,15 @@ export function wireAssistant(
     blobs: new BlobService({ dir: paths.blobs, log }).forCore(),
     log,
   })
-  // Silas's memory (#151): filed under a running portal or `general`. The class default (#106) and
-  // the class policy (#112) are the store's defaults until those land.
+  // Silas's memory (#151): filed under a running portal or `general`. A fact's class defaults to
+  // its portal's most sensitive text class in the data catalog (#106); the class policy (#112) is
+  // the store's default until it lands.
   const memory = new MemoryStore({
     db,
     log,
     secrets: scrubber,
     portals: () => registry.plugins.map((p) => p.manifest.id),
+    classOf: (portal) => memoryClassDefault(registry.plugins, portal),
   })
   // A portal reads its own facts while its memory is on, read afresh as `may` and wants are.
   const portalMemoryOf = (portal: string): PluginMemory =>

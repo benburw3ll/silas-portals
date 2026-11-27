@@ -30,6 +30,7 @@ import { ownOf, Plans } from '../src/confirm/plan.ts'
 import { Assistant, type Channel } from '../src/assistant/assistant.ts'
 import { ChatMemory } from '../src/assistant/memory.ts'
 import { DailySummary } from '../src/daily/summary.ts'
+import { memoryClassDefault } from '../src/data-catalog/read.ts'
 import { AssistantStore } from '../src/assistant/store.ts'
 import { MasterStore, wantsOf } from '../src/masters/masters.ts'
 import { ProfileStore } from '../src/profile/store.ts'
@@ -384,6 +385,7 @@ export async function testApp(
     log,
     secrets: scrubber,
     portals: () => registry.plugins.map((p) => p.manifest.id),
+    classOf: (portal) => memoryClassDefault(registry.plugins, portal),
     ...(opts.now === undefined ? {} : { now: opts.now }),
   })
   // Forgetting a fact through Silas waits for the owner's Confirm (#152), as core wires it.
