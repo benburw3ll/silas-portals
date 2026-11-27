@@ -44,7 +44,7 @@ const SKIP: Readonly<Record<string, string>> = {
  * Portals whose grown layout is held to the height as well: no more than a third of the room it
  * asks for left empty under what it draws. A portal joins once its grown layout is fitted.
  */
-const TALL: ReadonlySet<string> = new Set(['ring'])
+const TALL: ReadonlySet<string> = new Set(['ring', 'whoop'])
 
 const shots = process.env.SILAS_E2E_SHOTS
 
@@ -315,9 +315,92 @@ function ringAnswer(name: string): unknown {
   }
 }
 
+/** A day this many days ago, as YYYY-MM-DD. */
+const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10)
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+
+/** WHOOP's answer: a scored day with a week of recoveries, one day with no cycle. */
+function whoopAnswer(name: string): unknown {
+  if (name !== 'whoop.dashboard') return undefined
+  const recoveries = [62, 45, 81, 31, null, 88, 78]
+  return {
+    snapshot: {
+      status: 'ok',
+      updated_at: ago(8),
+      recovery: {
+        score: 78,
+        hrv_ms: 64,
+        resting_hr: 50,
+        spo2: 97,
+        skin_temp_c: 33.1,
+        score_state: 'SCORED',
+        cycle_id: 2006,
+        created_at: ago(300),
+      },
+      strain: {
+        day_strain: 12.4,
+        kilojoule: 8100,
+        avg_hr: 71,
+        max_hr: 162,
+        cycle_start: ago(600),
+        cycle_end: null,
+        score_state: 'SCORED',
+      },
+      history: recoveries.map((recovery, i) => {
+        const date = daysAgo(6 - i)
+        return {
+          date,
+          weekday: WEEKDAYS[new Date(`${date}T12:00:00Z`).getUTCDay()] ?? 'Sun',
+          cycle_id: recovery === null ? null : 2000 + i,
+          recovery,
+          strain: null,
+          hrv_ms: null,
+          resting_hr: null,
+        }
+      }),
+      stress: { available: false, score: null, note: 'No stress score in this invented day.' },
+      sleep: {
+        performance_pct: 91,
+        hours_slept: 7.7,
+        efficiency_pct: 93,
+        respiratory_rate: 14.8,
+        start: ago(900),
+        end: ago(420),
+        score_state: 'SCORED',
+      },
+    },
+    source: 'core',
+    connected: true,
+  }
+}
+
 /** The portals whose answers the second test routes, by id: an action's output, or none. */
 const ROUTED: Readonly<Record<string, (action: string) => unknown>> = {
   ring: ringAnswer,
+  whoop: whoopAnswer,
+}
+
+interface DialRow {
+  tops: number[]
+  centres: number[]
+  row: { left: number; right: number }
+  bars: { left: number; right: number }
+}
+
+/** In the page: where WHOOP's three dials and its bars sit, in px. */
+function dialRow(place: Element): DialRow | null {
+  const row = place.querySelector('[role="group"][aria-label="Today"]')
+  const chart = place.querySelector('[role="img"][aria-label="Recovery over the last 7 days"]')
+  if (row === null || chart === null) return null
+  const dials = [...row.querySelectorAll('[role="meter"]')].map((d) => d.getBoundingClientRect())
+  const r = row.getBoundingClientRect()
+  const c = chart.getBoundingClientRect()
+  return {
+    tops: dials.map((d) => Math.round(d.top)),
+    centres: dials.map((d) => Math.round(d.left + d.width / 2)),
+    row: { left: Math.round(r.left), right: Math.round(r.right) },
+    bars: { left: Math.round(c.left), right: Math.round(c.right) },
+  }
 }
 
 test('Ring and WHOOP with data use the grown room they ask for, and fit the pane', async ({
@@ -353,4 +436,22 @@ test('Ring and WHOOP with data use the grown room they ask for, and fit the pane
     if (grown.over > 0 || pane.over > 0) faults.push(`${id}: wider than its room`)
   }
   expect(faults).toEqual([])
+
+  // WHOOP in the pane, and at its compact width: the three dials in one row, each centred in its
+  // third of the row, over bars with the row's own left and right edges.
+  for (const width of [PANE.width, portalSizes.whoop?.compact ?? 0]) {
+    await page.setViewportSize({ width, height: PANE.height })
+    await look(page, 'whoop', 'pane', `whoop-data-${String(width)}`)
+    const at = await page.locator('[data-place="pane"]').evaluate(dialRow)
+    console.log(`WHOOP's dials at ${String(width)} px: ${JSON.stringify(at)}`)
+    expect(at).not.toBeNull()
+    if (at === null) continue
+    expect(new Set(at.tops).size, `one row at ${String(width)} px`).toBe(1)
+    const third = (at.row.right - at.row.left) / 3
+    at.centres.forEach((c, i) => {
+      expect(Math.abs(c - (at.row.left + third * (i + 0.5)))).toBeLessThanOrEqual(1)
+    })
+    expect(Math.abs(at.bars.left - at.row.left)).toBeLessThanOrEqual(1)
+    expect(Math.abs(at.bars.right - at.row.right)).toBeLessThanOrEqual(1)
+  }
 })

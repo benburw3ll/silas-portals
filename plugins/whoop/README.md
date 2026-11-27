@@ -7,12 +7,12 @@ Recovery, strain and sleep from WHOOP's developer API v2, ported from v0.1's WHO
 The body is shown in the console's pane, kept open beside the console, or on the hub screen as the portal's page (`docs/design/desktop-console.md`, sections 8 and 9). It passes `family="glass"` and takes the `console` family on where the page that shows it says so; its glance views are the free `line` (its state words and daily line, in the rail and a Glance tile) and `rings` (ADR-0048, "Sleep, recovery and strain"): three rings for a Glance tile, from the stored snapshot only (`scores.ts`). Sleep performance is toned in WHOOP's bands (good from 85, warn from 70), recovery in v0.1's zones, day strain out of 21; while a fetch fails the tile keeps the last good scores. The daily line says the same scores ("Sleep 88%, recovery 64%, strain 9.1."), or "WHOOP last synced on <day>." on a later day. Only a fetch that worked counts as a sync: while WHOOP isn't connected there is no line, and a failing fetch gives its last good scores or says it couldn't sync (or needs signing in again) and when it last did (#1143). Its parts, as `docs/design/v1-screens.md` section 2 first drew them:
 
 - **the status line:** "Synced at 7:05 AM" in the owner's time zone (with the weekday when it wasn't today), or "Connect WHOOP to see your data", "Login expired: reconnect" and "Offline: last data …" in their tones;
-- **three dials in a row:**
+- **three dials in a row** of three equal columns, each dial centred in its own, at any width down to the compact 380 (#1302):
   - recovery, coloured green from 67 and yellow from 34, with the HRV under it ("HRV 64 ms");
   - day strain, "of 21";
   - sleep performance, with the hours slept ("7h 42m");
-- **Recovery, last 7 days:** a bar a day in its zone's tone, the value above it and the weekday's first letter below; a day with no cycle is an empty slot. Strain is in its dial, so there is no strain line;
-- **More,** folded: resting heart rate, SpO2 and skin temperature, and Refresh now;
+- **Recovery, last 7 days:** a bar a day in its zone's tone, the value above it and the weekday's first letter below; a day with no cycle is an empty slot. The bars are drawn at the row's measured width, so they share the dials' left and right edges. Strain is in its dial, so there is no strain line;
+- **More,** folded: resting heart rate, SpO2 and skin temperature, and Refresh now. In the grown console (ADR-0069) the bars stand taller and More lies open as a grid of stat tiles: resting heart rate, HRV, SpO2, skin temperature, sleep performance and efficiency, and the day's average and maximum heart rate;
 - **the one-line words** (`compact`, #295; nothing draws them since ADR-0039, when the rail's `line` glance took that place): the recovery ("78%") in its tone, then strain and sleep ("12.4 · 7h 42m"); "--" with "Set up in the hub" while WHOOP isn't connected.
 
 Without a sign-in, Connect WHOOP takes the body's place. There's no stress dial: WHOOP's API v2 has no stress data (#39), and the snapshot's `stress` entry says so for the assistant. No AI.
