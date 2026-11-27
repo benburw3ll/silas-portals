@@ -1,6 +1,7 @@
 import type { ActionImpl } from '@silas/sdk'
 import { fakeContext, type FakeContextOptions } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
+import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import {
   dashboard as dashboardContract,
@@ -11,7 +12,7 @@ import {
 import type { TrackerFile } from '../server/export.ts'
 import { mealPlugin } from '../server/index.ts'
 import type { Plan } from '../server/plan.ts'
-import { checks, history, planVersions, state } from '../server/schema.ts'
+import { checks, history, planVersions, state, training } from '../server/schema.ts'
 import { HISTORY, PLAN, seed, TRACKER } from './fixtures.ts'
 
 // Wednesday 2026-03-04, 18:00 UTC; the owner is in UTC.
@@ -176,6 +177,74 @@ describe('the calendar (meal.recent)', () => {
       ).toBe(true)
       expect(r.days.find((d) => d.date === '2026-03-02')?.state).toBe('perfect')
     }
+  })
+})
+
+describe('a past day’s training (meal.train with a date)', () => {
+  const train = async (s: Awaited<ReturnType<typeof setup>>, input: object) => {
+    const c = s.make()
+    const a = s.action('meal.train')
+    const out = await a.run(a.contract.input.parse(input), c.ctx)
+    return { out, emitted: c.emitted.filter((e) => e.topic === 'meal.trained') }
+  }
+  const counts = async (s: Awaited<ReturnType<typeof setup>>) => {
+    const h = (await s.run('meal.history', {})) as Record<string, unknown>
+    return [h.days, h.perfectDays, h.streak, h.bestStreak]
+  }
+
+  it('changes an ended day’s record, keeps a day with none not tracked for food, and leaves today alone', async () => {
+    const s = await setup()
+    const before = await counts(s)
+    // Monday has a record: its training is replaced there, its food as it was.
+    const mon = await train(s, { split: ['pull', 'legs'], date: '2026-03-02' })
+    expect(mon.out).toMatchObject({
+      ok: true,
+      result: 'Logged Pull + Legs for Mon 2026-03-02.',
+      trained: ['Pull', 'Legs'],
+    })
+    expect(mon.emitted).toEqual([
+      {
+        topic: 'meal.trained',
+        payload: {
+          date: '2026-03-02',
+          day: 'Mon',
+          logged: true,
+          rest: false,
+          at: NOW.toISOString(),
+        },
+      },
+    ])
+    const [rec] = await s.db.select().from(history).where(eq(history.date, '2026-03-02'))
+    expect(rec?.record).toMatchObject({ perfect: true, doneCount: 5, trained: ['Pull', 'Legs'] })
+    // Sunday has none: kept apart, so the day still isn't tracked for food.
+    await train(s, { split: ['Rest'], date: '2026-03-01' })
+    const r = recentContract.output.parse(await s.run('meal.recent', {}))
+    const on = (date: string) => r.days.find((d) => d.date === date)
+    expect(on('2026-03-01')).toMatchObject({ state: 'untracked', done: null, trained: ['Rest'] })
+    expect(on('2026-03-02')).toMatchObject({ state: 'perfect', trained: ['Pull', 'Legs'] })
+    expect(on('2026-03-04')).toMatchObject({ state: 'today', trained: ['Push'] })
+    expect(r.training).toContainEqual({ split: 'Rest', days: 1, last: '2026-03-01' })
+    // The stats count the same days, the same perfect ones and the same streak.
+    expect(await counts(s)).toEqual(before)
+    // The day in progress kept its training.
+    expect((await s.dash()).trained).toEqual(['Push'])
+    // Clearing a day with no record takes its row away.
+    await train(s, { split: [], date: '2026-03-01' })
+    expect(await s.db.select().from(training)).toEqual([])
+  })
+
+  it('refuses a day to come and one more than 28 days back', async () => {
+    const s = await setup()
+    await expect(train(s, { split: ['Push'], date: '2026-03-05' })).rejects.toMatchObject({
+      code: 'day_not_here_yet',
+    })
+    await expect(train(s, { split: ['Push'], date: '2026-02-03' })).rejects.toMatchObject({
+      code: 'day_too_old',
+    })
+    // 28 days back is still in reach.
+    expect((await train(s, { split: ['Push'], date: '2026-02-04' })).out).toMatchObject({
+      ok: true,
+    })
   })
 })
 

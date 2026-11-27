@@ -153,6 +153,11 @@ export function recentOf(input: {
   split: readonly string[]
   /** The fail days' dates: a past one shows as a fail day, logged or not. */
   failed: ReadonlySet<string>
+  /**
+   * The training put right on past days with no record (meal_training), by date: such a day shows
+   * it and stays not tracked for food. A day with a record shows the record's.
+   */
+  training: ReadonlyMap<string, readonly string[]>
   /** Weight's weigh-ins over the four weeks; null when Weight is off or can't be read. */
   weighIns: WeighIns | null
   /** WHOOP's days over the four weeks, by date; null when WHOOP is off or can't be read. */
@@ -192,7 +197,7 @@ export function recentOf(input: {
     }
     const r = byDate.get(date)
     const kept = {
-      trained: [...(r?.trained ?? [])],
+      trained: [...(r === undefined ? (input.training.get(date) ?? []) : r.trained)],
       missed: [...(r?.missed ?? [])],
       weight: weightOn(date),
       ...scoresOn(date),
@@ -207,6 +212,7 @@ export function recentOf(input: {
     const state = r.perfect ? 'perfect' : r.doneCount > 0 ? 'partial' : 'missed'
     return { date, day, state, done: r.doneCount, due: r.dueCount, ...kept } as const
   })
+  // The records only: a day whose training was put right without one is no logged day here.
   const stats = historyStats(input.records, first, addDays(today, -1))
   // From the weekdays' counts, which hold every day's non-optional items: `items` is cut at 60
   // and to the tool result's size, so a long plan's oldest items would drop out of the share.

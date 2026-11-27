@@ -41,7 +41,6 @@ import {
   recent,
   toggle,
   train,
-  trainingChoices,
   updated,
   type Dashboard,
   type Day,
@@ -57,7 +56,7 @@ import {
   type Item,
   type Row,
 } from '../glance.ts'
-import { History } from './calendar.tsx'
+import { History, TrainingChips } from './calendar.tsx'
 import {
   BAD,
   card,
@@ -65,6 +64,7 @@ import {
   GOOD,
   label,
   muted,
+  pill,
   plain,
   PRIMARY,
   Quiet,
@@ -81,18 +81,6 @@ type MoveAction = ReturnType<typeof useAction<typeof move>>
 const WIDTH = 340
 // Colours come from the family's tokens only (#358, ./styles.tsx): no colour values in this file.
 
-const pill = (bg = 'var(--wb-control-bg)', color = 'var(--wb-text)'): CSSProperties => ({
-  ...plain,
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 5,
-  padding: '4px 10px',
-  borderRadius: 999,
-  fontSize: 12,
-  border: '1px solid var(--wb-control-border)',
-  background: bg,
-  color,
-})
 const input: CSSProperties = {
   flex: 1,
   minWidth: 0,
@@ -851,54 +839,27 @@ function EditList(props: {
   )
 }
 
-const isRestDay = (name: string) => name.trim().toLowerCase() === 'rest'
-
 /**
  * "Trained today" (the owner's ask, 2026-11-22): the split's days and Rest as chips, those logged
- * for the meal day in progress lit. A tap adds a day or takes it off; Rest replaces the rest, and
- * a split day replaces Rest. Silas logs the same from chat (meal.train). Only on the day in
- * progress: an ended day's training is in its history.
+ * for the meal day in progress lit (./calendar.tsx's TrainingChips, which the day panel uses for
+ * a day already ended). Silas logs the same from chat (meal.train).
  */
 function Training({ data }: { data: Dashboard }) {
   const log = useAction(train, { invalidates: [dashboard] })
   if (data.split.length === 0) return null
-  const choices = trainingChoices(data.split.map((s) => s.name))
-  // A day the plan's split no longer has stays logged until a tap, which drops it.
-  const kept = data.trained.filter((t) => choices.includes(t))
-  const on = new Set(kept)
-  const flip = (name: string) => {
-    const next = on.has(name)
-      ? kept.filter((t) => t !== name)
-      : isRestDay(name)
-        ? [name]
-        : [...kept.filter((t) => !isRestDay(t)), name]
-    log.mutate({ split: next })
-  }
   return (
     <>
-      <div
-        role="group"
-        aria-label="Trained today"
-        style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5, marginTop: 10 }}
-      >
-        <span style={{ ...label, marginRight: 2 }}>
-          {kept.length === 0 ? 'Trained today?' : 'Trained today'}
-        </span>
-        {choices.map((name) => (
-          <button
-            key={name}
-            type="button"
-            aria-pressed={on.has(name)}
-            disabled={log.isPending}
-            onClick={() => {
-              flip(name)
-            }}
-            style={on.has(name) ? pill(PRIMARY, 'var(--wb-control-primary-text)') : pill()}
-          >
-            {name}
-          </button>
-        ))}
-      </div>
+      <TrainingChips
+        split={data.split.map((s) => s.name)}
+        trained={data.trained}
+        name="Trained today"
+        words={{ logged: 'Trained today', none: 'Trained today?' }}
+        busy={log.isPending}
+        onLog={(next) => {
+          log.mutate({ split: next })
+        }}
+        style={{ marginTop: 10 }}
+      />
       {log.error !== null && (
         <p role="alert" style={{ ...label, color: WARN, margin: '8px 2px 0' }}>
           {log.error.message}
@@ -922,6 +883,7 @@ function Week(props: { data: Dashboard; day: Day; onDay: (d: Day) => void; page?
         week={props.data.week}
         day={props.day}
         onDay={props.onDay}
+        split={props.data.split.map((s) => s.name)}
       />
     </div>
   )

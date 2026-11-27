@@ -856,7 +856,8 @@ describe('the calendar under This week', () => {
     expect(panel().queryByRole('button', { name: "Show this day's list" })).toBeNull()
 
     fireEvent.click(dayButton('Sat 28 Feb'))
-    expect(panel().getByText('Fail day')).toBeTruthy()
+    // The head's state (the Fail day switch under it says the same).
+    expect(panel().getByText('Fail day', { selector: 'span' })).toBeTruthy()
     expect(panel().getByText('No training logged')).toBeTruthy()
     // Last week's days have no list to show.
     expect(panel().queryByRole('button', { name: "Show this day's list" })).toBeNull()
@@ -887,6 +888,58 @@ describe('the calendar under This week', () => {
     const thu = dayButton('Thu 5 Mar')
     expect(thu.hasAttribute('disabled')).toBe(true)
     expect(thu.querySelector('svg')).toBeNull()
+  })
+
+  it('puts a past day’s training and fail day right from its panel, and the grid shows it at once', async () => {
+    let weeks = trainedWeeks()
+    const put = (date: string | undefined, change: Partial<Weeks['days'][number]>) => {
+      weeks = { ...weeks, days: weeks.days.map((d) => (d.date === date ? { ...d, ...change } : d)) }
+    }
+    const mock = show(data, false, () => weeks)
+    mock.handle(train, (input) => {
+      put(input.date, { trained: input.split })
+      return { ok: true, result: 'Logged.', trained: input.split }
+    })
+    mock.handle(failDay, (input) => {
+      put(input.date, { state: input.failed ? 'failed' : 'untracked' })
+      return {
+        ok: true,
+        result: 'Counted.',
+        date: input.date ?? '2026-03-04',
+        failed: input.failed,
+        failDays: 1,
+      }
+    })
+    await screen.findByRole('region', { name: 'Lunch box' })
+    fold('This week')
+    await screen.findByRole('region', { name: 'The day' })
+    // Today's chips are under the checklist, not in the panel.
+    expect(panel().queryByRole('group', { name: /^Trained on/ })).toBeNull()
+    expect(panel().queryByRole('switch', { name: 'Fail day' })).toBeNull()
+    // A day not tracked: a chip logs its training, and its cell shows the figure at once.
+    fireEvent.click(dayButton('Tue 24 Feb'))
+    expect(panel().getByText("This day's food wasn't logged.")).toBeTruthy()
+    const chips = within(panel().getByRole('group', { name: 'Trained on Tuesday' }))
+    expect(chips.getAllByRole('button').map((b) => b.textContent)).toEqual(['Push', 'Pull', 'Rest'])
+    fireEvent.click(chips.getByRole('button', { name: 'Pull' }))
+    await waitFor(() => {
+      expect(dayButton('Tue 24 Feb').getAttribute('aria-label')).toBe(
+        'Tue 24 Feb: not tracked, trained Pull',
+      )
+    })
+    expect(lit(dayButton('Tue 24 Feb'))).toBeGreaterThan(0)
+    expect(inputs(mock, 'meal.train')).toEqual([{ split: ['Pull'], date: '2026-02-24' }])
+    // Its Fail day switch.
+    const fail = panel().getByRole('switch', { name: 'Fail day' })
+    expect(fail.getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(fail)
+    await waitFor(() => {
+      expect(dayButton('Tue 24 Feb').querySelector('svg[data-view="fail"]')).not.toBeNull()
+    })
+    expect(inputs(mock, 'meal.fail_day')).toEqual([{ failed: true, date: '2026-02-24' }])
+    expect(panel().getByRole('switch', { name: 'Fail day' }).getAttribute('aria-checked')).toBe(
+      'true',
+    )
   })
 
   it('lists the training over the four weeks, and says how to log it when there is none', async () => {

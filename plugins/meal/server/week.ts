@@ -262,6 +262,25 @@ export function recordWithFail(record: unknown, failed: boolean): Record<string,
   return out
 }
 
+/** An ended day's record's training, read leniently: its split day names, or none. */
+export function trainedIn(record: unknown): string[] {
+  const t =
+    typeof record === 'object' && record !== null ? (record as { trained?: unknown }).trained : []
+  return Array.isArray(t) ? t.filter((x): x is string => typeof x === 'string') : []
+}
+
+/**
+ * An ended day's record with its training put right (meal.train with a date): `trained` replaced
+ * where it sits, or added last; nothing else in the record changes, its food and perfect day too.
+ */
+export function recordWithTraining(
+  record: unknown,
+  trained: readonly string[],
+): Record<string, unknown> {
+  const r = (typeof record === 'object' && record !== null ? record : {}) as Record<string, unknown>
+  return { ...r, trained: [...trained] }
+}
+
 const WEEKDAY_NAMES: Record<Day, string> = {
   Mon: 'monday',
   Tue: 'tuesday',

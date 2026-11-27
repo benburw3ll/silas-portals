@@ -27,6 +27,19 @@ export const card: CSSProperties = {
   boxSizing: 'border-box',
 }
 export const plain: CSSProperties = { all: 'unset', cursor: 'pointer', boxSizing: 'border-box' }
+/** A chip or a small button: a rounded pill on the control's background, unless given others. */
+export const pill = (bg = 'var(--wb-control-bg)', color = 'var(--wb-text)'): CSSProperties => ({
+  ...plain,
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 5,
+  padding: '4px 10px',
+  borderRadius: 999,
+  fontSize: 12,
+  border: '1px solid var(--wb-control-border)',
+  background: bg,
+  color,
+})
 // A one-line text cut with an ellipsis, taking its row's room. Its length never counts in the
 // body's narrowest width (`contain`): in the console's pane that width decides whether the body
 // moves out to the stage, and a long history line once sent the whole body there when This week

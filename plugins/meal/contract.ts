@@ -125,16 +125,25 @@ export const editPlan = defineAction({
   timeoutMs: 180_000,
 })
 
+/** How far back meal.train puts a past day's training right: the calendar's four weeks. */
+export const TRAIN_MAX_DAYS = 28
+
 export const train = defineAction({
   name: 'meal.train',
   label: "Log the day's training",
   description:
-    'Meal plan: log what the owner trained on the meal day in progress (the gym day): the training split\'s day names as meal_plan shows them, a distinctive part being enough ("back" for "Back & Traps"), or Rest for a rest day. It replaces what was logged for the day, so pass everything trained; an empty list clears it. Use for "hit back today", "did chest and arms", "rest day", "no gym today", or a reply to the question whether they trained.',
+    'Meal plan: log what the owner trained on a meal day (the gym day): the meal day in progress, or with date one already ended, at most 28 days back. Give the training split\'s day names as meal_plan shows them, a distinctive part being enough ("back" for "Back & Traps"), or Rest for a rest day. It replaces what was logged for that day, so pass everything trained; an empty list clears it. A past day keeps its food as it was. Use for "hit back today", "did chest and arms", "rest day", "no gym today", "I did legs yesterday", "Monday was a rest day", or a reply to the question whether they trained.',
   input: z.object({
     split: z
       .array(z.string().min(1).max(200))
       .max(14)
       .describe('The split days trained, or ["Rest"]; [] clears the day'),
+    date: z.iso
+      .date()
+      .optional()
+      .describe(
+        'The meal day trained, YYYY-MM-DD, when the owner names a day already ended ("yesterday", "last Monday", "the 20th"): work it out from the date of the message; at most 28 days back. Leave it out for today: that logs the meal day in progress, which runs until 04:00. Never a day after the meal day in progress.',
+      ),
   }),
   output: z.object({
     ok: z.boolean(),
@@ -422,8 +431,10 @@ export const Recent = z.object({
       done: z.number().nullable(),
       due: z.number().nullable(),
       /**
-       * What was trained that day, split day names or Rest: an ended day's from its record, the
-       * day in progress's as logged so far. Empty when nothing was logged, and on a day to come.
+       * What was trained that day, split day names or Rest: an ended day's from its record, or,
+       * on a day with no record, as put right afterwards (meal.train with a date; the day stays
+       * not tracked for food); the day in progress's as logged so far. Empty when nothing was
+       * logged, and on a day to come.
        */
       trained: z.array(z.string()),
       /**
@@ -567,7 +578,7 @@ export const checked = defineEvent({
 export const trainingLogged = defineEvent({
   topic: 'meal.trained',
   description:
-    "Sent when the training logged for the meal day in progress changes: whether any is logged now, and whether it's a rest day. Carries no split day's name.",
+    "Sent when the training logged for a meal day changes: the day in progress, or a day already ended put right (meal.train with a date). Whether any is logged now, and whether it's a rest day. Carries no split day's name.",
   payload: z.object({
     /** The meal day's date. */
     date: z.iso.date(),

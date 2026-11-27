@@ -12,7 +12,7 @@ import {
   READY,
   type PluginContext,
 } from '@silas/sdk'
-import { and, asc, desc, eq } from 'drizzle-orm'
+import { and, asc, desc, eq, gte } from 'drizzle-orm'
 import { z } from 'zod'
 import {
   ask,
@@ -39,6 +39,7 @@ import {
   split as splitAction,
   today,
   toggle,
+  TRAIN_MAX_DAYS,
   train,
   trainingLogged,
   updated,
@@ -71,7 +72,7 @@ import {
   type Plan,
 } from './plan.ts'
 import { met, nudgeText } from './remind.ts'
-import { checks, failDays, history, perfect, state } from './schema.ts'
+import { checks, failDays, history, perfect, state, training } from './schema.ts'
 import { recentFrom, recentOf, weighInsOf, whoopDaysOf } from './recent.ts'
 import { historyStats } from './stats.ts'
 import {
@@ -100,7 +101,9 @@ import {
   optionalItem,
   pinDue,
   recordWithFail,
+  recordWithTraining,
   streak,
+  trainedIn,
   weekdayOf,
   type Tick,
 } from './week.ts'
@@ -369,19 +372,62 @@ export function mealPlugin() {
     for (const name of next) if (split.includes(name)) chips[name] = true
     if (split.length > 0 && split.every((d) => chips[d] === true)) chips = {}
     await saveState(ctx, { ...s, split: chips, trained: [...next] })
-    sendTraining(ctx, s, next)
+    sendTraining(ctx, dayDate(s.week, s.cur), s.trained, next)
   }
 
-  /** Sends meal.trained when the day's training in `s` changed to `next`. */
-  const sendTraining = (ctx: PluginContext, s: StateRow, next: readonly string[]) => {
-    if (s.trained.length === next.length && s.trained.every((t, i) => t === next[i])) return
+  /** Sends meal.trained when the training of the meal day `date` changed from `was` to `next`. */
+  const sendTraining = (
+    ctx: PluginContext,
+    date: string,
+    was: readonly string[],
+    next: readonly string[],
+  ) => {
+    if (was.length === next.length && was.every((t, i) => t === next[i])) return
     ctx.emit(trainingLogged, {
-      date: dayDate(s.week, s.cur),
-      day: s.cur,
+      date,
+      day: weekdayOf(date),
       logged: next.length > 0,
       rest: isRest(next),
       at: ctx.now().toISOString(),
     })
+  }
+
+  /**
+   * Puts the training of `date`, a day already ended, right (meal.train with a date): in the
+   * day's last record when it has one (the one History and the stats read), else in its
+   * meal_training row, which clearing deletes, so a day not logged still reads as not tracked for
+   * food. The split's chips are the day in progress's and stay as they are. Returns the training
+   * the day had before.
+   */
+  async function trainPast(
+    ctx: PluginContext,
+    date: string,
+    next: readonly string[],
+  ): Promise<string[]> {
+    const [ended] = await ctx.db
+      .select()
+      .from(history)
+      .where(eq(history.date, date))
+      .orderBy(desc(history.id))
+      .limit(1)
+    if (ended !== undefined) {
+      await ctx.db
+        .update(history)
+        .set({ record: recordWithTraining(ended.record, next) })
+        .where(eq(history.id, ended.id))
+      return trainedIn(ended.record)
+    }
+    const [kept] = await ctx.db.select().from(training).where(eq(training.date, date))
+    const at = ctx.now().toISOString()
+    if (next.length === 0) {
+      await ctx.db.delete(training).where(eq(training.date, date))
+    } else {
+      await ctx.db
+        .insert(training)
+        .values({ date, trained: [...next], createdAt: at, updatedAt: at })
+        .onConflictDoUpdate({ target: training.date, set: { trained: [...next], updatedAt: at } })
+    }
+    return kept?.trained ?? []
   }
 
   /**
@@ -767,14 +813,31 @@ export function mealPlugin() {
 
       implement(
         train,
-        async ({ split: said }, ctx) => {
+        async ({ split: said, date: asked }, ctx) => {
           const plan = await readPlan(ctx)
           const s = await readState(ctx)
+          // No date, or the day in progress's: that day, as always. Else a day already ended,
+          // within the calendar's four weeks.
+          const today = dayDate(s.week, s.cur)
+          const date = asked ?? today
+          const on = `${weekdayOf(date)} ${date}`
+          if (date > today) {
+            throw new ActionError(
+              'day_not_here_yet',
+              `${on} hasn't come yet: the meal day in progress is ${s.cur} ${today}.`,
+            )
+          }
+          if (date < addDays(today, -TRAIN_MAX_DAYS)) {
+            throw new ActionError(
+              'day_too_old',
+              `${on} is more than ${String(TRAIN_MAX_DAYS)} days back: too far back to change its training.`,
+            )
+          }
           const next = trainingFrom(said, plan.split)
-          await saveTraining(ctx, s, plan.split, next)
-          ctx.log.info({ days: next.length }, 'training logged')
+          if (date === today) await saveTraining(ctx, s, plan.split, next)
+          else sendTraining(ctx, date, await trainPast(ctx, date, next), next)
+          ctx.log.info({ days: next.length, past: date !== today }, 'training logged')
           await changed(ctx)
-          const on = `${s.cur} ${dayDate(s.week, s.cur)}`
           return {
             ok: true,
             result:
@@ -786,10 +849,13 @@ export function mealPlugin() {
         },
         // The held log in words (#1117), as the owner's words name the days.
         {
-          describe: ({ split }) =>
-            split.length === 0
-              ? "Clear the day's training"
-              : `Log ${split.join(' + ')} as the day's training`,
+          describe: ({ split, date }) => {
+            const of =
+              date === undefined
+                ? "the day's training"
+                : `the training of ${weekdayOf(date)} ${date}`
+            return split.length === 0 ? `Clear ${of}` : `Log ${split.join(' + ')} as ${of}`
+          },
         },
       ),
 
@@ -919,6 +985,8 @@ export function mealPlugin() {
         const plan = await readPlan(ctx)
         const date = dayDate(s.week, s.cur)
         const from = recentFrom(date)
+        // A past day's training put right on a day with no record (a row a day: a small read).
+        const kept = await ctx.db.select().from(training).where(gte(training.date, from))
         return recentOf({
           today: date,
           records: await readHistory(ctx),
@@ -927,6 +995,7 @@ export function mealPlugin() {
           trained: s.trained,
           split: plan.split,
           failed: new Set(await readFailDates(ctx)),
+          training: new Map(kept.map((k) => [k.date, k.trained])),
           weighIns: await weighInsOf(ctx, from, date),
           whoop: await whoopDaysOf(ctx, from, date),
         })
@@ -970,7 +1039,7 @@ export function mealPlugin() {
           if (plan.split.every((d) => next[d] === true)) next = {}
         }
         await saveState(ctx, { ...s, split: next, trained })
-        sendTraining(ctx, s, trained)
+        sendTraining(ctx, dayDate(s.week, s.cur), s.trained, trained)
         await changed(ctx)
         return await dashboardOf(ctx)
       }),
