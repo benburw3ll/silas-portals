@@ -52,11 +52,9 @@ async function freshDb() {
 }
 
 describe('the consent grid (#112)', () => {
-  it('starts as today: every class everywhere but finance on Telegram; secret nowhere', () => {
+  it('starts as today: every class everywhere, finance on Telegram too; secret nowhere', () => {
     for (const c of CONSENT_CLASSES) {
-      for (const d of CONSENT_DESTINATIONS) {
-        expect(DEFAULT_GRID[c][d]).toBe(!(c === 'finance' && d === 'telegram'))
-      }
+      for (const d of CONSENT_DESTINATIONS) expect(DEFAULT_GRID[c][d]).toBe(true)
     }
     expect(CONSENT_CLASSES).not.toContain('secret')
     for (const to of [...CONSENT_DESTINATIONS, 'screen', 'mcp']) {
@@ -135,6 +133,12 @@ describe('/v1/consent', () => {
   it('asks for a confirm before loosening, and refuses secret and unknown cells', async () => {
     const t = await testApp()
     const patch = (body: unknown) => t.call('PATCH', '/v1/consent', { token: t.admin, body })
+    expect(t.consent.allows('finance', 'telegram')).toBe(true)
+    expect(
+      (await patch({ class: 'finance', destination: 'telegram', allowed: false })).status,
+    ).toBe(200)
+    // A cell turned off stays off, past a fresh open of the store.
+    expect((await ConsentStore.open(t.db)).allows('finance', 'telegram')).toBe(false)
     const unconfirmed = await patch({ class: 'finance', destination: 'telegram', allowed: true })
     expect(unconfirmed.status).toBe(409)
     expect(await unconfirmed.json()).toMatchObject({ error: 'confirm_needed' })

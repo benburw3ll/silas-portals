@@ -34,17 +34,19 @@ export const isConsentDestination = (v: unknown): v is ConsentDestination =>
   typeof v === 'string' && (CONSENT_DESTINATIONS as readonly string[]).includes(v)
 
 /**
- * A fresh home's grid: today's behaviour (ADR-0022). Every class may go everywhere, but finance
- * to Telegram starts off: it is new to that door, whose messages rest outside the hub.
+ * A fresh home's grid: today's behaviour (ADR-0022, "what a door carries today, it keeps"). Every
+ * cell starts on, as data flows today: finance to Telegram too, where Amazon's orders already go.
+ * The owner turns a cell off; turning one back on needs the owner's confirm (the route's).
  */
 export const DEFAULT_GRID: ConsentGrid = Object.freeze(
   Object.fromEntries(
     CONSENT_CLASSES.map((c) => [
       c,
       Object.freeze(
-        Object.fromEntries(
-          CONSENT_DESTINATIONS.map((d) => [d, !(c === 'finance' && d === 'telegram')]),
-        ) as Record<ConsentDestination, boolean>,
+        Object.fromEntries(CONSENT_DESTINATIONS.map((d) => [d, true])) as Record<
+          ConsentDestination,
+          boolean
+        >,
       ),
     ]),
   ) as Record<ConsentClass, Record<ConsentDestination, boolean>>,
