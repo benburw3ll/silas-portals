@@ -1059,6 +1059,17 @@ export class Assistant {
             },
       started: opts.started === true,
       outside: opts.outside === true,
+      // The owner's own words, only when they typed them at a door (ADR-0080): never a forward, a
+      // quote, a photo, a voice note, an old message, a plan turn or a turn Silas started.
+      typed:
+        opts.started === true ||
+        opts.late !== undefined ||
+        opts.outside === true ||
+        opts.image !== undefined ||
+        opts.spoken === true ||
+        planning
+          ? null
+          : text,
       signal,
       onProgress: opts.onProgress ?? null,
       sendPhoto,
