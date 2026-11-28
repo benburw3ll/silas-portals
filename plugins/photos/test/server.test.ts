@@ -6,7 +6,7 @@ import { testDb } from '@silas/sdk/testing/db'
 import { randomBytes } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { file, list, ListOutput, remove } from '../contract.ts'
-import plugin, { fileNameOf, keep } from '../server/index.ts'
+import plugin, { extensionOf, fileNameOf, keep } from '../server/index.ts'
 
 const NOW = new Date('2026-01-02T03:04:05.000Z')
 const action = (contract: unknown) => {
@@ -140,5 +140,11 @@ describe('photos on the server', () => {
 
   it('names a file by when it came, in the owner’s time zone', () => {
     expect(fileNameOf(NOW, 'UTC', 'image/png')).toMatch(/^2026-01-02 03\.04\.05-[0-9a-f]{4}\.png$/)
+    // A file keeps its own extension, unless Windows would run it on a double-click.
+    expect([extensionOf('form.PDF'), extensionOf('setup.exe'), extensionOf('noext')]).toEqual([
+      'pdf',
+      'bin',
+      'bin',
+    ])
   })
 })

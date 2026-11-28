@@ -54,7 +54,9 @@ export const list = defineAction({
   description:
     'Lists the photos, videos and files the owner sent to the bot, newest first: when each came, its kind, name, size and caption, and how many there are. Pass kind for one kind only. Use it when the owner asks which photos, videos or files were saved, how many, or when one came.',
   input: z.object({
-    kind: Kind.optional().describe('Only photos, only videos or only files; every kind if left out.'),
+    kind: Kind.optional().describe(
+      'Only photos, only videos or only files; every kind if left out.',
+    ),
     limit: z.int().min(1).max(MAX_LIST).default(24).describe('How many to return.'),
     offset: z.int().min(0).default(0).describe('How many of the newest to skip first.'),
   }),

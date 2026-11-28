@@ -65,26 +65,33 @@ export function SplitReview(props: {
   onConfirm: (steps: SplitStep[]) => void
   onCancel: () => void
 }) {
-  const next = useRef(0)
-  const row = (title: string, minutes: number): Row => ({
-    key: next.current++,
-    title,
-    minutes: String(minutes),
-  })
-  const [rows, setRows] = useState<Row[]>(() => props.steps.map((s) => row(s.title, s.minutes)))
+  // Claude's steps are keys 0 to n-1; an added step takes the next key, in its click only.
+  const next = useRef(props.steps.length)
+  const [rows, setRows] = useState<Row[]>(() =>
+    props.steps.map((s, key) => ({ key, title: s.title, minutes: String(s.minutes) })),
+  )
   const heading = useId()
   const first = useRef<HTMLInputElement>(null)
-  const { onCancel } = props
+  // The latest Cancel, read by the key listener, which is added once: a new one each render
+  // would pull the focus back to the first step on every change.
+  const cancel = useRef(props.onCancel)
+  useEffect(() => {
+    cancel.current = props.onCancel
+  })
   useEffect(() => {
     first.current?.focus()
+    // Caught first and kept: Escape closes this panel only, never the body under it too.
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onCancel()
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      e.stopPropagation()
+      cancel.current()
     }
-    window.addEventListener('keydown', onKey)
+    window.addEventListener('keydown', onKey, true)
     return () => {
-      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('keydown', onKey, true)
     }
-  }, [onCancel])
+  }, [])
   const set = (key: number, change: Partial<Row>) => {
     setRows((now) => now.map((r) => (r.key === key ? { ...r, ...change } : r)))
   }
@@ -154,7 +161,8 @@ export function SplitReview(props: {
               style={quiet}
               disabled={props.busy}
               onClick={() => {
-                setRows((now) => [...now, row('', 10)])
+                const key = next.current++
+                setRows((now) => [...now, { key, title: '', minutes: '10' }])
               }}
             >
               + Add a step

@@ -110,6 +110,7 @@ describe('a video or file from the owner (ADR-0078)', () => {
     expect(safeFileName('D:\\docs\\notes.txt')).toBe('notes.txt')
     expect(safeFileName('../a/b/..hidden')).toBe('hidden')
     expect(safeFileName('a\u0000b|c?.zip')).toBe('abc.zip')
+    expect(safeFileName('invoice\u202efdp.exe')).toBe('invoicefdp.exe')
     expect(safeFileName(undefined)).toBe('')
   })
 })

@@ -43,15 +43,16 @@ export function sentFileOf(m: TgMessage): SentFile | undefined {
 
 /**
  * A name safe to show and to save under: the last part of what the app gave, with no path, no
- * control characters and none of Windows' reserved ones, cut to MAX_NAME_CHARS. "" when nothing
- * is left.
+ * control characters, none of Windows' reserved ones and no invisible direction marks (a
+ * right-to-left override would show a ".exe" named backwards as a PDF), cut to MAX_NAME_CHARS. "" when
+ * nothing is left.
  */
 export function safeFileName(name: string | undefined): string {
   if (name === undefined) return ''
   const last = name.split(/[\\/]/).pop() ?? ''
   const clean = last
     // eslint-disable-next-line no-control-regex -- control characters are what this removes
-    .replace(/[\u0000-\u001f\u007f<>:"|?*]/g, '')
+    .replace(/[\u0000-\u001f\u007f<>:"|?*\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '')
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/^\.+/, '')

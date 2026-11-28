@@ -15,7 +15,7 @@ import {
   WidgetFrame,
   type CompactLine,
 } from '@silas/ui'
-import { useEffect, useState, type CSSProperties } from 'react'
+import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import { file, image, list, MAX_LIST, remove, updated, type Item, type Kind } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 
@@ -29,7 +29,8 @@ const TABS: readonly { kind: Kind; label: string; one: string; many: string }[] 
   { kind: 'video', label: 'Videos', one: 'video', many: 'videos' },
   { kind: 'file', label: 'Files', one: 'file', many: 'files' },
 ]
-const tabOf = (kind: Kind) => TABS.find((t) => t.kind === kind) ?? TABS[0]
+const tabOf = (kind: Kind) =>
+  TABS.find((t) => t.kind === kind) ?? { kind, label: '', one: kind, many: `${kind}s` }
 const EMPTY: Record<Kind, string> = {
   photo: 'No photos yet. Send the bot a photo with no caption and it lands here.',
   video: 'No videos yet. Send the bot a video and it lands here.',
@@ -60,7 +61,9 @@ const bytesOf = (data: string) => Uint8Array.from(atob(data), (c) => c.charCodeA
 
 /** What a video or file row is called: its own name, else its kind and day. */
 const titleOf = (item: Item) =>
-  item.name !== '' ? item.name : `${item.kind === 'video' ? 'Video' : 'File'} from ${dayLabel(item.day)}`
+  item.name !== ''
+    ? item.name
+    : `${item.kind === 'video' ? 'Video' : 'File'} from ${dayLabel(item.day)}`
 
 /** Hands the bytes to the browser as a download, never as a page to open. */
 function download(got: { name: string; data: string }) {
@@ -388,16 +391,21 @@ function Opened(props: {
   const got = useQuery(file, { id: it.id })
   const [note, setNote] = useState<string | null>(null)
   const playable = it.kind === 'video' && it.mediaType === 'video/mp4'
-  const [url, setUrl] = useState<string | null>(null)
   const data = got.data
-  useEffect(() => {
-    if (!playable || data === undefined) return
-    const made = URL.createObjectURL(new Blob([bytesOf(data.data)], { type: 'video/mp4' }))
-    setUrl(made)
-    return () => {
-      URL.revokeObjectURL(made)
-    }
-  }, [playable, data])
+  // The video's bytes as a URL the player reads, made once per fetch and let go when it changes.
+  const url = useMemo(
+    () =>
+      !playable || data === undefined
+        ? null
+        : URL.createObjectURL(new Blob([bytesOf(data.data)], { type: 'video/mp4' })),
+    [playable, data],
+  )
+  useEffect(
+    () => () => {
+      if (url !== null) URL.revokeObjectURL(url)
+    },
+    [url],
+  )
   return (
     <div style={{ display: 'grid', gap: 8 }}>
       <strong style={{ fontSize: 14, overflowWrap: 'anywhere' }}>{titleOf(it)}</strong>
@@ -456,7 +464,8 @@ export default function Widget() {
   const shown = data?.items ?? []
   const newest = shown[0]
   const openItem = shown.find((i) => i.id === open)
-  const all = data === undefined ? undefined : data.counts.photo + data.counts.video + data.counts.file
+  const all =
+    data === undefined ? undefined : data.counts.photo + data.counts.video + data.counts.file
   const toggle = (id: string) => {
     const next = new Set(selected)
     if (next.has(id)) next.delete(id)

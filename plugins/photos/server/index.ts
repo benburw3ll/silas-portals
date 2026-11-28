@@ -14,22 +14,14 @@ import {
   implement,
   OWN_FOLDER,
   READY,
+  type BlobType,
   type IncomingFile,
   type IncomingPhoto,
   type PluginContext,
 } from '@silas/sdk'
 import { count, desc, eq, inArray } from 'drizzle-orm'
 import { randomBytes } from 'node:crypto'
-import {
-  file,
-  image,
-  Kind,
-  kept,
-  list,
-  remove,
-  updated,
-  type Item,
-} from '../contract.ts'
+import { file, image, Kind, kept, list, remove, updated, type Item } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { photosGlance } from './glance.ts'
 import { items } from './schema.ts'
@@ -48,6 +40,9 @@ function uuidv7(at: Date): string {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`
 }
 
+/** What a door's non-video file may be kept as: a picture sent as a file, else opaque bytes. */
+const NOT_VIDEO_TYPES: readonly BlobType[] = [...IMAGE_BLOB_TYPES, FILE_BLOB_TYPE]
+
 const EXTENSIONS: Record<string, string> = {
   'image/jpeg': 'jpg',
   'image/png': 'png',
@@ -56,10 +51,20 @@ const EXTENSIONS: Record<string, string> = {
   'video/mp4': 'mp4',
 }
 
-/** A file's own extension from its name, letters and digits only, or "bin". */
-const extensionOf = (name: string): string => {
-  const ext = /\.([a-z0-9]{1,8})$/i.exec(name)?.[1]
-  return ext === undefined ? 'bin' : ext.toLowerCase()
+/**
+ * Extensions Windows runs on a double-click: a copy in the owner's folder never gets one, since
+ * it carries no "downloaded from the internet" mark to warn first. Such a file is kept as `.bin`.
+ */
+const RUNS: ReadonlySet<string> = new Set(
+  'exe com scr pif lnk url bat cmd ps1 psm1 vbs vbe js jse wsf wsh hta msi msp cpl reg jar appref-ms'.split(
+    ' ',
+  ),
+)
+
+/** A file's own extension from its name, letters and digits only, or "bin" (and for RUNS). */
+export const extensionOf = (name: string): string => {
+  const ext = /\.([a-z0-9]{1,8})$/i.exec(name)?.[1]?.toLowerCase()
+  return ext === undefined || RUNS.has(ext) ? 'bin' : ext
 }
 
 /**
@@ -106,10 +111,7 @@ async function totalOf(ctx: PluginContext): Promise<number> {
 
 /** How many of each kind are kept. */
 async function countsOf(ctx: PluginContext): Promise<Record<Kind, number>> {
-  const rows = await ctx.db
-    .select({ kind: items.kind, n: count() })
-    .from(items)
-    .groupBy(items.kind)
+  const rows = await ctx.db.select({ kind: items.kind, n: count() }).from(items).groupBy(items.kind)
   const counts = { photo: 0, video: 0, file: 0 }
   for (const r of rows) counts[Kind.catch('file').parse(r.kind)] += r.n
   return counts
@@ -161,7 +163,14 @@ interface Keeping {
  * and a row. The same bytes again change nothing. True when it was new.
  */
 async function store(k: Keeping, ctx: PluginContext): Promise<boolean> {
-  const types = k.kind === 'photo' ? IMAGE_BLOB_TYPES : ANY_BLOB_TYPES
+  // An MP4 is a video only when Telegram says so: an .m4a or a .mov shares its `ftyp` header, and
+  // the widget can't be sure to play those, so they are files.
+  const types =
+    k.kind === 'photo'
+      ? IMAGE_BLOB_TYPES
+      : k.mediaType === 'video/mp4'
+        ? ANY_BLOB_TYPES
+        : NOT_VIDEO_TYPES
   const blob = await ctx.blobs.put(k.data, { types })
   const [known] = await ctx.db.select({ id: items.id }).from(items).where(eq(items.blobId, blob.id))
   if (known !== undefined) return false

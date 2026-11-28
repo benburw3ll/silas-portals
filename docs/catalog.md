@@ -119,11 +119,11 @@ What each portal keeps, one entry per table (#106, [ADR-0020](adr/0020-data-and-
 | `people_notes`      | table | Dated notes about a person, such as something they said, like or want         |      | moment      | general | `people.find`, `people.get`, `people.note`, `people.removeNote`, `people.giftIdeas`                                             |
 | `people_gift_ideas` | table | Gift ideas worked out ahead of a birthday text, one row per person and day    |      | day         | general |                                                                                                                                 |
 
-## Photos (`photos`)
+## Files (`photos`)
 
-| Name           | Kind  | About                                                                  | Unit | Granularity | Class | Read by                       |
-| -------------- | ----- | ---------------------------------------------------------------------- | ---- | ----------- | ----- | ----------------------------- |
-| `photos_items` | table | Every photo sent to the bot: its stored picture, size, caption and day |      | moment      | media | `photos.list`, `photos.image` |
+| Name           | Kind  | About                                                                                            | Unit | Granularity | Class | Read by                                      |
+| -------------- | ----- | ------------------------------------------------------------------------------------------------ | ---- | ----------- | ----- | -------------------------------------------- |
+| `photos_items` | table | Every photo, video and file sent to the bot: its stored bytes, kind, name, size, caption and day |      | moment      | media | `photos.list`, `photos.image`, `photos.file` |
 
 ## Physique (`physique`)
 

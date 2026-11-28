@@ -80,7 +80,11 @@ describe('the Files widget', () => {
         return { items: of, total: of.length, counts: countsOf(items) }
       })
       .handle(image, () => ({ type: 'image/jpeg', data: 'AAAA' }))
-      .handle(file, () => ({ type: 'application/octet-stream', name: 'example form.pdf', data: 'AAAA' }))
+      .handle(file, () => ({
+        type: 'application/octet-stream',
+        name: 'example form.pdf',
+        data: 'AAAA',
+      }))
     client = mock.client({ plugin: 'photos' })
     render(
       <CoreProvider client={client}>
@@ -102,9 +106,7 @@ describe('the Files widget', () => {
     // A file opens to what it is and Save: its contents are never shown.
     fireEvent.click(screen.getByRole('button', { name: 'example form.pdf' }))
     await waitFor(() => {
-      expect(
-        screen.getByRole('button', { name: 'Save' }).hasAttribute('disabled'),
-      ).toBe(false)
+      expect(screen.getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(false)
     })
     expect(screen.queryByRole('img')).toBeNull()
     expect(asked).toEqual(expect.arrayContaining(['photo', 'video', 'file']))
