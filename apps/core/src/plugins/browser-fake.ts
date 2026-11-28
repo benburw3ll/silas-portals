@@ -41,9 +41,10 @@
 // test's `stock`, and the page shows `added` after it. The store's cart page (`cartPath`, the
 // brand in `brandParam`) is then drawn from that cart: `cartFile` with each row (`row`, from
 // `products`' names and prices) and `subtotal` where its `<!-- ROWS -->` is; an empty cart serves
-// what `pages.json` maps.
+// what `pages.json` maps. `mainStore` is the store's main cart the same way, for the form its
+// product page's main row posts to, with no brand.
 //
-// A test sets switches (`set`): acting off per host, paused, away (every ask answers `away`
+// A test sets switches (`set`): no browser linked, acting off per host, paused, away (every ask answers `away`
 // until `wake` launches the browser, whose hello comes `helloAfterMs` later on the fake clock, or
 // never), the act's tab hidden (its timers fire once a second), a wall page (a sign-in or a robot
 // check) in place of every page an act opens, a delay per act, the store's stock, whether it
@@ -85,12 +86,13 @@ import {
 import { closest, parsePage, queryAll, seen, type PageNode } from './fake-page.ts'
 
 const FileName = z.string().regex(/^[\w.-]+$/)
-const LocalMarket = z.strictObject({
-  /** What a store's own add form posts to, before the store's brand. */
+const StoreFile = z.strictObject({
+  /** What the store's own add form posts to (a local-market one's: before its brand). */
   addAction: z.string().min(1),
-  /** The path of a store's own cart page; the brand is in `brandParam`. */
+  /** The path of the store's own cart page. */
   cartPath: z.string().min(1),
-  brandParam: z.string().min(1),
+  /** A local-market store's: the cart page's query parameter that names its brand. */
+  brandParam: z.string().min(1).optional(),
   /** The cart page with goods in it; `<!-- ROWS -->` takes the rows and the subtotal. */
   cartFile: FileName,
   /** One cart row: `{id}`, `{name}`, `{price}` and `{quantity}` are filled in, escaped. */
@@ -100,10 +102,13 @@ const LocalMarket = z.strictObject({
   /** What the product page shows once an add went in, put at the end of its body. */
   added: z.string().min(1),
 })
+type StoreFile = z.output<typeof StoreFile>
 const ActsFile = z.object({
   clicks: z.record(z.string(), z.string()).default({}),
-  localMarket: LocalMarket.optional(),
-  /** The local-market store's products, by id: their names and today's prices. */
+  localMarket: StoreFile.extend({ brandParam: z.string().min(1) }).optional(),
+  /** The store's main cart, filled from a product page's main row (#1332). */
+  mainStore: StoreFile.omit({ brandParam: true }).optional(),
+  /** The stores' products, by id: their names and today's prices. */
   products: z
     .record(
       z.string(),
@@ -112,6 +117,15 @@ const ActsFile = z.object({
     .default({}),
 })
 type ActsFile = z.output<typeof ActsFile>
+
+/** The key of the main store's cart among the carts, which local-market brands never are. */
+const MAIN_CART = ''
+
+/** The stores acts.json describes, each with how it names a cart: a brand, or the main one. */
+const storesOf = (acts: ActsFile): { def: StoreFile; local: boolean }[] => [
+  ...(acts.localMarket === undefined ? [] : [{ def: acts.localMarket, local: true }]),
+  ...(acts.mainStore === undefined ? [] : [{ def: acts.mainStore, local: false }]),
+]
 
 /** A click on a selector that names one of these is a buy control, as the extension says. */
 const FAKE_BUY = /place|buy|pyo|one-?click|1-?click|payment|address|prime|gift/i
@@ -138,6 +152,8 @@ const PagesFile = z.record(
 
 /** What a test may switch on the fake (#1330). */
 export interface FakeSwitches {
+  /** A browser is linked to this home: off, every ask answers `not-linked`. */
+  linked: boolean
   /** Hosts the owner switched "Let Silas click and type on this site" off for. */
   actingOff: readonly string[]
   /** The owner paused the extension. */
@@ -150,7 +166,10 @@ export interface FakeSwitches {
   hidden: boolean
   /** A page of the folder served in place of every page an act opens (a sign-in), or null. */
   wall: string | null
-  /** How long each act takes on top of its steps, on the fake clock. */
+  /**
+   * How long each act takes on top of its steps, on the fake clock: taken before its first step,
+   * so an act cut short (core stopping) pressed nothing.
+   */
   actDelayMs: number
   /** The most of a product a local-market cart takes, by product id. */
   stock: Readonly<Record<string, number>>
@@ -163,6 +182,7 @@ export interface FakeSwitches {
 }
 
 const SWITCHES: FakeSwitches = Object.freeze({
+  linked: true,
   actingOff: [],
   paused: false,
   away: false,
@@ -278,9 +298,9 @@ export class FakeBrowser implements BrowserSource {
 
   /** Changes what a test switches (#1330); a browser no longer away says hello at once. */
   set(switches: Partial<FakeSwitches>): void {
-    const wasAway = this.#switches.away
+    const was = this.#connected()
     this.#switches = { ...this.#switches, ...switches }
-    if (wasAway && !this.#switches.away) this.#hello()
+    if (!was && this.#connected()) this.#hello()
   }
 
   get switches(): Readonly<FakeSwitches> {
@@ -293,8 +313,19 @@ export class FakeBrowser implements BrowserSource {
   }
 
   /** A local-market store's cart now, by product id. */
-  cart(brand: string): ReadonlyMap<string, number> {
-    return new Map(this.#carts.get(brand) ?? [])
+  cart(brand: string | null): ReadonlyMap<string, number> {
+    return new Map(this.#carts.get(brand ?? MAIN_CART) ?? [])
+  }
+
+  /**
+   * Sets how many of a product a cart holds, as the owner changing it on Amazon would (0 takes it
+   * out): a local-market store's by its brand, the main one's with null.
+   */
+  setCart(brand: string | null, product: string, quantity: number): void {
+    const cart = this.#carts.get(brand ?? MAIN_CART) ?? new Map<string, number>()
+    this.#carts.set(brand ?? MAIN_CART, cart)
+    if (quantity > 0) cart.set(product, quantity)
+    else cart.delete(product)
   }
 
   /** Runs a step the owner would take: at once, or after the walk's wait. */
@@ -306,11 +337,11 @@ export class FakeBrowser implements BrowserSource {
   /** Whether the fake extension is connected: unless away, or walking the Set-up. */
   #connected(): boolean {
     const w = this.#walk
-    return w === null ? !this.#switches.away : w.linked() && w.loaded
+    return w === null ? this.#switches.linked && !this.#switches.away : w.linked() && w.loaded
   }
 
   #linked(): boolean {
-    return this.#walk === null ? true : this.#walk.linked()
+    return this.#walk === null ? this.#switches.linked : this.#walk.linked()
   }
 
   /** The sites acting is on for, of those allowed: every act site the owner didn't switch off. */
@@ -621,6 +652,8 @@ export class FakeBrowser implements BrowserSource {
   ): Promise<{ ran: number; page: BrowserPage | null; stop: ActResult['stop']; url: string }> {
     const acts = await this.#acts()
     const switches = this.#switches
+    // A slow act's time goes first, outside the extension's own limit: one cut short pressed nothing.
+    await this.#sleep(switches.actDelayMs, signal)
     const started = this.#clockMs
     const left = () => FAKE_ACT_MS - (this.#clockMs - started)
     // A hidden tab's timers fire at most once a second.
@@ -682,7 +715,6 @@ export class FakeBrowser implements BrowserSource {
       }
       ran += 1
     }
-    await this.#sleep(switches.actDelayMs, signal)
     return { ran, page, stop: null, url: shown?.url ?? '' }
   }
 
@@ -724,14 +756,15 @@ export class FakeBrowser implements BrowserSource {
    * shows the store's confirmation when it confirms.
    */
   #press(shown: Shown, chosen: { el: PageNode }, acts: ActsFile): void {
-    const store = acts.localMarket
-    if (store === undefined) return
     const action = closest(chosen.el, 'form')?.attrs.get('action') ?? ''
-    const at = action.indexOf(store.addAction)
-    if (at === -1) return
-    const brand = action.slice(at + store.addAction.length).split('/')[0] ?? ''
+    const found = storesOf(acts).find(({ def }) => action.includes(def.addAction))
+    if (found === undefined) return
+    const { def: store, local } = found
+    const brand = local
+      ? (action.slice(action.indexOf(store.addAction) + store.addAction.length).split('/')[0] ?? '')
+      : MAIN_CART
     const product = new URL(shown.url).pathname.split('/').filter(Boolean).at(-1) ?? ''
-    if (brand === '' || product === '') return
+    if ((local && brand === '') || product === '') return
     const cart = this.#carts.get(brand) ?? new Map<string, number>()
     this.#carts.set(brand, cart)
     const had = cart.get(product) ?? 0
@@ -743,7 +776,7 @@ export class FakeBrowser implements BrowserSource {
       shown.doc = parsePage(shown.html)
     }
     const units = [...cart.values()].reduce((n, q) => n + q, 0)
-    this.#log.info({ units, products: cart.size }, 'fake local-market add')
+    this.#log.info({ local, units, products: cart.size }, 'fake cart add')
   }
 
   /** The page an act's `open` or click shows: the wall when a test set one, else the folder's. */
@@ -779,16 +812,21 @@ export class FakeBrowser implements BrowserSource {
   /** A local-market store's cart page drawn from its cart, or null (none, or it is empty). */
   async #cartPage(url: string): Promise<string | null> {
     const acts = await this.#acts()
-    const store = acts.localMarket
-    if (store === undefined) return null
     let u: URL
     try {
       u = new URL(url)
     } catch {
       return null
     }
-    if (u.pathname !== store.cartPath) return null
-    const cart = this.#carts.get(u.searchParams.get(store.brandParam) ?? '')
+    const found = storesOf(acts).find(({ def }) => u.pathname === def.cartPath)
+    if (found === undefined) return null
+    const { def: store, local } = found
+    const brand =
+      local && store.brandParam !== undefined
+        ? (u.searchParams.get(store.brandParam) ?? '')
+        : MAIN_CART
+    if (local && brand === '') return null
+    const cart = this.#carts.get(brand)
     if (cart === undefined || cart.size === 0) return null
     let cents = 0
     const rows = [...cart].map(([id, quantity]) => {

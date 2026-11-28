@@ -13,9 +13,19 @@
     "subtotal": "<div id=\"sc-subtotal-amount-activecart\"><span class=\"a-price\"><span class=\"a-offscreen\">${subtotal}</span></span></div>",
     "added": "<div id=\"sw-atc-confirmation\" class=\"a-alert-success\">Added to cart</div>"
   },
+  "mainStore": {
+    "addAction": "/cart/add-to-cart/ref=example",
+    "cartPath": "/gp/cart/view.html",
+    "cartFile": "cart-local-checkout.html",
+    "row": "<div class=\"a-row sc-list-item\" data-asin=\"{id}\" data-itemtype=\"active\" data-price=\"{price}\" data-quantity=\"{quantity}\" data-producttitle=\"{name}\" data-outofstock=\"0\"></div>",
+    "subtotal": "<div id=\"sc-subtotal-amount-activecart\"><span class=\"a-price\"><span class=\"a-offscreen\">${subtotal}</span></span></div>",
+    "added": "<div id=\"sw-atc-confirmation\" class=\"a-alert-success\">Added to cart</div>"
+  },
   "products": {
     "B0EXFRESH1": { "name": "Example Broccoli Crowns", "price": "2.29" },
     "B0EXFRESH2": { "name": "Example Frozen Peas", "price": "2.79" },
-    "B0EXFRESH0": { "name": "Example Sparkling Water", "price": "5.99" }
+    "B0EXFRESH0": { "name": "Example Sparkling Water", "price": "5.99" },
+    "B0EXFRESH4": { "name": "Example Oat Drink 1 L", "price": "3.49" },
+    "B0EXSTAND1": { "name": "Example Aluminium Phone Stand", "price": "19.99" }
   }
 }
