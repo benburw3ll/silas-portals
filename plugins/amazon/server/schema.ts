@@ -104,14 +104,18 @@ export const basket = sqliteTable('amazon_basket', {
   quantity: integer('quantity').notNull(),
   /** What the owner asked for, when the line came from words. */
   query: text('query'),
-  /** `added` (the owner's), `proposed` (Silas's, waiting for the confirm) or `sent` (confirmed). */
+  /**
+   * `added` (the owner's), `proposed` (Silas's, waiting for the confirm), `linked` (a confirm
+   * handed its links over and no cart is known to hold it: the next confirm takes it again) or
+   * `sent` (a cart on Amazon holds it, #1331).
+   */
   state: text('state').notNull().default('added'),
   /** Why it is there: `owner`, `usual` (bought before) or `picked` (from a wish's candidates). */
   why: text('why').notNull().default('owner'),
   /** The price of one when it went in, in minor units, with its currency; null when not known. */
   priceMinor: integer('price_minor'),
   currency: text('currency'),
-  /** When the confirm sent it to Amazon's add-to-cart page. */
+  /** When a confirm handed its links over (`linked`), or a cart was found to hold it (`sent`). */
   sentAt: text('sent_at'),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
@@ -191,4 +195,28 @@ export const checkouts = sqliteTable('amazon_checkouts', {
   orderId: text('order_id'),
   createdAt: text('created_at').notNull(),
   settledAt: text('settled_at'),
+})
+
+/**
+ * The cart fills that run after the owner's confirm has answered (ADR-0079, #1332): one at a
+ * time for the home. What it was asked to put in (ASINs, how many, the store's id; never a name
+ * or a link), what it put in so far, and how it ended. A fill still `running` when core starts
+ * again was cut by the stop: it is marked `stopped` and reports what went in. Class: finance.
+ */
+export const fills = sqliteTable('amazon_fills', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  /** `running`, `done` or `stopped` (core stopped while it ran). */
+  state: text('state').notNull(),
+  /** Who asked: `widget`, `silas` or `telegram`. */
+  via: text('via').notNull(),
+  /** JSON: [{ asin, quantity, brand }], brand null for the main store. */
+  lines: text('lines').notNull(),
+  /** JSON: the ASINs a cart was found to hold in full, as each store's read-back settled them. */
+  settled: text('settled').notNull().default('[]'),
+  /** The code it ended on (`browser_away`, `acting_off`, a stop's), or null. */
+  ended: text('ended'),
+  startedAt: text('started_at').notNull(),
+  /** The owner's day it started. */
+  day: text('day').notNull(),
+  endedAt: text('ended_at'),
 })

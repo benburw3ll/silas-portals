@@ -99,8 +99,8 @@ describe('the confirm with acting off (#1135)', () => {
     expect(sent.howToAct).toContain('“Let Silas click and type on this site” for amazon.com')
     expect(sent.howToAct).toContain('the Checkout line in the Amazon portal’s Connection tab')
     expect(sent.checkout).toBeUndefined()
-    // Every line is still marked sent, and the basket gives the same links.
-    expect(sent.lines.map((l) => l.state)).toEqual(['sent', 'sent', 'sent'])
+    // Only links went (#1331): every line is linked, and the basket gives the same links.
+    expect(sent.lines.map((l) => l.state)).toEqual(['linked', 'linked', 'linked'])
     const after = await run(basket, {}, fake.ctx)
     expect([after.cartUrl, after.localLinks]).toEqual([sent.cartUrl, sent.localLinks])
     // One log line says why no checkout started, with no product, page or link in any line.
@@ -108,6 +108,12 @@ describe('the confirm with acting off (#1135)', () => {
       JSON.stringify([{ why: 'acting-off' }, 'checkout not started']),
     ])
     expect(said.join('\n')).not.toMatch(/Example|Broccoli|https?:/)
+    // No cart is known to hold them: the next confirm takes the same lines again.
+    const again = await run(basketConfirm, {}, fake.ctx)
+    expect(again.lines.map((l) => [l.asin, l.quantity])).toEqual(
+      sent.lines.map((l) => [l.asin, l.quantity]),
+    )
+    expect(again.cartUrl).toBe(sent.cartUrl)
   })
 
   it('never says a link will add items: the contract, the Telegram answer and the basket', async () => {
@@ -168,7 +174,7 @@ describe('the confirm with the browser closed or paused', () => {
       // The browser back: the same three lines go.
       const open = fakeContext({ now: NOW, log, db, browser: { state: HERE } })
       const sent = await run(basketConfirm, {}, open.ctx)
-      expect(sent.lines.map((l) => l.state)).toEqual(['sent', 'sent', 'sent'])
+      expect(sent.lines.map((l) => l.state)).toEqual(['linked', 'linked', 'linked'])
     },
   )
 })

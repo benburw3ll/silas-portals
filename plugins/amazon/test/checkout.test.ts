@@ -188,6 +188,24 @@ describe('the cart taken to checkout (#1048)', () => {
       line: 'The cart is filled; the cart page did not show Proceed to checkout. The tab is in front of you in the browser.',
     })
     expect(new URL(sent.cartUrl ?? '').pathname).toBe('/gp/aws/cart/add.html')
+    // The add went in before the stop: the cart holds the line, so it is sent (#1331).
+    expect((await run(basket, {}, fake.ctx)).lines.map((l) => l.state)).toEqual(['sent'])
+  })
+
+  it('leaves the main lines waiting when the act stops before the cart (#1331)', async () => {
+    const fake = await home(
+      {},
+      { ...PAGES, [at('/gp/aws/cart/add.html')]: fixture('changed.html') },
+    )
+    const sent = await run(basketConfirm, { via: 'widget' }, fake.ctx)
+    expect(sent.checkout).toMatchObject({
+      state: 'stopped',
+      line: "Amazon's add page didn't show its button: the cart is not filled. The tab is in front of you in the browser.",
+    })
+    expect(sent.lines.map((l) => l.state)).toEqual(['added'])
+    expect((await run(basket, {}, fake.ctx)).lines.map((l) => [l.state, l.quantity])).toEqual([
+      ['added', 2],
+    ])
   })
 
   it('with acting off, confirms exactly as before: a link and no act', async () => {

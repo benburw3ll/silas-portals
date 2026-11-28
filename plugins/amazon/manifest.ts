@@ -150,6 +150,15 @@ export const manifest = defineManifest({
           readBy: ['amazon.basketConfirm'],
         },
         {
+          name: 'amazon_fills',
+          kind: 'table',
+          about:
+            'Cart fills after a confirm: what each was asked to put in, what went in, how it ended',
+          granularity: 'moment',
+          class: 'finance',
+          readBy: ['amazon.basketConfirm'],
+        },
+        {
           name: 'amazon_state',
           kind: 'table',
           about: 'Where reading the store stands: the last reads, the attention line and counters',

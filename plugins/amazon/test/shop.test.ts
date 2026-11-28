@@ -9,6 +9,7 @@ import type { z } from 'zod'
 import {
   basket,
   basketAdd,
+  basketClear,
   basketConfirm,
   basketSet,
   importOrders,
@@ -19,6 +20,7 @@ import {
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { amazonPlugin } from '../server/index.ts'
+import { basket as basketRows } from '../server/schema.ts'
 import { setState } from '../server/state.ts'
 import { fixture } from './fixtures.ts'
 
@@ -171,17 +173,40 @@ describe('amazon.wishPick and amazon.basketConfirm', () => {
     expect(link.pathname).toBe('/gp/aws/cart/add.html')
     expect(link.search).toBe('?ASIN.1=B0EXSTAND4&Quantity.1=1')
     expect(sent.estimate).toEqual({ minor: 849, currency: 'USD' })
-    // A line added after the confirm is the only one the next confirm sends.
+    // Only its link went: the next confirm takes it again, with a line added since (#1331).
     await run(basketAdd, { items: [{ query: 'oat drink', quantity: 1 }] }, fake.ctx)
     const next = await run(basketConfirm, {}, fake.ctx)
-    expect(next.lines.map((l) => l.asin)).toEqual(['B0EXAMPLE1'])
+    expect(next.lines.map((l) => l.asin)).toEqual(['B0EXAMPLE1', 'B0EXSTAND4'])
     const after = await run(basket, {}, fake.ctx)
-    expect(after.lines.every((l) => l.state === 'sent')).toBe(true)
+    expect(after.lines.every((l) => l.state === 'linked')).toBe(true)
     expect(after.cartUrl).toBe(
       'https://www.amazon.com/gp/aws/cart/add.html?ASIN.1=B0EXAMPLE1&Quantity.1=1&ASIN.2=B0EXSTAND4&Quantity.2=1',
     )
+  })
+
+  it('answers every line in a cart with what the carts hold, and only an empty basket with nothing_to_confirm (#1331)', async () => {
+    const fake = await home()
+    await run(basketAdd, { items: [{ query: 'oat drink', quantity: 2 }] }, fake.ctx)
+    // A cart on Amazon holds it (a fill read it back).
+    await fake.ctx.db.update(basketRows).set({ state: 'sent', sentAt: NOW.toISOString() })
+    const held = run(basketConfirm, {}, fake.ctx)
+    await expect(held).rejects.toMatchObject({
+      code: 'all_in_cart',
+      status: 409,
+      next: 'Open your cart on Amazon to look it over and buy there.',
+    })
+    // The cart's page didn't read here: the lines say what went in, with the cart's link.
+    await expect(held).rejects.toMatchObject({
+      message: [
+        'Everything in the basket is in your carts on Amazon already; nothing was ordered.',
+        'Your Amazon cart: 2x Example Oat Drink 1 L. https://www.amazon.com/gp/cart/view.html',
+      ].join('\n'),
+    })
+    expect((await run(basket, {}, fake.ctx)).lines.map((l) => l.state)).toEqual(['sent'])
+    await run(basketClear, {}, fake.ctx)
     await expect(run(basketConfirm, {}, fake.ctx)).rejects.toMatchObject({
       code: 'nothing_to_confirm',
+      next: 'Add things to the basket first, then confirm.',
     })
   })
 
@@ -210,6 +235,8 @@ describe('amazon.wishPick and amazon.basketConfirm', () => {
     const fake = await home()
     await run(basketAdd, { items: [{ query: 'oat drink', quantity: 2 }] }, fake.ctx)
     expect((await run(basketConfirm, {}, fake.ctx)).cartUrl).toContain('Quantity.1=2')
+    // A cart on Amazon holds those two now.
+    await fake.ctx.db.update(basketRows).set({ state: 'sent' })
     const again = await run(shop, { items: [{ query: 'oat drink' }] }, fake.ctx)
     expect(again.carted.map((l) => l.quantity)).toEqual([1])
     expect((await run(basketConfirm, {}, fake.ctx)).cartUrl).toBe(

@@ -5,7 +5,7 @@
 import type { ActionContract, PluginContext } from '@silas/sdk'
 import { fakeContext, type FakeContextOptions } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
-import { eq } from 'drizzle-orm'
+import { asc, eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import type { z } from 'zod'
 import { cart, importOrders, overview } from '../contract.ts'
@@ -13,8 +13,9 @@ import { manifest } from '../manifest.ts'
 import { amazonPlugin } from '../server/index.ts'
 import { pageKind, parseCart } from '../server/pages.ts'
 import { STOP_TEXT } from '../server/reading.ts'
-import { lines, prices } from '../server/schema.ts'
+import { basket, lines, prices } from '../server/schema.ts'
 import type { SkeletonKind } from '../server/skeleton.ts'
+import { setState } from '../server/state.ts'
 import { fixture } from './fixtures.ts'
 
 const NOW = new Date('2026-04-02T12:00:00.000Z')
@@ -211,6 +212,60 @@ describe('amazon.cart', () => {
     const stopped = await run(cart, {}, signIn.ctx)
     expect(stopped).toMatchObject({ carts: [], note: 'Sign in to Amazon in your browser' })
     expect(signIn.fetched).toEqual([MAIN])
+  })
+
+  it('re-opens a sent line its cart no longer holds, never one an order since holds (#1331)', async () => {
+    const fake = await home({ [MAIN]: 'cart-main.html', [LOCAL]: 'cart-local-empty.html' })
+    // The peas were ordered again on the day they went in the Fresh cart.
+    await run(
+      importOrders,
+      {
+        csv: [
+          'Website,Order ID,Order Date,Currency,Unit Price,ASIN,Quantity,Order Status,Product Name',
+          'Amazon.com,111-0000002-0000002,2026-04-01T18:00:00Z,USD,2.49,B0EXFRESH2,1,Closed,Example Frozen Peas',
+          '',
+        ].join('\n'),
+      },
+      fake.ctx,
+    )
+    await fake.ctx.db.update(lines).set({ almBrand: FRESH }).where(eq(lines.asin, 'B0EXFRESH2'))
+    const sentAt = '2026-04-01T10:00:00.000Z'
+    const row = (asin: string, name: string) => ({
+      asin,
+      name,
+      quantity: 1,
+      state: 'sent',
+      sentAt,
+      createdAt: sentAt,
+      updatedAt: sentAt,
+    })
+    await fake.ctx.db
+      .insert(basket)
+      .values([
+        row('B0EXAMPLE1', 'Example Oat Drink 1 L'),
+        row('B0EXFRESH1', 'Example Broccoli Crowns'),
+        row('B0EXFRESH2', 'Example Frozen Peas'),
+      ])
+    const states = async () =>
+      Object.fromEntries(
+        (await fake.ctx.db.select().from(basket).orderBy(asc(basket.asin))).map((b) => [
+          b.asin,
+          b.state,
+        ]),
+      )
+    // The orders weren't read since they went in: an order may hold them, so they stay sent.
+    await setState(fake.ctx, 'ordersAt', '2026-04-01T09:00:00.000Z')
+    await run(cart, {}, fake.ctx)
+    expect(await states()).toEqual({ B0EXAMPLE1: 'sent', B0EXFRESH1: 'sent', B0EXFRESH2: 'sent' })
+    // Read since: the broccoli the empty Fresh cart doesn't hold goes again; the peas an order
+    // holds, and the oat drink the main cart holds, stay.
+    await setState(fake.ctx, 'ordersAt', '2026-04-02T07:40:00.000Z')
+    await run(cart, {}, fake.ctx)
+    expect(await states()).toEqual({
+      B0EXAMPLE1: 'sent',
+      B0EXFRESH1: 'linked',
+      B0EXFRESH2: 'sent',
+    })
   })
 
   it('is a tool that reads only, never automatable, and "cart" brings it into a message', () => {

@@ -632,10 +632,14 @@ const settle = async (ctx: PluginContext, id: number, set: Partial<Row>) => {
   if ((await seenOf(ctx, id)) !== null) await ctx.secrets.delete(SEEN)
 }
 
+/** How many steps of cartSteps() ran once the add page's own add went: the cart then holds them. */
+export const REACHED_CART = 3
+
 /**
  * Fills the cart and takes it to checkout for the lines the owner just confirmed, or null when
  * the owner hasn't let Silas click and type on the store (the confirm's link is then theirs).
  * Never throws for what the browser said: a stop is a checkout that says how far it got.
+ * `reached`: the act pressed the add page's own add, so the main cart holds the lines (#1331).
  */
 export async function startCheckout(
   ctx: PluginContext,
@@ -646,7 +650,7 @@ export async function startCheckout(
     estimate: { minor: number; currency: string } | null
     currency: string
   },
-): Promise<Checkout | null> {
+): Promise<{ view: Checkout; reached: boolean } | null> {
   const link = await ctx.browser.state().catch(() => null)
   if (link?.acting.includes(opts.host) !== true) {
     // The owner's switch is off for the store: the confirm's links are theirs (#1135).
@@ -692,7 +696,7 @@ export async function startCheckout(
     // A held tab with nothing to check is the owner's now.
     if (result.ticket !== null)
       await ctx.browser.release(result.ticket, 'hand-over').catch(() => false)
-    return viewOf(ctx, row)
+    return { view: await viewOf(ctx, row), reached: result.ran >= REACHED_CART }
   }
   const seen = parseCheckout(result.page.html, opts.currency)
   const usual = await usualOf(ctx)
@@ -727,7 +731,7 @@ export async function startCheckout(
   await ctx.secrets.set(SEEN, JSON.stringify(kept))
   // Marks only: never the address, the digits or the page.
   ctx.log.info({ card: check.card, address: check.address, count: check.count }, 'checkout ready')
-  return viewOf(ctx, row)
+  return { view: await viewOf(ctx, row), reached: true }
 }
 
 /** Why a ready checkout can't take the owner's press now, or null. */

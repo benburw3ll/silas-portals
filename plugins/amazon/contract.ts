@@ -429,13 +429,19 @@ export const Basket = z.object({
     .url()
     .nullable()
     .describe(
-      `Amazon's add-to-cart link for the confirmed lines of Amazon's main store (amazon.basketConfirm), or null until a confirm and when none was the main store's. ${ADD_PAGE}.`,
+      `Amazon's add-to-cart link for the main store's linked lines (a confirm handed their links over), or null when none is linked. ${ADD_PAGE}.`,
+    ),
+  mainCartUrl: z
+    .url()
+    .optional()
+    .describe(
+      "The store's own main cart on Amazon, where its sent lines are, for the owner to open; always given by the server.",
     ),
   localLinks: z
     .array(LocalLink)
     .optional()
     .describe(
-      "The confirmed lines of a local-market store (Amazon Fresh, Whole Foods), which the add page can't reach: per store, its cart and each product's page; absent when none.",
+      "The linked and sent lines of a local-market store (Amazon Fresh, Whole Foods), which the add page can't reach: per store, its cart and each product's page; absent when none.",
     ),
   estimate: Price.describe(
     'About what the lines waiting for the confirm cost, from the prices known; null for none.',
