@@ -645,7 +645,8 @@ export async function startCheckout(
   ctx: PluginContext,
   opts: {
     host: string
-    addUrl: string
+    /** The add page for the lines; null when a fill put them in the main cart already (#1332). */
+    addUrl: string | null
     units: number
     estimate: { minor: number; currency: string } | null
     currency: string
@@ -657,13 +658,21 @@ export async function startCheckout(
     ctx.log.info({ why: 'acting-off' }, 'checkout not started')
     return null
   }
+  // With the lines in the cart already, the act starts at the cart: its steps count as the add
+  // page's had run, so how far it got reads the same.
+  const steps =
+    opts.addUrl === null
+      ? cartSteps(opts.host, cartPageUrl(opts.host)).slice(REACHED_CART)
+      : cartSteps(opts.host, opts.addUrl)
+  const skipped = opts.addUrl === null ? REACHED_CART : 0
   let result: Awaited<ReturnType<typeof ctx.browser.act>>
   try {
-    result = await ctx.browser.act(cartSteps(opts.host, opts.addUrl), {
+    const acted = await ctx.browser.act(steps, {
       never: NEVER,
       end: 'hold',
       onStop: 'hand-over',
     })
+    result = { ...acted, ran: acted.ran + skipped }
   } catch (err) {
     // Refused before anything opened (paused, off, an old extension): the link is the owner's.
     if (isBrowserError(err)) {

@@ -1,19 +1,21 @@
-// The local-market acts (#1134, ADR-0054): after the owner's confirm, where they let Silas click
-// and type on their store, the confirmed lines of a local-market store (Amazon Fresh, Whole Foods)
-// go into that store's own cart in their browser. Amazon's add page can't reach that cart (#1131):
-// each unit is the product's page as the store sells it (localProductUrl), a wait for the store's
-// own Add to cart in the buy box, and one click on it; a second add raises the line in the cart.
-// Four units an act (12 steps), store by store, at most LOCAL_UNIT_LIMIT units a confirm. Nothing
-// is typed and no act reaches a checkout: LOCAL_NEVER keeps every click off the buy box's main row
-// and its Buy Now, the recommendations' adds, and the carts' checkout and delivery-time controls.
-// A stop ends its act with how far it got; the units it didn't reach go first into the next act,
-// and a product whose page never showed the store's button isn't tried again. A sign-in, a pause,
-// a refused click or a refusal ends the filling. Then the store's cart is read once (#1136) and
-// compared by ASIN: a line it holds in full is sent, the rest wait for the next confirm with why.
+// The cart acts (#1134, ADR-0054, ADR-0079): after the owner's confirm, where they let Silas click
+// and type on their store, the confirmed lines go into their carts in the owner's browser: a
+// local-market store's (Amazon Fresh, Whole Foods) into that store's own cart, which Amazon's add
+// page can't reach (#1131), and with nobody at the PC the main store's into the main cart (#1332).
+// Each unit is the product's page as its store sells it, a wait for that store's own Add to cart
+// in the buy box, and one click on it; a second add raises the line in the cart. Four units an act
+// (12 steps), store by store (the local-market stores first, so Amazon Fresh comes first under the
+// shared limit), at most LOCAL_UNIT_LIMIT units a fill, at a steady pace. Nothing is typed and no
+// act reaches a checkout: LOCAL_NEVER and MAIN_NEVER keep every click off Buy Now, one-click, the
+// other row of the buy box, the recommendations' adds and the carts' checkout and delivery-time
+// controls. A stop ends its act with how far it got; the units it didn't reach go first into the
+// next act, and a product whose page never showed its store's button isn't tried again. A sign-in,
+// a pause, a refused click or a refusal ends the filling. Then each store's cart is read once
+// (#1136) and compared by ASIN: a line it holds in full is sent, the rest wait with why.
 // Logs hold counts and codes, never a name, a price or a URL.
 import { isBrowserError, type ActStep, type PluginContext } from '@silas/sdk'
 import { LOCAL_UNIT_LIMIT, type AmazonCart, type InCart, type Missing } from '../contract.ts'
-import { currencyOf, localCartUrl, localProductUrl } from './cart.ts'
+import { currencyOf, localCartUrl, localProductUrl, mainCartUrl, productUrl } from './cart.ts'
 import { cartOf, keepCartPrices, readCartPage } from './carts.ts'
 import { NEVER } from './checkout.ts'
 import { pageGood, type ReadStop } from './reading.ts'
@@ -111,6 +113,67 @@ export function localSteps(
   ])
 }
 
+/**
+ * The main store's own control, for a fill with nobody at the PC (#1332): the buy box's main row,
+ * `#add-to-cart-button` in `form#addToCart`, which fills the main cart. Its name is the fallback.
+ * No act was run on a real store (ADR-0079): the confirmation is the same candidates as the
+ * local-market add's, and Amazon's side sheet. A redesign shows as a stop, never a guess.
+ */
+export const MAIN_SELECTORS = Object.freeze({
+  addButton: '#add-to-cart-button',
+  addOr: Object.freeze(['input[name="submit.add-to-cart"]']),
+  addAny: '#add-to-cart-button, input[name="submit.add-to-cart"]',
+  added: `${LOCAL_SELECTORS.added}, #attachDisplayAddBaseAlert, #attach-added-to-cart-message`,
+})
+
+/**
+ * What no click of a main-store fill may touch, on top of the extension's own list: the main
+ * checkout's never list (place-order, Buy Now, one-click, payment and address pages), the buy
+ * box's local-market row and its candidates (its add fills another cart), the recommendations'
+ * adds, and the carts' checkout controls. `#add-to-cart-button` is the control here, so it isn't
+ * in the list, and neither is a form by where it posts: the main row's own form may post to
+ * /cart/add-to-cart/ref=…, as the recommendations' do. At most MAX_ACT_NEVER (20).
+ */
+export const MAIN_NEVER: readonly string[] = Object.freeze([
+  ...NEVER,
+  '#add-to-cart-button-grocery',
+  'form#groceryAxAddToCart',
+  'form[action*="/cart/add-to-cart/local-market/"]',
+  '#freshAddToCartButton',
+  '#add-to-fresh-cart-button',
+  '#add-to-fresh-cart',
+  '[name="submit.addToCart"]',
+  '[name*=proceedToALMCheckout]',
+  '[name*=proceedToRetailCheckout]',
+  '[href*="/alm/checkout"]',
+])
+
+/**
+ * One act's steps for the main store (#1332), as localSteps() for a local-market store: each unit
+ * opens the product's own page, waits for the main row's add control (a folded row's too) and
+ * clicks it, with Amazon's sign that it went in unless `confirm` is false.
+ */
+export function mainSteps(
+  host: string,
+  units: readonly string[],
+  opts: { confirm?: boolean } = {},
+): ActStep[] {
+  if (units.length === 0 || units.length > UNITS_PER_ACT) {
+    throw new RangeError(`an act holds 1 to ${String(UNITS_PER_ACT)} units`)
+  }
+  return units.flatMap((asin): ActStep[] => [
+    { kind: 'open', url: productUrl(host, asin) },
+    { kind: 'wait', selector: MAIN_SELECTORS.addAny, unseen: true },
+    {
+      kind: 'click',
+      selector: MAIN_SELECTORS.addButton,
+      or: MAIN_SELECTORS.addOr,
+      ...(opts.confirm === false ? {} : { expect: MAIN_SELECTORS.added }),
+      unseen: true,
+    },
+  ])
+}
+
 /** A confirm's units split into acts, in order. */
 export function chunk<T>(units: readonly T[], size = UNITS_PER_ACT): T[][] {
   const out: T[][] = []
@@ -118,35 +181,46 @@ export function chunk<T>(units: readonly T[], size = UNITS_PER_ACT): T[][] {
   return out
 }
 
-/** A confirmed line of a local-market store. */
-export interface LocalLine {
+/** A store a fill puts lines in: a local-market one, or null for the main store. */
+export type FillStore = { brand: string; name: string } | null
+
+/** A confirmed line and the cart it goes in. */
+export interface CartLine {
   asin: string
   name: string
   quantity: number
-  store: { brand: string; name: string }
+  store: FillStore
 }
 
-/** One store's lines and the units planned for them, within the confirm's limit. */
+/** A confirmed line of a local-market store. */
+export type LocalLine = CartLine & { store: { brand: string; name: string } }
+
+/** One store's lines and the units planned for them, within the fill's limit. */
 export interface StorePlan {
-  store: { brand: string; name: string }
-  lines: LocalLine[]
+  store: FillStore
+  lines: CartLine[]
   units: string[]
 }
 
 /**
- * The confirm's units, store by store in the order first seen, each line's ASIN once per item:
- * the first LOCAL_UNIT_LIMIT of them, and how many of each product that holds.
+ * The fill's units, store by store (the local-market stores in the order first seen, then the
+ * main store), each line's ASIN once per item: the first LOCAL_UNIT_LIMIT of them across every
+ * store, and how many of each product that holds.
  */
 export function planUnits(
-  lines: readonly LocalLine[],
+  lines: readonly CartLine[],
   limit = LOCAL_UNIT_LIMIT,
 ): { stores: StorePlan[]; planned: Map<string, number> } {
   const by = new Map<string, StorePlan>()
-  for (const l of lines) {
-    let plan = by.get(l.store.brand)
+  for (const l of [
+    ...lines.filter((x) => x.store !== null),
+    ...lines.filter((x) => x.store === null),
+  ]) {
+    const key = l.store?.brand ?? ''
+    let plan = by.get(key)
     if (plan === undefined) {
       plan = { store: l.store, lines: [], units: [] }
-      by.set(l.store.brand, plan)
+      by.set(key, plan)
     }
     plan.lines.push(l)
   }
@@ -163,11 +237,11 @@ export function planUnits(
   return { stores: [...by.values()], planned }
 }
 
-/** How far the local-market acts got. */
+/** How far the acts got. */
 export interface Filled {
   /** The units whose click ran, by ASIN. */
   went: Map<string, number>
-  /** The products whose page never showed the store's button. */
+  /** The products whose page never showed their store's button. */
   notOnStore: Set<string>
   acts: number
   /** The acts a step stopped. */
@@ -196,6 +270,12 @@ const ENDS: ReadonlySet<string> = new Set([
   'host-not-allowed',
 ])
 
+/** What a fill's acts are given besides the store's plan. */
+export interface FillOptions {
+  drawn: boolean
+  writeSkeleton: WriteSkeleton
+}
+
 /**
  * One store's units, in acts of four, into `filled`. Each act opens a tab of the extension's own
  * and closes it, as it ends or stops. A unit went in once its click ran (each unit is three steps:
@@ -209,20 +289,23 @@ export async function fillStore(
   plan: StorePlan,
   filled: Filled,
 ): Promise<void> {
+  const store = plan.store
   let queue = [...plan.units]
   while (queue.length > 0 && filled.ended === null && filled.acts < MAX_LOCAL_ACTS) {
     const [units = [], ...later] = chunk(queue)
     queue = later.flat()
+    const steps = store === null ? mainSteps(host, units) : localSteps(host, store.brand, units)
     let result: Awaited<ReturnType<typeof ctx.browser.act>>
     try {
-      result = await ctx.browser.act(localSteps(host, plan.store.brand, units), {
-        never: LOCAL_NEVER,
+      result = await ctx.browser.act(steps, {
+        never: store === null ? MAIN_NEVER : LOCAL_NEVER,
         end: 'close',
         onStop: 'close',
         pace: LOCAL_PACE_MS,
+        signal: ctx.signal,
       })
     } catch (err) {
-      // The call's time ran out: what went in still settles, and nothing more goes to Amazon.
+      // The fill's time ran out: what went in still settles, and nothing more goes to Amazon.
       if (ctx.signal.aborted) {
         filled.ended = 'timeout'
         break
@@ -263,12 +346,12 @@ export interface Compared {
 /**
  * One store's confirmed lines against its cart as read after the acts (null when it wasn't read:
  * `failed` when a read was tried), by ASIN: in full is sent; fewer, out of stock, absent (not on
- * the store when its page had no button), past the confirm's limit, or not known when the cart
+ * the store when its page had no button), past the fill's limit, or not known when the cart
  * couldn't be read. Something in the cart before the confirm counts as the owner's: a line the
  * cart holds in full is sent, whoever put it there.
  */
 export function compareCart(
-  lines: readonly LocalLine[],
+  lines: readonly CartLine[],
   planned: ReadonlyMap<string, number>,
   filled: Filled,
   cart: AmazonCart | null,
@@ -304,15 +387,22 @@ export function compareCart(
   return out
 }
 
-/** A read cart as the confirm quotes it: what it holds now, at Amazon's price. */
-const inCartOf = (c: AmazonCart & { store: LocalLine['store'] }): InCart => ({
+/** A cart a fill read back: what it holds now at Amazon's price; `store` null for the main one. */
+export type FilledCart = Omit<InCart, 'store'> & { store: FillStore }
+
+/** A read cart as a fill quotes it. */
+const filledOf = (c: AmazonCart & { store: FillStore }): FilledCart => ({
   store: c.store,
   lines: c.lines.map((l) => ({ asin: l.asin, name: l.name, quantity: l.quantity, price: l.price })),
   subtotal: c.subtotal,
   link: c.link,
 })
 
-/** Read stops after which nothing more goes to Amazon in this confirm. */
+/** Only the local-market carts: what the confirm's own answer quotes (`inCart`). */
+export const localInCart = (carts: readonly FilledCart[]): InCart[] =>
+  carts.flatMap((c) => (c.store === null ? [] : [{ ...c, store: c.store }]))
+
+/** Read stops after which nothing more goes to Amazon in this fill. */
 const READ_ENDS: ReadonlySet<ReadStop> = new Set(['sign-in', 'paused', 'away', 'not-linked'])
 
 /**
@@ -327,36 +417,36 @@ const NO_READ: ReadonlySet<ReadStop> = new Set([
   'host-not-allowed',
 ])
 
-/** What the confirm's local-market part did: the acts, the carts read and what isn't in them. */
-export interface LocalOutcome {
+/** What a fill did: the acts, the carts read and what isn't in them. */
+export interface CartsOutcome {
   filled: Filled
-  inCart: InCart[]
+  carts: FilledCart[]
   missing: Missing[]
 }
 
+/** A store's own cart page: a local-market one's, or the main cart. */
+const cartPageOf = (host: string, store: FillStore): string =>
+  store === null ? mainCartUrl(host) : localCartUrl(host, store.brand)
+
 /**
- * The confirm's local-market lines into their stores' carts, one store after another: its acts,
- * then one read of its cart (readCartPage, drawn when the fetch doesn't read and the owner turned
- * that on), compared by ASIN; `settle` then writes that store's lines at once, so a confirm cut
- * short keeps what the stores before it settled. A store whose filling ended on a sign-in, a pause
- * or the owner's switch, or with the call's time run out, isn't read, nor one never reached: its
- * lines count the units the acts pressed. Today's prices of things bought that a cart showed are
- * kept. Logs counts and the code that ended it.
+ * A fill's lines into their stores' carts, one store after another: its acts, then one read of
+ * its cart (readCartPage, drawn when the fetch doesn't read and the owner turned that on),
+ * compared by ASIN; `settle` then writes that store's lines at once, so a fill cut short keeps
+ * what the stores before it settled. A store whose filling ended on a sign-in, a pause or the
+ * owner's switch, or with the fill's time run out, isn't read, nor one never reached: its lines
+ * count the units the acts pressed. Today's prices of things bought that a cart showed are kept.
+ * Logs counts and the code that ended it.
  */
-export async function fillLocal(
+export async function fillCarts(
   ctx: PluginContext,
   shop: Shop,
-  lines: readonly LocalLine[],
-  opts: {
-    drawn: boolean
-    writeSkeleton: WriteSkeleton
-    settle: (done: Compared) => Promise<void>
-  },
-): Promise<LocalOutcome> {
+  lines: readonly CartLine[],
+  opts: FillOptions & { settle: (done: Compared) => Promise<void> },
+): Promise<CartsOutcome> {
   const { stores, planned } = planUnits(lines)
   const currency = currencyOf(shop.host)
   const filled = noneFilled()
-  const out: LocalOutcome = { filled, inCart: [], missing: [] }
+  const out: CartsOutcome = { filled, carts: [], missing: [] }
   let read = 0
   for (const plan of stores) {
     const before = filled.acts
@@ -365,7 +455,7 @@ export async function fillLocal(
     let failed = false
     const readable = filled.ended === null || !NO_READ.has(filled.ended)
     if (filled.acts > before && readable && !ctx.signal.aborted) {
-      const target = { store: plan.store, url: localCartUrl(shop.host, plan.store.brand) }
+      const target = { store: plan.store, url: cartPageOf(shop.host, plan.store) }
       const got = await readCartPage(ctx, target.url, {
         currency,
         drawn: opts.drawn,
@@ -378,7 +468,7 @@ export async function fillLocal(
         failed = true
       } else {
         cart = cartOf(target, got.read, currency)
-        out.inCart.push(inCartOf({ ...cart, store: plan.store }))
+        out.carts.push(filledOf({ ...cart, store: plan.store }))
         read += 1
         await pageGood(ctx)
         await keepCartPrices(ctx, shop, [cart], currency)
@@ -397,7 +487,7 @@ export async function fillLocal(
       read,
       missing: out.missing.length,
     },
-    'local carts filled',
+    'carts filled',
   )
   return out
 }

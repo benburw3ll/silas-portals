@@ -28,6 +28,7 @@ import {
 } from '../server/checkout.ts'
 import { has, parseHtml } from '../server/html.ts'
 import { amazonPlugin } from '../server/index.ts'
+import { basket as basketRows } from '../server/schema.ts'
 import { fixture } from './fixtures.ts'
 
 const NOW = new Date('2026-04-02T12:00:00.000Z')
@@ -133,7 +134,7 @@ async function home(browser: FakeContextOptions['browser'] = {}, pages = PAGES) 
 describe('the cart taken to checkout (#1048)', () => {
   it('runs the steps in order after a confirm, holds the checkout, and Edit hands the tab over', async () => {
     const fake = await home()
-    const sent = await run(basketConfirm, { via: 'widget' }, fake.ctx)
+    const sent = await run(basketConfirm, { via: 'widget', checkout: true }, fake.ctx)
     expect(fake.acts).toHaveLength(1)
     const act = fake.acts[0]
     expect(act?.steps.map((s) => s.kind)).toEqual([
@@ -172,7 +173,7 @@ describe('the cart taken to checkout (#1048)', () => {
     const fake = await home({
       act: (steps, opts) => walker(PAGES)(steps, { ...opts, never: [...NEVER, SELECTORS.proceed] }),
     })
-    const sent = await run(basketConfirm, { via: 'widget' }, fake.ctx)
+    const sent = await run(basketConfirm, { via: 'widget', checkout: true }, fake.ctx)
     expect(sent.checkout).toMatchObject({ state: 'stopped' })
     expect(fake.places).toEqual([])
   })
@@ -182,7 +183,7 @@ describe('the cart taken to checkout (#1048)', () => {
       {},
       { ...PAGES, [at('/gp/cart/view.html')]: fixture('checkout-cart-moved.html') },
     )
-    const sent = await run(basketConfirm, { via: 'widget' }, fake.ctx)
+    const sent = await run(basketConfirm, { via: 'widget', checkout: true }, fake.ctx)
     expect(sent.checkout).toMatchObject({
       state: 'stopped',
       line: 'The cart is filled; the cart page did not show Proceed to checkout. The tab is in front of you in the browser.',
@@ -192,12 +193,34 @@ describe('the cart taken to checkout (#1048)', () => {
     expect((await run(basket, {}, fake.ctx)).lines.map((l) => l.state)).toEqual(['sent'])
   })
 
+  it('fills without a checkout unless asked, and on the ask takes a cart a fill filled straight to checkout (#1332)', async () => {
+    const fake = await home()
+    // No ask for checkout: the fill goes after the call, and nothing here opens a checkout.
+    const fill = await run(basketConfirm, { via: 'widget' }, fake.ctx)
+    expect([fill.checkout, fake.acts.length, fake.handed.length]).toEqual([undefined, 0, 1])
+    await fake.runAfter()
+    const filling = fake.acts.length
+    expect(filling).toBeGreaterThan(0)
+    expect(fake.acts.every((a) => a.opts.end === 'close')).toBe(true)
+    // Say the fill put both in the main cart; then "take it to checkout": no add, only the cart.
+    await fake.ctx.db.update(basketRows).set({ state: 'sent', sentAt: NOW.toISOString() })
+    const sent = await run(basketConfirm, { via: 'widget', checkout: true }, fake.ctx)
+    expect(fake.acts[filling]?.steps).toEqual(cartSteps(HOST, at('/gp/aws/cart/add.html')).slice(3))
+    expect(fake.acts[filling]?.opts).toMatchObject({
+      end: 'hold',
+      onStop: 'hand-over',
+      never: NEVER,
+    })
+    expect(sent.checkout).toMatchObject({ state: 'ready', units: 2, count: 2 })
+    expect(fake.places).toEqual([])
+  })
+
   it('leaves the main lines waiting when the act stops before the cart (#1331)', async () => {
     const fake = await home(
       {},
       { ...PAGES, [at('/gp/aws/cart/add.html')]: fixture('changed.html') },
     )
-    const sent = await run(basketConfirm, { via: 'widget' }, fake.ctx)
+    const sent = await run(basketConfirm, { via: 'widget', checkout: true }, fake.ctx)
     expect(sent.checkout).toMatchObject({
       state: 'stopped',
       line: "Amazon's add page didn't show its button: the cart is not filled. The tab is in front of you in the browser.",
@@ -210,7 +233,7 @@ describe('the cart taken to checkout (#1048)', () => {
 
   it('with acting off, confirms exactly as before: a link and no act', async () => {
     const fake = await home({ state: { linked: true, allowed: [HOST], drawn: [HOST] } })
-    const sent = await run(basketConfirm, {}, fake.ctx)
+    const sent = await run(basketConfirm, { checkout: true }, fake.ctx)
     expect(sent.checkout).toBeUndefined()
     expect(fake.acts).toEqual([])
     expect(fake.raised).toEqual([])
@@ -237,7 +260,7 @@ describe('the checkout check (#1049)', () => {
 
   it('offers "These are my usual ones" first, then says as usual, or exactly what differs', async () => {
     const fake = await home()
-    const first = (await run(basketConfirm, { via: 'widget' }, fake.ctx)).checkout
+    const first = (await run(basketConfirm, { via: 'widget', checkout: true }, fake.ctx)).checkout
     expect(first).toMatchObject({ learn: true, passed: false, canBuy: false })
     expect(first?.checks[0]).toMatch(
       /^First checkout: the card ending in 4242, delivering to the address on Amazon’s checkout/,
@@ -246,7 +269,7 @@ describe('the checkout check (#1049)', () => {
     await run(checkoutCancel, { id: first?.id ?? 0 }, fake.ctx)
 
     await run(basketAdd, { items: [{ query: 'oat drink', quantity: 2 }] }, fake.ctx)
-    const usual = (await run(basketConfirm, { via: 'widget' }, fake.ctx)).checkout
+    const usual = (await run(basketConfirm, { via: 'widget', checkout: true }, fake.ctx)).checkout
     expect(usual).toMatchObject({ passed: true, canBuy: true, learn: false })
     expect(usual?.checks).toEqual([
       'Address and card as usual (the card ends in 4242).',
@@ -258,7 +281,7 @@ describe('the checkout check (#1049)', () => {
     // Another card, then another address.
     await run(checkoutUsual, { card: '1234' }, fake.ctx)
     await run(basketAdd, { items: [{ query: 'oat drink', quantity: 2 }] }, fake.ctx)
-    const card = (await run(basketConfirm, { via: 'widget' }, fake.ctx)).checkout
+    const card = (await run(basketConfirm, { via: 'widget', checkout: true }, fake.ctx)).checkout
     expect(card?.checks[0]).toBe('The card ends in 4242, not your usual 1234.')
     expect(card?.canBuy).toBe(false)
     await run(checkoutCancel, { id: card?.id ?? 0 }, fake.ctx)
@@ -268,7 +291,7 @@ describe('the checkout check (#1049)', () => {
       JSON.stringify({ label: 'Elsewhere', fingerprint: '0'.repeat(64) }),
     )
     await run(basketAdd, { items: [{ query: 'oat drink', quantity: 2 }] }, fake.ctx)
-    const away = (await run(basketConfirm, { via: 'widget' }, fake.ctx)).checkout
+    const away = (await run(basketConfirm, { via: 'widget', checkout: true }, fake.ctx)).checkout
     expect(away?.checks).toContain('The address is not your usual one.')
     // The address's label never goes into the check's lines.
     expect(JSON.stringify(away?.checks)).not.toContain('Example Lane')
@@ -277,11 +300,11 @@ describe('the checkout check (#1049)', () => {
 
   it('places only on the owner’s Buy now, once, within the ceilings', async () => {
     const fake = await home()
-    const first = (await run(basketConfirm, { via: 'widget' }, fake.ctx)).checkout
+    const first = (await run(basketConfirm, { via: 'widget', checkout: true }, fake.ctx)).checkout
     await run(checkoutUsual, { learn: first?.id ?? 0 }, fake.ctx)
     await run(checkoutCancel, { id: first?.id ?? 0 }, fake.ctx)
     await run(basketAdd, { items: [{ query: 'oat drink', quantity: 2 }] }, fake.ctx)
-    const ready = (await run(basketConfirm, { via: 'widget' }, fake.ctx)).checkout
+    const ready = (await run(basketConfirm, { via: 'widget', checkout: true }, fake.ctx)).checkout
     const placed = await run(checkoutBuy, { id: ready?.id ?? 0 }, fake.ctx)
     expect(placed).toMatchObject({
       state: 'placed',
@@ -312,13 +335,13 @@ describe('the checkout check (#1049)', () => {
 
     // Over the owner's ceiling per order: Buy now is off, and pressing it places nothing.
     const low = await home({}, PAGES)
-    const one = (await run(basketConfirm, { via: 'widget' }, low.ctx)).checkout
+    const one = (await run(basketConfirm, { via: 'widget', checkout: true }, low.ctx)).checkout
     await run(checkoutUsual, { learn: one?.id ?? 0 }, low.ctx)
     await run(checkoutCancel, { id: one?.id ?? 0 }, low.ctx)
     const wants = { buyCeiling: 10 }
     const ctx = { ...low.ctx, wants: () => Promise.resolve(wants) }
     await run(basketAdd, { items: [{ query: 'oat drink', quantity: 2 }] }, ctx)
-    const dear = (await run(basketConfirm, { via: 'widget' }, ctx)).checkout
+    const dear = (await run(basketConfirm, { via: 'widget', checkout: true }, ctx)).checkout
     expect(dear?.canBuy).toBe(false)
     expect(dear?.whyNot).toMatch(/over your ceiling of \$10\.00 an order/)
     await expect(run(checkoutBuy, { id: dear?.id ?? 0 }, ctx)).rejects.toMatchObject({
@@ -329,11 +352,11 @@ describe('the checkout check (#1049)', () => {
 
   it('marks a press with no answer back as maybe placed: never pressed again, counted for the day', async () => {
     const fake = await home({ place: () => 'timeout' })
-    const first = (await run(basketConfirm, { via: 'widget' }, fake.ctx)).checkout
+    const first = (await run(basketConfirm, { via: 'widget', checkout: true }, fake.ctx)).checkout
     await run(checkoutUsual, { learn: first?.id ?? 0 }, fake.ctx)
     await run(checkoutCancel, { id: first?.id ?? 0 }, fake.ctx)
     await run(basketAdd, { items: [{ query: 'oat drink', quantity: 2 }] }, fake.ctx)
-    const ready = (await run(basketConfirm, { via: 'widget' }, fake.ctx)).checkout
+    const ready = (await run(basketConfirm, { via: 'widget', checkout: true }, fake.ctx)).checkout
     await expect(run(checkoutBuy, { id: ready?.id ?? 0 }, fake.ctx)).rejects.toMatchObject({
       code: 'not_placed',
       message: expect.stringMatching(/may have been placed: check Your Orders/) as unknown,
@@ -349,17 +372,17 @@ describe('the checkout check (#1049)', () => {
     // It counts toward the day: with a ceiling of 20 a day, the next $12.34 is over it.
     const ctx = { ...fake.ctx, wants: () => Promise.resolve({ buyDayCeiling: 20 }) }
     await run(basketAdd, { items: [{ query: 'oat drink', quantity: 2 }] }, ctx)
-    const next = (await run(basketConfirm, { via: 'widget' }, ctx)).checkout
+    const next = (await run(basketConfirm, { via: 'widget', checkout: true }, ctx)).checkout
     expect(next?.whyNot).toMatch(/over your ceiling of \$20\.00 a day/)
   })
 
   it('places nothing for a press that is not the owner’s', async () => {
     const fake = await home({ pressed: false })
-    const first = (await run(basketConfirm, { via: 'widget' }, fake.ctx)).checkout
+    const first = (await run(basketConfirm, { via: 'widget', checkout: true }, fake.ctx)).checkout
     await run(checkoutUsual, { learn: first?.id ?? 0 }, fake.ctx)
     await run(checkoutCancel, { id: first?.id ?? 0 }, fake.ctx)
     await run(basketAdd, { items: [{ query: 'oat drink', quantity: 2 }] }, fake.ctx)
-    const ready = (await run(basketConfirm, { via: 'widget' }, fake.ctx)).checkout
+    const ready = (await run(basketConfirm, { via: 'widget', checkout: true }, fake.ctx)).checkout
     await expect(run(checkoutBuy, { id: ready?.id ?? 0 }, fake.ctx)).rejects.toMatchObject({
       code: 'not_placed',
       message: 'Only your own Buy now press places an order.',
@@ -369,7 +392,7 @@ describe('the checkout check (#1049)', () => {
 
   it('answers a chat confirm with the Telegram message and its buttons, never a body’s', async () => {
     const fake = await home()
-    const chat = (await run(basketConfirm, {}, fake.ctx)).checkout
+    const chat = (await run(basketConfirm, { checkout: true }, fake.ctx)).checkout
     expect(fake.raised).toHaveLength(1)
     expect(fake.raised[0]).toMatchObject({ alert: 'amazon.checkoutReady', key: String(chat?.id) })
     // Not learned yet: no Buy now, only Edit and Cancel.
@@ -388,18 +411,18 @@ describe('the checkout check (#1049)', () => {
       text: '**Amazon:** Not placed. What Silas added stays in your Amazon cart.',
     })
     await run(basketAdd, { items: [{ query: 'oat drink', quantity: 1 }] }, fake.ctx)
-    await run(basketConfirm, { via: 'widget' }, fake.ctx)
+    await run(basketConfirm, { via: 'widget', checkout: true }, fake.ctx)
     expect(fake.raised).toHaveLength(1)
   })
 
   it('keeps the address and the digits out of every event, log line and daily line', async () => {
     lines.length = 0
     const fake = await home()
-    const first = (await run(basketConfirm, {}, fake.ctx)).checkout
+    const first = (await run(basketConfirm, { checkout: true }, fake.ctx)).checkout
     await run(checkoutUsual, { learn: first?.id ?? 0 }, fake.ctx)
     await run(checkoutCancel, { id: first?.id ?? 0 }, fake.ctx)
     await run(basketAdd, { items: [{ query: 'oat drink', quantity: 2 }] }, fake.ctx)
-    const ready = (await run(basketConfirm, {}, fake.ctx)).checkout
+    const ready = (await run(basketConfirm, { checkout: true }, fake.ctx)).checkout
     await run(checkoutBuy, { id: ready?.id ?? 0 }, fake.ctx)
     const daily = await plugin.knows?.dailyLine('2026-04-02', fake.ctx)
     const out = JSON.stringify([fake.emitted, lines, daily ?? null])
