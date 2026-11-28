@@ -34,6 +34,7 @@ import {
   MAIN_SELECTORS,
 } from '../server/local-cart.ts'
 import { fills, lines } from '../server/schema.ts'
+import { unconfirmedFor } from '../server/state.ts'
 import type { SkeletonKind } from '../server/skeleton.ts'
 import { fillUnderWay } from './fill-held.ts'
 import { fixture } from './fixtures.ts'
@@ -111,6 +112,8 @@ const NAMES: Record<string, string> = {
 }
 
 interface StoreOptions {
+  /** Products whose own main-store page shows no add control at all. */
+  mainMissing?: readonly string[]
   /** Products whose page has no Fresh row. */
   without?: readonly string[]
   /** Products whose Fresh button goes through but the cart doesn't take. */
@@ -163,6 +166,9 @@ function freshStore(o: StoreOptions = {}) {
     const u = new URL(url)
     const asin = PRODUCT.exec(u.pathname)?.[1]
     if (asin !== undefined) {
+      if (!u.searchParams.has('almBrandId') && (o.mainMissing ?? []).includes(asin)) {
+        return fixture('changed.html')
+      }
       return fixture(without.includes(asin) ? 'product-local-none.html' : 'product-local.html')
     }
     const file = MAIN_PAGES[`${u.origin}${u.pathname}`]
@@ -328,7 +334,7 @@ describe('the local-market acts (#1134)', () => {
     // The stopped page, read once more after the act, gives its shape for the next fix (#1336):
     // structure only, never its words.
     expect(fake.drawnReads).toEqual([localProductUrl(HOST, 'B0EXFRESH0', FRESH)])
-    expect(skeletons.map((k) => k.kind)).toEqual(['product'])
+    expect(skeletons.map((k) => k.kind)).toEqual(['product-missing-local'])
     expect(skeletons[0]?.text).toContain('form')
     expect(skeletons[0]?.text).not.toMatch(/Example|\$/)
     // The first act (4 units) stopped at the water's button wait; the next took the 3 it didn't reach.
@@ -353,20 +359,71 @@ describe('the local-market acts (#1134)', () => {
     await run(basketConfirm, {}, fake.ctx)
     await fake.runAfter()
     // Each unconfirmed press stopped its act; the next took the units after it, never that one.
-    expect(opened(fake.acts).map((o) => o.length)).toEqual([4, 4, 4])
+    // The first act that asked for none took three and read the page its last press left (#1340).
+    expect(opened(fake.acts).map((o) => o.length)).toEqual([4, 4, 3, 1])
+    expect(fake.acts.map((a) => a.steps.at(-1)?.kind)).toEqual(['click', 'click', 'read', 'click'])
     const expects = fake.acts.map((a) =>
       a.steps.flatMap((s) => (s.kind === 'click' ? [s.expect !== undefined] : [])),
     )
     expect(expects).toEqual([
       [true, true, true, true],
       [true, true, true, true],
-      [false, false, false, false],
+      [false, false, false],
+      [false],
     ])
     // Six presses, six in the cart: all of it went in, and the cart's read says so.
     expect(Object.fromEntries(store.cart)).toEqual({ B0EXFRESH1: 6 })
     expect(await waitingIn(fake.ctx)).toEqual({})
-    // One skeleton for the fill, of the page that didn't confirm.
-    expect(skeletons.map((k) => k.kind)).toEqual(['product'])
+    // One skeleton for the fill: the page the press left, read by the act itself.
+    expect(skeletons.map((k) => k.kind)).toEqual(['product-not-confirmed-local'])
+    expect(fake.drawnReads).toEqual([])
+  })
+
+  it('remembers a store kind that shows no confirmation: the next fill asks that kind for none, and the other still (#1340)', async () => {
+    const store = freshStore({ quiet: ['B0EXFRESH1'] })
+    const fake = await home(store)
+    await set(fake.ctx, { B0EXFRESH1: 6 })
+    await run(basketConfirm, {}, fake.ctx)
+    await fake.runAfter()
+    const first = fake.acts.length
+    // The next fill: a Fresh line and a main-store one.
+    await set(fake.ctx, { B0EXFRESH2: 1 })
+    await run(basketAdd, { items: [{ query: 'oat drink', quantity: 1 }] }, fake.ctx)
+    await run(basketConfirm, {}, fake.ctx)
+    await fake.runAfter()
+    const clicks = fake.acts
+      .slice(first)
+      .map((a) => [
+        a.steps[0]?.kind === 'open' && a.steps[0].url.includes('almBrandId') ? 'local' : 'main',
+        a.steps.some((x) => x.kind === 'click' && x.expect !== undefined),
+      ])
+    expect(clicks).toEqual([
+      ['local', false],
+      ['main', true],
+    ])
+    // A new confirmation list is tried again once: the flag holds the list it was learned with.
+    expect(await unconfirmedFor(fake.ctx, 'local', LOCAL_SELECTORS.added)).toBe(true)
+    expect(await unconfirmedFor(fake.ctx, 'local', '#a-new-confirmation')).toBe(false)
+    expect(await unconfirmedFor(fake.ctx, 'main', MAIN_SELECTORS.added)).toBe(false)
+  })
+
+  it('writes one skeleton per stop code and store kind in a fill (#1340)', async () => {
+    skeletons.length = 0
+    const store = freshStore({
+      quiet: ['B0EXFRESH1'],
+      without: ['B0EXFRESH0', 'B0EXFRESH3'],
+      mainMissing: ['B0EXAMPLE1'],
+    })
+    const fake = await home(store)
+    await set(fake.ctx, { B0EXFRESH0: 1, B0EXFRESH3: 1, B0EXFRESH1: 3 })
+    await run(basketAdd, { items: [{ query: 'oat drink', quantity: 1 }] }, fake.ctx)
+    await run(basketConfirm, {}, fake.ctx)
+    await fake.runAfter()
+    expect(skeletons.map((k) => k.kind).sort()).toEqual([
+      'product-missing-local',
+      'product-missing-main',
+      'product-not-confirmed-local',
+    ])
   })
 
   it('keeps every local step and the never list off buy-now, checkout, delivery-time, main-row add and recommendation controls', () => {

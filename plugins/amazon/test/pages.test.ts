@@ -329,12 +329,60 @@ describe('skeletonOf', () => {
       'March',
       'Arriving',
       'media-amazon',
-      'shipToInsertionNode',
+      // An id keeps its words (#1340), never its digits: the shipment's own part is masked.
+      'example1',
     ]) {
       expect(skeleton).not.toContain(value)
     }
+    expect(skeleton).toContain('#shipToInsertionNode-shippingAddress-#')
     // A mixed-case class name is a token, masked like one with a digit.
     expect(skeletonOf('<div class="a-row exampleToken"></div>')).toContain(':div.a-row.#')
+  })
+
+  it('keeps ids, form paths and control names and types, and no id, value, text or query of anyone (#1340)', () => {
+    const page = [
+      '<div id="order-113-0000042-0000042" class="order-card">',
+      '<form id="addToCart" action="/cart/add-to-cart/local-market/QW1hem9uIEZyZXNo/ref=dp_atc?asin=B0EXAMPLE7&session=ab12cd34ef">',
+      '<input type="hidden" name="ASIN" value="B0EXAMPLE7">',
+      '<input id="add-to-cart-button" type="submit" name="submit.add-to-cart" value="Add to Cart" title="12 Example Lane" aria-label="Sam Example">',
+      '<span class="a-button-text">12 Example Lane, Sampletown EX 00000</span>',
+      '<a href="https://www.amazon.com/cart/smart-wagon?newItems=B0EXAMPLE7" role="button">Cart</a>',
+      '<a href="/dp/B0EXAMPLE7?ref=x">Example Oat Drink</a>',
+      '<img alt="Example Oat Drink" src="https://m.media-amazon.com/images/I/x.jpg">',
+      '</form></div>',
+    ].join('')
+    const skeleton = skeletonOf(page)
+    expect(skeleton.split('\n')).toEqual([
+      '1:html',
+      '2:head',
+      '2:body',
+      '3:div.order-card#order-113-#-#',
+      '4:form#addToCart[action=/cart/add-to-cart/local-market/#/ref=dp_atc]',
+      '5:input[name=ASIN][type=hidden]',
+      '5:input#add-to-cart-button[name=submit.add-to-cart][type=submit]',
+      '5:span.a-button-text',
+      '5:a[role=button][href=/cart/smart-wagon]',
+      '5:a',
+      '5:img',
+      '',
+    ])
+    for (const value of [
+      '0000042',
+      'B0EXAMPLE7',
+      'QW1hem9uIEZyZXNo',
+      'ab12cd34ef',
+      'session',
+      'Example',
+      'Lane',
+      'Sampletown',
+      '00000',
+      'Add to Cart',
+      '/dp/',
+      'newItems',
+      'media-amazon',
+    ]) {
+      expect(skeleton).not.toContain(value)
+    }
   })
 })
 
