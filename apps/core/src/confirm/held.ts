@@ -28,13 +28,13 @@ export const HELD_KIND = 'held'
  * The held calls of a turn that read text the owner didn't type (#306): the same Run and Cancel,
  * run the same way. A kind of its own, so the log tells the two apart and the owner's answer
  * never counts toward an action's trust (#515): it is about where the words came from, not about
- * the action.
+ * the action. The hub lists it as well (#1333) and its Run runs it there, once.
  */
 export const OUTSIDE_KIND = 'outside'
 /**
  * The calls a turn of the hub's chat held (#306), asked there with Confirm and Cancel, the two
- * buttons its page draws. A kind of its own: the hub lists and presses only what its own chat
- * asked, never a Telegram question's held calls.
+ * buttons its page draws. A kind of its own, apart from Telegram's: the hub lists it and the
+ * outside kind, never an old message's held calls (HELD_KIND).
  */
 export const HUB_HELD_KIND = 'hub-held'
 const CONFIRM_OR_CANCEL: readonly ConfirmButton[] = [
@@ -149,6 +149,12 @@ const hubChange = (calls: Payload['calls']): string =>
 
 /** Why the hub's chat held calls: its turn read outside text, or the chat's memory holds some. */
 export const HUB_HELD_TITLE = 'Held, not run yet'
+
+/** How the hub lists a question of held calls: its title, and every call with its whole input. */
+const describeHeld = (payload: unknown) => ({
+  title: HUB_HELD_TITLE,
+  change: hubChange(Payload.parse(payload).calls),
+})
 export const HUB_HELD_OUTSIDE =
   "This answer read words you didn't type, so nothing that changes something ran. Confirm runs exactly this."
 export const HUB_HELD_MEMORY =
@@ -197,6 +203,27 @@ const asksAgain = (output: unknown): boolean =>
   output !== null &&
   (output as { pending?: unknown }).pending === true
 
+/** What a Run's answer starts with when at least one held call ran (#1333). */
+export const RAN_HEAD = '▶ Ran what was held:'
+/** What it starts with when none did: each was refused or failed, so nothing changed (#1333). */
+export const NOTHING_RAN_HEAD = '⚠️ Nothing ran:'
+
+/** `s` as a sentence: with its full stop, so a next step can follow it. */
+const sentence = (s: string): string => (/[.!?…]$/u.test(s.trim()) ? s.trim() : `${s.trim()}.`)
+
+/**
+ * A refused call's words (#1333): its message, then the one next step the refusal carries (an
+ * ActionError's `next`), when it carries one.
+ */
+export const refusedWords = (outcome: {
+  error: string
+  message?: string
+  next?: string
+}): string => {
+  const message = outcome.message ?? `failed (${outcome.error})`
+  return outcome.next === undefined ? message : `${sentence(message)} ${outcome.next.trim()}`
+}
+
 export function heldHandler(deps: {
   /** Runs the calls; with `told`, what an answer tells the owner follows its line. */
   host: Pick<PluginHost, 'call'> & Partial<Pick<PluginHost, 'told'>>
@@ -216,6 +243,8 @@ export function heldHandler(deps: {
     const lines: string[] = []
     const ran: string[] = []
     let failed = 0
+    /** The calls the host answered: a refusal, a failure and a Never are not among them. */
+    let answered = 0
     for (const call of calls) {
       const label = esc(call.label)
       if ((await deps.may(call.action)) === 'never') {
@@ -228,6 +257,7 @@ export function heldHandler(deps: {
         signal,
         caller: { kind: 'assistant', id: 'held' },
       })
+      if (outcome.ok) answered++
       if (outcome.ok && asksAgain(outcome.output)) {
         // A rule's change or an automation's only asked (#290, #293): nothing changed, and its
         // own question waits in the hub. Never "done", and no count toward trust.
@@ -242,7 +272,8 @@ export function heldHandler(deps: {
         if (told !== null) lines.push(esc(told))
       } else {
         failed++
-        lines.push(`⚠️ ${label}: ${esc(outcome.message ?? `failed (${outcome.error})`)}`)
+        // Its message and its one next step (#1333): the owner reads this with no Silas to ask.
+        lines.push(`⚠️ ${label}: ${esc(refusedWords(outcome))}`)
       }
     }
     // Names and counts only: the inputs are the owner's.
@@ -250,7 +281,8 @@ export function heldHandler(deps: {
     // The owner's Run is their yes to each action that ran, once per action however many did; a
     // call that failed counts nothing.
     await deps.answered?.(ran)
-    return ['▶ Ran what was held:', ...lines].join('\n')
+    // "Ran" only when something did (#1333): a Run whose every call was refused says so first.
+    return [answered > 0 ? RAN_HEAD : NOTHING_RAN_HEAD, ...lines].join('\n')
   }
 }
 
@@ -295,22 +327,18 @@ export function registerHeld(
     RUN_OR_CANCEL,
     onCancel(true),
   )
+  // Listed in the hub too (#1333), so a call held for outside text on Telegram can be run from
+  // there: its Run, once, as Telegram's. The plain held kind (an old message's) stays Telegram's.
   confirms.on(
     OUTSIDE_KIND,
     heldHandler({ host: deps.host, may: deps.may, log: deps.log, ...kept }),
     RUN_OR_CANCEL,
-    onCancel(false),
+    { hub: describeHeld, ...onCancel(false) },
   )
   confirms.on(
     HUB_HELD_KIND,
     heldHandler({ host: deps.host, may: deps.may, log: deps.log, ...kept }),
     CONFIRM_OR_CANCEL,
-    {
-      hub: (payload) => ({
-        title: HUB_HELD_TITLE,
-        change: hubChange(Payload.parse(payload).calls),
-      }),
-      ...onCancel(false),
-    },
+    { hub: describeHeld, ...onCancel(false) },
   )
 }
