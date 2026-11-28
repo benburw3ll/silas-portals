@@ -15,8 +15,8 @@ import { attr, parseHtml, walk } from './html.ts'
 /** The most a skeleton holds. */
 export const MAX_SKELETON_BYTES = 200 * 1024
 
-/** The pages a skeleton is written for, each to its own file. */
-export type SkeletonKind = 'orders' | 'order-details' | 'cart'
+/** The pages a skeleton is written for, each to its own file: a fill's stopped product page too. */
+export type SkeletonKind = 'orders' | 'order-details' | 'cart' | 'product'
 
 /** How a skeleton is written: to the home's log folder, or a test's stand-in. */
 export type WriteSkeleton = (ctx: PluginContext, kind: SkeletonKind, text: string) => Promise<void>

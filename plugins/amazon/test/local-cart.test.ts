@@ -34,6 +34,7 @@ import {
   MAIN_SELECTORS,
 } from '../server/local-cart.ts'
 import { fills, lines } from '../server/schema.ts'
+import type { SkeletonKind } from '../server/skeleton.ts'
 import { fixture } from './fixtures.ts'
 
 const NOW = new Date('2026-04-02T12:00:00.000Z')
@@ -41,9 +42,13 @@ const HOST = 'www.amazon.com'
 const FRESH = 'QW1hem9uIEZyZXNo'
 const at = (path: string) => `https://${HOST}${path}`
 const usd = (minor: number) => ({ minor, currency: 'USD' })
+const skeletons: { kind: SkeletonKind; text: string }[] = []
 const plugin = amazonPlugin({
   fetchPicture: () => Promise.reject(new Error('no pictures here')),
-  writeSkeleton: () => Promise.resolve(),
+  writeSkeleton: (_ctx, kind, text) => {
+    skeletons.push({ kind, text })
+    return Promise.resolve()
+  },
 })
 
 const run = async <I extends z.ZodType, O extends z.ZodType>(
@@ -115,6 +120,8 @@ interface StoreOptions {
   before?: Readonly<Record<string, number>>
   /** The Fresh cart's address answers with the main cart, as a redirect there would. */
   moved?: boolean
+  /** Products whose add goes in but whose page never shows Amazon's sign that it did. */
+  quiet?: readonly string[]
 }
 
 /**
@@ -141,6 +148,7 @@ function freshStore(o: StoreOptions = {}) {
   const page = (url: string): Partial<BrowserPage> => {
     const path = new URL(url).pathname
     if (path === '/gp/cart/view.html') return { url, html: cartPage(main) }
+    if (PRODUCT.test(path)) return { url, html: pageOf(url) ?? '' }
     if (path !== '/cart/localmarket') return { url, status: 404 }
     return o.moved === true
       ? { url: at('/gp/cart/view.html'), html: fixture('cart-main.html') }
@@ -182,6 +190,10 @@ function freshStore(o: StoreOptions = {}) {
           const asin = PRODUCT.exec(new URL(url).pathname)?.[1] ?? ''
           const next = Math.min((cart.get(asin) ?? 0) + 1, o.most?.[asin] ?? Infinity)
           if (!(o.drops ?? []).includes(asin)) cart.set(asin, next)
+          // Pressed, but the page never says so.
+          if (step.expect !== undefined && (o.quiet ?? []).includes(asin)) {
+            return stop('not-confirmed')
+          }
         }
         if (step.selector === MAIN_SELECTORS.addButton) {
           const asin = PRODUCT.exec(new URL(url).pathname)?.[1] ?? ''
@@ -302,11 +314,18 @@ describe('the local-market acts (#1134)', () => {
     expect(sent.lines.find((l) => l.asin === 'B0EXFRESH3')?.quantity).toBe(5)
   })
 
-  it('stops a unit whose page has no Fresh button, and the other products still go in', async () => {
+  it('stops a unit whose page has no Fresh button, writes that page’s skeleton once, and the other products still go in', async () => {
+    skeletons.length = 0
     const store = freshStore({ without: ['B0EXFRESH0'] })
     const fake = await home(store)
     await set(fake.ctx, { B0EXFRESH0: 1, B0EXFRESH1: 2, B0EXFRESH2: 1 })
     const sent = await run(basketConfirm, { via: 'widget', checkout: true }, fake.ctx)
+    // The stopped page, read once more after the act, gives its shape for the next fix (#1336):
+    // structure only, never its words.
+    expect(fake.drawnReads).toEqual([localProductUrl(HOST, 'B0EXFRESH0', FRESH)])
+    expect(skeletons.map((k) => k.kind)).toEqual(['product'])
+    expect(skeletons[0]?.text).toContain('form')
+    expect(skeletons[0]?.text).not.toMatch(/Example|\$/)
     // The first act (4 units) stopped at the water's button wait; the next took the 3 it didn't reach.
     expect(opened(fake.acts)).toEqual([
       ['B0EXFRESH0', 'B0EXFRESH1', 'B0EXFRESH1', 'B0EXFRESH2'].map((a) =>
@@ -319,6 +338,30 @@ describe('the local-market acts (#1134)', () => {
       { asin: 'B0EXFRESH0', name: 'Example Sparkling Water', why: 'not-on-store' },
     ])
     expect(sent.note).toBeUndefined()
+  })
+
+  it('counts a press Amazon never confirmed, goes on after it, and after two asks no confirmation; the cart read decides (#1336)', async () => {
+    skeletons.length = 0
+    const store = freshStore({ quiet: ['B0EXFRESH1'] })
+    const fake = await home(store)
+    await set(fake.ctx, { B0EXFRESH1: 6 })
+    await run(basketConfirm, {}, fake.ctx)
+    await fake.runAfter()
+    // Each unconfirmed press stopped its act; the next took the units after it, never that one.
+    expect(opened(fake.acts).map((o) => o.length)).toEqual([4, 4, 4])
+    const expects = fake.acts.map((a) =>
+      a.steps.flatMap((s) => (s.kind === 'click' ? [s.expect !== undefined] : [])),
+    )
+    expect(expects).toEqual([
+      [true, true, true, true],
+      [true, true, true, true],
+      [false, false, false, false],
+    ])
+    // Six presses, six in the cart: all of it went in, and the cart's read says so.
+    expect(Object.fromEntries(store.cart)).toEqual({ B0EXFRESH1: 6 })
+    expect(await waitingIn(fake.ctx)).toEqual({})
+    // One skeleton for the fill, of the page that didn't confirm.
+    expect(skeletons.map((k) => k.kind)).toEqual(['product'])
   })
 
   it('keeps every local step and the never list off buy-now, checkout, delivery-time, main-row add and recommendation controls', () => {

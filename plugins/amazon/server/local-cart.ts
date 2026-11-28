@@ -18,9 +18,10 @@ import { LOCAL_UNIT_LIMIT, type AmazonCart, type InCart, type Missing } from '..
 import { currencyOf, localCartUrl, localProductUrl, mainCartUrl, productUrl } from './cart.ts'
 import { cartOf, keepCartPrices, readCartPage } from './carts.ts'
 import { NEVER } from './checkout.ts'
+import { pageKind, wantsOwner } from './pages.ts'
 import { pageGood, type ReadStop } from './reading.ts'
 import type { Shop } from './shop.ts'
-import type { WriteSkeleton } from './skeleton.ts'
+import { keepSkeleton, type WriteSkeleton } from './skeleton.ts'
 
 export { LOCAL_UNIT_LIMIT }
 
@@ -246,6 +247,10 @@ export interface Filled {
   acts: number
   /** The acts a step stopped. */
   stopped: number
+  /** The clicks Amazon's page didn't confirm (#1336): after NOT_CONFIRMED_MOST, none is asked. */
+  unconfirmed: number
+  /** Whether this fill wrote a stopped page's skeleton already: one is enough. */
+  skeleton: boolean
   /** What ended the filling (a sign-in, a pause, a refused click, a refusal), or null. */
   ended: ReadStop | null
 }
@@ -255,8 +260,17 @@ export const noneFilled = (): Filled => ({
   notOnStore: new Set(),
   acts: 0,
   stopped: 0,
+  unconfirmed: 0,
+  skeleton: false,
   ended: null,
 })
+
+/**
+ * How many clicks of one fill may go unconfirmed before the rest stop asking for Amazon's sign
+ * (#1336): the page's confirmation may simply look other than the portal expects, and the cart's
+ * read-back decides what went in.
+ */
+export const NOT_CONFIRMED_MOST = 2
 
 /**
  * The stops after which no act goes on: Amazon wants the owner, the owner paused the extension or
@@ -276,25 +290,61 @@ export interface FillOptions {
   writeSkeleton: WriteSkeleton
 }
 
+/** A unit's own product page, as its store sells it. */
+const productOf = (host: string, store: FillStore, asin: string): string =>
+  store === null ? productUrl(host, asin) : localProductUrl(host, asin, store.brand)
+
+/**
+ * After a stop on a missing control or a missing confirmation (#1336): the stopped product's page
+ * read once more (drawn where the owner turned that on, else fetched) and its skeleton written,
+ * as the reads do, so the next fix has the real shape. Once a fill; never a sign-in's page.
+ */
+async function stoppedSkeleton(
+  ctx: PluginContext,
+  url: string,
+  opts: FillOptions,
+  filled: Filled,
+): Promise<void> {
+  if (filled.skeleton) return
+  filled.skeleton = true
+  try {
+    const page = opts.drawn
+      ? await ctx.browser.getDrawn(url, { signal: ctx.signal })
+      : await ctx.browser.get(url, { signal: ctx.signal })
+    if (wantsOwner(pageKind(page.html, page.url))) return
+    await keepSkeleton(ctx, opts.writeSkeleton, 'product', page.html)
+  } catch (err) {
+    if (!isBrowserError(err)) throw err
+    ctx.log.info({ code: err.code }, 'stopped page not read')
+  }
+}
+
 /**
  * One store's units, in acts of four, into `filled`. Each act opens a tab of the extension's own
  * and closes it, as it ends or stops. A unit went in once its click ran (each unit is three steps:
  * open, wait, click). A stop ends that act; a unit that stopped at its wait (the store's button
  * never showed) marks its product not on the store, and its other units are dropped; the units
- * the act didn't reach go first into the next one. Never throws for what the browser said.
+ * the act didn't reach go first into the next one. A click that stopped `not-confirmed` was
+ * pressed: it counts, and the units after it go on; after NOT_CONFIRMED_MOST of those the rest of
+ * the fill asks for no confirmation (#1336). Never throws for what the browser said.
  */
 export async function fillStore(
   ctx: PluginContext,
   host: string,
   plan: StorePlan,
   filled: Filled,
+  opts: FillOptions,
 ): Promise<void> {
   const store = plan.store
   let queue = [...plan.units]
   while (queue.length > 0 && filled.ended === null && filled.acts < MAX_LOCAL_ACTS) {
     const [units = [], ...later] = chunk(queue)
     queue = later.flat()
-    const steps = store === null ? mainSteps(host, units) : localSteps(host, store.brand, units)
+    const confirm = filled.unconfirmed < NOT_CONFIRMED_MOST
+    const steps =
+      store === null
+        ? mainSteps(host, units, { confirm })
+        : localSteps(host, store.brand, units, { confirm })
     let result: Awaited<ReturnType<typeof ctx.browser.act>>
     try {
       result = await ctx.browser.act(steps, {
@@ -317,7 +367,9 @@ export async function fillStore(
     }
     filled.acts += 1
     const done = Math.min(units.length, Math.floor(result.ran / 3))
-    for (const asin of units.slice(0, done)) {
+    // A click Amazon didn't confirm still went: its unit counts, and the next one goes on.
+    const pressed = result.stop === 'not-confirmed' && result.ran % 3 === 2 ? 1 : 0
+    for (const asin of units.slice(0, done + pressed)) {
       filled.went.set(asin, (filled.went.get(asin) ?? 0) + 1)
     }
     if (result.stop === null) continue
@@ -326,11 +378,19 @@ export async function fillStore(
       filled.ended = result.stop
       break
     }
-    const at = units[done]
+    const at = units[Math.min(done, units.length - 1)]
+    if (result.stop === 'not-confirmed') filled.unconfirmed += 1
     if (at !== undefined && result.stop === 'control-not-found' && result.ran % 3 === 1) {
       filled.notOnStore.add(at)
     }
-    queue = [...units.slice(done + 1), ...queue].filter((a) => !filled.notOnStore.has(a))
+    if (
+      at !== undefined &&
+      (result.stop === 'control-not-found' || result.stop === 'not-confirmed')
+    ) {
+      await stoppedSkeleton(ctx, productOf(host, store, at), opts, filled)
+    }
+    const next = result.stop === 'not-confirmed' && pressed === 0 ? done : done + 1
+    queue = [...units.slice(next), ...queue].filter((a) => !filled.notOnStore.has(a))
   }
 }
 
@@ -450,7 +510,7 @@ export async function fillCarts(
   let read = 0
   for (const plan of stores) {
     const before = filled.acts
-    if (filled.ended === null) await fillStore(ctx, shop.host, plan, filled)
+    if (filled.ended === null) await fillStore(ctx, shop.host, plan, filled, opts)
     let cart: AmazonCart | null = null
     let failed = false
     const readable = filled.ended === null || !NO_READ.has(filled.ended)
