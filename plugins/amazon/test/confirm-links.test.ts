@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { Basket, basket, basketAdd, basketConfirm, importOrders } from '../contract.ts'
 import { amazonPlugin } from '../server/index.ts'
+import { fillUnderWay } from './fill-held.ts'
 import { basket as basketRows, lines } from '../server/schema.ts'
 
 const NOW = new Date('2026-04-02T12:00:00.000Z')
@@ -267,8 +268,9 @@ describe("the confirm's refusals and its Run text (#1333)", () => {
     await refusedBy((await home({ ...HERE, paused: true })).ctx)
     await refusedBy((await home(HERE)).ctx)
     await refusedBy((await home({ ...HERE, away: true })).ctx, { checkout: true })
+    // A confirm while a fill is under way.
     const running = await home({ ...HERE, acting: [HOST] })
-    await run(basketConfirm, {}, running.ctx)
+    await fillUnderWay(run, running.ctx)
     await refusedBy(running.ctx)
     const held = await home()
     await held.ctx.db.update(basketRows).set({ state: 'sent', sentAt: NOW.toISOString() })

@@ -1,6 +1,8 @@
-// The cart fill with nobody at the PC (ADR-0079, #1332). The owner's confirm records a fill (what
-// it puts in, in amazon_fills), hands it to core with ctx.after and answers at once ("Filling your
-// Amazon Fresh cart…"). Core runs it once the confirm answered, in no turn, under FILL_MS, in the
+// The cart fill with nobody at the PC (ADR-0079, #1332). The owner's confirm hands a fill to core
+// with ctx.after and answers at once ("Filling your Amazon Fresh cart…"); it writes nothing, so a
+// call that fails after its hand-over (core then drops the work) leaves nothing behind. The work
+// records the fill in amazon_fills as its first step, only while no other runs. Core runs it once
+// the confirm answered, in no turn, under FILL_MS, in the
 // owner's own chain one call deeper: it may act, it may never place. The work starts the browser
 // when it is away (ctx.browser.wake), reads the link again, fills store by store and reads each
 // cart back (local-cart.ts), settles the lines as each store ends, and sends one Telegram message
@@ -135,42 +137,62 @@ const cartsWords = (stores: readonly FillStore[]): string => {
 export const fillingText = (stores: readonly FillStore[]): string =>
   `Filling ${cartsWords(stores)}… A message says what went in once it’s done; nothing is ordered.`
 
-/** Records a fill as running, with the lines it puts in; answers its id. */
-export async function recordFill(
+/** What a confirm hands over: who asked, and the lines to put in. Never a row: the work makes it. */
+export interface FillAsk {
+  via: string
+  lines: readonly FillLine[]
+}
+
+/**
+ * The handed-over work's first step (#1332): records the fill as running, in one insert that
+ * does nothing while another fill runs (the table's `amazon_fills_one_running` index). Answers its
+ * id, or null when another fill got there first. A confirm whose work core drops (the call failed
+ * after it handed over) so leaves nothing behind.
+ */
+export async function claimFill(
   ctx: PluginContext,
-  via: string,
-  lines: readonly FillLine[],
-): Promise<number> {
+  ask: FillAsk,
+  start: string,
+): Promise<number | null> {
   const at = ctx.now()
   const [row] = await ctx.db
     .insert(fills)
     .values({
       state: 'running',
-      via,
-      lines: JSON.stringify(lines),
+      via: ask.via,
+      lines: JSON.stringify(ask.lines),
+      start,
       startedAt: at.toISOString(),
       day: ctx.dayOf(at),
     })
+    .onConflictDoNothing()
     .returning({ id: fills.id })
-  if (row === undefined) throw new Error('amazon: the fill was not recorded')
-  return row.id
+  return row?.id ?? null
 }
+
+/** How much past its own time limit a running fill of this core start still counts as running. */
+export const FILL_MARGIN_MS = 120_000
 
 /** The fills recorded as running. */
 export const runningFills = (ctx: PluginContext): Promise<Row[]> =>
   ctx.db.select().from(fills).where(eq(fills.state, 'running'))
 
-/** Ends a fill: `done` with the code it ended on, or `stopped` when core stopped under it. */
+/**
+ * Ends a running fill: `done` with the code it ended on, or `stopped` when core stopped under it.
+ * Answers whether this call ended it (another may have, a moment before).
+ */
 export async function endFill(
   ctx: PluginContext,
   id: number,
   state: 'done' | 'stopped',
   ended: FillEnd | null,
-): Promise<void> {
-  await ctx.db
+): Promise<boolean> {
+  const changed = await ctx.db
     .update(fills)
     .set({ state, ended, endedAt: ctx.now().toISOString() })
     .where(and(eq(fills.id, id), eq(fills.state, 'running')))
+    .returning({ id: fills.id })
+  return changed.length > 0
 }
 
 /** Adds the ASINs a cart was found to hold to the fill's record. */
@@ -290,16 +312,23 @@ export function stoppedText(host: string, settled: readonly CartLine[]): string 
 }
 
 /**
- * Fills recorded as running that this core isn't running (`here`): core stopped under them (or
- * before they began). Each is marked stopped and sends its report, with what it put in. Answers
- * how many.
+ * Fills recorded as running that no running work of this core start holds: one another core start
+ * made (core stopped under it, or before it began), or one of this start past its time limit and
+ * a margin. Each is marked stopped and sends its report once, with what it put in: only the call
+ * whose close changed the row sends it, so a state check and a confirm racing at a start can't
+ * both. Answers how many it closed.
  */
-export async function stopStale(ctx: PluginContext, here: ReadonlySet<number>): Promise<number> {
-  const stale = (await runningFills(ctx)).filter((r) => !here.has(r.id))
+export async function stopStale(ctx: PluginContext, start: string): Promise<number> {
+  const now = ctx.now().getTime()
+  const stale = (await runningFills(ctx)).filter(
+    (r) => r.start !== start || now - Date.parse(r.startedAt) > FILL_MS + FILL_MARGIN_MS,
+  )
   if (stale.length === 0) return 0
   const shop = await loadShop(ctx)
+  let closed = 0
   for (const row of stale) {
-    await endFill(ctx, row.id, 'stopped', 'stopped')
+    if (!(await endFill(ctx, row.id, 'stopped', 'stopped'))) continue
+    closed += 1
     const settled = new Set(settledOf(row))
     const went = linesOf(row).flatMap((l): CartLine[] => {
       if (!settled.has(l.asin)) return []
@@ -308,12 +337,13 @@ export async function stopStale(ctx: PluginContext, here: ReadonlySet<number>): 
         l.brand === null ? null : { brand: l.brand, name: localMarketName(shop.host, l.brand) }
       return [{ asin: l.asin, name, quantity: l.quantity, store }]
     })
+    // The owner was told "Filling…": they hear how far it got, once.
     await ctx.alerts
       .raise(cartFilled, String(row.id), { text: stoppedText(shop.host, went) })
       .catch(() => 'failed')
     ctx.log.info({ fill: row.id, settled: settled.size }, 'fill found stopped')
   }
-  return stale.length
+  return closed
 }
 
 /** What the handed-over work needs from the portal. */
@@ -321,18 +351,32 @@ export interface FillDeps {
   writeSkeleton: WriteSkeleton
   /** After a write to the basket: its events, so the body redraws. */
   written: (ctx: PluginContext) => Promise<void>
+  /** This core start's token: the rows its fills make carry it. */
+  start: string
 }
 
 /**
- * The handed-over work (#1332): wakes the browser when it is away, reads the link again, fills
- * the lines that still wait store by store and reads each cart back, settles the lines as each
- * store ends, re-opens a sent line a cart read doesn't hold, and sends the one report. Never
- * throws: anything unexpected ends the fill with its code and still reports.
+ * The handed-over work (#1332): closes a fill core stopped under, makes its own row (and ends
+ * quietly, its lines still waiting, when another fill got there first or nothing waits any
+ * more), wakes the browser when it is away, reads the link again, fills the lines that still wait
+ * store by store and reads each cart back, settles the lines as each store ends, re-opens a sent
+ * line a cart read doesn't hold, and sends the one report. Never throws: anything unexpected ends
+ * the fill with its code and still reports.
  */
-export async function runFill(ctx: PluginContext, id: number, deps: FillDeps): Promise<void> {
-  const [row] = await ctx.db.select().from(fills).where(eq(fills.id, id))
-  if (row?.state !== 'running') return
+export async function runFill(ctx: PluginContext, ask: FillAsk, deps: FillDeps): Promise<void> {
+  await stopStale(ctx, deps.start)
   const shop = await loadShop(ctx)
+  const lines = await linesNow(ctx, shop, ask.lines)
+  // A fill a moment before put all of it in: nothing to do, and nothing to say.
+  if (lines.length === 0) {
+    ctx.log.info({ why: 'nothing-waits' }, 'fill not started')
+    return
+  }
+  const id = await claimFill(ctx, ask, deps.start)
+  if (id === null) {
+    ctx.log.info({ why: 'fill-running' }, 'fill not started')
+    return
+  }
   const report: FillReport = {
     host: shop.host,
     stores: [],
@@ -351,7 +395,6 @@ export async function runFill(ctx: PluginContext, id: number, deps: FillDeps): P
       link = await linkState(ctx)
       if (!woke || link.away) ended('browser_away')
     }
-    const lines = await linesNow(ctx, shop, linesOf(row))
     report.lines = lines
     report.stores = storesOf(lines)
     if (report.ended !== null) {
@@ -422,6 +465,7 @@ export async function runFill(ctx: PluginContext, id: number, deps: FillDeps): P
     },
     'fill ended',
   )
-  if (report.lines.length === 0 && report.ended === null) return
+  // Sent for every way of asking, the body's Confirm too: a fill takes minutes, and the owner may
+  // have left the PC by its end (ADR-0079).
   await ctx.alerts.raise(cartFilled, String(id), { text: reportText(report) }).catch(() => 'failed')
 }

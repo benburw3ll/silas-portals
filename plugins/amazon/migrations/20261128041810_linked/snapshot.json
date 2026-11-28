@@ -1,7 +1,7 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "e62bcc79-ef02-480f-860f-0cefd72c1b1b",
+  "id": "ef7cebef-6677-4368-a4b2-fbe834006b49",
   "prevIds": [
     "354c7e3d-9418-4aa5-b3b5-4c654cbbe66c"
   ],
@@ -377,6 +377,16 @@
       "name": "ended",
       "type": "text",
       "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "amazon_fills",
+      "name": "start",
+      "type": "text",
+      "notNull": true,
       "autoincrement": false,
       "default": null,
       "generated": null,
@@ -981,6 +991,20 @@
       "default": null,
       "generated": null,
       "entityType": "columns"
+    },
+    {
+      "table": "amazon_fills",
+      "name": "amazon_fills_one_running",
+      "columns": [
+        {
+          "value": "state",
+          "isExpression": false
+        }
+      ],
+      "isUnique": true,
+      "where": "\"amazon_fills\".\"state\" = 'running'",
+      "origin": "manual",
+      "entityType": "indexes"
     },
     {
       "table": "amazon_lines",

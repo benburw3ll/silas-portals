@@ -5,6 +5,7 @@
 // whole, when the owner linked it (ADR-0051), and reads the orders list after drawing it once the
 // owner turned that on for the store's site (ADR-0052, order-read.ts); Amazon's export is the
 // history and the correction. It never buys: the owner confirms the cart on Amazon's own page.
+import { randomUUID } from 'node:crypto'
 import {
   ActionError,
   defineCommand,
@@ -111,14 +112,13 @@ import { lineWrites } from './lines.ts'
 import {
   cartFilled,
   cartSum,
-  endFill,
   FILL_MS,
   fillingText,
   missingWords,
-  recordFill,
   runFill,
   runningFills,
   stopStale,
+  type FillAsk,
   storesOf,
 } from './fill.ts'
 import { fillCarts, localInCart, type Compared, type FilledCart } from './local-cart.ts'
@@ -438,10 +438,10 @@ const waitingOf = (view: Basket): BasketLine[] =>
 /** What the confirm is given besides the shop: the skeleton's writer, and the fill's hand-over. */
 export interface ConfirmDeps {
   writeSkeleton: WriteSkeleton
-  /** The fills this core runs now, by id: one at a time for the home (#1332). */
-  here: ReadonlySet<number>
-  /** Hands a recorded fill to core, to run once the confirm has answered (ctx.after). */
-  handOver: (ctx: PluginContext, id: number) => void
+  /** This core start's token: a running fill it made still runs (#1332). */
+  start: string
+  /** Hands a fill to core, to run once the confirm has answered (ctx.after); writes nothing. */
+  handOver: (ctx: PluginContext, ask: FillAsk) => void
 }
 
 /**
@@ -468,7 +468,7 @@ const confirmBasket = async (
 ) => {
   const toCheckout = opts.checkout === true
   // A fill core stopped under reports first; then one fill at a time for the home (#1332).
-  await stopStale(ctx, deps.here)
+  await stopStale(ctx, deps.start)
   if ((await runningFills(ctx)).length > 0) {
     ctx.log.info({ why: 'fill-running' }, 'cart not confirmed')
     throw new ActionError(
@@ -568,20 +568,18 @@ const confirmBasket = async (
     )
   }
   if (!toCheckout) {
-    // The fill outlasts the call (#1332): recorded, handed to core, answered at once. With the
-    // browser closed, its first step starts it (#1334).
-    const id = await recordFill(
-      ctx,
+    // The fill outlasts the call (#1332): handed to core and answered at once, with nothing
+    // written here, so a call that fails after this leaves nothing behind. The work makes the
+    // fill's row itself. With the browser closed, its first step starts it (#1334).
+    deps.handOver(ctx, {
       via,
-      waiting.map((l) => ({ asin: l.asin, quantity: l.quantity, brand: l.store?.brand ?? null })),
-    )
-    try {
-      deps.handOver(ctx, id)
-    } catch (err) {
-      await endFill(ctx, id, 'stopped', 'failed')
-      throw err
-    }
-    ctx.log.info({ fill: id, lines: waiting.length, away }, 'fill handed over')
+      lines: waiting.map((l) => ({
+        asin: l.asin,
+        quantity: l.quantity,
+        brand: l.store?.brand ?? null,
+      })),
+    })
+    ctx.log.info({ lines: waiting.length, away }, 'fill handed over')
     return {
       cartUrl: null,
       localLinks: [],
@@ -1533,36 +1531,26 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
   }
 
   /**
-   * The cart fills this core runs (#1332), by id: one at a time for the home. A fill recorded as
-   * running that isn't here was cut by a core stop: the portal's first state check after a start,
-   * or the next confirm, marks it stopped and sends what it put in.
+   * This core start (#1332): a token its fills' rows carry, so a fill still running from another
+   * start is known as cut by a core stop. The portal's first state check after a start, or the
+   * next confirm, marks it stopped and sends what it put in.
    */
-  const here = new Set<number>()
+  const start = randomUUID()
   const written = async (ctx: PluginContext) => {
     await basketWritten(ctx, await loadShop(ctx))
   }
-  const handOver = (ctx: PluginContext, id: number) => {
-    here.add(id)
-    try {
-      ctx.after(
-        async (later) => {
-          try {
-            await runFill(later, id, { writeSkeleton, written })
-          } finally {
-            here.delete(id)
-          }
-        },
-        { timeoutMs: FILL_MS },
-      )
-    } catch (err) {
-      here.delete(id)
-      throw err
-    }
+  const handOver = (ctx: PluginContext, ask: FillAsk) => {
+    ctx.after(
+      async (later) => {
+        await runFill(later, ask, { writeSkeleton, written, start })
+      },
+      { timeoutMs: FILL_MS },
+    )
   }
-  const confirmDeps: ConfirmDeps = { writeSkeleton, here, handOver }
+  const confirmDeps: ConfirmDeps = { writeSkeleton, start, handOver }
   let staleChecked: Promise<unknown> | null = null
   const staleOnce = (ctx: PluginContext): Promise<unknown> => {
-    staleChecked ??= stopStale(ctx, here).catch((err: unknown) => {
+    staleChecked ??= stopStale(ctx, start).catch((err: unknown) => {
       staleChecked = null
       ctx.log.warn(
         { err: err instanceof Error ? err.name : 'unknown' },

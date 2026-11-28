@@ -35,6 +35,7 @@ import {
 } from '../server/local-cart.ts'
 import { fills, lines } from '../server/schema.ts'
 import type { SkeletonKind } from '../server/skeleton.ts'
+import { fillUnderWay } from './fill-held.ts'
 import { fixture } from './fixtures.ts'
 
 const NOW = new Date('2026-04-02T12:00:00.000Z')
@@ -535,33 +536,74 @@ describe("the confirm's read-back (#1136)", () => {
     expect(await waitingIn(fake.ctx)).toEqual({})
   })
 
-  it('runs one fill at a time, and the next confirm with every line in the carts says so (#1332)', async () => {
+  it('refuses a confirm while its fill runs (#1332)', async () => {
     const fake = await home()
     await set(fake.ctx, { B0EXFRESH1: 1 })
-    await run(basketConfirm, {}, fake.ctx)
+    await fillUnderWay(run, fake.ctx)
     await expect(run(basketConfirm, {}, fake.ctx)).rejects.toMatchObject({
       code: 'fill_running',
       status: 409,
       next: 'Wait for its message, then ask again.',
     })
-    expect(fake.handed).toHaveLength(1)
+  })
+
+  it('gives two confirms a moment apart one fill and one report (#1332)', async () => {
+    const store = freshStore()
+    const fake = await home(store)
+    await set(fake.ctx, { B0EXFRESH1: 2 })
+    await run(basketConfirm, {}, fake.ctx)
+    await run(basketConfirm, {}, fake.ctx)
+    expect(fake.handed).toHaveLength(2)
     await fake.runAfter()
+    expect(Object.fromEntries(store.cart)).toEqual({ B0EXFRESH1: 2 })
+    expect((await fake.ctx.db.select().from(fills)).map((f) => f.state)).toEqual(['done'])
+    expect(fake.raised.map((r) => r.alert)).toEqual(['amazon.cartFilled'])
+    // Every line is in the cart now: the next confirm says so.
     await expect(run(basketConfirm, {}, fake.ctx)).rejects.toMatchObject({ code: 'all_in_cart' })
   })
 
-  it('reports a fill a core stop cut short, with what went in, at the next start (#1332)', async () => {
+  it('leaves nothing behind when core drops the hand-over of a confirm that then failed, and the next confirm fills (#1332)', async () => {
+    const store = freshStore()
+    const fake = await home(store)
+    await set(fake.ctx, { B0EXFRESH1: 1 })
+    // Core never starts what a call that failed after handing it over gave it.
+    const dropped = { ...fake.ctx, after: () => undefined }
+    await run(basketConfirm, {}, dropped)
+    expect(await fake.ctx.db.select().from(fills)).toEqual([])
+    await run(basketConfirm, {}, fake.ctx)
+    await fake.runAfter()
+    expect(Object.fromEntries(store.cart)).toEqual({ B0EXFRESH1: 1 })
+    expect(fake.raised).toHaveLength(1)
+  })
+
+  it('reports a fill a core stop cut short once, with what went in, however the next start races (#1332)', async () => {
     const fake = await home()
     await set(fake.ctx, { B0EXFRESH1: 3, B0EXFRESH2: 1 })
-    await run(basketConfirm, {}, fake.ctx)
-    // Core stopped after the Fresh store's read-back settled the broccoli, before the work ended.
-    await fake.ctx.db.update(fills).set({ settled: JSON.stringify(['B0EXFRESH1']) })
+    // An earlier core start's fill, stopped after its Fresh read-back settled the broccoli.
+    await fake.ctx.db.insert(fills).values({
+      state: 'running',
+      via: 'telegram',
+      lines: JSON.stringify([
+        { asin: 'B0EXFRESH1', quantity: 3, brand: FRESH },
+        { asin: 'B0EXFRESH2', quantity: 1, brand: FRESH },
+      ]),
+      settled: JSON.stringify(['B0EXFRESH1']),
+      start: 'an-earlier-start',
+      startedAt: NOW.toISOString(),
+      day: '2026-04-02',
+    })
     const again = amazonPlugin({
       fetchPicture: () => Promise.reject(new Error('no pictures here')),
       writeSkeleton: () => Promise.resolve(),
     })
-    const after = fakeContext({ now: NOW, db: fake.ctx.db })
-    expect(await again.status?.(after.ctx)).toEqual({ state: 'ready' })
-    expect(after.raised.map((r) => r.message.text.split('\n'))).toEqual([
+    const action = again.actions.find((a) => a.contract === basketConfirm)
+    // The state check and a confirm at once: one closes the row, and only it reports.
+    const [status] = await Promise.all([
+      again.status?.(fake.ctx),
+      action?.run(basketConfirm.input.parse({}), fake.ctx),
+    ])
+    expect(status).toEqual({ state: 'ready' })
+    expect(fake.raised.map((r) => r.message.text.split('\n'))).toEqual([
       [
         '**Amazon:** The cart fill stopped when Silas restarted.',
         `In your Amazon Fresh cart: 3x Example Broccoli Crowns. https://${HOST}/cart/localmarket?almBrandId=${FRESH}`,
