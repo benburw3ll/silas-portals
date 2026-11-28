@@ -26,6 +26,7 @@ import {
   siteList,
   STARTING,
   statusLine,
+  switchOfPage,
   type HostRow,
   type PausedNotice,
   type View,
@@ -33,6 +34,8 @@ import {
 
 const root = document.getElementById('root')
 const onlyHost = hostOfPage(location.search)
+/** The switch core's open pointed the page at (ADR-0079): marked and scrolled to, never set. */
+const atSwitch = switchOfPage(location.search)
 
 /** The worker's view, or undefined while it gives none (it is starting). */
 async function ask(message: object): Promise<View | undefined> {
@@ -105,6 +108,13 @@ function actBox(host: string, row: NonNullable<ReturnType<typeof actSwitch>>): H
     void ask({ type: 'acting', host, on: input.checked }).then((next) => render(next))
   })
   label.append(input, document.createTextNode(` ${row.label}`))
+  if (row.asked !== null) {
+    // Core's open pointed here (ADR-0079): the switch is marked, and still only the owner's press.
+    box.classList.add('asked')
+    const why = el('p', row.asked)
+    why.setAttribute('role', 'status')
+    box.append(why)
+  }
   box.append(label, el('p', row.sentence))
   if (row.note !== null) box.append(el('p', row.note))
   return box
@@ -119,7 +129,7 @@ function starting(): HTMLElement[] {
 
 /** The page for one site, opened in a tab by core's `open`. */
 function onePage(v: View | undefined, host: string): HTMLElement[] {
-  const page = hostPage(v, host)
+  const page = hostPage(v, host, atSwitch)
   const all = document.createElement('a')
   all.href = 'popup.html'
   all.textContent = 'All sites'
@@ -207,6 +217,8 @@ async function render(view?: View): Promise<void> {
   root.replaceChildren(
     ...(onlyHost !== null ? onePage(v, onlyHost) : v === undefined ? starting() : fullList(v)),
   )
+  // Opened at the act switch: brought into view, unchanged.
+  root.querySelector('.asked')?.scrollIntoView({ block: 'center' })
 }
 
 if (onlyHost !== null) document.body.classList.add('page')

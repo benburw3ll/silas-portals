@@ -8,7 +8,9 @@
 // switch (sender.ts). Core's `link` says whether this browser holds the link: while another one
 // does (#1033), the menu says so and the host tries core again each minute. An `act`, `place` or
 // `release` (act.ts, ADR-0054) clicks and types in a tab of its own on a site the owner turned
-// "Let Silas click and type on this site" on for; one act, place or drawn read at a time.
+// "Let Silas click and type on this site" on for; one act, place or drawn read at a time. An act
+// works with nobody at the PC (ADR-0079): in the background, or in a minimized window of its own
+// when none is open (window.ts), never focusing one.
 import { actingSites, actor, pruneActs, setActSwitch } from './act.ts'
 import { ACT_HOSTS, BROWSER_HOSTS, DRAWN_HOSTS } from './hosts.gen.ts'
 import { drawer, drawnSites, prune, PROTOCOL, setSwitch, type Gate } from './draw.ts'

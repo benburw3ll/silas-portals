@@ -2,11 +2,12 @@
 // for a declared site, in a foreground tab whose window comes forward, reusing one already open,
 // and ignores a second within 5 seconds; only the extension's own pages reach the worker; and the
 // one-site page asks, then shows the drawn switch and "You can close this tab"; and the paused
-// notice and the popup's order (#1031), and the line while another browser holds the link (#1033).
-// Synthetic hosts.
+// notice and the popup's order (#1031), and the line while another browser holds the link (#1033);
+// and an open at the acting switch (ADR-0079), which marks it and changes nothing. Synthetic hosts.
 import { describe, expect, it } from 'vitest'
 import { opener, OPEN_GAP_MS, type OpenChrome } from '../src/open.ts'
 import {
+  ACT_ASKED,
   HELD_ELSEWHERE,
   hostOfPage,
   hostPage,
@@ -17,6 +18,7 @@ import {
   siteList,
   STARTING,
   statusLine,
+  switchOfPage,
   type HostRow,
   type View,
 } from '../src/page.ts'
@@ -74,6 +76,41 @@ describe('core’s open', () => {
     expect(calls).toHaveLength(2)
     now += 1
     expect(await open({ type: 'open', host: HOST })).toBe(true)
+  })
+
+  it('opens the page at the acting switch, which it marks and never changes (ADR-0079)', async () => {
+    const { c, calls } = fakeChrome()
+    const open = opener(c, { declared: [HOST] })
+    expect(await open({ type: 'open', host: HOST, switch: 'act' })).toBe(true)
+    const url = `${BASE}popup.html?host=${HOST}&switch=act`
+    // The page and its window, and nothing else: the opener has no hold on a switch at all.
+    expect(calls).toEqual([`create ${url} true`, 'focus 3 true'])
+    expect(switchOfPage(new URL(url).search)).toBe('act')
+    // Any other word opens the page as before.
+    const other = fakeChrome()
+    await opener(other.c, { declared: [HOST] })({ type: 'open', host: HOST, switch: 'drawn' })
+    expect(other.calls[0]).toBe(`create ${BASE}popup.html?host=${HOST} true`)
+    expect(switchOfPage(`?host=${HOST}`)).toBeNull()
+
+    // The page marks the act switch while it is off, and shows it as it is.
+    const row: HostRow = {
+      host: HOST,
+      allowed: true,
+      lastFetchedAt: null,
+      drawnDeclared: true,
+      drawnOn: true,
+      actDeclared: true,
+      actOn: false,
+    }
+    const view: View = { connected: true, paused: false, hosts: [row] }
+    expect(hostPage(view, HOST, 'act')).toMatchObject({
+      kind: 'allowed',
+      act: { on: false, usable: true, asked: ACT_ASKED },
+    })
+    expect(hostPage(view, HOST)).toMatchObject({ act: { asked: null } })
+    expect(hostPage({ ...view, hosts: [{ ...row, actOn: true }] }, HOST, 'act')).toMatchObject({
+      act: { on: true, asked: null },
+    })
   })
 
   it('brings the page already open to the front instead of opening another', async () => {

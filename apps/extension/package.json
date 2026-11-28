@@ -1,8 +1,8 @@
 {
   "name": "@silas/extension",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
-  "description": "The Silas browser extension: reads the signed-in pages a portal asks for, and clicks and types where the owner switched it on (ADR-0051, ADR-0052, ADR-0054).",
+  "description": "The Silas browser extension: reads the signed-in pages a portal asks for, and clicks and types where the owner switched it on, also with nobody at the PC (ADR-0051, ADR-0052, ADR-0054, ADR-0079).",
   "type": "module",
   "scripts": {
     "build": "node build.ts",
