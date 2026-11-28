@@ -82,6 +82,7 @@ describe('amazon on the server', () => {
       lines: [],
       units: 0,
       cartUrl: null,
+      mainCartUrl: 'https://www.amazon.com/gp/cart/view.html',
       estimate: null,
       sentAt: null,
     })
@@ -156,6 +157,7 @@ describe('amazon on the server', () => {
       lines: [],
       units: 0,
       cartUrl: null,
+      mainCartUrl: 'https://www.amazon.com/gp/cart/view.html',
       estimate: null,
       sentAt: null,
     })

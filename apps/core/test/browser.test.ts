@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { pathToFileURL } from 'node:url'
 import {
+  BROWSER_WAKE_MS,
   BrowserError,
   defineManifest,
   definePlugin,
@@ -937,15 +938,155 @@ describe('a portal’s Set-up through /v1/browser-link (ADR-0053)', () => {
   })
 })
 
+describe('a fill with nobody at the PC (ADR-0079, #1334)', () => {
+  const OWNERS = { hosts: [HOST], owners: true, pressed: false }
+
+  /**
+   * A linked service whose browser is closed: `launch` stands for the launcher, and a test's
+   * `connect` is the extension's hello. The wake's wait ends when the test says (`waitOut`).
+   */
+  function closed(opts: { starts?: boolean; linked?: boolean } = {}) {
+    const rows: BrowserFetchRow[] = []
+    const sent: ToExtension[] = []
+    const waits: number[] = []
+    let waitOut: () => void = () => undefined
+    let launches = 0
+    let onLaunch: () => void = () => undefined
+    const service = new BrowserService({
+      log: pino({ level: 'silent' }),
+      linked: () => opts.linked ?? true,
+      record: (row) => {
+        rows.push(row)
+        return Promise.resolve()
+      },
+      launch: () => {
+        launches += 1
+        onLaunch()
+        return Promise.resolve(opts.starts ?? true)
+      },
+      sleep: (ms) => {
+        waits.push(ms)
+        return new Promise<void>((resolve) => {
+          waitOut = resolve
+        })
+      },
+    })
+    const connect = (allowed: string[] = [HOST]) => {
+      const link = service.attach({ send: (m) => sent.push(m), close: () => undefined })
+      link.receive(
+        JSON.stringify({ type: 'hello', version: '0.5.0', protocol: 5, allowed, paused: false }),
+      )
+    }
+    const portal = (grant = OWNERS) =>
+      service.forPlugin('example', [HOST], new AbortController().signal, 'cause-1', [HOST], grant)
+    return {
+      service,
+      rows,
+      sent,
+      waits,
+      portal,
+      connect,
+      launches: () => launches,
+      /** The extension says hello a moment after the launch, while the wake waits. */
+      helloOnLaunch: () => {
+        onLaunch = () => {
+          setTimeout(() => {
+            connect()
+          }, 0)
+        }
+      },
+      waitOut: () => {
+        waitOut()
+      },
+    }
+  }
+
+  it("refuses a portal's open for an undeclared host and outside the owner's chain", async () => {
+    const s = closed()
+    s.connect()
+    expect(await codeOf(s.portal().open('other.example.com') as Promise<never>)).toBe(
+      'act-not-declared',
+    )
+    expect(await codeOf(s.portal({ ...OWNERS, owners: false }).open(HOST) as Promise<never>)).toBe(
+      'not-owners',
+    )
+    expect(s.sent.filter((m) => m.type === 'open')).toEqual([])
+    // A declared host in the owner's chain: the page opens at the switch, and nothing changes.
+    expect(await s.portal().open(HOST)).toBe('sent')
+    expect(s.sent.filter((m) => m.type === 'open')).toEqual([
+      { type: 'open', host: HOST, switch: 'act' },
+    ])
+    expect(s.rows.map((r) => [r.kind, r.outcome])).toEqual([
+      ['open', 'act-not-declared'],
+      ['open', 'not-owners'],
+      ['open', 'sent'],
+    ])
+  })
+
+  it('keeps a queued switch open through a hello in which the site is already allowed', async () => {
+    const s = closed()
+    expect(await s.portal().open(HOST)).toBe('waiting')
+    s.connect([HOST])
+    expect(s.sent.filter((m) => m.type === 'open')).toEqual([
+      { type: 'open', host: HOST, switch: 'act' },
+    ])
+    expect(s.service.view().opening).toBeNull()
+  })
+
+  it('wakes the browser through the launcher: true after a hello, false past the wait', async () => {
+    const s = closed()
+    s.helloOnLaunch()
+    // Two fills at once start the browser once.
+    expect(await Promise.all([s.portal().wake(), s.portal().wake()])).toEqual([true, true])
+    expect(s.launches()).toBe(1)
+    expect(s.waits).toEqual([BROWSER_WAKE_MS])
+    // Connected now: nothing more is started.
+    expect(await s.portal().wake()).toBe(true)
+    expect(s.launches()).toBe(1)
+
+    const silent = closed()
+    const waking = silent.portal().wake()
+    await vi.waitFor(() => {
+      expect(silent.waits).toEqual([BROWSER_WAKE_MS])
+    })
+    silent.waitOut()
+    expect(await waking).toBe(false)
+    expect(silent.rows.map((r) => [r.kind, r.outcome])).toEqual([['wake', 'no-hello']])
+    // Not linked, or nothing could be started: false at once.
+    expect(await closed({ linked: false }).portal().wake()).toBe(false)
+    expect(await closed({ starts: false }).portal().wake()).toBe(false)
+    expect(
+      await codeOf(
+        closed()
+          .portal({ ...OWNERS, owners: false })
+          .wake() as Promise<never>,
+      ),
+    ).toBe('not-owners')
+    expect(
+      await codeOf(
+        closed()
+          .portal({ ...OWNERS, hosts: [] })
+          .wake() as Promise<never>,
+      ),
+    ).toBe('act-not-declared')
+  })
+})
+
 describe('the launcher (ADR-0053)', () => {
   const guide = 'C:\\Example\\home\\browser\\connect.html'
   const chrome = 'C:\\Example\\Chrome\\Application\\chrome.exe'
   const edge = 'C:\\Example\\Edge\\Application\\msedge.exe'
 
   /** A fake reg.exe, process list and Explorer: Chrome the default, Edge not running. */
-  function machine(opts: { edgeStarts: boolean; otherEdge?: boolean }) {
+  function machine(opts: {
+    edgeStarts: boolean
+    otherEdge?: boolean
+    /** Chrome isn't running until Explorer starts it, and starts then only when this is true. */
+    chromeStarts?: boolean
+  }) {
     const calls: [string, string[]][] = []
     let edgeUp = false
+    let chromeUp = opts.chromeStarts === undefined
     const run: ProcessRunner = (file, args) => {
       calls.push([file, [...args]])
       const key = args[1] ?? ''
@@ -966,10 +1107,14 @@ describe('the launcher (ADR-0053)', () => {
         const paths = [
           ...(opts.otherEdge === true ? ['C:\\Example\\Test\\msedge.exe'] : []),
           ...(edgeUp ? [edge] : []),
+          ...(chromeUp ? [chrome] : []),
         ]
         return Promise.resolve(paths.map((p) => `${p}\r\n`).join(''))
       }
       if (file === 'explorer.exe' && args[0] === edge && opts.edgeStarts) edgeUp = true
+      if (file === 'explorer.exe' && args[0] === chrome && opts.chromeStarts === true) {
+        chromeUp = true
+      }
       // Explorer answers 1 even when it worked.
       if (file === 'explorer.exe') return Promise.reject(new Error('exit code 1'))
       return Promise.resolve('')
@@ -1028,7 +1173,23 @@ describe('the launcher (ADR-0053)', () => {
     })
     expect(await elsewhere.installed()).toEqual({ chrome: false, edge: false, default: null })
     expect(await elsewhere.openGuide()).toBeNull()
+    expect(await elsewhere.startBrowser()).toBeNull()
     expect(calls).toEqual([])
+  })
+
+  it('starts the closed browser through Explorer only, never as a child, and opens no page (#1334)', async () => {
+    const m = machine({ edgeStarts: false, chromeStarts: true })
+    expect(await m.launcher.startBrowser()).toBe('chrome')
+    // Explorer starts the default browser's own exe; core runs no browser and passes no page.
+    expect(m.started()).toEqual([['explorer.exe', [chrome]]])
+    // Already running: nothing is started again.
+    m.calls.length = 0
+    expect(await m.launcher.startBrowser()).toBe('chrome')
+    expect(m.started()).toEqual([])
+    // One that never shows its process: nothing more is run.
+    const stuck = machine({ edgeStarts: false, chromeStarts: false })
+    expect(await stuck.launcher.startBrowser()).toBeNull()
+    expect(stuck.started()).toEqual([['explorer.exe', [chrome]]])
   })
 })
 

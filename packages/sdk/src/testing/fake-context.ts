@@ -15,6 +15,8 @@ import {
 } from '../blobs.ts'
 import {
   actListsProblem,
+  actNeedsUnattended,
+  actPaceProblem,
   actStepsProblem,
   BrowserError,
   drawnSelectorProblem,
@@ -134,6 +136,14 @@ export interface FakeContextOptions {
     owners?: boolean
     /** The code runs for the owner's press (a place may go): true unless set. */
     pressed?: boolean
+    /**
+     * Plays `wake` for a browser whose state says `away` (ADR-0079): the state the hello brings
+     * (merged in, with `away` false), or null when no hello came. Unset, an away browser stays
+     * away. Every call is counted in `wakes`.
+     */
+    wake?: () => Partial<BrowserState> | null
+    /** The connected extension is from before ADR-0079's steps: an act that needs them is refused. */
+    stepsOld?: boolean
   }
 }
 
@@ -187,6 +197,18 @@ export interface FakeContext {
   places: { ticket: string; opts: PlaceOptions }[]
   /** Every release (Edit, Cancel) that reached it, in order. */
   releases: { ticket: string; how: 'hand-over' | 'close' }[]
+  /** Every host ctx.browser.open asked the extension's switch page for, in order (ADR-0079). */
+  switchOpens: string[]
+  /** How many times ctx.browser.wake tried to start an away browser. */
+  wakes: { count: number }
+  /** The work ctx.after handed over and `runAfter` hasn't run yet, with its time limit. */
+  handed: { timeoutMs: number | null }[]
+  /**
+   * Runs the work ctx.after handed over, in order, as core does once the action answered: each
+   * with a context of its own whose browser may act and may never place. Call it after the
+   * action's promise resolved. That context's own `after` throws, as core's does.
+   */
+  runAfter(): Promise<void>
 }
 
 const noop = () => undefined
@@ -333,9 +355,12 @@ function fakeBrowser(
   play: FakeContextOptions['browser'],
   fetched: string[],
   drawnReads: string[],
-  done: Pick<FakeContext, 'acts' | 'places' | 'releases'>,
+  done: Pick<FakeContext, 'acts' | 'places' | 'releases' | 'switchOpens' | 'wakes'>,
+  // One state for the action's browser and its handed-over work's: a wake changes both.
+  shared: { state: BrowserState | null },
+  pressedHere = true,
 ): PluginBrowser {
-  const state: BrowserState = {
+  shared.state ??= {
     linked: false,
     away: false,
     allowed: [],
@@ -347,8 +372,9 @@ function fakeBrowser(
     lastSeenAt: null,
     ...play?.state,
   }
+  const state = shared.state
   const owners = play?.owners ?? true
-  const pressed = play?.pressed ?? true
+  const pressed = pressedHere && (play?.pressed ?? true)
   const refuse = (code: BrowserErrorCode, why: string) =>
     Promise.reject(new BrowserError(code, `fakeContext: ${why}`))
   const answer = (url: string, how: FakeBrowserAsk): Promise<BrowserPage> =>
@@ -405,7 +431,11 @@ function fakeBrowser(
           : refuse('bad-step', shape.problem)
       }
       if (actListsProblem(opts.never, undefined) !== null) return refuse('bad-step', 'never list')
+      if (actPaceProblem(opts.pace) !== null) return refuse('bad-step', 'pace')
       if (state.actOld) return refuse('extension-too-old', 'the extension is too old')
+      if (play?.stepsOld === true && actNeedsUnattended(steps, opts)) {
+        return refuse('extension-too-old', 'the extension is from before ADR-0079 steps')
+      }
       if (play?.act === undefined) return refuse('not-linked', 'no browser (pass browser.act)')
       done.acts.push({ steps, opts })
       const out = play.act(steps, opts)
@@ -434,6 +464,22 @@ function fakeBrowser(
       const out = play?.release?.(ticket, how) ?? true
       if (typeof out === 'string') return refuse(out, out)
       return Promise.resolve(out)
+    },
+    open: (host) => {
+      // As core does: the owner's chain, and a host the portal acts on (here: any https host name).
+      if (!owners) return refuse('not-owners', 'an open outside the owner chain')
+      done.switchOpens.push(host)
+      return Promise.resolve(state.linked && !state.away ? 'sent' : 'waiting')
+    },
+    wake: () => {
+      if (!owners) return refuse('not-owners', 'a wake outside the owner chain')
+      if (!state.linked) return Promise.resolve(false)
+      if (!state.away) return Promise.resolve(true)
+      done.wakes.count += 1
+      const hello = play?.wake?.() ?? null
+      if (hello === null) return Promise.resolve(false)
+      Object.assign(state, hello, { away: false })
+      return Promise.resolve(true)
     },
   }
 }
@@ -575,6 +621,11 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
       }),
     estimateUsd: (estimate) => Promise.resolve((opts.estimate ?? fakeEstimate)(estimate)),
   }
+  const switchOpens: string[] = []
+  const wakes = { count: 0 }
+  const handed: { run: (ctx: PluginContext) => Promise<void>; timeoutMs: number | null }[] = []
+  const browserState: { state: BrowserState | null } = { state: null }
+  const browserDone = { acts, places, releases, switchOpens, wakes }
   const ctx: PluginContext = {
     log: opts.log ?? { debug: noop, info: noop, warn: noop, error: noop },
     startedBy: opts.startedBy ?? 'other',
@@ -602,13 +653,16 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
       const output: unknown = await handler(input)
       return callOpts?.output === undefined ? output : callOpts.output.parse(output)
     },
+    after: (run, afterOpts) => {
+      handed.push({ run, timeoutMs: afterOpts?.timeoutMs ?? null })
+    },
     ai,
     db: opts.db ?? noDb,
     exports: fakeExports(files),
     secrets: fakeSecrets(secrets),
     blobs: fakeBlobs(blobs),
     loopback: fakeLoopback(opts.loopback, opened),
-    browser: fakeBrowser(opts.browser, fetched, drawnReads, { acts, places, releases }),
+    browser: fakeBrowser(opts.browser, fetched, drawnReads, browserDone, browserState),
     alerts: fakeAlerts(opts, raised, resolved),
     proposals: {
       propose: (input) => {
@@ -668,5 +722,23 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
     acts,
     places,
     releases,
+    switchOpens,
+    wakes,
+    handed,
+    runAfter: async () => {
+      // As core runs it: a context of its own that may act and may never place, a fresh signal.
+      const later: PluginContext = {
+        ...ctx,
+        startedBy: 'other',
+        signal: new AbortController().signal,
+        browser: fakeBrowser(opts.browser, fetched, drawnReads, browserDone, browserState, false),
+        after: () => {
+          throw new Error('fakeContext: work that was handed over can hand none over itself')
+        },
+      }
+      for (let work = handed.shift(); work !== undefined; work = handed.shift()) {
+        await work.run(later)
+      }
+    },
   }
 }

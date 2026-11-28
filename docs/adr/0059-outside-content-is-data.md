@@ -4,6 +4,7 @@
 - Date: 2026-11-22
 - Deciders: Benny (owner: filed #306 and moved it into the brain check-up, O35); drafted by Claude from #306 and its security review
 - Amends: [0056](0056-a-telegram-message-runs-the-changes-it-names.md) decision 1, for the turns after one that read outside text. The rest of 0056 stands.
+- Amended in part by: [0080](0080-a-cart-ask-confirms.md) (decision 3: the owner's own typed cart ask confirms the Amazon cart with no Run press)
 
 ## Context
 

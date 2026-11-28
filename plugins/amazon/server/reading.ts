@@ -191,6 +191,7 @@ export const STOP_TEXT: Record<ReadStop, string> = {
   'not-held': 'That checkout is no longer ready: confirm the cart again.',
   'place-limit': 'The extension placed its most orders for today.',
   'not-a-place-control': 'Amazon’s place-order button wasn’t where Silas expected it.',
+  'not-confirmed': 'Amazon’s page didn’t show that the item went in.',
   'sign-in': ATTENTION.signIn,
   changed: ATTENTION.changed,
   failed: 'Amazon’s page did not load.',

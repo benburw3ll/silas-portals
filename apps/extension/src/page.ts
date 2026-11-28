@@ -2,7 +2,9 @@
 // with `?host=<site>` (core's `open`, ADR-0053) it shows that one site: what Silas may do there, a
 // big Allow (the browser's own prompt, from that click), then the drawn switch when a portal reads
 // the site drawn, under it the act switch when a portal acts there (ADR-0054), and "You can close
-// this tab". While the owner paused the extension, both say so
+// this tab". Opened at the act switch (`&switch=act`, core's `open` for a fill while acting is
+// off, ADR-0079), the page marks that switch and scrolls to it, and changes nothing. While the
+// owner paused the extension, both say so
 // at their top, with Resume reading as the main button (#1031); while another browser holds the
 // link, both say so and how to move it here (#1033). This file holds the words, the
 // one-site page and the popup's order as data, with no chrome.* and no DOM, so the tests run it in
@@ -37,7 +39,7 @@ export const DRAWN_SENTENCE =
 /** The third switch's words (ADR-0054): what acting is, and what is never done. */
 export const ACT_LABEL = 'Let Silas click and type on this site'
 export const ACT_SENTENCE =
-  'When you ask, Silas opens pages here in a tab of its own and clicks and types for you, such as filling your cart and taking it to checkout. It never types a password, code or card number, never changes a card or an address, and never presses buy, place order or one-click: only your own Buy now places an order.'
+  'When you ask, Silas opens pages here and clicks and types for you, such as filling your cart, also while nobody is at the PC: in a background tab of its own, or a minimized window of its own when none is open, never taking your screen. It never types a password, code or card number, never changes a card or an address, never gets past a sign-in or robot check, and never presses buy, place order or one-click: only your own Buy now places an order.'
 /** Under the act switch while drawn reading is off for the site. */
 export const ACT_NEEDS_DRAWN = 'Turn on reading pages after the browser draws them first.'
 
@@ -122,15 +124,31 @@ export function siteList(view: View): {
   }
 }
 
-/** The extension's own page for one site. */
-export const pageUrl = (getURL: (path: string) => string, host: string): string =>
-  getURL(`popup.html?host=${encodeURIComponent(host)}`)
+/** The one switch core's `open` may point the page at (ADR-0079): the act switch. */
+export type PageSwitch = 'act'
+
+/** The extension's own page for one site, at a switch when core's `open` named one. */
+export const pageUrl = (
+  getURL: (path: string) => string,
+  host: string,
+  at: PageSwitch | null = null,
+): string =>
+  getURL(`popup.html?host=${encodeURIComponent(host)}${at === null ? '' : `&switch=${at}`}`)
 
 /** The site a page was opened for (`?host=`), or null for the full list. */
 export function hostOfPage(search: string): string | null {
   const host = new URLSearchParams(search).get('host')
   return host === null || host === '' ? null : host
 }
+
+/** The switch a page was opened at (`&switch=act`), or null: it only marks it, never sets it. */
+export function switchOfPage(search: string): PageSwitch | null {
+  return new URLSearchParams(search).get('switch') === 'act' ? 'act' : null
+}
+
+/** Above the act switch when the page was opened at it: why it opened, and that it is the owner's. */
+export const ACT_ASKED =
+  'Silas asked to click and type on this site for you, and this switch is off. It stays off until you turn it on here: Silas can’t turn it on.'
 
 /** Whether a worker's answer is a view (it may give none while it starts). */
 export const isView = (v: unknown): v is View =>
@@ -156,20 +174,17 @@ export type HostPage =
       title: string
       drawn: { on: boolean; label: string; sentence: string } | null
       /** The act switch, when a portal acts on the site; usable only while drawn reading is on. */
-      act: {
-        on: boolean
-        label: string
-        sentence: string
-        usable: boolean
-        note: string | null
-      } | null
+      act: ActSwitch | null
       done: string
       note: string | null
       paused: PausedNotice | null
     }
 
-/** The one-site page for `host`, from the worker's view. */
-export function hostPage(view: unknown, host: string): HostPage {
+/**
+ * The one-site page for `host`, from the worker's view; `at` is the switch core's `open` pointed
+ * at, which the page marks and scrolls to and never changes.
+ */
+export function hostPage(view: unknown, host: string, at: PageSwitch | null = null): HostPage {
   if (!isView(view)) return { kind: 'starting', text: STARTING }
   const paused = view.paused ? PAUSED : null
   const row = view.hosts.find((h) => h.host === host)
@@ -200,23 +215,34 @@ export function hostPage(view: unknown, host: string): HostPage {
     drawn: row.drawnDeclared
       ? { on: row.drawnOn, label: DRAWN_LABEL, sentence: DRAWN_SENTENCE }
       : null,
-    act: actSwitch(row),
+    act: actSwitch(row, at === 'act'),
     done: 'You can close this tab.',
     note,
     paused,
   }
 }
 
+/** The act switch as the page draws it. */
+export interface ActSwitch {
+  on: boolean
+  label: string
+  sentence: string
+  usable: boolean
+  note: string | null
+  /** Core's `open` pointed the page here (ADR-0079): marked and scrolled to, never switched. */
+  asked: string | null
+}
+
 /** The act switch of an allowed site, or null when no portal acts there (ADR-0054). */
-export function actSwitch(
-  row: HostRow,
-): { on: boolean; label: string; sentence: string; usable: boolean; note: string | null } | null {
+export function actSwitch(row: HostRow, asked = false): ActSwitch | null {
   if (row.actDeclared !== true) return null
+  const on = row.actOn === true
   return {
-    on: row.actOn === true,
+    on,
     label: ACT_LABEL,
     sentence: ACT_SENTENCE,
     usable: row.drawnOn,
     note: row.drawnOn ? null : ACT_NEEDS_DRAWN,
+    asked: asked && !on ? ACT_ASKED : null,
   }
 }

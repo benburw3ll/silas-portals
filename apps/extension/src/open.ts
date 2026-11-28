@@ -3,8 +3,10 @@
 // declares (BROWSER_HOSTS); only the extension's own page (popup.html?host=<site>), never a site's
 // page; in a foreground tab whose window comes to the front, the one already open reused; and a
 // second `open` within 5 seconds is ignored. It grants nothing: Allow is the owner's click there.
+// With `switch: 'act'` (ADR-0079 point 10) the page opens at the switch "Let Silas click and type
+// on this site", marked for the owner, and changes nothing: the switch stays the owner's press.
 // No permission is needed: the extension finds its own open page with runtime.getContexts.
-import { pageUrl } from './page.ts'
+import { pageUrl, type PageSwitch } from './page.ts'
 
 /** A second `open` this soon after one is ignored. */
 export const OPEN_GAP_MS = 5_000
@@ -25,7 +27,7 @@ export interface OpenChrome {
   }
 }
 
-const isOpen = (m: unknown): m is { type: 'open'; host: string } =>
+const isOpen = (m: unknown): m is { type: 'open'; host: string; switch?: unknown } =>
   typeof m === 'object' &&
   m !== null &&
   (m as { type?: unknown }).type === 'open' &&
@@ -41,7 +43,9 @@ export function opener(c: OpenChrome, opts: { declared: readonly string[]; now?:
     const at = now()
     if (at - last < OPEN_GAP_MS) return false
     last = at
-    const url = pageUrl((path) => c.runtime.getURL(path), message.host)
+    // Only the one switch core may point at; any other word opens the page as it always did.
+    const asked: PageSwitch | null = message.switch === 'act' ? 'act' : null
+    const url = pageUrl((path) => c.runtime.getURL(path), message.host, asked)
     const own = c.runtime.getURL(`popup.html?host=`)
     const contexts = await c.runtime.getContexts({ contextTypes: ['TAB'] }).catch(() => [])
     const shown = contexts.find((x) => x.documentUrl?.startsWith(own) === true && x.tabId >= 0)

@@ -3,6 +3,7 @@
 - Status: Accepted
 - Date: 2026-11-22
 - Deciders: Benny (owner), plus Claude, who drafted it (#1027)
+- Amended in part by: [0079](0079-the-cart-fills-unattended.md) (points 1, 3 and 4: a portal may ask for the acting switch page, and core may start the linked browser for a fill the owner asked for)
 
 ## Context
 

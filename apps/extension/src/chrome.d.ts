@@ -2,7 +2,9 @@
 // these: native messaging, optional permissions, alarms, storage and the runtime's own calls, and
 // for a drawn read (ADR-0052) the tabs the extension opens itself and `scripting`, which exists
 // only once the owner granted it; for its own page (ADR-0053) opening or focusing that tab and
-// its window, which needs no permission. The extension asks for no other permission.
+// its window, which needs no permission; for an act with no window open (ADR-0079) a window of
+// its own, unfocused and minimized, which needs none either. The extension asks for no other
+// permission.
 
 interface ChromePort {
   postMessage(message: unknown): void
@@ -31,6 +33,37 @@ interface ChromeTab {
   windowId?: number
   status?: string
   url?: string
+  active?: boolean
+}
+
+/** What `tabs.create` takes: a tab in the background stays there (`active: false`). */
+interface ChromeTabCreate {
+  url: string
+  active: boolean
+  windowId?: number
+}
+
+/** A window as the extension sees it without the `tabs` permission. */
+interface ChromeWindow {
+  id?: number
+  focused?: boolean
+  state?: string
+  type?: string
+  tabs?: ChromeTab[]
+}
+
+interface ChromeWindows {
+  get(windowId: number): Promise<ChromeWindow>
+  getAll(filter: { windowTypes: string[] }): Promise<ChromeWindow[]>
+  /**
+   * `minimized` with no `focused`: Chrome refuses it with `focused: true`, and on Windows shows a
+   * normal window for it with `focused: false`.
+   */
+  create(
+    p: { url: string; focused: boolean; state?: 'normal' } | { url: string; state: 'minimized' },
+  ): Promise<ChromeWindow | undefined>
+  update(windowId: number, p: { focused: boolean; state?: 'normal' }): Promise<unknown>
+  remove(windowId: number): Promise<void>
 }
 
 /** Who sent a runtime message: the extension's own pages have its id and its own URL. */
@@ -51,7 +84,8 @@ interface ChromeContext {
 
 interface ChromeInjection<A extends unknown[], R> {
   target: { tabId: number; frameIds: number[] }
-  world: 'ISOLATED'
+  /** The isolated world, but for an act's one press, which runs in the page's own (ADR-0079). */
+  world: 'ISOLATED' | 'MAIN'
   func: (...args: A) => R
   args: A
 }
@@ -94,15 +128,14 @@ declare const chrome: {
     session: ChromeStorageArea
   }
   tabs: {
-    create(p: { url: string; active: boolean }): Promise<ChromeTab>
+    create(p: ChromeTabCreate): Promise<ChromeTab>
     get(tabId: number): Promise<ChromeTab>
     remove(tabId: number): Promise<void>
     update(tabId: number, p: { active?: boolean; url?: string }): Promise<ChromeTab | undefined>
+    /** The tabs of one window: their ids and states, never their addresses without a grant. */
+    query(q: { windowId: number }): Promise<ChromeTab[]>
   }
-  windows: {
-    update(windowId: number, p: { focused: boolean }): Promise<unknown>
-    create(p: { url: string; focused: boolean }): Promise<unknown>
-  }
+  windows: ChromeWindows
   /** Undefined until the owner grants the optional `scripting` permission. */
   scripting?: ChromeScripting
 }

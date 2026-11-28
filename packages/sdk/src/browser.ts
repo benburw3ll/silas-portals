@@ -74,6 +74,8 @@ export const BROWSER_ERROR_CODES = [
   'place-limit',
   /** The control a place named isn't one the extension knows as a place-order control. */
   'not-a-place-control',
+  /** A click's `expect` never showed: the page didn't confirm what the click was for (ADR-0079). */
+  'not-confirmed',
 ] as const
 export type BrowserErrorCode = (typeof BROWSER_ERROR_CODES)[number]
 
@@ -205,7 +207,28 @@ export interface PluginBrowser {
     how: 'hand-over' | 'close',
     opts?: { signal?: AbortSignal },
   ): Promise<boolean>
+  /**
+   * Asks the extension to show its own page for `host` at the switch "Let Silas click and type on
+   * this site" (ADR-0079): `sent` when it went now, `waiting` when the browser is away (it goes
+   * at the next hello, for 15 minutes, also for a site already allowed), `too-old` when the
+   * extension must be reloaded first. Only for a host in `browserActHosts` (`act-not-declared`)
+   * and only in a chain the owner started (`not-owners`). It opens a page and changes nothing:
+   * the switch is the owner's own press.
+   */
+  open(host: string): Promise<'sent' | 'waiting' | 'too-old'>
+  /**
+   * Starts the linked browser when it is away, for a fill the owner asked for (ADR-0079): core
+   * starts it through Explorer, never as its own child, waits up to BROWSER_WAKE_MS for the
+   * extension's hello, and answers whether the link is connected now. True at once when it
+   * already is; false when no browser is linked, nothing could be started, or no hello came.
+   * Only for a portal that declares `browserActHosts` and only in a chain the owner started
+   * (`not-owners`). Read `state()` again afterwards: the hello says what the owner allows.
+   */
+  wake(opts?: { signal?: AbortSignal }): Promise<boolean>
 }
+
+/** How long `wake` waits for the extension's hello after starting the browser. */
+export const BROWSER_WAKE_MS = 90_000
 
 /** The most steps one act may have. */
 export const MAX_ACT_STEPS = 12
@@ -215,6 +238,10 @@ export const MAX_ACT_TEXT_CHARS = 200
 export const MAX_ACT_NEVER = 20
 /** The most `expect` texts one place may check. */
 export const MAX_PLACE_EXPECT = 4
+/** The most selectors a click's `or` may list after its first. */
+export const MAX_ACT_OR = 8
+/** The longest `pace` an act may ask for between its pages. */
+export const MAX_ACT_PACE_MS = 5_000
 /** How long an act may take once it left, before it is `timeout`: the extension's 90 s and some. */
 export const ACT_TIMEOUT_MS = 100_000
 /** How long a held tab waits for the owner's Buy now, Edit or Cancel, in the extension. */
@@ -224,10 +251,25 @@ export const ACT_HOLD_MS = 15 * 60_000
 export type ActStep =
   /** Opens an https address on the act's host: the first step always does. */
   | { kind: 'open'; url: string }
-  /** Waits until a CSS selector matches (about 20 seconds at most). */
-  | { kind: 'wait'; selector: string }
-  /** Clicks the first element a selector matches, then lets its page load. */
-  | { kind: 'click'; selector: string }
+  /**
+   * Waits until a CSS selector matches an element that can be seen: one with a box, not hidden
+   * (about 20 seconds at most). An extension from before ADR-0079 only asks that it is there.
+   * With `unseen`, an element that is there but can't be seen ends the wait too: a control in
+   * a row of the page that is folded shut.
+   */
+  | { kind: 'wait'; selector: string; unseen?: true }
+  /**
+   * Clicks the first element a selector matches, then lets its page load. With `or` (ADR-0079),
+   * `selector` and then each of `or` is tried in that order, and the first one that matches an
+   * element that can be seen and that no refusal covers (the extension's lists, the act's `never`)
+   * is clicked; with none to see the step stops `control-not-found`, and when every one seen was
+   * refused, `buy-control`. With `expect`, a selector (or list) that shows the click did what
+   * it was for must match within the step's time, else the step stops `not-confirmed`. With
+   * `unseen`, when none of them can be seen, the first that is there and that no refusal covers
+   * is clicked all the same (a folded row's own form still takes the press); one that can be
+   * seen always goes first.
+   */
+  | { kind: 'click'; selector: string; or?: readonly string[]; expect?: string; unseen?: true }
   /** Types text into the first input a selector matches (never a password, code or card field). */
   | { kind: 'type'; selector: string; text: string }
   /** Reads the page's HTML: the last step only. Parse it and drop it. */
@@ -240,7 +282,33 @@ export interface ActOptions {
   end?: 'close' | 'hand-over' | 'hold'
   /** How the tab ends when a step stopped it: closed (the default) or handed over as it is. */
   onStop?: 'close' | 'hand-over'
+  /**
+   * A fixed wait in milliseconds before each `open` after the first, so an act takes its pages
+   * at a steady pace (ADR-0079): at most MAX_ACT_PACE_MS, never random.
+   */
+  pace?: number
   signal?: AbortSignal
+}
+
+/**
+ * Whether an act needs an extension that knows ADR-0079's steps (protocol 5): a click with `or`
+ * or `expect`, a wait or click with `unseen`, or a `pace`. Core answers `extension-too-old` for
+ * one sent to an older extension; an act with none of them runs on protocol 4 as before.
+ */
+export const actNeedsUnattended = (steps: readonly ActStep[], opts?: ActOptions): boolean =>
+  (opts?.pace ?? 0) > 0 ||
+  steps.some(
+    (s) =>
+      (s.kind === 'click' && (s.or !== undefined || s.expect !== undefined)) ||
+      ((s.kind === 'click' || s.kind === 'wait') && s.unseen !== undefined),
+  )
+
+/** Why an act's `pace` can't be sent, or null when it can. */
+export function actPaceProblem(pace: number | undefined): string | null {
+  if (pace === undefined) return null
+  return Number.isInteger(pace) && pace >= 0 && pace <= MAX_ACT_PACE_MS
+    ? null
+    : `a pace is a whole number of milliseconds, at most ${String(MAX_ACT_PACE_MS)}`
 }
 
 /** What a stop of an act may say: the act ran, then this stopped it. */
@@ -255,6 +323,7 @@ export const ACT_STOP_CODES = [
   'paused',
   'act-not-granted',
   'host-not-allowed',
+  'not-confirmed',
 ] as const satisfies readonly BrowserErrorCode[]
 export type ActStopCode = (typeof ACT_STOP_CODES)[number]
 
@@ -329,6 +398,28 @@ export function actStepsProblem(
       const { selector } = step as { selector?: unknown }
       if (typeof selector !== 'string' || drawnSelectorProblem(selector) !== null) {
         return bad('a selector must be plain text of at most 200 characters')
+      }
+      const { unseen } = step as { unseen?: unknown }
+      if (unseen !== undefined && (unseen !== true || kind === 'type')) {
+        return bad('"unseen" is true on a wait or a click, or left out')
+      }
+      if (kind === 'click') {
+        const { or, expect } = step as { or?: unknown; expect?: unknown }
+        if (
+          or !== undefined &&
+          (!Array.isArray(or) ||
+            or.length === 0 ||
+            or.length > MAX_ACT_OR ||
+            or.some((s) => typeof s !== 'string' || drawnSelectorProblem(s) !== null))
+        ) {
+          return bad(`a click's "or" is 1 to ${String(MAX_ACT_OR)} plain selectors`)
+        }
+        if (
+          expect !== undefined &&
+          (typeof expect !== 'string' || drawnSelectorProblem(expect) !== null)
+        ) {
+          return bad('a click\'s "expect" is a plain selector of at most 200 characters')
+        }
       }
       if (kind === 'type') {
         const { text } = step as { text?: unknown }

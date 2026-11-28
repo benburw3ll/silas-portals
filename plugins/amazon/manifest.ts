@@ -34,14 +34,16 @@ export const manifest = defineManifest({
   // read after the browser drew it (ADR-0052): only once the owner turned on "Read pages after
   // the browser draws them" for the store's site in the extension. Every store, as above.
   browserDrawnHosts: STORE_HOSTS,
-  // After the owner's confirm, the portal fills the cart and takes it to checkout in the owner's
-  // browser (ADR-0054): only once the owner turned "Let Silas click and type on this site" on
-  // for the store, and only from the owner's own chain. It never presses a buy control: only the
-  // owner's Buy now places the order. Every store, as above.
+  // After the owner's confirm, the portal fills the carts in the owner's browser, and takes the
+  // main cart to checkout only when the owner asks for that (ADR-0054, ADR-0079): only once the
+  // owner turned "Let Silas click and type on this site" on for the store, and only from the
+  // owner's own chain. It never presses a buy control: only the owner's Buy now places the order.
+  // Every store, as above.
   browserActHosts: STORE_HOSTS,
   // The portal master (ADR-0025): what it knows, and every write ships as ask. Silas never buys:
-  // the confirm gives an add-to-cart link, or with acting on takes the cart to checkout, and only
-  // the owner's own Buy now press places the order (ADR-0054).
+  // the confirm gives an add-to-cart link, or with acting on fills the carts (and, on the owner's
+  // ask, takes the main cart to checkout), and only the owner's own Buy now press places the
+  // order (ADR-0054, ADR-0079).
   // With many portals loaded core keeps each master's first 480 characters, cut at a line end,
   // and the catalog is the last line: kept short, the confirm rule first, so it survives the cut
   // with the store set and every ask listed (#1040; apps/core/test/amazon-confirm.test.ts).
@@ -145,6 +147,15 @@ export const manifest = defineManifest({
           kind: 'table',
           about:
             "Checkouts reached for the owner's confirm: how far each got, its checks and total",
+          granularity: 'moment',
+          class: 'finance',
+          readBy: ['amazon.basketConfirm'],
+        },
+        {
+          name: 'amazon_fills',
+          kind: 'table',
+          about:
+            'Cart fills after a confirm: what each was asked to put in, what went in, how it ended',
           granularity: 'moment',
           class: 'finance',
           readBy: ['amazon.basketConfirm'],

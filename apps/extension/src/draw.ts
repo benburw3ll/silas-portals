@@ -17,13 +17,16 @@
 // A drawn read never clicks, types or posts (an act does, act.ts, ADR-0054). A final URL off the asked host gives the page with no
 // text (core refuses it, `left-host`); the size cap is the fetch's.
 import { hostOf, MAX_PAGE_BYTES, originOf, type Answer } from './fetch.ts'
+import { DRAWN_TABS_KEY, openOwnTab } from './window.ts'
 
 /**
  * The hello's protocol: 2 draws pages as well as fetching them (core's DRAWN_PROTOCOL); 3 also
  * opens its own page for a site when core asks (core's OPEN_PROTOCOL, ADR-0053, open.ts); 4 also acts
- * on a site the owner switched acting on for: act, place and release (core's ACT_PROTOCOL, act.ts).
+ * on a site the owner switched acting on for: act, place and release (core's ACT_PROTOCOL, act.ts);
+ * 5 acts with nobody at the PC (ADR-0079): a click's `or` and `expect`, `unseen`, the act's
+ * `pace`, the `not-confirmed` stop, its own minimized window, and `open` at the acting switch.
  */
-export const PROTOCOL = 4
+export const PROTOCOL = 5
 /** The whole drawn read, from opening the tab to reading it, inside core's 30 seconds. */
 export const DRAW_TIMEOUT_MS = 25_000
 /** How often the tab is looked at while it loads and draws. */
@@ -35,7 +38,7 @@ export const MAX_SELECTOR_CHARS = 200
 /** `chrome.storage.local`: the sites the owner turned drawn reading on for. */
 export const SWITCHES_KEY = 'drawnSites'
 /** `chrome.storage.session`: the ids of the tabs a drawn read opened and hasn't closed yet. */
-export const OPENED_KEY = 'drawnTabs'
+export const OPENED_KEY = DRAWN_TABS_KEY
 const SCRIPTING: ChromePermissions = { permissions: ['scripting'] }
 
 /** The part of chrome.* a drawn read uses: the worker passes `chrome`, the tests a fake. */
@@ -46,10 +49,12 @@ export interface DrawChrome {
   }
   storage: { local: ChromeStorageArea; session: ChromeStorageArea }
   tabs: {
-    create(p: { url: string; active: boolean }): Promise<ChromeTab>
+    create(p: ChromeTabCreate): Promise<ChromeTab>
     get(tabId: number): Promise<ChromeTab>
     remove(tabId: number): Promise<void>
   }
+  /** Where a tab of its own opens with no window open (window.ts); absent in a fake with none. */
+  windows?: ChromeWindows | undefined
   scripting?: ChromeScripting | undefined
 }
 
@@ -316,7 +321,8 @@ export function drawer(c: DrawChrome, opts: DrawerOptions) {
   async function readIn(ask: DrawAsk, host: string): Promise<Answer> {
     const { id, ready, gone } = ask
     const deadline = now() + DRAW_TIMEOUT_MS
-    const creating = c.tabs.create({ url: ask.url, active: false })
+    // In the background, in a window of its own when none is open (window.ts).
+    const creating = openOwnTab(c, ask.url)
     const tab = await before(deadline, creating).catch(() => null)
     if (tab === TIMED_OUT) {
       // It may still open: closed as soon as it does.

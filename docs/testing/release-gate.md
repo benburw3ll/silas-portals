@@ -80,5 +80,6 @@ Nobody but the owner can do these. They are done once, not per build; a tick car
 - [ ] O19: a rule set on one bulb, approved, and seen red once.
 - [ ] O21: a weigh-in and a check-in by message, one appearance check answered.
 - [ ] O23: photos sent with no caption found in the gallery and the folder, one deleted from both.
+- [ ] O43: one Fresh item sent from the phone as "<item> x1" lands in the Amazon Fresh cart with nobody at the PC, and Silas's second message says what the cart holds ([the Amazon cart from away](amazon-cart.md)).
 
 **Release:** the staged build of the release commit, its install line, the rollback note, and the list of S3 bugs moved to v1.1, all in the release report.

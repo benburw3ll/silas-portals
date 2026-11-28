@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 // The Amazon body against MockCore, with synthetic orders only (invented products and order
 // ids): Set-up while nothing is in, Arriving soonest first with a delivered order's tick, an order
-// opening its lines, Orders by chip and by word, the cart's estimate and its link, Add from Buy
-// again, the state line, the console tile's line, and the CSV splitter.
+// opening its lines, Orders by chip and by word, the cart's estimate and its link, a line whose
+// links were sent (Send again) and one a cart holds (its cart's Open), Add from Buy again, the
+// state line, the console tile's line, and the CSV splitter.
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
-import { MockCore } from '@silas/sdk/testing'
+import { MockActionError, MockCore } from '@silas/sdk/testing'
 import { WidgetPageContext } from '@silas/ui'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
@@ -24,6 +25,7 @@ import {
   orderList,
   overview,
   refresh,
+  updated,
   wishes,
   wishPick,
   type Basket,
@@ -334,27 +336,28 @@ describe('the Amazon body', () => {
     })
   })
 
-  it('says the cart was sent, with Open again', async () => {
+  it('says the links were sent, with Open again, and no confirm while nothing new waits', async () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
-    const sent: Basket = {
+    const handed: Basket = {
       ...fullBasket,
-      lines: fullBasket.lines.map((l) => ({ ...l, state: 'sent' as const })),
+      lines: fullBasket.lines.map((l) => ({ ...l, state: 'linked' as const })),
       cartUrl: CART,
-      estimate: null,
       sentAt: new Date(NOW.getTime() - 120_000).toISOString(),
     }
-    show(core(overviewOf(sent)))
+    show(core(overviewOf(handed)))
     const note = await screen.findByTestId('amazon-sent')
     expect(note.textContent).toContain(
       'press Add to cart on Amazon’s page, then finish the order there.',
     )
-    expect(note.textContent).toMatch(/^Sent 2 ?min/)
+    expect(note.textContent).toMatch(/^Links sent 2 ?min ago/)
+    expect(screen.getByRole('list', { name: 'Cart' }).textContent).toContain('link sent')
     expect(screen.queryByRole('button', { name: /^Confirm and open/ })).toBeNull()
+    expect(within(note).getByRole('button', { name: 'Send again' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Open again' }))
     expect(open).toHaveBeenCalledWith(CART, '_blank', 'noopener')
   })
 
-  it('with acting on, says the sent lines are in the Amazon cart and opens the cart, not the add page', async () => {
+  it('says which Amazon cart holds each sent line and opens the cart, never the add page', async () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
     const sent: Basket = {
       ...fullBasket,
@@ -365,8 +368,100 @@ describe('the Amazon body', () => {
     }
     show(core(overviewOf(sent, { ...linked, acting: true })))
     const note = await screen.findByTestId('amazon-sent')
-    expect(note.textContent).toMatch(/^Sent 2 ?min ago: in your Amazon cart\./)
-    expect(note.textContent).not.toMatch(/press Add to cart/)
+    expect(note.textContent).toContain('In your Amazon cart: 1 item')
+    // The basket gives no Fresh cart's link here: its words alone.
+    expect(note.textContent).toContain('In your Amazon Fresh cart: 2 items')
+    expect(within(note).queryByRole('button', { name: 'Open your Amazon Fresh cart' })).toBeNull()
+    expect(note.textContent).not.toMatch(/press Add to cart|Links sent/)
+    expect(within(note).queryByRole('button', { name: /^(Send again|Open again)$/ })).toBeNull()
+    fireEvent.click(within(note).getByRole('button', { name: 'Open your Amazon cart' }))
+    expect(open).toHaveBeenCalledWith(
+      'https://www.amazon.com/gp/cart/view.html',
+      '_blank',
+      'noopener',
+    )
+  })
+
+  it('runs the confirm again on Send again, shows its words, and draws a cart only once the basket holds it (#1333)', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const FRESH = 'QW1hem9uIEZyZXNo'
+    const freshCart = `https://www.amazon.com/cart/localmarket?almBrandId=${FRESH}`
+    const handed = (state: 'linked' | 'sent'): Basket => ({
+      ...fullBasket,
+      lines: fullBasket.lines.map((l) => ({ ...l, state })),
+      localLinks: [
+        {
+          store: { brand: FRESH, name: 'Amazon Fresh' },
+          cartUrl: freshCart,
+          products: [
+            {
+              asin: 'B0TEST0001',
+              name: 'Synthetic broccoli crowns',
+              quantity: 2,
+              url: `https://www.amazon.com/dp/B0TEST0001?almBrandId=${FRESH}&fpw=alm`,
+            },
+          ],
+        },
+      ],
+      sentAt: new Date(NOW.getTime() - 3 * 3_600_000).toISOString(),
+    })
+    let current = overviewOf(handed('linked'), { ...linked, acting: true })
+    const gate = Promise.withResolvers<null>()
+    let presses = 0
+    const mock = core(() => current).handle(basketConfirm, async () => {
+      presses += 1
+      if (presses === 1) {
+        throw new MockActionError(
+          'browser_away',
+          'Your browser is closed: open it, then Send again.',
+        )
+      }
+      await gate.promise
+      return {
+        cartUrl: null,
+        localLinks: [],
+        acting: true,
+        lines: handed('linked').lines,
+        units: 3,
+        estimate: usd(698),
+        note: 'Filling your Amazon Fresh cart…',
+      }
+    })
+    show(mock)
+    const block = await screen.findByTestId('amazon-sent')
+    expect(block.textContent).toMatch(/^Links sent 3 h ago\./)
+    const again = within(block).getByRole('button', { name: 'Send again' })
+    // A refusal says its words in the body, and the lines still wait.
+    fireEvent.click(again)
+    expect(
+      await screen.findByText('Your browser is closed: open it, then Send again.'),
+    ).toBeTruthy()
+    fireEvent.click(again)
+    await waitFor(() => {
+      expect((again as HTMLButtonElement).disabled).toBe(true)
+    })
+    gate.resolve(null)
+    expect(await screen.findByText('Filling your Amazon Fresh cart…')).toBeTruthy()
+    expect(mock.calls.filter((c) => c.action === 'amazon.basketConfirm')).toEqual([
+      // The body never asks for the checkout: its confirm only fills the cart (ADR-0079).
+      { action: 'amazon.basketConfirm', input: { via: 'widget', checkout: false } },
+      { action: 'amazon.basketConfirm', input: { via: 'widget', checkout: false } },
+    ])
+    // The answer puts nothing in a cart: the basket does, once the fill wrote it.
+    expect(screen.queryByText(/^In your Amazon Fresh cart/)).toBeNull()
+    expect(open).not.toHaveBeenCalled()
+    current = overviewOf(handed('sent'), { ...linked, acting: true })
+    await waitFor(() => {
+      expect(mock.openSockets).toBeGreaterThan(0)
+    })
+    act(() => {
+      mock.emit(updated, { orders: 12, lines: 20, basketUnits: 3, at: NOW.toISOString() })
+    })
+    expect(await screen.findByText('In your Amazon Fresh cart: 2 items')).toBeTruthy()
+    expect(screen.queryByText('Filling your Amazon Fresh cart…')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Send again' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Open your Amazon Fresh cart' }))
+    expect(open).toHaveBeenCalledWith(freshCart, '_blank', 'noopener')
     fireEvent.click(screen.getByRole('button', { name: 'Open your Amazon cart' }))
     expect(open).toHaveBeenCalledWith(
       'https://www.amazon.com/gp/cart/view.html',
@@ -375,14 +470,14 @@ describe('the Amazon body', () => {
     )
   })
 
-  it("gives a sent Fresh line its store's own pages, and never says a link adds it (#1135)", async () => {
+  it("gives a linked Fresh line its store's own pages, and never says a link adds it (#1135)", async () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
     const FRESH = 'QW1hem9uIEZyZXNo'
     const product = `https://www.amazon.com/dp/B0TEST0001?almBrandId=${FRESH}&fpw=alm`
     const fresh = `https://www.amazon.com/cart/localmarket?almBrandId=${FRESH}`
     const sent: Basket = {
       ...fullBasket,
-      lines: fullBasket.lines.map((l) => ({ ...l, state: 'sent' as const })),
+      lines: fullBasket.lines.map((l) => ({ ...l, state: 'linked' as const })),
       cartUrl: 'https://www.amazon.com/gp/aws/cart/add.html?ASIN.1=B0TEST0002&Quantity.1=1',
       localLinks: [
         {

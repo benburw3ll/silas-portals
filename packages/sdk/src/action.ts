@@ -204,10 +204,22 @@ export class ActionError extends Error {
   readonly code: string
   /** 500 and 504 only pass on another portal's failure or timeout through ctx.call. */
   readonly status: 400 | 404 | 409 | 422 | 429 | 500 | 503 | 504
+  /**
+   * The one next step for the owner, in plain words ("Open the browser on your PC, then ask
+   * again."), or null. A door that shows the refusal to the owner with no Silas in between (a
+   * held call's Run, #1333) puts it after the message.
+   */
+  readonly next: string | null
 
-  constructor(code: string, message: string, status: ActionError['status'] = 422) {
+  constructor(
+    code: string,
+    message: string,
+    status: ActionError['status'] = 422,
+    next: string | null = null,
+  ) {
     super(message)
     this.code = code
     this.status = status
+    this.next = next
   }
 }

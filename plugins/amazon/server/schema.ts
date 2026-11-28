@@ -3,7 +3,8 @@
 // commit the new folder under migrations/. Never edit a migration that has been merged.
 // Class: finance (what the owner bought and paid). No addresses, payment or tracking columns are
 // kept from the export.
-import { integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { sql } from 'drizzle-orm'
+import { integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 
 /** One row per product per order, from Amazon's export: the natural key is the pair. */
 export const lines = sqliteTable(
@@ -104,14 +105,18 @@ export const basket = sqliteTable('amazon_basket', {
   quantity: integer('quantity').notNull(),
   /** What the owner asked for, when the line came from words. */
   query: text('query'),
-  /** `added` (the owner's), `proposed` (Silas's, waiting for the confirm) or `sent` (confirmed). */
+  /**
+   * `added` (the owner's), `proposed` (Silas's, waiting for the confirm), `linked` (a confirm
+   * handed its links over and no cart is known to hold it: the next confirm takes it again) or
+   * `sent` (a cart on Amazon holds it, #1331).
+   */
   state: text('state').notNull().default('added'),
   /** Why it is there: `owner`, `usual` (bought before) or `picked` (from a wish's candidates). */
   why: text('why').notNull().default('owner'),
   /** The price of one when it went in, in minor units, with its currency; null when not known. */
   priceMinor: integer('price_minor'),
   currency: text('currency'),
-  /** When the confirm sent it to Amazon's add-to-cart page. */
+  /** When a confirm handed its links over (`linked`), or a cart was found to hold it (`sent`). */
   sentAt: text('sent_at'),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
@@ -192,3 +197,40 @@ export const checkouts = sqliteTable('amazon_checkouts', {
   createdAt: text('created_at').notNull(),
   settledAt: text('settled_at'),
 })
+
+/**
+ * The cart fills that run after the owner's confirm has answered (ADR-0079, #1332): one at a
+ * time for the home: at most one row is `running`, which the handed-over work makes as its first
+ * step (an insert that does nothing while another runs). What it was asked to put in (ASINs, how
+ * many, the store's id; never a name or a link), what it put in so far, which core start ran it,
+ * and how it ended. A fill still `running` from another core start was cut by the stop: it is
+ * marked `stopped` and reports what went in. Class: finance.
+ */
+export const fills = sqliteTable(
+  'amazon_fills',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    /** `running`, `done` or `stopped` (core stopped while it ran). */
+    state: text('state').notNull(),
+    /** Who asked: `widget`, `silas` or `telegram`. */
+    via: text('via').notNull(),
+    /** JSON: [{ asin, quantity, brand }], brand null for the main store. */
+    lines: text('lines').notNull(),
+    /** JSON: the ASINs a cart was found to hold in full, as each store's read-back settled them. */
+    settled: text('settled').notNull().default('[]'),
+    /** The code it ended on (`browser_away`, `acting_off`, a stop's), or null. */
+    ended: text('ended'),
+    /** The core start that ran it: a token the portal makes once per start, nothing else. */
+    start: text('start').notNull(),
+    startedAt: text('started_at').notNull(),
+    /** The owner's day it started. */
+    day: text('day').notNull(),
+    endedAt: text('ended_at'),
+  },
+  // One fill at a time for the home, kept by the database itself.
+  (t) => [
+    uniqueIndex('amazon_fills_one_running')
+      .on(t.state)
+      .where(sql`${t.state} = 'running'`),
+  ],
+)

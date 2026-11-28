@@ -5,13 +5,15 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { OUTSIDE_MARK } from '../src/assistant/outside.ts'
 import {
   HELD_TOO_LONG,
+  heldPayload,
   HUB_HELD_KIND,
   HUB_HELD_OUTSIDE,
   HUB_HELD_TITLE,
+  OUTSIDE_KIND,
 } from '../src/confirm/held.ts'
 import { OUTSIDE_LEAD } from '../src/telegram/dispatch.ts'
 import { testApp } from './helpers.ts'
-import { CHAT, did, door, forget, PORTALS, script, use } from './outside-door.ts'
+import { CHAT, did, door, forget, PORTALS, script, signal, use } from './outside-door.ts'
 
 beforeEach(forget)
 
@@ -88,6 +90,36 @@ describe('what Run shows is what it runs (#306)', () => {
     const again = await t.call('POST', path, { token: t.admin, body: { button: 'confirm' } })
     expect(again.status).toBe(409)
     expect(did.switched).toHaveLength(1)
+  })
+
+  it('lists a call held for outside text on Telegram in the hub, which runs it once (#1333)', async () => {
+    const t = await testApp({ plugins: PORTALS })
+    // As Telegram's door asks it after a turn that read outside text: Run and Cancel.
+    const den = { tool: 'lights_set', action: 'lights.set', label: 'Switch the lights' }
+    const call = { ...den, input: { room: 'den', on: false } }
+    const { id } = await t.confirms.question(OUTSIDE_KIND, heldPayload([call]))
+    const list = await t.call('GET', '/v1/confirms', { token: t.admin })
+    expect(list.status).toBe(200)
+    expect(((await list.json()) as { pending: unknown[] }).pending).toMatchObject([
+      {
+        id,
+        kind: OUTSIDE_KIND,
+        title: HUB_HELD_TITLE,
+        change: 'Switch the lights {"room":"den","on":false}',
+      },
+    ])
+    // Its Run, from the hub: the stored call runs once, and a second press finds it answered.
+    const path = `/v1/confirms/${String(id)}/press`
+    const pressed = await t.call('POST', path, { token: t.admin, body: { button: 'run' } })
+    expect(pressed.status).toBe(200)
+    expect(((await pressed.json()) as { result: string }).result).toContain('Ran what was held')
+    expect(did.switched).toEqual([{ room: 'den', on: false }])
+    const again = await t.call('POST', path, { token: t.admin, body: { button: 'run' } })
+    expect(again.status).toBe(409)
+    // The Telegram message's own Run, pressed after, runs nothing either.
+    await t.confirms.press(CHAT, undefined, `wc:${String(id)}:run`, signal())
+    expect(did.switched).toHaveLength(1)
+    expect(await t.confirms.pendingForHub()).toEqual([])
   })
 
   it('marks a change held for outside text in a list, and shows it whole', async () => {

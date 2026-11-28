@@ -20,9 +20,10 @@ const PRESS_MS = 30_000
 
 /**
  * /v1/confirms (admins only, #290): the questions waiting for the owner's OK that the hub may
- * answer (a rule's edit or removal today; #293's drafts later), and a press of one of their
- * buttons. Only kinds registered for the hub are listed or pressed: never an old command's or
- * held calls' question. A press claims the question once, within its time, as Telegram's does.
+ * answer (a rule's edit or removal, calls held for outside text #1333), and a press of one of
+ * their buttons. Only kinds registered for the hub are listed or pressed: never an old command's
+ * or an old message's held calls. A press claims the question once, within its time, as
+ * Telegram's does.
  */
 export function confirmRoutes(confirms: ConfirmService): Hono<{ Variables: AuthVariables }> {
   const r = new Hono<{ Variables: AuthVariables }>()

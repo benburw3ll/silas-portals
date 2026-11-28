@@ -68,6 +68,7 @@ import { Scheduler } from '../src/jobs/scheduler.ts'
 import type { Logger } from '../src/log.ts'
 import { CallAudit } from '../src/plugins/audit.ts'
 import { BlobService } from '../src/plugins/blobs.ts'
+import type { BrowserSource } from '../src/plugins/browser.ts'
 import { FindingsStore } from '../src/findings/store.ts'
 import { PluginHost } from '../src/plugins/host.ts'
 import { PluginRegistry } from '../src/plugins/registry.ts'
@@ -297,6 +298,8 @@ export async function testApp(
     blobsDir?: string
     /** The browser link's routes (ADR-0051, ADR-0053), on fakes the test gives; none otherwise. */
     browser?: AppDeps['browser']
+    /** The portals' ctx.browser (ADR-0051): the dev fake a test holds; none otherwise. */
+    browserSource?: BrowserSource
   } = {},
 ): Promise<TestApp> {
   const log = opts.log ?? silentLogger()
@@ -437,6 +440,7 @@ export async function testApp(
       ),
     ...(opts.nudges === true ? { nudges: () => nudges } : {}),
     ...(opts.blobsDir === undefined ? {} : { blobs: new BlobService({ dir: opts.blobsDir, log }) }),
+    ...(opts.browserSource === undefined ? {} : { browser: opts.browserSource }),
     extraActions: [
       new AssistantActions({
         store: assistantStore,

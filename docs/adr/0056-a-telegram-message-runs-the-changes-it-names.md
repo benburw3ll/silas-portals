@@ -3,6 +3,7 @@
 - Status: Accepted (2026-11-22, in the pull request that builds it)
 - Date: 2026-11-22
 - Deciders: Benny (owner: asked in one Telegram message to tick three foods, one was ticked and two waited behind Save; "I shouldn't have to save like that"); drafted by Claude from #1118
+- Amended in part by: [0080](0080-a-cart-ask-confirms.md) (decision 1's naming rule steps aside for the owner's own cart ask: the Amazon confirm that follows the add)
 - Supersedes: [0050](0050-a-conversation-keeps-one-plan-open.md) decision 11, its second point ("a message whose turn asks for a second change: the first has run; the second and every later one of that turn are held"). The rest of 0050 stands.
 
 ## Context
