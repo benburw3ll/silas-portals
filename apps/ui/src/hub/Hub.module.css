@@ -283,6 +283,8 @@
 /* "Saved" and the like: plain text, never green (in the console a tone is only for a state). */
 .ok {
   color: var(--wb-text-secondary);
+  /* A press's answer keeps its lines: a held Run's told text is one link per line (#306). */
+  white-space: pre-line;
 }
 
 /* A field that takes the rest of its row (the Silas page's rules live in AssistantPage.module.css). */
