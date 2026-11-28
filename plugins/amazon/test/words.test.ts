@@ -26,7 +26,9 @@ describe("Silas's words for the basket and Amazon's carts (#1137)", () => {
       '`note` says "Filling your Amazon Fresh cart…"; say that it is under way',
       'It sends the owner one message by itself when it ends',
       'never guess or make up its result',
-      "Run it straight after amazon.basketAdd when the owner's own message asked for things in their cart.",
+      "Run it straight after amazon.basketAdd when the owner's own message asked for things in their cart, with no input at all: `{}`.",
+      // An input with its defaults filled in is 32 characters, and an owner's own ask runs empty (#1340).
+      "Its fields are the body's, and `checkout` is only for an explicit ask to go to checkout.",
       'Say plainly that nothing was ordered',
       // Each refusal, and what the owner hears for it.
       '(`all_in_cart`): say what its words say each cart holds, with its link, and that nothing was ordered',

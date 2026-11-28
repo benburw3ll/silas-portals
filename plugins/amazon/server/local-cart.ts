@@ -21,7 +21,8 @@ import { NEVER } from './checkout.ts'
 import { pageKind, wantsOwner } from './pages.ts'
 import { pageGood, type ReadStop } from './reading.ts'
 import type { Shop } from './shop.ts'
-import { keepSkeleton, type WriteSkeleton } from './skeleton.ts'
+import { keepSkeleton, type SkeletonKind, type WriteSkeleton } from './skeleton.ts'
+import { learnUnconfirmed, unconfirmedFor, type StoreKind } from './state.ts'
 
 export { LOCAL_UNIT_LIMIT }
 
@@ -50,7 +51,13 @@ export const LOCAL_SELECTORS = Object.freeze({
   /** Any of the store's own add controls, or its form: what the wait waits for. */
   addAny:
     '#add-to-cart-button-grocery, form[action*="/cart/add-to-cart/local-market/"], #freshAddToCartButton, #add-to-fresh-cart-button, #add-to-fresh-cart',
-  /** What Amazon shows once an add went in (candidates, as above). */
+  /**
+   * What Amazon shows once an add went in (candidates, as above). The owner's first real fill
+   * (#1340) showed none of them on the Fresh page: a store kind that shows none twice in a fill is
+   * remembered (state.ts, `unconfirmed`) and later fills send no `expect` for it. The way back: a
+   * real confirmation, once a `product-not-confirmed-local` skeleton shows it, replaces this list,
+   * and the changed list is tried again once, since the flag holds the list it was learned with.
+   */
   added:
     '#sw-atc-confirmation, #NATC_SMART_WAGON_CONF_MSG_SUCCESS, .a-alert-success, [data-testid="atc-confirmation"]',
 })
@@ -269,10 +276,19 @@ export interface Filled {
   acts: number
   /** The acts a step stopped. */
   stopped: number
-  /** The clicks Amazon's page didn't confirm (#1336): after NOT_CONFIRMED_MOST, none is asked. */
-  unconfirmed: number
-  /** Whether this fill wrote a stopped page's skeleton already: one is enough. */
-  skeleton: boolean
+  /**
+   * The clicks Amazon's page didn't confirm, by store kind (#1336, #1340): from
+   * NOT_CONFIRMED_MOST on, that kind's acts ask for none. A kind remembered to show none starts
+   * there.
+   */
+  unconfirmed: Record<StoreKind, number>
+  /** The skeletons this fill wrote: one per stop code and store kind (#1340). */
+  skeletons: Set<SkeletonKind>
+  /**
+   * The store kinds whose page after an unconfirmed press is still to be kept, with the product
+   * that stopped: the next act for that kind with no `expect` reads it at its end.
+   */
+  afterPress: Map<StoreKind, string>
   /** What ended the filling (a sign-in, a pause, a refused click, a refusal), or null. */
   ended: ReadStop | null
 }
@@ -282,10 +298,32 @@ export const noneFilled = (): Filled => ({
   notOnStore: new Set(),
   acts: 0,
   stopped: 0,
-  unconfirmed: 0,
-  skeleton: false,
+  unconfirmed: { local: 0, main: 0 },
+  skeletons: new Set(),
+  afterPress: new Map(),
   ended: null,
 })
+
+/** A store's kind: a local-market one (Amazon Fresh, Whole Foods), or the main store. */
+export const kindOf = (store: FillStore): StoreKind => (store === null ? 'main' : 'local')
+
+/** The confirmation a store kind's click expects. */
+const addedOf = (kind: StoreKind): string =>
+  kind === 'main' ? MAIN_SELECTORS.added : LOCAL_SELECTORS.added
+
+/**
+ * A fill's starting point (#1340): no act yet, and each store kind whose page is remembered to
+ * show no confirmation for today's list already past asking for one.
+ */
+export async function fillStart(ctx: PluginContext): Promise<Filled> {
+  const filled = noneFilled()
+  for (const kind of ['local', 'main'] as const) {
+    if (await unconfirmedFor(ctx, kind, addedOf(kind))) {
+      filled.unconfirmed[kind] = NOT_CONFIRMED_MOST
+    }
+  }
+  return filled
+}
 
 /**
  * How many clicks of one fill may go unconfirmed before the rest stop asking for Amazon's sign
@@ -317,28 +355,48 @@ const productOf = (host: string, store: FillStore, asin: string): string =>
   store === null ? productUrl(host, asin) : localProductUrl(host, asin, store.brand)
 
 /**
- * After a stop on a missing control or a missing confirmation (#1336): the stopped product's page
- * read once more (drawn where the owner turned that on, else fetched) and its skeleton written,
- * as the reads do, so the next fix has the real shape. Once a fill; never a sign-in's page.
+ * A stopped product's page read once more (drawn where the owner turned that on, else fetched)
+ * and its skeleton written as `kind`, as the reads do, so the next fix has the real shape (#1336,
+ * #1340). For a missing control it is the page as it is. For a missing confirmation it is the
+ * page after the press only where the add still shows there (a quantity widget that now says
+ * how many): the act's own read of that page is better, and is tried first (fillStore). Once a
+ * fill for each kind; never a sign-in's page.
  */
 async function stoppedSkeleton(
   ctx: PluginContext,
   url: string,
+  kind: SkeletonKind,
   opts: FillOptions,
   filled: Filled,
 ): Promise<void> {
-  if (filled.skeleton) return
-  filled.skeleton = true
+  if (filled.skeletons.has(kind)) return
+  filled.skeletons.add(kind)
   try {
     const page = opts.drawn
       ? await ctx.browser.getDrawn(url, { signal: ctx.signal })
       : await ctx.browser.get(url, { signal: ctx.signal })
     if (wantsOwner(pageKind(page.html, page.url))) return
-    await keepSkeleton(ctx, opts.writeSkeleton, 'product', page.html)
+    await keepSkeleton(ctx, opts.writeSkeleton, kind, page.html)
   } catch (err) {
     if (!isBrowserError(err)) throw err
-    ctx.log.info({ code: err.code }, 'stopped page not read')
+    ctx.log.info({ code: err.code, kind }, 'stopped page not read')
   }
+}
+
+/**
+ * The page after an unconfirmed press, for each store kind whose own act didn't read it: the
+ * stopped product's page read once more (stoppedSkeleton), at the fill's end.
+ */
+export async function afterPressSkeletons(
+  ctx: PluginContext,
+  opts: FillOptions,
+  filled: Filled,
+): Promise<void> {
+  for (const [kind, url] of filled.afterPress) {
+    if (ctx.signal.aborted) break
+    await stoppedSkeleton(ctx, url, `product-not-confirmed-${kind}`, opts, filled)
+  }
+  filled.afterPress.clear()
 }
 
 /**
@@ -347,8 +405,9 @@ async function stoppedSkeleton(
  * open, wait, click). A stop ends that act; a unit that stopped at its wait (the store's button
  * never showed) marks its product not on the store, and its other units are dropped; the units
  * the act didn't reach go first into the next one. A click that stopped `not-confirmed` was
- * pressed: it counts, and the units after it go on; after NOT_CONFIRMED_MOST of those the rest of
- * the fill asks for no confirmation (#1336). Never throws for what the browser said.
+ * pressed: it counts, and the units after it go on; after NOT_CONFIRMED_MOST of those for a store
+ * kind, the rest of the fill, and every later fill while the list is the same, asks that kind for
+ * no confirmation (#1336, #1340). Never throws for what the browser said.
  */
 export async function fillStore(
   ctx: PluginContext,
@@ -358,15 +417,21 @@ export async function fillStore(
   opts: FillOptions,
 ): Promise<void> {
   const store = plan.store
+  const kind = kindOf(store)
   let queue = [...plan.units]
   while (queue.length > 0 && filled.ended === null && filled.acts < MAX_LOCAL_ACTS) {
-    const [units = [], ...later] = chunk(queue)
+    const confirm = filled.unconfirmed[kind] < NOT_CONFIRMED_MOST
+    // The page an unconfirmed press left is lost when its act stops. An act with no `expect` runs
+    // to its end, so the first one after it ends with a read of its last press's page: three
+    // units and the read, 10 of the 12 steps (#1340).
+    const reading = !confirm && filled.afterPress.has(kind)
+    const [units = [], ...later] = chunk(queue, reading ? UNITS_PER_ACT - 1 : UNITS_PER_ACT)
     queue = later.flat()
-    const confirm = filled.unconfirmed < NOT_CONFIRMED_MOST
-    const steps =
+    const adds =
       store === null
         ? mainSteps(host, units, { confirm })
         : localSteps(host, store.brand, units, { confirm })
+    const steps: ActStep[] = reading ? [...adds, { kind: 'read' }] : adds
     let result: Awaited<ReturnType<typeof ctx.browser.act>>
     try {
       result = await ctx.browser.act(steps, {
@@ -388,6 +453,13 @@ export async function fillStore(
       break
     }
     filled.acts += 1
+    if (reading && result.stop === null && result.page !== null) {
+      // The page after this act's last press, with no confirmation asked: the one that matters.
+      const named: SkeletonKind = `product-not-confirmed-${kind}`
+      filled.skeletons.add(named)
+      filled.afterPress.delete(kind)
+      await keepSkeleton(ctx, opts.writeSkeleton, named, result.page.html)
+    }
     const done = Math.min(units.length, Math.floor(result.ran / 3))
     // A click Amazon didn't confirm still went: its unit counts, and the next one goes on.
     const pressed = result.stop === 'not-confirmed' && result.ran % 3 === 2 ? 1 : 0
@@ -401,15 +473,28 @@ export async function fillStore(
       break
     }
     const at = units[Math.min(done, units.length - 1)]
-    if (result.stop === 'not-confirmed') filled.unconfirmed += 1
+    if (result.stop === 'not-confirmed') {
+      filled.unconfirmed[kind] += 1
+      // Twice in one fill: this kind's page shows none of today's list, so later fills ask none.
+      if (filled.unconfirmed[kind] === NOT_CONFIRMED_MOST) {
+        await learnUnconfirmed(ctx, kind, addedOf(kind))
+      }
+      const named: SkeletonKind = `product-not-confirmed-${kind}`
+      if (at !== undefined && !filled.skeletons.has(named) && !filled.afterPress.has(kind)) {
+        filled.afterPress.set(kind, productOf(host, store, at))
+      }
+    }
     if (at !== undefined && result.stop === 'control-not-found' && result.ran % 3 === 1) {
       filled.notOnStore.add(at)
     }
-    if (
-      at !== undefined &&
-      (result.stop === 'control-not-found' || result.stop === 'not-confirmed')
-    ) {
-      await stoppedSkeleton(ctx, productOf(host, store, at), opts, filled)
+    if (at !== undefined && result.stop === 'control-not-found') {
+      await stoppedSkeleton(
+        ctx,
+        productOf(host, store, at),
+        `product-missing-${kind}`,
+        opts,
+        filled,
+      )
     }
     const next = result.stop === 'not-confirmed' && pressed === 0 ? done : done + 1
     queue = [...units.slice(next), ...queue].filter((a) => !filled.notOnStore.has(a))
@@ -538,7 +623,7 @@ export async function fillCarts(
   const planned = new Map<string, number>()
   let left = LOCAL_UNIT_LIMIT
   const currency = currencyOf(shop.host)
-  const filled = noneFilled()
+  const filled = await fillStart(ctx)
   const out: CartsOutcome = { filled, carts: [], missing: [] }
   let read = 0
   /** One read of a store's cart: the cart, null when it couldn't be read, or the end it met. */
@@ -590,6 +675,7 @@ export async function fillCarts(
     out.missing.push(...done.missing)
     await opts.settle(done)
   }
+  await afterPressSkeletons(ctx, opts, filled)
   ctx.log.info(
     {
       acts: filled.acts,

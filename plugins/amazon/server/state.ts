@@ -29,6 +29,13 @@ export const KEYS = {
    * asked (`{ <order id>: day }`): one its page did not settle waits a week (settle.ts, #1091).
    */
   settle: 'settle',
+  /**
+   * The store kinds (`local`, `main`) whose product page showed none of the add confirmations
+   * the fill expects, twice in one fill (#1340): `{ <kind>: { at, added } }`, `added` the selector
+   * list it was learned with. Later fills start that kind's steps without `expect`, while the list
+   * is the same: a new list is tried again once.
+   */
+  unconfirmed: 'unconfirmed',
 } as const
 
 /** What the body and /amazon say when Amazon wants something from the owner. */
@@ -86,4 +93,47 @@ export const listedOf = async (ctx: PluginContext): Promise<string[]> => {
 export const attentionOf = async (ctx: PluginContext): Promise<Attention | null> => {
   const v = await getState(ctx, KEYS.attention)
   return typeof v === 'string' && ATTENTIONS.has(v) ? (v as Attention) : null
+}
+
+/** A store kind's product page as a fill weighs its add confirmation (#1340). */
+export type StoreKind = 'local' | 'main'
+
+/** When a store kind was found to show no confirmation, and with which selector list. */
+interface Unconfirmed {
+  at: string
+  added: string
+}
+
+const isUnconfirmed = (v: unknown): v is Unconfirmed =>
+  typeof v === 'object' &&
+  v !== null &&
+  typeof (v as Unconfirmed).at === 'string' &&
+  typeof (v as Unconfirmed).added === 'string'
+
+/**
+ * Whether a store kind is known to show no confirmation for `added`, the confirmation list the
+ * fill would expect now (#1340): false once that list changed since it was learned.
+ */
+export async function unconfirmedFor(
+  ctx: PluginContext,
+  kind: StoreKind,
+  added: string,
+): Promise<boolean> {
+  const v = await getState(ctx, KEYS.unconfirmed)
+  const entry = typeof v === 'object' && v !== null ? (v as Record<string, unknown>)[kind] : null
+  return isUnconfirmed(entry) && entry.added === added
+}
+
+/** Remembers that a store kind's page showed no confirmation for `added` (#1340). */
+export async function learnUnconfirmed(
+  ctx: PluginContext,
+  kind: StoreKind,
+  added: string,
+): Promise<void> {
+  const v = await getState(ctx, KEYS.unconfirmed)
+  const kept = typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : {}
+  await setState(ctx, KEYS.unconfirmed, {
+    ...kept,
+    [kind]: { at: ctx.now().toISOString(), added } satisfies Unconfirmed,
+  })
 }

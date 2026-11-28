@@ -14,6 +14,7 @@ import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import type { FakeReply, FakeResponder } from '../src/ai/fake-client.ts'
 import { registerHeld } from '../src/confirm/held.ts'
+import type { Logger } from '../src/log.ts'
 import { ConfirmService } from '../src/confirm/service.ts'
 import type { TgPhotoSize, TgVoice } from '../src/telegram/client.ts'
 import { PluginCommands } from '../src/telegram/commands.ts'
@@ -194,9 +195,20 @@ export const lightsOff = () => use('lights_set', { room: 'all', on: false })
  */
 export async function door(
   respond: FakeResponder,
-  opts: { voice?: boolean; plans?: boolean; edit?: string; plugins?: readonly PluginDef[] } = {},
+  opts: {
+    voice?: boolean
+    plans?: boolean
+    edit?: string
+    plugins?: readonly PluginDef[]
+    /** Where core logs (the assistant's turns); silent by default. */
+    log?: Logger
+  } = {},
 ) {
-  const t = await testApp({ plugins: opts.plugins ?? PORTALS, respond })
+  const t = await testApp({
+    plugins: opts.plugins ?? PORTALS,
+    respond,
+    ...(opts.log === undefined ? {} : { log: opts.log }),
+  })
   if (opts.voice !== false) await t.voice.update({ transcriber: 'groq' })
   const client = new FakeTelegramClient()
   const log = silentLogger()
