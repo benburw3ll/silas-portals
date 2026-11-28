@@ -254,17 +254,22 @@ export type ActStep =
   /**
    * Waits until a CSS selector matches an element that can be seen: one with a box, not hidden
    * (about 20 seconds at most). An extension from before ADR-0079 only asks that it is there.
+   * With `unseen`, an element that is there but can't be seen ends the wait too: a control in
+   * a row of the page that is folded shut.
    */
-  | { kind: 'wait'; selector: string }
+  | { kind: 'wait'; selector: string; unseen?: true }
   /**
    * Clicks the first element a selector matches, then lets its page load. With `or` (ADR-0079),
    * `selector` and then each of `or` is tried in that order, and the first one that matches an
    * element that can be seen and that no refusal covers (the extension's lists, the act's `never`)
    * is clicked; with none to see the step stops `control-not-found`, and when every one seen was
    * refused, `buy-control`. With `expect`, a selector (or list) that shows the click did what
-   * it was for must match within the step's time, else the step stops `not-confirmed`.
+   * it was for must match within the step's time, else the step stops `not-confirmed`. With
+   * `unseen`, when none of them can be seen, the first that is there and that no refusal covers
+   * is clicked all the same (a folded row's own form still takes the press); one that can be
+   * seen always goes first.
    */
-  | { kind: 'click'; selector: string; or?: readonly string[]; expect?: string }
+  | { kind: 'click'; selector: string; or?: readonly string[]; expect?: string; unseen?: true }
   /** Types text into the first input a selector matches (never a password, code or card field). */
   | { kind: 'type'; selector: string; text: string }
   /** Reads the page's HTML: the last step only. Parse it and drop it. */
@@ -287,12 +292,16 @@ export interface ActOptions {
 
 /**
  * Whether an act needs an extension that knows ADR-0079's steps (protocol 5): a click with `or`
- * or `expect`, or a `pace`. Core answers `extension-too-old` for one sent to an older extension;
- * an act with none of them runs on protocol 4 as before.
+ * or `expect`, a wait or click with `unseen`, or a `pace`. Core answers `extension-too-old` for
+ * one sent to an older extension; an act with none of them runs on protocol 4 as before.
  */
 export const actNeedsUnattended = (steps: readonly ActStep[], opts?: ActOptions): boolean =>
   (opts?.pace ?? 0) > 0 ||
-  steps.some((s) => s.kind === 'click' && (s.or !== undefined || s.expect !== undefined))
+  steps.some(
+    (s) =>
+      (s.kind === 'click' && (s.or !== undefined || s.expect !== undefined)) ||
+      ((s.kind === 'click' || s.kind === 'wait') && s.unseen !== undefined),
+  )
 
 /** Why an act's `pace` can't be sent, or null when it can. */
 export function actPaceProblem(pace: number | undefined): string | null {
@@ -389,6 +398,10 @@ export function actStepsProblem(
       const { selector } = step as { selector?: unknown }
       if (typeof selector !== 'string' || drawnSelectorProblem(selector) !== null) {
         return bad('a selector must be plain text of at most 200 characters')
+      }
+      const { unseen } = step as { unseen?: unknown }
+      if (unseen !== undefined && (unseen !== true || kind === 'type')) {
+        return bad('"unseen" is true on a wait or a click, or left out')
       }
       if (kind === 'click') {
         const { or, expect } = step as { or?: unknown; expect?: unknown }

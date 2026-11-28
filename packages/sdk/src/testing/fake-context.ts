@@ -206,7 +206,7 @@ export interface FakeContext {
   /**
    * Runs the work ctx.after handed over, in order, as core does once the action answered: each
    * with a context of its own whose browser may act and may never place. Call it after the
-   * action's promise resolved; work handed over by the work itself runs too.
+   * action's promise resolved. That context's own `after` throws, as core's does.
    */
   runAfter(): Promise<void>
 }
@@ -732,6 +732,9 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
         startedBy: 'other',
         signal: new AbortController().signal,
         browser: fakeBrowser(opts.browser, fetched, drawnReads, browserDone, browserState, false),
+        after: () => {
+          throw new Error('fakeContext: work that was handed over can hand none over itself')
+        },
       }
       for (let work = handed.shift(); work !== undefined; work = handed.shift()) {
         await work.run(later)
