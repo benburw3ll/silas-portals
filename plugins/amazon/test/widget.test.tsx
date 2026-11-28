@@ -443,8 +443,9 @@ describe('the Amazon body', () => {
     gate.resolve(null)
     expect(await screen.findByText('Filling your Amazon Fresh cart…')).toBeTruthy()
     expect(mock.calls.filter((c) => c.action === 'amazon.basketConfirm')).toEqual([
-      { action: 'amazon.basketConfirm', input: { via: 'widget' } },
-      { action: 'amazon.basketConfirm', input: { via: 'widget' } },
+      // The body never asks for the checkout: its confirm only fills the cart (ADR-0079).
+      { action: 'amazon.basketConfirm', input: { via: 'widget', checkout: false } },
+      { action: 'amazon.basketConfirm', input: { via: 'widget', checkout: false } },
     ])
     // The answer puts nothing in a cart: the basket does, once the fill wrote it.
     expect(screen.queryByText(/^In your Amazon Fresh cart/)).toBeNull()
