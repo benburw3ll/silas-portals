@@ -497,6 +497,8 @@ describe('the fill runs after the turn and reports on Telegram (#1332)', () => {
         { asin: PEAS, quantity: 1, brand: FRESH },
       ]),
       settled: JSON.stringify([BROCCOLI]),
+      // Another core start's token: this start never made it, so it is stale at once.
+      start: 'an-earlier-start',
       startedAt: at,
       day: at.slice(0, 10),
     })
