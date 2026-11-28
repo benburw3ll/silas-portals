@@ -223,17 +223,21 @@ describe('work handed over with ctx.after (#1332)', () => {
 
   it('ends when core stops, and core waits for it', async () => {
     const { host, rows } = setUp()
-    handedWork = (later) =>
-      new Promise((resolve) => {
-        later.signal.addEventListener('abort', () => {
-          resolve()
-        })
+    let woundDown = false
+    handedWork = async (later) => {
+      await new Promise((resolve) => {
+        later.signal.addEventListener('abort', resolve)
       })
+      // What it writes as it winds down, after the abort: core waits for that too.
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      woundDown = true
+    }
     expect((await host.call('zorb.fill', {}, { caller: pressCaller('zorb') })).ok).toBe(true)
     await Promise.resolve()
     expect(await host.afterIdle(20)).toBe(false)
     host.stop()
     expect(await host.afterIdle(1_000)).toBe(true)
+    expect(woundDown).toBe(true)
     expect(rows).toEqual([
       expect.objectContaining({ action: 'after:zorb.fill', outcome: 'aborted' }),
     ])

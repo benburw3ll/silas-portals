@@ -1057,7 +1057,16 @@ export class PluginHost {
         let outcome = 'ok'
         try {
           signal.throwIfAborted()
-          await abortable(work.run(ctx), signal)
+          const own = work.run(ctx)
+          // Its own end is waited for too (afterIdle, core's stop), so a write it makes as it
+          // winds down after the abort lands before the database closes.
+          this.#trackHanded(
+            own.then(
+              () => undefined,
+              () => undefined,
+            ),
+          )
+          await abortable(own, signal)
         } catch (err) {
           if (signal.aborted) outcome = timedOut(signal) ? 'timeout' : 'aborted'
           else if (err instanceof ActionError) outcome = err.code
@@ -1086,9 +1095,14 @@ export class PluginHost {
           depth: chain.depth,
         })
       })
-      this.#handedRunning.add(running)
-      void running.finally(() => this.#handedRunning.delete(running))
+      this.#trackHanded(running)
     }
+  }
+
+  /** Keeps a piece of handed-over work in hand until it settles: afterIdle waits for it. */
+  #trackHanded(p: Promise<void>): void {
+    this.#handedRunning.add(p)
+    void p.finally(() => this.#handedRunning.delete(p))
   }
 
   /** The code that got the scope failed: what it handed over never starts. */
