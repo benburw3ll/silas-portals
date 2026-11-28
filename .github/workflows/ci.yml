@@ -160,6 +160,7 @@ jobs:
         typecheck,
         test,
         ui-smoke,
+        extension-e2e,
         empty-home,
         secrets,
         changes,
@@ -177,13 +178,14 @@ jobs:
           TYPECHECK: ${{ needs.typecheck.result }}
           TEST: ${{ needs.test.result }}
           SMOKE: ${{ needs.ui-smoke.result }}
+          EXTENSION_E2E: ${{ needs.extension-e2e.result }}
           EMPTY_HOME: ${{ needs.empty-home.result }}
           SECRETS: ${{ needs.secrets.result }}
           DESKTOP: ${{ needs.desktop.result }}
           ADVISORIES: ${{ needs.rust-advisories.result }}
           CODE: ${{ needs.changes.outputs.code }}
         run: |
-          echo "static=$STATIC lint=$LINT typecheck=$TYPECHECK test=$TEST smoke=$SMOKE empty-home=$EMPTY_HOME secrets=$SECRETS desktop=$DESKTOP advisories=$ADVISORIES code=$CODE"
+          echo "static=$STATIC lint=$LINT typecheck=$TYPECHECK test=$TEST smoke=$SMOKE extension-e2e=$EXTENSION_E2E empty-home=$EMPTY_HOME secrets=$SECRETS desktop=$DESKTOP advisories=$ADVISORIES code=$CODE"
           for result in "$STATIC" "$SECRETS"; do
             case "$result" in
               success) ;;
@@ -191,7 +193,7 @@ jobs:
             esac
           done
           # The code jobs may be skipped only for a docs-only PR (changes says code=false).
-          for result in "$LINT" "$TYPECHECK" "$TEST" "$SMOKE" "$EMPTY_HOME"; do
+          for result in "$LINT" "$TYPECHECK" "$TEST" "$SMOKE" "$EXTENSION_E2E" "$EMPTY_HOME"; do
             case "$result" in
               success) ;;
               skipped) [ "$CODE" = false ] || { echo "::error::a code job was skipped on a code change"; exit 1; } ;;
@@ -235,6 +237,39 @@ jobs:
       - if: ${{ !vars.CI_RUNNER }}
         run: pnpm --filter @silas/app exec playwright install --with-deps chromium
       - run: pnpm --filter @silas/app e2e
+
+  # The extension's act with nobody at the PC, in a real Chromium against a local fake Amazon
+  # (apps/extension/e2e, #1337). Playwright's own Chromium is installed on every runner, the
+  # owner's included: branded Chrome no longer loads an unpacked extension from the command line,
+  # so the installed Edge can't stand in. A missing Chromium fails the job, never skips it.
+  extension-e2e:
+    name: extension act (Playwright)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          clean: ${{ !vars.CI_RUNNER }}
+      - name: Clean the kept workspace, keeping node_modules and the Rust target
+        if: ${{ vars.CI_RUNNER }}
+        run: git -c core.longpaths=true clean -ffdx -e node_modules -e target
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        # The owner's runners have pnpm 12 on their PATH; downloading it again cost 8 to 15 s a job.
+        if: ${{ !vars.CI_RUNNER }}
+        with:
+          # Its own folder per runner: several self-hosted runners share one home directory.
+          dest: ${{ runner.tool_cache }}/setup-pnpm
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: ${{ !vars.CI_RUNNER && 'pnpm' || '' }}
+      - run: pnpm install --frozen-lockfile
+      - name: Install Playwright's Chromium (on every runner)
+        run: pnpm --filter @silas/extension exec playwright install ${{ !vars.CI_RUNNER && '--with-deps' || '' }} chromium
+      - run: pnpm --filter @silas/extension e2e
 
   # A first start on a brand-new data home (apps/core/test/empty-home.test.ts): core boots, every
   # read action and job works or asks for its connection, and nothing logs an error. The home

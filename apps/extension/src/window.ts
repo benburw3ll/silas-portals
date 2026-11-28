@@ -70,8 +70,10 @@ export async function openOwnTab(c: WindowChrome, url: string): Promise<ChromeTa
     if (tab !== null) return tab
   }
   // No window open (the browser runs with none): one of its own, which never takes the focus.
-  // Chrome refuses `minimized` with `focused: true`, and takes it with `focused: false`.
-  const made = await windows.create({ url: HOLDER_URL, focused: false, state: 'minimized' })
+  // Chrome refuses `minimized` with `focused: true`, and on Windows opens a normal, inactive
+  // window for `minimized` with `focused: false`; `minimized` alone opens it minimized, and a
+  // minimized window is never the focused one (e2e/act.spec.ts proves it in a real Chromium).
+  const made = await windows.create({ url: HOLDER_URL, state: 'minimized' })
   if (made?.id === undefined) throw new Error('no window')
   await c.storage.session.set({ [OWN_WINDOW_KEY]: made.id })
   return await c.tabs.create({ url, active: false, windowId: made.id })

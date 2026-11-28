@@ -15,6 +15,7 @@ import { actingSites, actor, pruneActs, setActSwitch } from './act.ts'
 import { ACT_HOSTS, BROWSER_HOSTS, DRAWN_HOSTS } from './hosts.gen.ts'
 import { drawer, drawnSites, prune, PROTOCOL, setSwitch, type Gate } from './draw.ts'
 import { answerAsk, HOST_NAME, originOf } from './fetch.ts'
+import { TEST_GRANTS } from './grants.ts'
 import { opener } from './open.ts'
 import { fromOwnPage } from './sender.ts'
 import { load, save } from './store.ts'
@@ -64,7 +65,8 @@ async function tellState(type: 'hello' | 'state'): Promise<void> {
 }
 
 function connect(): void {
-  if (port !== null) return
+  // A test build never reaches a native host, so never a core (grants.ts).
+  if (port !== null || TEST_GRANTS.length > 0) return
   const p = chrome.runtime.connectNative(HOST_NAME)
   port = p
   p.onDisconnect.addListener(() => {
@@ -193,11 +195,25 @@ chrome.runtime.onInstalled.addListener(() => {
 })
 chrome.alarms.create('reconnect', { periodInMinutes: 1 })
 
+/**
+ * A test build only (`build.ts --test-grants`, grants.ts; empty in every real build): its store
+ * switched on as the owner's presses would, and the spec's one way to hand it an act, from the
+ * worker's own context (Playwright's serviceWorker.evaluate), with no native host.
+ */
+async function testBuild(): Promise<void> {
+  for (const host of TEST_GRANTS) {
+    await setSwitch(browser, DRAWN_HOSTS, host, true)
+    await setActSwitch(browser, ACT_HOSTS, await drawnSites(browser, DRAWN_HOSTS), host, true)
+  }
+  Object.assign(globalThis, { silasTest: { act: (m: unknown) => acts.answer(m) } })
+}
+
 void (async () => {
   // A worker that died mid-read or mid-act left its tab open: close it before anything else.
   await drawn.sweep()
   await acts.sweep()
   paused = await load('paused', false)
   lastFetched = await load('lastFetched', {})
+  if (TEST_GRANTS.length > 0) await testBuild()
   connect()
 })()

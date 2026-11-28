@@ -55,12 +55,13 @@ interface ChromeWindow {
 interface ChromeWindows {
   get(windowId: number): Promise<ChromeWindow>
   getAll(filter: { windowTypes: string[] }): Promise<ChromeWindow[]>
-  /** `minimized` only with `focused: false` (Chrome refuses it with `focused: true`). */
-  create(p: {
-    url: string
-    focused: boolean
-    state?: 'minimized' | 'normal'
-  }): Promise<ChromeWindow | undefined>
+  /**
+   * `minimized` with no `focused`: Chrome refuses it with `focused: true`, and on Windows shows a
+   * normal window for it with `focused: false`.
+   */
+  create(
+    p: { url: string; focused: boolean; state?: 'normal' } | { url: string; state: 'minimized' },
+  ): Promise<ChromeWindow | undefined>
   update(windowId: number, p: { focused: boolean; state?: 'normal' }): Promise<unknown>
   remove(windowId: number): Promise<void>
 }

@@ -479,7 +479,7 @@ describe('an act with nobody at the PC (ADR-0079)', () => {
     expect(actedOf(out)).toMatchObject({ code: null, ran: 3 })
     const made = f.calls.filter((x) => x.api === 'windows.create')
     expect(made).toEqual([
-      { api: 'windows.create', args: [{ url: HOLDER_URL, focused: false, state: 'minimized' }] },
+      { api: 'windows.create', args: [{ url: HOLDER_URL, state: 'minimized' }] },
     ])
     const own = f.session.get(OWN_WINDOW_KEY) as number
     expect(f.windows.get(own)).toEqual({ focused: false, state: 'minimized' })

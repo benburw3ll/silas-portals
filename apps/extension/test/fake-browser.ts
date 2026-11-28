@@ -243,13 +243,17 @@ export function fakeBrowser(play: FakeOptions) {
       },
       create: (p) => {
         calls.push({ api: 'windows.create', args: [p] })
-        // Chrome's own rule: a minimized window can't be a focused one.
-        if (p.state === 'minimized' && p.focused) return reject('Invalid value for state')
+        const asked = 'focused' in p ? (p.focused as boolean | undefined) : undefined
+        // Chrome's own rules (e2e/act.spec.ts saw them on Windows): a minimized window can't be a
+        // focused one, and `focused: false` shows it normal, inactive; minimized it is unfocused.
+        if (p.state === 'minimized' && asked === true) return reject('Invalid value for state')
+        const state = p.state === 'minimized' && asked === undefined ? 'minimized' : 'normal'
+        const focused = state === 'minimized' ? false : (asked ?? true)
         const id = nextWindow++
-        if (p.focused) for (const w of windows.values()) w.focused = false
-        windows.set(id, { focused: p.focused, state: p.state ?? 'normal' })
+        if (focused) for (const w of windows.values()) w.focused = false
+        windows.set(id, { focused, state })
         newTab(p.url, id, true)
-        return Promise.resolve({ id, focused: p.focused, state: p.state ?? 'normal' })
+        return Promise.resolve({ id, focused, state })
       },
       update: (id, p) => {
         calls.push({ api: 'windows.update', args: [id, p] })

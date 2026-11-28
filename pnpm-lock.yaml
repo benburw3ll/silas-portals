@@ -359,6 +359,9 @@ importers:
 
   apps/extension:
     devDependencies:
+      '@playwright/test':
+        specifier: 'catalog:'
+        version: 1.64.1
       '@silas/tsconfig':
         specifier: workspace:*
         version: link:../../packages/tsconfig

@@ -6,9 +6,11 @@
   "type": "module",
   "scripts": {
     "build": "node build.ts",
+    "e2e": "playwright test",
     "typecheck": "tsc -p tsconfig.json"
   },
   "devDependencies": {
+    "@playwright/test": "catalog:",
     "@silas/tsconfig": "workspace:*",
     "@types/node": "catalog:",
     "jsdom": "catalog:",
