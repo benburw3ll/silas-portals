@@ -4,7 +4,7 @@ import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
 import { afterEach, describe, expect, it } from 'vitest'
-import { image, list, remove, type Item } from '../contract.ts'
+import { file, image, list, remove, type Item, type Kind } from '../contract.ts'
 import Widget from '../ui/index.tsx'
 
 let client: CoreClient | undefined
@@ -13,25 +13,37 @@ afterEach(() => {
   client?.close()
 })
 
-const item = (n: number): Item => ({
+const item = (n: number, kind: Kind = 'photo', name = ''): Item => ({
   id: `0190a000-0000-7000-8000-00000000000${String(n)}`,
+  kind,
   at: `2026-01-0${String(n)}T10:00:00.000Z`,
   day: `2026-01-0${String(n)}`,
-  mediaType: 'image/jpeg',
+  mediaType: kind === 'photo' ? 'image/jpeg' : kind === 'video' ? 'video/mp4' : 'application/pdf',
+  name,
   width: 800,
   height: 600,
+  seconds: kind === 'video' ? 75 : 0,
   bytes: 120_000,
   caption: '',
   fileName: `2026-01-0${String(n)} 10.00.00-abcd.jpg`,
   inFolder: true,
 })
 
-describe('the Photos widget', () => {
+const countsOf = (items: Item[]) => ({
+  photo: items.filter((i) => i.kind === 'photo').length,
+  video: items.filter((i) => i.kind === 'video').length,
+  file: items.filter((i) => i.kind === 'file').length,
+})
+
+describe('the Files widget', () => {
   it('shows the photos in a grid, and deletes the selected ones after one confirm', async () => {
     let items = [item(3), item(2), item(1)]
     const deleted: string[][] = []
     const mock = new MockCore()
-      .handle(list, () => ({ items, total: items.length }))
+      .handle(list, ({ kind }) => {
+        const of = items.filter((i) => kind === undefined || i.kind === kind)
+        return { items: of, total: of.length, counts: countsOf(items) }
+      })
       .handle(image, () => ({ type: 'image/jpeg', data: 'AAAA' }))
       .handle(remove, ({ ids }) => {
         deleted.push(ids)
@@ -56,5 +68,47 @@ describe('the Photos widget', () => {
       expect(deleted).toEqual([[item(3).id, item(1).id]])
     })
     await screen.findByText('1 photo')
+  })
+
+  it('has Photos, Videos and Files tabs at the top, each listing its own kind (ADR-0078)', async () => {
+    const items = [item(4, 'file', 'example form.pdf'), item(3, 'video'), item(2), item(1)]
+    const asked: (Kind | undefined)[] = []
+    const mock = new MockCore()
+      .handle(list, ({ kind }) => {
+        asked.push(kind)
+        const of = items.filter((i) => kind === undefined || i.kind === kind)
+        return { items: of, total: of.length, counts: countsOf(items) }
+      })
+      .handle(image, () => ({ type: 'image/jpeg', data: 'AAAA' }))
+      .handle(file, () => ({
+        type: 'application/octet-stream',
+        name: 'example form.pdf',
+        data: 'AAAA',
+      }))
+    client = mock.client({ plugin: 'photos' })
+    render(
+      <CoreProvider client={client}>
+        <Widget />
+      </CoreProvider>,
+    )
+    await screen.findByText('2 photos')
+    const tabs = screen.getByRole('group', { name: 'Kind' })
+    const tab = (name: RegExp) => screen.getByRole('button', { name })
+    expect(tabs.textContent).toBe('Photos2Videos1Files1')
+    expect(tab(/^Photos/).getAttribute('aria-pressed')).toBe('true')
+
+    fireEvent.click(tab(/^Videos/))
+    await screen.findByText('1 video')
+    expect(screen.getByRole('button', { name: 'Video from Sat 1/3' }).textContent).toContain('1:15')
+
+    fireEvent.click(tab(/^Files/))
+    await screen.findByText('1 file')
+    // A file opens to what it is and Save: its contents are never shown.
+    fireEvent.click(screen.getByRole('button', { name: 'example form.pdf' }))
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(false)
+    })
+    expect(screen.queryByRole('img')).toBeNull()
+    expect(asked).toEqual(expect.arrayContaining(['photo', 'video', 'file']))
   })
 })

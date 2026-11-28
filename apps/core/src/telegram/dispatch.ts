@@ -107,6 +107,13 @@ import {
   SentPhoto,
 } from './photos.ts'
 import { fetchCapped } from './download.ts'
+import {
+  FILE_FAILED_LINE,
+  FILE_TOO_BIG_LINE,
+  incomingFile,
+  MAX_FILE_BYTES,
+  type SentFile,
+} from './files.ts'
 import { MAX_VOICE_BYTES, type VoiceSettings } from '../ai/transcribe.ts'
 import {
   forClaims,
@@ -1017,6 +1024,47 @@ export class TelegramDispatch {
     }
     const image = { mediaType: photo.mediaType, data: photo.data }
     return await this.#ask(chat, photoNote(said), signal, sent.quoted, think, null, after, image)
+  }
+
+  /** Whether a portal keeps videos and files (ADR-0078): only then is one fetched at all. */
+  keepsFiles(): boolean {
+    return this.#commands?.keepsFiles() === true
+  }
+
+  /**
+   * A video or file from the allowed chat, while a portal keeps them (ADR-0078): fetched under
+   * MAX_FILE_BYTES and handed to that portal, whose one line is the reply. Forwarded or late, it
+   * is kept all the same: keeping acts on nothing else. No claim, no Silas and no AI see it; its
+   * caption stays with the file.
+   */
+  async file(chat: number, sent: SentFile, signal: AbortSignal): Promise<void> {
+    const t0 = performance.now()
+    const name = { command: 'file', via: sent.kind }
+    const say = async (text: string) => {
+      await deliver(this.#client, chat, { text }, this.#log)
+    }
+    const commands = this.#commands
+    if (commands === null) return
+    const fetched = await fetchCapped(
+      this.#client,
+      sent.file.file_id,
+      sent.file.file_size,
+      MAX_FILE_BYTES,
+      signal,
+    )
+    const ms = () => Math.round(performance.now() - t0)
+    if (!fetched.ok) {
+      const error = fetched.why === 'failed' ? errorName(fetched.error) : undefined
+      this.#log.info({ ...name, ok: false, why: fetched.why, error, ms: ms() }, 'telegram file')
+      await say(fetched.why === 'too-big' ? FILE_TOO_BIG_LINE : FILE_FAILED_LINE)
+      return
+    }
+    const line = await commands.keepFile(incomingFile(sent, fetched.data), signal)
+    this.#log.info(
+      { ...name, ok: line !== null, bytes: fetched.data.length, ms: ms() },
+      'telegram file',
+    )
+    await say(line ?? FILE_FAILED_LINE)
   }
 
   /**

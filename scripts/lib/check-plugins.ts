@@ -18,7 +18,7 @@ import {
 } from '../../packages/sdk/src/manifest.ts'
 import { sceneProblems } from '../../packages/sdk/src/glance.ts'
 import { ACTION_RISKS, namesDeletion } from '../../packages/sdk/src/action.ts'
-import { PHOTO_KEEPERS } from '../../packages/sdk/src/plugin.ts'
+import { FILE_KEEPERS, PHOTO_KEEPERS } from '../../packages/sdk/src/plugin.ts'
 import { mayRunService } from '../../packages/sdk/src/service.ts'
 import { sharedHelperProblems } from './check-shared-helpers.ts'
 
@@ -377,6 +377,7 @@ export interface LoadedPlugin {
   glance?: unknown
   service?: unknown
   keepPhoto?: unknown
+  keepFile?: unknown
   events?: readonly { topic?: unknown }[]
   migrations?: URL | null
   actions?: readonly {
@@ -650,6 +651,19 @@ export function keepPhotoProblems(def: LoadedPlugin): string[] {
 }
 
 /**
+ * A portal that keeps every video and file the owner sends (ADR-0078) is on FILE_KEEPERS: it
+ * holds whatever comes, so a new one needs its own ADR first.
+ */
+export function keepFileProblems(def: LoadedPlugin): string[] {
+  if (def.keepFile === undefined || def.keepFile === null) return []
+  const id = String(def.manifest?.id)
+  if (FILE_KEEPERS.includes(id)) return []
+  return [
+    `definePlugin() has a \`keepFile\`, but "${id}" is not on FILE_KEEPERS (packages/sdk/src/plugin.ts): a keeper holds every file the owner sends, so a new one needs its own ADR first (ADR-0078)`,
+  ]
+}
+
+/**
  * An action whose name says it deletes carries `risk: 'delete'`, so Silas never offers to let it
  * run without asking (#515); a `risk` is one of ACTION_RISKS.
  */
@@ -765,6 +779,7 @@ export async function checkDefinition(dir: string, id: string): Promise<string[]
   problems.push(...sizesPresenceProblems(def, await exists(join(dir, 'ui', 'index.tsx'))))
   problems.push(...serviceProblems(def))
   problems.push(...keepPhotoProblems(def))
+  problems.push(...keepFileProblems(def))
   problems.push(...riskProblems(def))
   problems.push(...labelProblems(def))
   problems.push(

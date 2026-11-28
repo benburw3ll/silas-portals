@@ -2,7 +2,7 @@
 // way back to today, then its rows in the server's order. Today reads the board: the open tasks
 // planned for today, then the ones carried from earlier days as one muted group (Keep all,
 // Backlog all), then the ones ticked today, still ticked. Another day reads todo.days. The
-// Backlog: the open tasks on no day, each with its length and a one-press start.
+// Backlog: the open tasks on no day. A timer starts from a row's moves, never from the row.
 import { Button, Num } from '@silas/ui'
 import { useContext, useId, type CSSProperties } from 'react'
 import { settle, type Board, type Task } from '../contract.ts'
@@ -20,7 +20,7 @@ import {
   weekHead,
   weekHeadLine,
 } from './styles.ts'
-import { addDays, backlogOf, dateWords, dayHeader, picksOf, todaysTasks } from './time.ts'
+import { addDays, backlogOf, dateWords, dayHeader, todaysTasks } from './time.ts'
 
 const head: CSSProperties = {
   display: 'flex',
@@ -40,16 +40,6 @@ const dayTitle: CSSProperties = {
   textOverflow: 'ellipsis',
 }
 const step: CSSProperties = { ...quiet, ...iconButton, fontSize: 16 }
-
-/**
- * The one gold Start of today: the rotation's first pick that is on today's own list (not a
- * carried one), else the first such row. None while a timer runs: then the timer's Done is it.
- */
-function primaryOf(b: Board, open: readonly Task[]): string | undefined {
-  if (b.running !== null) return undefined
-  const mine = new Set(open.map((t) => t.id))
-  return picksOf(b).find((t) => mine.has(t.id))?.id ?? open[0]?.id
-}
 
 /** The carried tasks: one compact, muted group with Keep all and Backlog all. Never red. */
 function Carried(props: { tasks: Task[]; b: Board; pointed: string | null; stacked: boolean }) {
@@ -130,14 +120,7 @@ export function TodayRows(props: {
   return (
     <>
       {open.length > 0 && (
-        <Rows
-          tasks={open}
-          b={b}
-          place="today"
-          primaryId={primaryOf(b, open)}
-          pointed={pointed}
-          stacked={stacked}
-        />
+        <Rows tasks={open} b={b} place="today" pointed={pointed} stacked={stacked} />
       )}
       {open.length === 0 && ticked.length > 0 && carried.length === 0 && (
         <p style={muted}>All clear for today.</p>

@@ -1,21 +1,27 @@
-// Photos on the server (ADR-0041): every photo a door fetched reaches keepPhoto, before any claim,
-// and is kept as a blob with a row, and as a plain file in the owner's folder when they set one
-// (`cli plugins folder photos <folder>`). A photo with no caption is claimed as a fallback, so it
-// goes nowhere else; the reply only says it was saved. No AI anywhere here.
+// Files on the server (ADR-0041, ADR-0078): every photo a door fetched reaches keepPhoto, before
+// any claim, and every video and file reaches keepFile; each is kept as a blob with a row, and as
+// a plain file in the owner's folder when they set one (`cli plugins folder photos <folder>`). A
+// photo with no caption is claimed as a fallback, so it goes nowhere else; the reply only says it
+// was saved. A file that isn't a photo or an MP4 is kept as opaque bytes: never opened, only
+// handed back to be saved. No AI anywhere here.
 import {
   ActionError,
+  ANY_BLOB_TYPES,
   defineCommand,
   definePlugin,
+  FILE_BLOB_TYPE,
   IMAGE_BLOB_TYPES,
   implement,
   OWN_FOLDER,
   READY,
+  type BlobType,
+  type IncomingFile,
   type IncomingPhoto,
   type PluginContext,
 } from '@silas/sdk'
 import { count, desc, eq, inArray } from 'drizzle-orm'
 import { randomBytes } from 'node:crypto'
-import { image, kept, list, remove, updated, type Item } from '../contract.ts'
+import { file, image, Kind, kept, list, remove, updated, type Item } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { photosGlance } from './glance.ts'
 import { items } from './schema.ts'
@@ -34,18 +40,39 @@ function uuidv7(at: Date): string {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`
 }
 
+/** What a door's non-video file may be kept as: a picture sent as a file, else opaque bytes. */
+const NOT_VIDEO_TYPES: readonly BlobType[] = [...IMAGE_BLOB_TYPES, FILE_BLOB_TYPE]
+
 const EXTENSIONS: Record<string, string> = {
   'image/jpeg': 'jpg',
   'image/png': 'png',
   'image/gif': 'gif',
   'image/webp': 'webp',
+  'video/mp4': 'mp4',
 }
 
 /**
- * A kept photo's file name: when it came, in the owner's time zone, then four hex characters so
- * two in the same second differ ("2026-01-02 09.05.07-3fa1.jpg"). Sorts by time in a folder.
+ * Extensions Windows runs on a double-click: a copy in the owner's folder never gets one, since
+ * it carries no "downloaded from the internet" mark to warn first. Such a file is kept as `.bin`.
  */
-export function fileNameOf(at: Date, timeZone: string, mediaType: string): string {
+const RUNS: ReadonlySet<string> = new Set(
+  'exe com scr pif lnk url bat cmd ps1 psm1 vbs vbe js jse wsf wsh hta msi msp cpl reg jar appref-ms'.split(
+    ' ',
+  ),
+)
+
+/** A file's own extension from its name, letters and digits only, or "bin" (and for RUNS). */
+export const extensionOf = (name: string): string => {
+  const ext = /\.([a-z0-9]{1,8})$/i.exec(name)?.[1]?.toLowerCase()
+  return ext === undefined || RUNS.has(ext) ? 'bin' : ext
+}
+
+/**
+ * A kept item's file name: when it came, in the owner's time zone, then four hex characters so
+ * two in the same second differ ("2026-01-02 09.05.07-3fa1.jpg"). Sorts by time in a folder. A
+ * file that isn't a photo or MP4 keeps its own extension (`ext`), so it opens as what it is.
+ */
+export function fileNameOf(at: Date, timeZone: string, mediaType: string, ext?: string): string {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone,
     year: 'numeric',
@@ -58,16 +85,19 @@ export function fileNameOf(at: Date, timeZone: string, mediaType: string): strin
   }).formatToParts(at)
   const part = (type: string) => parts.find((p) => p.type === type)?.value ?? '00'
   const stamp = `${part('year')}-${part('month')}-${part('day')} ${part('hour')}.${part('minute')}.${part('second')}`
-  return `${stamp}-${randomBytes(2).toString('hex')}.${EXTENSIONS[mediaType] ?? 'jpg'}`
+  return `${stamp}-${randomBytes(2).toString('hex')}.${ext ?? EXTENSIONS[mediaType] ?? 'jpg'}`
 }
 
 const toItem = (r: typeof items.$inferSelect): Item => ({
   id: r.id,
+  kind: Kind.catch('file').parse(r.kind),
   at: r.createdAt,
   day: r.day,
   mediaType: r.mediaType,
+  name: r.name,
   width: r.width,
   height: r.height,
+  seconds: r.seconds,
   bytes: r.bytes,
   caption: r.caption,
   fileName: r.fileName,
@@ -79,35 +109,101 @@ async function totalOf(ctx: PluginContext): Promise<number> {
   return row?.n ?? 0
 }
 
-async function countOn(ctx: PluginContext, day: string): Promise<number> {
-  const [row] = await ctx.db.select({ n: count() }).from(items).where(eq(items.day, day))
-  return row?.n ?? 0
+/** How many of each kind are kept. */
+async function countsOf(ctx: PluginContext): Promise<Record<Kind, number>> {
+  const rows = await ctx.db.select({ kind: items.kind, n: count() }).from(items).groupBy(items.kind)
+  const counts = { photo: 0, video: 0, file: 0 }
+  for (const r of rows) counts[Kind.catch('file').parse(r.kind)] += r.n
+  return counts
+}
+
+/** How many of each kind came on `day`. */
+async function countsOn(ctx: PluginContext, day: string): Promise<Record<Kind, number>> {
+  const rows = await ctx.db
+    .select({ kind: items.kind, n: count() })
+    .from(items)
+    .where(eq(items.day, day))
+    .groupBy(items.kind)
+  const counts = { photo: 0, video: 0, file: 0 }
+  for (const r of rows) counts[Kind.catch('file').parse(r.kind)] += r.n
+  return counts
+}
+
+const NOUNS: Record<Kind, [string, string]> = {
+  photo: ['photo', 'photos'],
+  video: ['video', 'videos'],
+  file: ['file', 'files'],
+}
+
+/** "2 photos and 1 file", or "" for none. */
+export function countWords(counts: Record<Kind, number>): string {
+  const parts = Kind.options.flatMap((k) => {
+    const n = counts[k]
+    return n === 0 ? [] : [`${String(n)} ${NOUNS[k][n === 1 ? 0 : 1]}`]
+  })
+  if (parts.length <= 1) return parts.join('')
+  return `${parts.slice(0, -1).join(', ')} and ${parts.at(-1) ?? ''}`
+}
+
+/** What one keep stores: the bytes and how the row describes them. */
+interface Keeping {
+  /** What the door said it is; a photo is stored only as an image. The bytes decide the tab. */
+  kind: Kind
+  data: Uint8Array
+  name: string
+  mediaType: string
+  width: number
+  height: number
+  seconds: number
+  caption: string
 }
 
 /**
- * Keeps a door's photo (ADR-0041): its bytes as a blob, a copy in the folders, and a row. The
- * same bytes again change nothing. True when it was new.
+ * Keeps a photo, video or file (ADR-0041, ADR-0078): its bytes as a blob, a copy in the folders,
+ * and a row. The same bytes again change nothing. True when it was new.
  */
-export async function keep(photo: IncomingPhoto, ctx: PluginContext): Promise<boolean> {
-  const blob = await ctx.blobs.put(photo.data, { types: IMAGE_BLOB_TYPES })
+async function store(k: Keeping, ctx: PluginContext): Promise<boolean> {
+  // An MP4 is a video only when Telegram says so: an .m4a or a .mov shares its `ftyp` header, and
+  // the widget can't be sure to play those, so they are files.
+  const types =
+    k.kind === 'photo'
+      ? IMAGE_BLOB_TYPES
+      : k.mediaType === 'video/mp4'
+        ? ANY_BLOB_TYPES
+        : NOT_VIDEO_TYPES
+  const blob = await ctx.blobs.put(k.data, { types })
   const [known] = await ctx.db.select({ id: items.id }).from(items).where(eq(items.blobId, blob.id))
   if (known !== undefined) return false
   const now = ctx.now()
   const at = now.toISOString()
-  const fileName = fileNameOf(now, ctx.owner().timeZone, blob.type)
-  const results = await ctx.exports.write(fileName, photo.data)
+  const opaque = blob.type === FILE_BLOB_TYPE
+  // The tab follows the bytes: a picture sent as a file is a photo, an MP4 a video, and a
+  // "video" in a form the widget can't play a file.
+  const kind: Kind = opaque ? 'file' : blob.type === 'video/mp4' ? 'video' : 'photo'
+  // A photo or MP4's type is its bytes'; any other file's is Telegram's word, kept to show only.
+  const mediaType = opaque ? k.mediaType.slice(0, 120) : blob.type
+  const fileName = fileNameOf(
+    now,
+    ctx.owner().timeZone,
+    blob.type,
+    opaque ? extensionOf(k.name) : undefined,
+  )
+  const results = await ctx.exports.write(fileName, k.data)
   const inFolder = results.some((r) => r.folder === OWN_FOLDER && r.status !== 'failed')
   const id = uuidv7(now)
   const added = await ctx.db
     .insert(items)
     .values({
       id,
+      kind,
       blobId: blob.id,
-      mediaType: blob.type,
-      width: photo.width,
-      height: photo.height,
+      mediaType,
+      name: k.name,
+      seconds: k.seconds,
+      width: k.width,
+      height: k.height,
       bytes: blob.bytes,
-      caption: photo.caption,
+      caption: k.caption,
       source: 'telegram',
       fileName,
       inFolder,
@@ -118,21 +214,37 @@ export async function keep(photo: IncomingPhoto, ctx: PluginContext): Promise<bo
     .onConflictDoNothing({ target: items.blobId })
     .returning({ id: items.id })
   if (added.length === 0) {
-    // The same photo arrived twice at once and the other arrival's row won: its file is the
+    // The same bytes arrived twice at once and the other arrival's row won: its file is the
     // kept one, so this file would be one no row points to.
     await ctx.exports.remove(fileName)
     return false
   }
-  ctx.log.info({ bytes: blob.bytes, inFolder }, 'photo kept')
+  ctx.log.info({ kind, bytes: blob.bytes, inFolder }, 'item kept')
   ctx.emit(updated, { total: await totalOf(ctx), at })
   ctx.emit(kept, { id, at })
   return true
 }
 
-/** The portal master's daily line (ADR-0025): how many photos came that day, from its table. */
+/** Keeps a door's photo (ADR-0041). True when it was new. */
+export async function keep(photo: IncomingPhoto, ctx: PluginContext): Promise<boolean> {
+  return await store(
+    { kind: 'photo', name: '', seconds: 0, ...photo, mediaType: photo.mediaType },
+    ctx,
+  )
+}
+
+/** Keeps a door's video or file (ADR-0078) and says so in one line. */
+export async function keepFile(f: IncomingFile, ctx: PluginContext): Promise<string> {
+  const isNew = await store(f, ctx)
+  const today = countWords(await countsOn(ctx, ctx.dayOf()))
+  const noun = f.kind === 'video' ? 'video' : 'file'
+  return isNew ? `Saved to Files (${today} today).` : `That ${noun} is in Files already.`
+}
+
+/** The portal master's daily line (ADR-0025): what came that day, by kind, from its table. */
 const dailyLine = async (day: string, ctx: PluginContext) => {
-  const n = await countOn(ctx, day)
-  return n === 0 ? null : `${String(n)} photo${n === 1 ? '' : 's'} kept.`
+  const words = countWords(await countsOn(ctx, day))
+  return words === '' ? null : `${words} kept.`
 }
 
 /** "3 min ago"-free: the day and time a photo came, in the owner's time zone. */
@@ -152,15 +264,19 @@ export default definePlugin({
   keepPhoto: async (photo, ctx) => {
     await keep(photo, ctx)
   },
+  keepFile,
   actions: [
-    implement(list, async ({ limit, offset }, ctx) => {
+    implement(list, async ({ kind, limit, offset }, ctx) => {
       const rows = await ctx.db
         .select()
         .from(items)
+        .where(kind === undefined ? undefined : eq(items.kind, kind))
         .orderBy(desc(items.createdAt), desc(items.id))
         .limit(limit)
         .offset(offset)
-      return { items: rows.map(toItem), total: await totalOf(ctx) }
+      const counts = await countsOf(ctx)
+      const total = kind === undefined ? counts.photo + counts.video + counts.file : counts[kind]
+      return { items: rows.map(toItem), total, counts }
     }),
     implement(image, async ({ id }, ctx) => {
       const [row] = await ctx.db
@@ -170,6 +286,19 @@ export default definePlugin({
       const blob = row === undefined ? null : await ctx.blobs.get(row.blobId)
       if (blob === null) throw new ActionError('not_found', 'That photo is gone.', 404)
       return { type: blob.type, data: Buffer.from(blob.data).toString('base64') }
+    }),
+    implement(file, async ({ id }, ctx) => {
+      const [row] = await ctx.db
+        .select({ blobId: items.blobId, name: items.name, fileName: items.fileName })
+        .from(items)
+        .where(eq(items.id, id))
+      const blob = row === undefined ? null : await ctx.blobs.get(row.blobId)
+      if (row === undefined || blob === null) {
+        throw new ActionError('not_found', 'That file is gone.', 404)
+      }
+      // Its bytes as they came, to be played (an MP4) or saved: never shown as a page.
+      const name = row.name === '' ? row.fileName : row.name
+      return { type: blob.type, name, data: Buffer.from(blob.data).toString('base64') }
     }),
     implement(remove, async ({ ids }, ctx) => {
       const rows = await ctx.db.select().from(items).where(inArray(items.id, ids))
@@ -187,7 +316,7 @@ export default definePlugin({
         await ctx.exports.remove(r.fileName)
       }
       const total = await totalOf(ctx)
-      ctx.log.info({ deleted: rows.length }, 'photos deleted')
+      ctx.log.info({ deleted: rows.length }, 'items deleted')
       if (rows.length > 0) ctx.emit(updated, { total, at: ctx.now().toISOString() })
       return { deleted: rows.length, total }
     }),
@@ -196,11 +325,12 @@ export default definePlugin({
   commands: [
     defineCommand({
       command: 'photos',
-      description: 'How many photos are kept. Send a photo with no caption to keep it here',
+      description:
+        'What Files keeps. Send a photo with no caption, a video or a file to keep it here',
       run: async (_arg, ctx) => {
         const total = await totalOf(ctx)
-        const how = 'Send a photo with no caption to keep it here.'
-        if (total === 0) return { text: `**Photos:** none kept yet. ${how}` }
+        const how = 'Send a photo with no caption, a video or a file to keep it here.'
+        if (total === 0) return { text: `**Files:** none kept yet. ${how}` }
         const [newest] = await ctx.db
           .select({ at: items.createdAt })
           .from(items)
@@ -208,7 +338,8 @@ export default definePlugin({
           .limit(1)
         const when =
           newest === undefined ? '' : `, the newest ${whenOf(newest.at, ctx.owner().timeZone)}`
-        return { text: `**Photos:** ${String(total)} kept${when}. ${how}` }
+        const words = countWords(await countsOf(ctx))
+        return { text: `**Files:** ${words} kept${when}. ${how}` }
       },
       // A photo with no caption is the owner's "keep this" (ADR-0041): asked after every other
       // portal's claim, so an ask a portal has open still gets its answer.
@@ -218,8 +349,8 @@ export default definePlugin({
         run: async (_arg, photo, ctx) => {
           // keepPhoto already kept it; this keeps it when that failed, and changes nothing else.
           await keep(photo, ctx)
-          const today = await countOn(ctx, ctx.dayOf())
-          return { text: `Saved to Photos (${String(today)} today).` }
+          const today = countWords(await countsOn(ctx, ctx.dayOf()))
+          return { text: `Saved to Files (${today} today).` }
         },
       },
     }),

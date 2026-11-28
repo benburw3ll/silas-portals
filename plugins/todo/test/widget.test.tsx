@@ -25,6 +25,7 @@ import {
   resume,
   settle,
   shrink,
+  shrinkDraft,
   skip,
   start,
   stop,
@@ -226,7 +227,7 @@ const dayTitle = (container: HTMLElement) =>
   container.querySelector('[data-day-title]')?.textContent ?? ''
 
 describe('the To-do widget at the pane width', () => {
-  it("shows today's list with each row's length and the Backlog, and steps one day at a time", async () => {
+  it("shows today's list and the Backlog, with no start on any row, and steps one day at a time", async () => {
     atWidth(PANE)
     const core = coreWith()
     const { container } = show(core, createElement(Widget))
@@ -238,26 +239,18 @@ describe('the To-do widget at the pane width', () => {
     const backlogCol = container.querySelector<HTMLElement>('[data-col="backlog"]')
     if (dayCol === null || backlogCol === null) throw new Error('no columns')
     expect(dayTitle(container)).toMatch(/^Today/)
-    // Today: the first open row carries the one gold start; every other row shows its length.
-    expect(within(dayCol).getByRole('button', { name: 'Start timer · 15 min' })).toBeTruthy()
-    const second = within(dayCol).getByRole('button', {
-      name: 'Start timer on Second example · 10 min',
-    })
-    expect(second.textContent).toBe('10 min')
-    // The Backlog beside it, its rows with no start of their own (it is in their moves), and
-    // nothing from the Backlog on today.
+    // No row carries a start of its own, on today or in the Backlog: a timer starts from a row's
+    // moves. Nothing from the Backlog is on today.
+    expect(within(dayCol).getByText('Second example')).toBeTruthy()
     expect(within(backlogCol).getByText('Backlog example')).toBeTruthy()
-    expect(within(backlogCol).queryByRole('button', { name: /^Start timer/ })).toBeNull()
+    expect(container.querySelector('[data-task]')).not.toBeNull()
+    expect(screen.queryByRole('button', { name: /^Start timer/ })).toBeNull()
     expect(within(dayCol).queryByText('Backlog example')).toBeNull()
-    expect(container.querySelectorAll('[data-primary]')).toHaveLength(1)
 
     // The next day, read from todo.days, then back past today to the day before.
     fireEvent.click(screen.getByRole('button', { name: 'Next day' }))
     expect(dayTitle(container)).toMatch(/^Tomorrow/)
     await screen.findByText('Tomorrow example')
-    expect(
-      screen.getByRole('button', { name: 'Start timer on Tomorrow example · 45 min' }),
-    ).toBeTruthy()
     expect(screen.queryByText('Example task')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Previous day' }))
     expect(dayTitle(container)).toMatch(/^Today/)
@@ -330,10 +323,6 @@ describe('the To-do widget at the pane width', () => {
     await waitFor(() => {
       expect(callsOf(core, 'todo.start')).toEqual([{ id: 't3', minutes: 45 }])
     })
-    // A day's row keeps its own start.
-    expect(
-      screen.getByRole('button', { name: 'Start timer on Second example · 10 min' }),
-    ).toBeTruthy()
   })
 
   it('renames, changes the length, moves to another day or the Backlog, and drops from a row', async () => {
@@ -346,6 +335,7 @@ describe('the To-do widget at the pane width', () => {
       }))
       .handle(plan, ({ day }) => ({ ...second, day: day ?? null }))
       .handle(skip, () => ({ task: second, next: null }))
+      .handle(shrinkDraft, () => ({ steps: [{ title: 'Example step', minutes: 5 }] }))
       .handle(shrink, () => ({ steps: [], removed: 't2' }))
       .handle(remove, () => ({ removed: true }))
     const { container } = show(core, createElement(Widget))
@@ -390,10 +380,13 @@ describe('the To-do widget at the pane width', () => {
       expect(callsOf(core, 'todo.skip')).toEqual([{ id: 't2' }])
     })
     row = await more()
+    // Shrink it asks for steps and shows them for review; Cancel splits nothing.
     fireEvent.click(row.getByRole('button', { name: 'Shrink it' }))
-    await waitFor(() => {
-      expect(callsOf(core, 'todo.shrink')).toEqual([{ id: 't2' }])
-    })
+    const review = await screen.findByRole('dialog', { name: 'Split “Second example”' })
+    expect(callsOf(core, 'todo.shrinkDraft')).toEqual([{ id: 't2' }])
+    fireEvent.click(within(review).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(callsOf(core, 'todo.shrink')).toEqual([])
     row = await more()
     fireEvent.click(row.getByRole('button', { name: 'Drop' }))
     await waitFor(() => {
@@ -408,6 +401,50 @@ describe('the To-do widget at the pane width', () => {
     fireEvent.keyDown(name, { key: 'Enter' })
     await waitFor(() => {
       expect(callsOf(core, 'todo.update')[1]).toEqual({ id: 't2', title: 'Renamed example' })
+    })
+  })
+
+  it("splits a task only once the owner confirms Claude's steps, as the owner changed them", async () => {
+    atWidth(PANE)
+    const core = coreWith()
+      .handle(shrinkDraft, () => ({
+        steps: [
+          { title: 'Example first step', minutes: 5 },
+          { title: 'Example made-up step', minutes: 10 },
+        ],
+      }))
+      .handle(shrink, () => ({ steps: [], removed: 't2' }))
+    const { container } = show(core, createElement(Widget))
+    fireEvent.click(await screen.findByRole('button', { name: 'More for Second example' }))
+    fireEvent.click(within(rowOf(container, 't2')).getByRole('button', { name: 'Shrink it' }))
+    const review = await screen.findByRole('dialog', { name: 'Split “Second example”' })
+    // Change the first, remove the second, add one of the owner's own.
+    fireEvent.change(within(review).getByRole('textbox', { name: 'Step 1' }), {
+      target: { value: 'Example changed step' },
+    })
+    fireEvent.change(within(review).getByRole('spinbutton', { name: 'Minutes for step 1' }), {
+      target: { value: '15' },
+    })
+    fireEvent.click(within(review).getByRole('button', { name: 'Remove step 2' }))
+    fireEvent.click(within(review).getByRole('button', { name: '+ Add a step' }))
+    fireEvent.change(within(review).getByRole('textbox', { name: 'Step 2' }), {
+      target: { value: 'Example own step' },
+    })
+    expect(callsOf(core, 'todo.shrink')).toEqual([])
+    fireEvent.click(within(review).getByRole('button', { name: 'Confirm split' }))
+    await waitFor(() => {
+      expect(callsOf(core, 'todo.shrink')).toEqual([
+        {
+          id: 't2',
+          steps: [
+            { title: 'Example changed step', minutes: 15 },
+            { title: 'Example own step', minutes: 10 },
+          ],
+        },
+      ])
+    })
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull()
     })
   })
 
@@ -466,9 +503,8 @@ describe('the To-do widget at the pane width', () => {
         screen.getByRole('checkbox', { name: 'Done: Example task' }).getAttribute('aria-checked'),
       ).toBe('true')
     })
-    // Still on today's list, ticked, and the gold start moved to the next open row.
+    // Still on today's list, ticked.
     expect(container.querySelector('[data-col="day"] [data-task="t1"]')).not.toBeNull()
-    expect(screen.getByRole('button', { name: 'Start timer · 10 min' })).toBeTruthy()
     fireEvent.click(screen.getByRole('checkbox', { name: 'Done: Example task' }))
     await waitFor(() => {
       expect(
@@ -484,11 +520,8 @@ describe('the To-do widget at the pane width', () => {
     const core = coreWith().handle(settle, () => ({ settled: 1 }))
     const { container } = show(core, createElement(Widget))
     const group = await screen.findByRole('region', { name: 'From earlier days' })
-    // Muted rows inside one group, after today's own, still with their start.
+    // Muted rows inside one group, after today's own.
     expect(within(group).getByText('Carried example')).toBeTruthy()
-    expect(
-      within(group).getByRole('button', { name: 'Start timer on Carried example · 15 min' }),
-    ).toBeTruthy()
     expect(container.querySelectorAll('[data-carried] [data-task]')).toHaveLength(1)
     fireEvent.click(within(group).getByRole('button', { name: 'Keep all' }))
     await waitFor(() => {
@@ -512,8 +545,7 @@ describe('the timer strip', () => {
     await waitFor(() => {
       expect(container.querySelector('[data-until]')?.textContent).toBe('until 14:35')
     })
-    // While a block runs, no row offers the gold start, and its own row says so.
-    expect(container.querySelector('[data-primary]')).toBeNull()
+    // While a block runs, its own row says so.
     expect(within(rowOf(container, 't1')).getByText('on the timer')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Stop here' }))
     await waitFor(() => {

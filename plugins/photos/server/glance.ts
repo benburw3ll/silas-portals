@@ -1,7 +1,7 @@
-// Photos's own `line` view (#1272): what the console's rail says for it. Core's free line is the
+// Files's own `line` view (#1272): what the console's rail says for it. Core's free line is the
 // day's daily line, else "No data yet", so a portal holding photos read as empty on any day none
 // came. This line says the day's line when the day has one (dailyLine itself stays the day's only,
-// for the daily summary), else how many photos are kept and the day the newest came. Null with
+// for the daily summary), else how many photos, videos and files are kept and the day the newest came. Null with
 // none kept, which core shows as "No data yet". It reads the portal's own table and writes
 // nothing; a count and a day only, never a caption.
 import { FREE_LINE_VIEW, type GlanceHook, type LineGlance, type PluginContext } from '@silas/sdk'
@@ -19,7 +19,7 @@ export function daysAgo(days: number): string {
   return `${String(Math.floor(days / 30))} months ago`
 }
 
-/** Where Photos stands on a day with none of its own: the count kept, and when the newest came. */
+/** Where Files stands on a day with none of its own: the count kept, and when the newest came. */
 export async function standingLine(ctx: PluginContext): Promise<LineGlance | null> {
   const [row] = await ctx.db.select({ n: count(), day: max(items.day) }).from(items)
   const n = row?.n ?? 0
@@ -27,7 +27,7 @@ export async function standingLine(ctx: PluginContext): Promise<LineGlance | nul
   if (n === 0 || newest === null) return null
   const days = Math.round((Date.parse(ctx.dayOf()) - Date.parse(newest)) / DAY_MS)
   return {
-    value: `${String(n)} ${n === 1 ? 'photo' : 'photos'}`,
+    value: `${String(n)} kept`,
     state: `Newest ${daysAgo(days)}`,
     tone: 'neutral',
   }

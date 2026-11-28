@@ -476,46 +476,8 @@ button.ticker {
   cursor: default;
 }
 
-/* The row's short value, in the room the name leaves: words in the UI face, each number in the
-   number face (Num), a bare figure wholly in it. */
-.value {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  font-size: 11.5px;
-  color: var(--wb-text-muted);
-  text-align: right;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* In a value's place, when a portal wants the owner and has no few words for why. */
-.flag {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  margin-left: auto;
-  border-radius: 50%;
-  background: currentColor;
-}
-
-/* Changed since its portal was last opened (#1300): a dot after the value, or in its place, in
-   the row's tone (warn and bad below, good here) or the accent. No count and no motion; it stands
-   in for the flag, so a row never shows two. */
-.changed {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  margin-left: auto;
-  border-radius: 50%;
-  background: currentColor;
-  color: var(--wb-tone-info);
-}
-
-.changed[data-tone='good'] {
-  color: var(--wb-tone-good);
-}
-
+/* A row is its glyph and name alone (the owner, 2026-11-27: a value or dot on every row was
+   clutter). The tones below colour the chip's list, which still says why a portal wants the owner. */
 .root [data-tone='warn'] {
   color: var(--wb-tone-warn);
 }

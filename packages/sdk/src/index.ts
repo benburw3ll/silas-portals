@@ -85,10 +85,14 @@ export {
   type ConditionOp,
 } from './automation.ts'
 export {
+  ANY_BLOB_TYPES,
   BLOB_ID,
   BLOB_TYPES,
   blobExtension,
+  blobTypeFor,
   blobTypesMessage,
+  DEFAULT_BLOB_TYPES,
+  FILE_BLOB_TYPE,
   IMAGE_BLOB_TYPES,
   isImageBlobType,
   MAX_BLOB_BYTES,
@@ -167,6 +171,7 @@ export {
   type CommandDef,
   type CommandPhoto,
   type CommandReply,
+  type IncomingFile,
   type IncomingPhoto,
   type PhotoClaim,
 } from './command.ts'
@@ -318,8 +323,11 @@ export {
 } from './names.ts'
 export {
   definePlugin,
+  FILE_KEEPERS,
+  KEEP_FILE_TIMEOUT_MS,
   KEEP_PHOTO_TIMEOUT_MS,
   PHOTO_KEEPERS,
+  type FileKeeper,
   type PhotoKeeper,
   type PluginDef,
   type PortalKnows,

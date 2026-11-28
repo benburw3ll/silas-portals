@@ -43,6 +43,7 @@ import {
   insights,
   itemBought,
   MAX_BLOCK_MINUTES,
+  MAX_SPLIT_STEPS,
   muteFinding,
   next,
   notes,
@@ -73,6 +74,8 @@ import {
   shopRemove,
   shopToAmazon,
   shrink,
+  shrinkDraft,
+  type SplitStep,
   skip,
   start,
   stop,
@@ -405,7 +408,8 @@ export default definePlugin({
       if (out.advice !== null) return out.advice
       throw out.error instanceof Error ? out.error : new Error('the photo list failed')
     }),
-    implement(shrink, async ({ id }, ctx) => await shrinkTask(ctx, id)),
+    implement(shrinkDraft, async ({ id }, ctx) => ({ steps: await draftSteps(ctx, id) })),
+    implement(shrink, async ({ id, steps }, ctx) => await shrinkTask(ctx, id, steps)),
     implement(askInsights, async (_input, ctx) => await askForInsights(ctx)),
   ],
   events: [updated, added, taskDone, timerStarted, timeUp, timerEnded, itemBought],
@@ -481,20 +485,27 @@ async function taskIdOf(
   return row.id
 }
 
-/**
- * "Shrink it", on any open task: Claude's small steps (asked first, so a refusal writes nothing),
- * added in the task's area and on its day (or in the Backlog) in its place, and the original
- * deleted, in one batch.
- */
-async function shrinkTask(ctx: PluginContext, id: string) {
+/** Claude's small steps for an open task, for the owner's review. Writes nothing. */
+async function draftSteps(ctx: PluginContext, id: string): Promise<SplitStep[]> {
   const task = await mustTask(ctx, id)
   if (task.status !== 'open') throw notOpen()
   const areaName = (await allAreas(ctx)).find((a) => a.id === task.areaId)?.name ?? null
+  return await shrinkSteps(ctx, toTask(task, await taskView(ctx)), areaName)
+}
+
+/**
+ * "Shrink it", on any open task: the owner's steps from the review, or Claude's (asked first, so
+ * a refusal writes nothing), added in the task's area and on its day (or in the Backlog) in its
+ * place, and the original deleted, in one batch.
+ */
+async function shrinkTask(ctx: PluginContext, id: string, given?: readonly SplitStep[]) {
+  const task = await mustTask(ctx, id)
+  if (task.status !== 'open') throw notOpen()
   const view = await taskView(ctx)
-  const steps = await shrinkSteps(ctx, toTask(task, view), areaName)
+  const steps = given ?? (await draftSteps(ctx, id))
   if (steps.length === 0) throw new ActionError('no_steps', 'No smaller steps came back.', 503)
   const now = ctx.now().getTime()
-  const rows: TaskRow[] = steps.slice(0, 3).map((s, i) => {
+  const rows: TaskRow[] = steps.slice(0, MAX_SPLIT_STEPS).map((s, i) => {
     const at = new Date(now + i).toISOString()
     return {
       id: randomUUIDv7(),

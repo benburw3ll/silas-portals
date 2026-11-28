@@ -7,13 +7,11 @@
 // page places it by the same rule and keeps its own open state. It reads only what the scene
 // page reads, writes nothing to core, calls no portal and reads no art slot. A portal's rail key
 // (#1249) keeps the view its body opens on in the window's own storage, which every window shares.
-// A row whose line changed while its portal was not open keeps a dot until it is opened (#1300),
-// in the page's memory only. The status chip, while it counts portals, opens a list of them with
-// their reasons (chip.tsx).
+// A rail row is a portal's glyph and name, with no value or dot. The status chip, while it counts
+// portals, opens a list of them with their reasons (chip.tsx).
 import { bodyViewKey } from '@silas/sdk'
 import { KeepGlyph, LineText, Num } from '@silas/ui'
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { seeRows, type Seen } from './changed.ts'
 import { chipLabel, chipListTitle, ChipListPanel, useChipList } from './chip.tsx'
 import styles from './Console.module.css'
 import { consoleRects } from './console.ts'
@@ -65,92 +63,13 @@ export function barHint(bar: BarKeys | null | undefined): string {
     : `${what} (${keys})`
 }
 
-/** A row's value: the line's value while ready, else its state word ("Set up" for setup). */
+/**
+ * A row's tooltip: the line's value while ready, else its state word ("Set up" for setup). The
+ * row itself is its glyph and name alone (the owner, 2026-11-27: "1 person", "1 photo kept" and
+ * the dots beside every name were clutter); the status chip still counts what wants the owner.
+ */
 const rowValue = (p: Portal) =>
   p.value ?? (p.state.word === STATE_WORDS.needsSetup ? 'Set up' : p.state.word)
-
-/**
- * The longest value a rail row shows: what sits beside a portal's name on the row's one line at
- * the rail's width. A longer line is a sentence, and a rail of sentences, wrapped under the
- * names, read as text pushed together (the owner, 2026-11-26): it stays off the row, whose
- * tooltip says it whole, as the portal's tile and body do.
- */
-const RAIL_VALUE_CHARS = 17
-
-/**
- * What of a row's value the row shows: a count, a figure or a few words, without a sentence's
- * full stop. Null for a longer line, and for a portal with nothing yet, whose row is its name.
- */
-function railValue(value: string): string | null {
-  const short = value.replace(/\.$/, '')
-  if (short === '' || short === STATE_WORDS.empty) return null
-  return short.length > RAIL_VALUE_CHARS ? null : short
-}
-
-/**
- * A bare figure: a number with at most a sign and a unit sign ("3", "72%", "−0.6", "--"), no
- * words. A value with any word in it ("6 photos", "182.4 lb") is words.
- */
-const BARE_FIGURE = /^[-+−]?(?:--|\d+(?:[.,:]\d+)*)\s?[%°]?$/
-
-/** The changed dot's name (#1300): the row's tooltip keeps its whole line. */
-const CHANGED = 'Changed since you opened it'
-
-/**
- * A row's right end: its short value, by one rule for every row (the owner, 2026-11-26: "1
- * person" set wholly in the number face beside "4 of 11 lights on" in words read as two rules).
- * Words are in the UI face with their numbers in the number face (`LineText`); only a bare
- * figure is wholly in `Num`. With nothing short to say, a row that wants the owner keeps a dot in
- * its tone, named by the whole line. `changed` (#1300): its line changed since its portal was
- * last opened, a dot after the value in the row's tone or the accent, which stands in for the
- * flag, so a row never shows two.
- */
-function RowEnd({ portal, changed }: { portal: Portal; changed: boolean }) {
-  const value = rowValue(portal)
-  const shown = railValue(value)
-  const { tone } = portal.state
-  const dot = changed && (
-    <span
-      className={styles.changed}
-      data-tone={tone === 'good' || tone === 'warn' || tone === 'bad' ? tone : undefined}
-      role="img"
-      aria-label={CHANGED}
-    />
-  )
-  if (shown === null) {
-    if (changed) return dot
-    if (tone !== 'warn' && tone !== 'bad') return null
-    return <span className={styles.flag} data-tone={tone} role="img" aria-label={value} />
-  }
-  const figure = BARE_FIGURE.test(shown)
-  return (
-    <>
-      <span className={styles.value} data-tone={tone} data-text={figure ? 'figure' : 'words'}>
-        {figure ? <Num>{shown}</Num> : <LineText text={shown} />}
-      </span>
-      {dot}
-    </>
-  )
-}
-
-/**
- * The rows whose line changed since their portal was last opened (#1300), by the one rule for a
- * change (changed.ts): set while another portal or the Overview is open, cleared when the row's
- * portal is opened in the pane, never on a load, on core coming back or for a value that only
- * ticks. Kept in the page's memory only, so a reload starts with none.
- */
-function useChangedRows(
-  rail: readonly Portal[],
-  online: boolean,
-  open: string | null,
-  kept: readonly string[],
-): ReadonlySet<string> {
-  const [seen, setSeen] = useState<ReadonlyMap<string, Seen>>(() => new Map())
-  const next = seeRows(seen, rail, online, open, kept)
-  // This read saw something new: kept, and the page draws again with it before it shows.
-  if (next !== seen) setSeen(next)
-  return new Set([...next].flatMap(([id, s]) => (s.marked ? [id] : [])))
-}
 
 /** The Overview row's glyph, four panes, so its name starts where every portal's does. */
 const OverviewGlyph = () => (
@@ -260,7 +179,6 @@ export function Console({
   const belt = new Set(data.belt.map((p) => p.id))
   const rest = data.portals.filter((p) => !p.state.off && !belt.has(p.id))
   const rail = [...data.belt, ...rest.sort((a, b) => a.name.localeCompare(b.name))]
-  const changed = useChangedRows(rail, data.online, rects.focusOpen, data.kept)
   const dueViews = rail.flatMap((p) => {
     const v = p.views.find((x) => x.shape === 'due')
     return v === undefined ? [] : [{ portal: p.id, view: v.id }]
@@ -545,7 +463,6 @@ export function Console({
                         <KeepGlyph size={11} />
                       </span>
                     )}
-                    <RowEnd portal={p} changed={changed.has(p.id)} />
                   </button>
                 )
                 const { railKey } = p

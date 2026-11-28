@@ -229,7 +229,7 @@ describe("To-do's full page, the week", () => {
     expect(today.getByText('Example task')).toBeTruthy()
     expect(today.getByRole('region', { name: 'From earlier days' })).toBeTruthy()
     expect(today.getByText('Carried example')).toBeTruthy()
-    expect(today.getByRole('button', { name: 'Start timer · 15 min' })).toBeTruthy()
+    expect(today.queryByRole('button', { name: /^Start timer/ })).toBeNull()
     expect(daysHolding(container, 'Thursday example')).toEqual(['2026-03-05'])
     expect(within(backlogCol(container)).getByText('Backlog example')).toBeTruthy()
     expect(screen.queryByText('Next week example')).toBeNull()

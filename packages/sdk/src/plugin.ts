@@ -1,7 +1,7 @@
 import type { ActionImpl } from './action.ts'
 import type { AlertDef } from './alert.ts'
 import type { AutomationDef } from './automation.ts'
-import type { CommandDef, IncomingPhoto } from './command.ts'
+import type { CommandDef, IncomingFile, IncomingPhoto } from './command.ts'
 import type { PluginContext } from './context.ts'
 import type { EventContract } from './event.ts'
 import type { GlanceHook } from './glance.ts'
@@ -61,7 +61,28 @@ export interface PluginDef {
    * and its failure changes nothing else. Only a portal whose purpose is keeping photos has one.
    */
   readonly keepPhoto: PhotoKeeper | null
+  /**
+   * Keeps a video or another file a door got (ADR-0078): core hands it every one it fetched. Only
+   * a portal on FILE_KEEPERS has one; without one, core doesn't fetch such files at all.
+   */
+  readonly keepFile: FileKeeper | null
 }
+
+/**
+ * Keeps one video or file from a door (ADR-0078), within KEEP_FILE_TIMEOUT_MS: store it with
+ * ctx.blobs and the portal's own tables, never open it. No AI. The string it returns is the one
+ * line the door answers with ("Saved to Files."); the first keeper's line wins.
+ */
+export type FileKeeper = (file: IncomingFile, ctx: PluginContext) => Promise<string>
+
+/** How long a portal's keepFile may take with one file: up to 25 MB written twice. */
+export const KEEP_FILE_TIMEOUT_MS = 30_000
+
+/**
+ * The portals that may keep every video and file the owner sends (ADR-0078): such a portal holds
+ * whatever the owner sends, so another one needs its own ADR first (`pnpm check`).
+ */
+export const FILE_KEEPERS: readonly string[] = Object.freeze(['photos'])
 
 /**
  * Keeps one photo from a door (ADR-0041), within KEEP_PHOTO_TIMEOUT_MS: store it with ctx.blobs
@@ -143,6 +164,7 @@ export function definePlugin(def: {
   glance?: GlanceHook
   service?: PortalService
   keepPhoto?: PhotoKeeper
+  keepFile?: FileKeeper
 }): PluginDef {
   return {
     manifest: def.manifest,
@@ -160,5 +182,6 @@ export function definePlugin(def: {
     glance: def.glance ?? null,
     service: def.service ?? null,
     keepPhoto: def.keepPhoto ?? null,
+    keepFile: def.keepFile ?? null,
   }
 }

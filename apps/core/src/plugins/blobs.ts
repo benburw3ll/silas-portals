@@ -1,4 +1,5 @@
-// Plugins' own files (ADR-0016): images and MP4 videos, in "<home>\blobs\<plugin id>\<sha256>.<ext>".
+// Plugins' own files (ADR-0016): images and MP4 videos, and other files for a caller that names
+// FILE_BLOB_TYPE (ADR-0078, kept as `.bin`), in "<home>\blobs\<plugin id>\<sha256>.<ext>".
 // A blob is named by the SHA-256 of its bytes, so the same file is kept once and storing it again
 // is a no-op, and its type comes from its bytes, never from a name a caller gave. A caller that
 // takes only some types (images) says so, and anything else is refused. Writes are atomic (a .tmp
@@ -8,9 +9,10 @@ import {
   BLOB_ID,
   BLOB_TYPES,
   blobExtension,
+  blobTypeFor,
   blobTypesMessage,
+  DEFAULT_BLOB_TYPES,
   MAX_BLOB_BYTES,
-  sniffBlobType,
   type BlobInfo,
   type BlobType,
   type PluginBlobs,
@@ -72,9 +74,9 @@ export class BlobService {
         if (data.length > MAX_BLOB_BYTES) {
           throw refuse(`The file is over ${String(MAX_BLOB_BYTES / 1024 / 1024)} MB.`)
         }
-        const types = opts?.types ?? BLOB_TYPES
-        const type = sniffBlobType(data)
-        if (type === null || !types.includes(type)) throw refuse(blobTypesMessage(types))
+        const types = opts?.types ?? DEFAULT_BLOB_TYPES
+        const type = blobTypeFor(data, types)
+        if (type === null) throw refuse(blobTypesMessage(types))
         const blob = createHash('sha256').update(data).digest('hex')
         const info: BlobInfo = { id: blob, type, bytes: data.length }
         const file = fileOf(blob, type)

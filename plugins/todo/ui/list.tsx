@@ -1,9 +1,8 @@
 // A task's row, the same on a day and in the Backlog (ADR-0055): its category's 3 px bar, a tick
-// box, the title, on a day a start control that shows its length ("▶ 15 min"), and "more", which
-// opens the row's moves under it, the timer wheel among them (ui/wheel.tsx): a Backlog row starts
-// from there, with no start of its own. The first open row of today carries the one gold action,
-// "Start timer · 15 min". Also the folds that keep the body short, and the segmented tabs. Skip
-// counts and the block log are never shown.
+// box, the title and "more", which opens the row's moves under it, the timer wheel and its Start
+// among them (ui/wheel.tsx). No row carries a start of its own: a start on every row was clutter.
+// Also the folds that keep the body short, and the segmented tabs. Skip counts and the block log
+// are never shown.
 import { Button, Num } from '@silas/ui'
 import {
   createContext,
@@ -21,15 +20,17 @@ import {
   remove,
   reopen,
   shrink,
+  shrinkDraft,
   skip,
   start,
   STARTER_MINUTES,
   update,
   type Board,
+  type SplitStep,
   type Task,
 } from '../contract.ts'
 import { useDrag } from './drag.tsx'
-import { CheckGlyph, PlayGlyph } from './glyphs.tsx'
+import { CheckGlyph } from './glyphs.tsx'
 import { useChange, useWidth } from './hooks.ts'
 import { areaColor } from './palette.ts'
 import { useFocusRing } from './panel-shared.tsx'
@@ -46,6 +47,7 @@ import {
   plainList,
   quiet,
 } from './styles.ts'
+import { SplitReview } from './split.tsx'
 import { addDays } from './time.ts'
 import { TimerWheel, useSettledLength, wheelMinutes } from './wheel.tsx'
 
@@ -90,17 +92,6 @@ const rowGrid = (compact: boolean, stacked: boolean): CSSProperties => ({
   alignItems: stacked ? 'start' : 'center',
   minHeight: compact ? 28 : 34,
 })
-/** The quiet start: a play mark and the length, so starting is one look and one press. */
-const startQuiet: CSSProperties = {
-  ...quiet,
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 4,
-  padding: '3px 5px',
-  whiteSpace: 'nowrap',
-}
-/** The gold start keeps its words on one line, however narrow the column. */
-const startGold: CSSProperties = { whiteSpace: 'nowrap', flex: 'none' }
 const moveLabel: CSSProperties = { ...cap, flex: 'none', width: 64 }
 /**
  * The moves' width from which each label sits beside its controls, indented to the title: the
@@ -126,13 +117,11 @@ export interface RowProps {
   t: Task
   b: Board
   place: RowPlace
-  /** The one gold "Start timer · 15 min": the first open row of today. */
-  primary?: boolean
   /** A carried task: a smaller, muted row. */
   compact?: boolean
   /** The add line pointed here ("already on the list"). */
   pointed?: boolean
-  /** For a narrow column (the week's days): the title wraps, its start and "more" sit under it. */
+  /** For a narrow column (the week's days): the title wraps, its "more" sits under it. */
   stacked?: boolean
   /** Where the task is planned, in a word ("Thursday", "Backlog"), where the list mixes days. */
   when?: string | undefined
@@ -146,7 +135,6 @@ export function TaskRow({
   t,
   b,
   place,
-  primary = false,
   compact = false,
   pointed = false,
   stacked = false,
@@ -154,13 +142,12 @@ export function TaskRow({
 }: RowProps) {
   const finishing = useChange(done)
   const reopening = useChange(reopen)
-  const starting = useChange(start)
   const [more, setMore] = useState(false)
   const [naming, setNaming] = useState(false)
   const renaming = useChange(update)
   const isDone = t.status === 'done'
   const running = b.running?.taskId === t.id
-  const calls = [finishing, reopening, starting, renaming]
+  const calls = [finishing, reopening, renaming]
   const busy = calls.some((c) => c.isPending)
   const failed = calls.find((c) => c.error !== null)?.error ?? null
   const ring = useFocusRing()
@@ -172,7 +159,6 @@ export function TaskRow({
   const drag = useDrag()
   const lifts = drag !== null && !isDone && !naming
   const lifted = drag?.dragging?.id === t.id
-  const minutes = t.blockMinutes
   const fade = isDone || compact
   const titleStyle: CSSProperties = {
     ...(stacked ? threeLines : ellipsis),
@@ -181,22 +167,11 @@ export function TaskRow({
     ...(isDone ? { textDecoration: 'line-through' } : {}),
     ...(lifts ? { cursor: 'grab' } : {}),
   }
-  const startIt = () => {
-    starting.mutate({ id: t.id })
-  }
-  // A Backlog row starts from its moves' timer wheel: a start on every one of them was too much.
-  const quietStart = !isDone && !running && !primary && place !== 'backlog'
-  const gold = primary && !isDone && !running && (
-    <Button variant="primary" disabled={busy} style={startGold} onClick={startIt}>
-      Start timer · <Num>{minutes}</Num> min
-    </Button>
-  )
   return (
     <li
       ref={me}
       data-task={t.id}
       data-pointed={pointed ? '' : undefined}
-      data-primary={primary ? '' : undefined}
       data-lifted={lifted ? '' : undefined}
       onPointerDown={
         lifts
@@ -263,7 +238,6 @@ export function TaskRow({
               {t.title}
             </span>
           )}
-          {gold !== false && !stacked && <span>{gold}</span>}
           {failed !== null && (
             <span role="alert" style={{ ...alertLine, fontSize: 11 }}>
               {failed.message}
@@ -277,11 +251,7 @@ export function TaskRow({
             gap: 2,
             ...(stacked
               ? {
-                  // In a narrow column the gold start takes the whole line under the title, from
-                  // the tick box, so its words never wrap or spill into the next day.
-                  gridColumn: gold === false ? 3 : '2 / -1',
-                  // The quiet start's play mark lines up with the title's first letter.
-                  marginLeft: quietStart ? -5 : 0,
+                  gridColumn: 3,
                   flexWrap: 'wrap',
                   rowGap: 4,
                   paddingBottom: 4,
@@ -294,20 +264,7 @@ export function TaskRow({
               {when}
             </span>
           )}
-          {gold !== false && stacked && gold}
           {running && <span style={muted}>on the timer</span>}
-          {quietStart && (
-            <Button
-              style={startQuiet}
-              aria-label={`Start timer on ${t.title} · ${String(minutes)} min`}
-              title={`Start a ${String(minutes)}-minute timer`}
-              disabled={busy}
-              onClick={startIt}
-            >
-              <PlayGlyph size={8} />
-              <Num>{minutes}</Num> min
-            </Button>
-          )}
           {!isDone && (
             <Button
               style={{ ...quiet, ...iconButton }}
@@ -418,12 +375,17 @@ function Moves(props: {
   const planning = useChange(plan)
   const changing = useChange(update)
   const skipping = useChange(skip)
+  const drafting = useChange(shrinkDraft)
   const shrinking = useChange(shrink)
   const dropping = useChange(remove)
   const starting = useChange(start)
-  const calls = [planning, changing, skipping, shrinking, dropping, starting]
+  // Claude's suggested steps, under review in the split panel; null while it is closed.
+  const [review, setReview] = useState<readonly SplitStep[] | null>(null)
+  const calls = [planning, changing, skipping, drafting, shrinking, dropping, starting]
   const busy = calls.some((c) => c.isPending)
-  const failed = calls.find((c) => c.error !== null)?.error ?? null
+  // A failed split says so in its panel; everything else, under the moves.
+  const failed =
+    calls.find((c) => c.error !== null && !(review !== null && c === shrinking))?.error ?? null
   // The wheel's minutes keep the length the panel opened on, so turning away and back finds it.
   const [opened] = useState(t.blockMinutes)
   const length = useSettledLength(t.blockMinutes, (minutes) => {
@@ -598,12 +560,20 @@ function Moves(props: {
         <Button
           style={quiet}
           disabled={busy}
-          title="Splits it into up to three small steps. Uses Claude."
+          title="Suggests up to three small steps to look over before the task is split. Uses Claude."
           onClick={() => {
-            shrinking.mutate({ id: t.id }, closing)
+            drafting.mutate(
+              { id: t.id },
+              {
+                onSuccess: (out) => {
+                  shrinking.reset()
+                  setReview(out.steps)
+                },
+              },
+            )
           }}
         >
-          {shrinking.isPending ? 'Shrinking…' : 'Shrink it'}
+          {drafting.isPending ? 'Shrinking…' : 'Shrink it'}
         </Button>
         <Button
           style={quiet}
@@ -620,6 +590,20 @@ function Moves(props: {
         <p role="alert" style={alertLine}>
           {failed.message}
         </p>
+      )}
+      {review !== null && (
+        <SplitReview
+          title={t.title}
+          steps={review}
+          busy={shrinking.isPending}
+          error={shrinking.error?.message ?? null}
+          onCancel={() => {
+            setReview(null)
+          }}
+          onConfirm={(steps) => {
+            shrinking.mutate({ id: t.id, steps }, closing)
+          }}
+        />
       )}
     </div>
   )
@@ -642,7 +626,6 @@ export function Rows(props: {
   tasks: readonly Task[]
   b: Board
   place: RowPlace
-  primaryId?: string | undefined
   compact?: boolean
   pointed?: string | null
   stacked?: boolean
@@ -656,7 +639,6 @@ export function Rows(props: {
           t={t}
           b={props.b}
           place={props.place}
-          primary={t.id === props.primaryId}
           compact={props.compact ?? false}
           pointed={t.id === props.pointed}
           stacked={props.stacked ?? false}

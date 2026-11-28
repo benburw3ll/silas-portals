@@ -62,6 +62,7 @@ import {
   wordsOf,
 } from './kinds.ts'
 import { ALBUM_LINE, ALBUM_LOST_LINE, sentPhotoOf, type SentPhoto } from './photos.ts'
+import { sentFileOf } from './files.ts'
 import { sentVoiceOf } from './voice.ts'
 import { SEND_BUDGET_MS } from './send.ts'
 import type { TelegramMode, TelegramStore } from './store.ts'
@@ -664,6 +665,20 @@ export class TelegramService {
           chat,
           kind,
           (signal) => this.#dispatch.voice(chat, voice, signal, this.#lateOf(m.date)),
+          0,
+          id,
+        )
+        return true
+      }
+      const file = this.#dispatch.keepsFiles() ? sentFileOf(m) : undefined
+      if (file !== undefined) {
+        // A video or file, while a portal keeps them (ADR-0078): fetched and kept, one line back.
+        // It runs no turn, so it waits on none.
+        this.#enqueue(
+          'free',
+          chat,
+          kind,
+          (signal) => this.#dispatch.file(chat, file, signal),
           0,
           id,
         )
