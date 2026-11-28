@@ -1,5 +1,5 @@
 // The To-do portal end to end (#1096, #1095): its body against the run's dev core, on the fresh
-// e2e home. One line adds a task to today; its gold Start timer runs core's timer, shown in the
+// e2e home. One line adds a task to today; Start in its moves runs core's timer, shown in the
 // strip; Done ticks it and it stays on today's list, ticked. The quick line sets a length and a
 // category, and the same title again adds nothing; Stop here keeps a task; a task moved to the
 // Backlog starts from there, by the timer in its moves; the arrows step to tomorrow and back. The
@@ -29,9 +29,16 @@ test('a task added on one line runs on the timer, and stays on today ticked once
   await line.press('Enter')
   await expect(line).toHaveValue('')
 
-  // Today's first open row carries the gold start, with its length.
+  // No row carries a start of its own: the timer starts from the row's moves, at its length.
   const row = widget.locator('[data-task]', { hasText: 'water the plants' })
-  await row.getByRole('button', { name: 'Start timer · 15 min' }).click()
+  await expect(row.getByRole('button', { name: /^Start timer/ })).toHaveCount(0)
+  await row.getByRole('button', { name: 'More for water the plants' }).click()
+  await expect(
+    row.getByRole('listbox', { name: 'Timer length, minutes' }).getByRole('option', {
+      selected: true,
+    }),
+  ).toHaveText('15')
+  await row.getByRole('button', { name: 'Start', exact: true }).click()
 
   // Core's timer, in the strip: a countdown from 15:00, when it ends, and the moves.
   const timer = widget.getByRole('region', { name: 'Timer', exact: true })
@@ -66,16 +73,17 @@ test('Stop here keeps the task; one moved to the Backlog starts from there', asy
   await line.press('Enter')
 
   const row = widget.locator('[data-task]', { hasText: 'fold the laundry' })
-  await row.getByRole('button', { name: 'Start timer · 10 min' }).click()
+  await row.getByRole('button', { name: 'More for fold the laundry' }).click()
+  await row.getByRole('button', { name: 'Start', exact: true }).click()
   const timer = widget.getByRole('region', { name: 'Timer', exact: true })
   await expect(timer.getByRole('timer')).toHaveText(/^(10:00|09:[0-5]\d)$/)
   await expect(timer).toContainText('Home')
 
-  // Stopping is no failure: the strip says so, and the task keeps its gold start.
+  // Stopping is no failure: the strip says so, and the task stays on the list.
   await timer.getByRole('button', { name: 'Stop here' }).click()
   await expect(timer.getByRole('timer')).toHaveCount(0)
   await expect(timer.getByRole('status')).toHaveText('Timer stopped. It stays on the list.')
-  await expect(row.getByRole('button', { name: 'Start timer · 10 min' })).toBeVisible()
+  await expect(row).toBeVisible()
 
   // The same title again adds nothing, and says so.
   await line.fill('fold the laundry')
