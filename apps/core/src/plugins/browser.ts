@@ -38,6 +38,15 @@
 // owner's press (`ActGrant.pressed`), and only under a ticket that portal's own act was given.
 // The audit holds one row per act or place: the portal, the host, the result and the step count,
 // never a selector, a typed value or the page.
+//
+// A fill with nobody at the PC (ADR-0079): an act with a click's `or` or `expect`, `unseen` or a
+// `pace` goes only to an extension whose hello says UNATTENDED_PROTOCOL (else `extension-too-old`;
+// any other act still runs on ACT_PROTOCOL), with `pace` on the wire, and `not-confirmed` comes
+// back as a stop. A portal may have the extension show its page at the acting switch for one of
+// its act hosts (`open`), in a chain the owner started: queued like a Set-up's open while the
+// browser is away, and kept at the next hello even for a site already allowed. And it may `wake`
+// the linked browser: core starts it through the launcher (through Explorer, never as core's
+// child), then waits up to BROWSER_WAKE_MS for the hello; one wake at a time. Both are audited.
 import { randomBytes } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import {
@@ -45,8 +54,11 @@ import {
   ACT_STOP_CODES,
   ACT_TIMEOUT_MS,
   actListsProblem,
+  actNeedsUnattended,
+  actPaceProblem,
   actStepsProblem,
   BROWSER_TIMEOUT_MS,
+  BROWSER_WAKE_MS,
   BrowserError,
   drawnSelectorProblem,
   MAX_BROWSER_PAGE_BYTES,
@@ -64,6 +76,7 @@ import {
   type PluginBrowser,
 } from '@silas/sdk'
 import { z } from 'zod'
+import { abortable } from '../abort.ts'
 import type { Logger } from '../log.ts'
 
 /** A person's pace, per host, whichever portals ask. */
@@ -139,9 +152,13 @@ const DAY_MS = 24 * HOUR_MS
 export const auditAction = (host: string, drawn = false): string =>
   `${drawn ? 'browser-drawn' : 'browser'}:${host}`
 
-/** The call audit's action for an act or a place on a host (ADR-0054); the pace counts acts. */
-export const actAuditAction = (host: string, kind: 'act' | 'place'): string =>
-  `browser-${kind}:${host}`
+/**
+ * The call audit's action for an act or a place on a host (ADR-0054), or a portal's open of the
+ * acting switch's page there (ADR-0079); the pace counts acts. A wake starts the browser for no
+ * host: `browser-wake`.
+ */
+export const actAuditAction = (host: string, kind: 'act' | 'place' | 'open' | 'wake'): string =>
+  kind === 'wake' ? 'browser-wake' : `browser-${kind}:${host}`
 
 /** Refusals decided before an ask leaves: they don't count toward the pace. */
 export const BEFORE_LEAVING: readonly BrowserErrorCode[] = Object.freeze([
@@ -190,6 +207,8 @@ const ACTED_CODES = [
   'changed',
   'place-limit',
   'not-a-place-control',
+  // A click's `expect` never showed (ADR-0079, protocol 5): a stop.
+  'not-confirmed',
 ] as const satisfies readonly BrowserErrorCode[]
 
 /** The largest piece of a page in one socket message, under core's socket limit. */
@@ -272,7 +291,8 @@ export type ToExtension =
   | { type: 'ask'; id: string; url: string }
   | { type: 'draw'; id: string; url: string; ready: string | null; gone: string | null }
   | { type: 'reload' }
-  | { type: 'open'; host: string }
+  /** With `switch: 'act'` (ADR-0079), the page opens at "Let Silas click and type on this site". */
+  | { type: 'open'; host: string; switch?: 'act' }
   | {
       type: 'act'
       id: string
@@ -280,6 +300,8 @@ export type ToExtension =
       never: readonly string[]
       end: 'close' | 'hand-over' | 'hold'
       onStop: 'close' | 'hand-over'
+      /** The fixed wait before each page after the first (ADR-0079); left out when 0. */
+      pace?: number
     }
   | {
       type: 'place'
@@ -312,8 +334,11 @@ export interface BrowserFetchRow {
   host: string
   /** Whether the page was drawn in the extension's tab (ADR-0052) or fetched. */
   drawn: boolean
-  /** An act or a place (ADR-0054) rather than a page; its outcome carries the step count. */
-  kind?: 'act' | 'place'
+  /**
+   * An act or a place (ADR-0054) rather than a page, its outcome with the step count; or a
+   * portal's open of the acting switch's page, or a wake of the browser (ADR-0079).
+   */
+  kind?: 'act' | 'place' | 'open' | 'wake'
   /** The HTTP status, or the BrowserError code; for an act "<result> <ran>/<steps>". */
   outcome: string
   ms: number
@@ -348,6 +373,11 @@ export interface BrowserServiceDeps {
   pastFetches?: (host: string, since: string) => Promise<readonly number[]>
   /** Keeps what the extension said of itself at each hello and state; nothing when not given. */
   remember?: (seen: ExtensionSeen) => Promise<void>
+  /**
+   * Starts the linked browser for a wake (ADR-0079): through Explorer, never as core's child
+   * (browser-launcher.ts). Answers whether it runs now; none when not given, so nothing starts.
+   */
+  launch?: () => Promise<boolean>
   now?: () => number
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>
 }
@@ -514,8 +544,13 @@ export class BrowserService implements BrowserSource {
   readonly #record: ((row: BrowserFetchRow) => Promise<void>) | null
   readonly #past: ((host: string, since: string) => Promise<readonly number[]>) | null
   readonly #remember: ((seen: ExtensionSeen) => Promise<void>) | null
+  readonly #launch: (() => Promise<boolean>) | null
   readonly #now: () => number
   readonly #sleep: (ms: number, signal: AbortSignal) => Promise<void>
+  /** The wake under way (ADR-0079): one at a time, a second caller joins it. */
+  #waking: Promise<boolean> | null = null
+  /** Who waits for the next hello: a wake. */
+  readonly #helloWaiters = new Set<() => void>()
   #link: ExtensionLink | null = null
   #version: string | null = null
   #protocol = 1
@@ -537,8 +572,11 @@ export class BrowserService implements BrowserSource {
   readonly #tickets = new Map<string, { plugin: string; host: string; at: number }>()
   /** How many connections were refused while this holder held the link (#1033): a count only. */
   #refused = 0
-  /** The one `open` waiting for the extension, until when (ADR-0053). */
-  #opening: { host: string; until: number } | null = null
+  /**
+   * The one `open` waiting for the extension, until when (ADR-0053), and whether it asks for the
+   * acting switch (ADR-0079): that one goes even to a site already allowed.
+   */
+  #opening: { host: string; until: number; toSwitch: boolean } | null = null
   readonly #pending = new Map<string, Pending>()
   readonly #queues = new Map<string, HostQueue>()
   readonly #waiting = new Map<string, number>()
@@ -554,6 +592,7 @@ export class BrowserService implements BrowserSource {
     this.#record = deps.record ?? null
     this.#past = deps.pastFetches ?? null
     this.#remember = deps.remember ?? null
+    this.#launch = deps.launch ?? null
     this.#now = deps.now ?? (() => Date.now())
     this.#sleep = deps.sleep ?? sleepFor
   }
@@ -571,7 +610,7 @@ export class BrowserService implements BrowserSource {
       acting: this.#actingNow(),
       actSites: [...this.#actSites],
       lastSeenAt: this.#lastSeen === null ? null : new Date(this.#lastSeen).toISOString(),
-      opening: this.#waitingOpen(),
+      opening: this.#waitingOpen()?.host ?? null,
     }
   }
 
@@ -581,22 +620,26 @@ export class BrowserService implements BrowserSource {
     return this.#acting.filter((h) => drawn.includes(h))
   }
 
-  /** The host of the `open` still waiting, or null once it went or its 15 minutes passed. */
-  #waitingOpen(): string | null {
+  /** The `open` still waiting, or null once it went or its 15 minutes passed. */
+  #waitingOpen(): { host: string; toSwitch: boolean } | null {
     if (this.#opening !== null && this.#now() > this.#opening.until) this.#opening = null
-    return this.#opening?.host ?? null
+    return this.#opening
   }
 
   open(host: string): OpenResult {
+    return this.#openPage(host, false)
+  }
+
+  /** The extension's page for `host`, at the acting switch with `toSwitch`: sent, or queued. */
+  #openPage(host: string, toSwitch: boolean): OpenResult {
     const link = this.#link
     if (link !== null && this.#version !== null && this.#protocol >= OPEN_PROTOCOL) {
       this.#opening = null
-      link.send({ type: 'open', host })
-      this.#log.info({ host }, 'asked the extension to open its page')
+      this.#sendOpen(link, host, toSwitch)
       return 'sent'
     }
     // One at a time: the latest press wins. It goes at the next hello that can take it.
-    this.#opening = { host, until: this.#now() + OPEN_WAIT_MS }
+    this.#opening = { host, until: this.#now() + OPEN_WAIT_MS, toSwitch }
     if (link === null || this.#version === null) return 'waiting'
     // An extension from before ADR-0053: the Reload the hello asked for brings one that can.
     if (this.#staged !== null && compareVersions(this.#version, this.#staged) < 0) {
@@ -605,18 +648,25 @@ export class BrowserService implements BrowserSource {
     return 'too-old'
   }
 
-  /** After a hello or a state: the waiting `open` goes, or is dropped once its site is allowed. */
+  #sendOpen(link: ExtensionLink, host: string, toSwitch: boolean): void {
+    link.send(toSwitch ? { type: 'open', host, switch: 'act' } : { type: 'open', host })
+    this.#log.info({ host, toSwitch }, 'asked the extension to open its page')
+  }
+
+  /**
+   * After a hello or a state: the waiting `open` goes, or a Set-up's is dropped once its site is
+   * allowed. One for the acting switch stays: an allowed site can still have acting off.
+   */
   #sendOpening(link: ExtensionLink): void {
-    const host = this.#waitingOpen()
-    if (host === null) return
-    if (this.#allowed.includes(host)) {
+    const waiting = this.#waitingOpen()
+    if (waiting === null) return
+    if (!waiting.toSwitch && this.#allowed.includes(waiting.host)) {
       this.#opening = null
       return
     }
     if (this.#protocol < OPEN_PROTOCOL) return
     this.#opening = null
-    link.send({ type: 'open', host })
-    this.#log.info({ host }, 'asked the extension to open its page')
+    this.#sendOpen(link, waiting.host, waiting.toSwitch)
   }
 
   /** The sites drawn reading is on for now: granted, and still allowed. */
@@ -773,13 +823,16 @@ export class BrowserService implements BrowserSource {
         }
         this.#sendOpening(link)
         this.#tellSeen()
+        // A wake waits for this hello (ADR-0079).
+        for (const waiter of this.#helloWaiters) waiter()
+        this.#helloWaiters.clear()
         return
       case 'state':
         this.#allowed = message.allowed
         this.#drawn = this.#protocol >= DRAWN_PROTOCOL ? (message.drawn ?? []) : []
         this.#acting = this.#protocol >= ACT_PROTOCOL ? (message.acting ?? []) : []
         this.#paused = message.paused
-        if (this.#opening !== null && this.#allowed.includes(this.#opening.host)) {
+        if (this.#opening?.toSwitch === false && this.#allowed.includes(this.#opening.host)) {
           this.#opening = null
         }
         this.#tellSeen()
@@ -930,9 +983,118 @@ export class BrowserService implements BrowserSource {
       act: (steps, opts) => this.#act(id, grant, steps, opts, signalOf(opts), causeId),
       place: (ticket, opts) => this.#place(id, grant, ticket, opts, signalOf(opts), causeId),
       release: (ticket, how, opts) => this.#release(id, grant, ticket, how, signalOf(opts)),
-      // The contract's stubs (ADR-0079, #1334): the core lane builds both.
-      open: () => Promise.reject(new BrowserError('not-owners', 'ctx.browser.open is not built.')),
-      wake: () => Promise.resolve(this.#link !== null),
+      open: (host) => this.#openSwitch(id, grant, host, causeId),
+      wake: (opts) => this.#wake(id, grant, signalOf(opts), causeId),
+    }
+  }
+
+  /**
+   * A portal's ask for the extension's page at its acting switch (ADR-0079 point 10): only for
+   * one of its act hosts, only in a chain the owner started, audited as an act is. It opens a
+   * page and changes nothing: the switch stays the owner's own press.
+   */
+  async #openSwitch(
+    plugin: string,
+    grant: ActGrant,
+    host: string,
+    causeId: string,
+  ): Promise<OpenResult> {
+    const t0 = this.#now()
+    const declared = typeof host === 'string' && grant.hosts.includes(host)
+    const finish = (outcome: string) =>
+      this.#audit({
+        plugin,
+        host: declared ? host : 'undeclared',
+        kind: 'open',
+        outcome,
+        t0,
+        at: t0,
+        causeId,
+        bytes: 0,
+      })
+    if (!declared) {
+      await finish('act-not-declared')
+      throw new BrowserError('act-not-declared', "That host isn't one the portal acts on.")
+    }
+    if (!grant.owners) {
+      await finish('not-owners')
+      throw new BrowserError(
+        'not-owners',
+        "The switch's page opens only in a chain the owner started.",
+      )
+    }
+    const out = this.#openPage(host, true)
+    await finish(out)
+    return out
+  }
+
+  /**
+   * Starts the linked browser when it is away, for a fill the owner asked for (ADR-0079 point 9),
+   * and waits up to BROWSER_WAKE_MS for the extension's hello: only for a portal that acts, only
+   * in a chain the owner started, audited. One wake at a time: a second caller joins the first,
+   * and each stops waiting with its own signal. True when connected; false when no browser is
+   * linked, none could be started, or no hello came.
+   */
+  async #wake(
+    plugin: string,
+    grant: ActGrant,
+    signal: AbortSignal,
+    causeId: string,
+  ): Promise<boolean> {
+    const t0 = this.#now()
+    const finish = (outcome: string) =>
+      this.#audit({ plugin, host: 'browser', kind: 'wake', outcome, t0, at: t0, causeId, bytes: 0 })
+    if (grant.hosts.length === 0) {
+      await finish('act-not-declared')
+      throw new BrowserError('act-not-declared', 'The portal acts on no site.')
+    }
+    if (!grant.owners) {
+      await finish('not-owners')
+      throw new BrowserError('not-owners', 'The browser is started only for the owner.')
+    }
+    if (this.#link !== null && this.#version !== null) return true
+    if (!this.#linked()) {
+      await finish('not-linked')
+      return false
+    }
+    this.#waking ??= this.#startAndWait().finally(() => {
+      this.#waking = null
+    })
+    const up = await abortable(this.#waking, signal).catch(async (err: unknown) => {
+      await finish('aborted')
+      throw err
+    })
+    await finish(up ? 'connected' : 'no-hello')
+    return up
+  }
+
+  /** Starts the browser through the launcher, then waits for a hello, BROWSER_WAKE_MS at most. */
+  async #startAndWait(): Promise<boolean> {
+    let heard: () => void = () => undefined
+    const hello = new Promise<boolean>((resolve) => {
+      heard = () => {
+        resolve(true)
+      }
+    })
+    this.#helloWaiters.add(heard)
+    const stop = new AbortController()
+    try {
+      const started = await (this.#launch?.() ?? Promise.resolve(false)).catch(() => false)
+      if (!started) {
+        this.#log.info({}, 'the browser could not be started')
+        return false
+      }
+      if (this.#link !== null && this.#version !== null) return true
+      const waited = this.#sleep(BROWSER_WAKE_MS, stop.signal).then(
+        () => false,
+        () => false,
+      )
+      const up = await Promise.race([hello, waited])
+      this.#log.info({ connected: up }, 'started the browser for a wake')
+      return up && this.#link !== null
+    } finally {
+      stop.abort()
+      this.#helloWaiters.delete(heard)
     }
   }
 
@@ -1086,11 +1248,14 @@ export class BrowserService implements BrowserSource {
     if ('problem' in shape) {
       return refuse(new BrowserError(shape.code, `The act's steps were refused: ${shape.problem}.`))
     }
-    const lists = actListsProblem(opts?.never, undefined)
+    const lists = actListsProblem(opts?.never, undefined) ?? actPaceProblem(opts?.pace)
     if (lists !== null)
       return refuse(new BrowserError('bad-step', `The act was refused: ${lists}.`))
     signal.throwIfAborted()
-    const ready = this.#ready(host, false, true)
+    // ADR-0079's steps go only to an extension that takes them; any other act runs on protocol 4.
+    const unattended = actNeedsUnattended(steps, opts)
+    const readyFor = () => this.#ready(host, false, true) ?? this.#tooOldFor(unattended)
+    const ready = readyFor()
     if (ready !== null) return refuse(ready)
     const waiting = this.#waiting.get(plugin) ?? 0
     if (waiting >= PACE.waitingPerPortal) {
@@ -1102,8 +1267,9 @@ export class BrowserService implements BrowserSource {
       if (startAt instanceof BrowserError) return await refuse(startAt)
       const release = await this.#drawTurn(signal)
       try {
-        const still = this.#ready(host, false, true)
+        const still = readyFor()
         if (still !== null) return await refuse(still)
+        const pace = opts?.pace ?? 0
         let answer: { acted: Acted; page: BrowserPage | null }
         try {
           answer = await this.#exchange(
@@ -1115,6 +1281,7 @@ export class BrowserService implements BrowserSource {
               never: opts?.never ?? [],
               end: opts?.end ?? 'close',
               onStop: opts?.onStop ?? 'close',
+              ...(pace > 0 ? { pace } : {}),
             }),
             ACT_TIMEOUT_MS,
             signal,
@@ -1316,11 +1483,11 @@ export class BrowserService implements BrowserSource {
     })
   }
 
-  /** Logs and audits one act or place: never a selector, a typed value or the page. */
+  /** Logs and audits one act, place, open or wake: never a selector, a typed value or the page. */
   async #audit(row: {
     plugin: string
     host: string
-    kind: 'act' | 'place'
+    kind: 'act' | 'place' | 'open' | 'wake'
     outcome: string
     t0: number
     at: number
@@ -1380,6 +1547,16 @@ export class BrowserService implements BrowserSource {
       )
     }
     return null
+  }
+
+  /** An act with ADR-0079's steps, for an extension from before them: Reload brings one. */
+  #tooOldFor(unattended: boolean): BrowserError | null {
+    return unattended && this.#protocol < UNATTENDED_PROTOCOL
+      ? new BrowserError(
+          'extension-too-old',
+          "The browser's extension is too old to fill a cart by itself: press Reload on its extensions page.",
+        )
+      : null
   }
 
   /** The host's queue, seeded once from the audit so a restart keeps its count. */
@@ -1482,4 +1659,5 @@ const actedText = (code: Acted['code'] & string): string =>
     changed: 'The page no longer shows what was checked: nothing was pressed.',
     'place-limit': 'The extension placed its most orders for today.',
     'not-a-place-control': "That control isn't a place-order control the extension knows.",
+    'not-confirmed': "The page didn't confirm what the click was for.",
   })[code]

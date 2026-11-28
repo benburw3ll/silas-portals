@@ -15,7 +15,12 @@
 //     child: with no process after the wait, nothing is opened. "Running" is a live process
 //     whose path is that very exe (powershell.exe, Get-Process): one that only shares the name
 //     (a test browser, another user's) can take no hand-over, so it doesn't count.
-// Elsewhere it reports nothing installed. Dev and tests use a fake (fakeLauncher).
+// It may also start the owner's browser by itself for a fill the owner asked for (ADR-0079,
+// `startBrowser`): the default browser when it is Chrome or Edge, else the one installed, when it
+// isn't running: `explorer.exe <exe>`, then the wait for its process, exactly as above. It opens no
+// page: the browser opens its own window, and the extension says hello. Never a `chrome://` or
+// `edge://` address and never a string a caller gives: only the exe App Paths names.
+// Elsewhere it reports nothing installed and starts nothing. Dev and tests use a fake (fakeLauncher).
 import { execFile } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
@@ -26,6 +31,11 @@ export interface BrowserLauncher {
   installed(): Promise<InstalledBrowsers>
   /** Opens the guide page in `browser`, or the default one: where it went, or null. */
   openGuide(browser?: LinkBrowser): Promise<LinkBrowser | null>
+  /**
+   * Starts the owner's browser when it isn't running (ADR-0079), through Explorer and never as
+   * core's child: the one it started or found running, or null when none could be.
+   */
+  startBrowser(): Promise<LinkBrowser | null>
 }
 
 /** Runs one program with its arguments (never a shell) and answers what it printed. */
@@ -37,6 +47,7 @@ const NONE: InstalledBrowsers = Object.freeze({ chrome: false, edge: false, defa
 export const NO_LAUNCHER: BrowserLauncher = {
   installed: () => Promise.resolve(NONE),
   openGuide: () => Promise.resolve(null),
+  startBrowser: () => Promise.resolve(null),
 }
 
 const IMAGE: Readonly<Record<LinkBrowser, string>> = Object.freeze({
@@ -146,6 +157,20 @@ export function windowsLauncher(opts: {
       () => undefined,
     )
 
+  /**
+   * Whether `browser` runs, started through Explorer first when it doesn't: then its process has
+   * START_WAIT_MS to show.
+   */
+  const upThroughExplorer = async (browser: LinkBrowser, exe: string): Promise<boolean> => {
+    if (await running(browser, exe)) return true
+    await explorer(exe)
+    for (let waited = 0; waited < START_WAIT_MS; waited += POLL_MS) {
+      await sleep(POLL_MS)
+      if (await running(browser, exe)) return true
+    }
+    return false
+  }
+
   const installed = async (): Promise<InstalledBrowsers> => {
     if (platform !== 'win32') return NONE
     if (kept !== null && now() - kept.at < INSTALLED_KEEP_MS) return kept.value
@@ -171,16 +196,8 @@ export function windowsLauncher(opts: {
     }
     const exe = await exePath(target)
     if (exe === null) return null
-    if (!(await running(target, exe))) {
-      await explorer(exe)
-      let up = false
-      for (let waited = 0; waited < START_WAIT_MS && !up; waited += POLL_MS) {
-        await sleep(POLL_MS)
-        up = await running(target, exe)
-      }
-      // Run now, the exe would be the browser itself, and core's child: nothing is opened.
-      if (!up) return null
-    }
+    // Run now, the exe would be the browser itself, and core's child: nothing is opened.
+    if (!(await upThroughExplorer(target, exe))) return null
     try {
       await run(exe, [guideUrl])
     } catch {
@@ -189,24 +206,39 @@ export function windowsLauncher(opts: {
     return target
   }
 
-  return { installed, openGuide }
+  const startBrowser = async (): Promise<LinkBrowser | null> => {
+    if (platform !== 'win32') return null
+    const have = await installed()
+    const target = have.default ?? (have.chrome ? 'chrome' : have.edge ? 'edge' : null)
+    if (target === null || !have[target]) return null
+    const exe = await exePath(target)
+    if (exe === null) return null
+    return (await upThroughExplorer(target, exe)) ? target : null
+  }
+
+  return { installed, openGuide, startBrowser }
 }
 
-/** The dev and test stand-in: both browsers, Chrome the default; `onOpen` hears each open. */
+/**
+ * The dev and test stand-in: both browsers, Chrome the default; `onOpen` hears each open. It
+ * starts nothing: the fake browser's own wake stands in for a start (browser-fake.ts).
+ */
 export function fakeLauncher(
   onOpen: (browser: LinkBrowser) => void = () => undefined,
   installed: InstalledBrowsers = { chrome: true, edge: true, default: 'chrome' },
 ): BrowserLauncher {
+  const pick = (browser?: LinkBrowser): LinkBrowser | null => {
+    const target =
+      browser ?? installed.default ?? (installed.chrome ? 'chrome' : installed.edge ? 'edge' : null)
+    return target === null || !installed[target] ? null : target
+  }
   return {
     installed: () => Promise.resolve(installed),
     openGuide: (browser) => {
-      const target =
-        browser ??
-        installed.default ??
-        (installed.chrome ? 'chrome' : installed.edge ? 'edge' : null)
-      if (target === null || !installed[target]) return Promise.resolve(null)
-      onOpen(target)
+      const target = pick(browser)
+      if (target !== null) onOpen(target)
       return Promise.resolve(target)
     },
+    startBrowser: () => Promise.resolve(pick()),
   }
 }

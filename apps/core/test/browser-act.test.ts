@@ -12,6 +12,7 @@ import {
   ACT_PROTOCOL,
   BrowserService,
   OPEN_PROTOCOL,
+  UNATTENDED_PROTOCOL,
   type ActGrant,
   type BrowserFetchRow,
   type ToExtension,
@@ -34,7 +35,15 @@ const STEPS: ActStep[] = [
 const OWNERS: ActGrant = { hosts: [HOST], owners: true, pressed: false }
 const PRESSED: ActGrant = { hosts: [HOST], owners: true, pressed: true }
 
-function setUp(opts: { protocol?: number; acting?: string[]; paused?: boolean } = {}) {
+function setUp(
+  opts: {
+    protocol?: number
+    acting?: string[]
+    paused?: boolean
+    /** The extension's act stops with this code after one step (ADR-0079's `not-confirmed`). */
+    stop?: string
+  } = {},
+) {
   const lines: string[] = []
   const rows: BrowserFetchRow[] = []
   const service = new BrowserService({
@@ -54,7 +63,17 @@ function setUp(opts: { protocol?: number; acting?: string[]; paused?: boolean } 
   handle.current = service.attach({
     send: (m: ToExtension) => {
       sent.push(m)
-      if (m.type === 'act') {
+      if (m.type === 'act' && opts.stop !== undefined) {
+        say({
+          type: 'acted',
+          id: m.id,
+          ran: 1,
+          end: 'closed',
+          ticket: null,
+          code: opts.stop,
+          page: false,
+        })
+      } else if (m.type === 'act') {
         const held = m.end === 'hold'
         say({
           type: 'acted',
@@ -210,6 +229,34 @@ describe('an act through the extension (ADR-0054)', () => {
     // Spent: a second press sends nothing.
     expect(await codeOf(t.browserOf(PRESSED).place('ticket-1', opts))).toBe('not-held')
     expect(t.rows.at(-2)).toMatchObject({ kind: 'place', outcome: 'placed' })
+  })
+
+  it('sends ADR-0079’s steps and pace only to protocol 5, and takes not-confirmed as a stop (#1334)', async () => {
+    const fill: ActStep[] = [
+      { kind: 'open', url: `https://${HOST}/item/1` },
+      { kind: 'wait', selector: '#add', unseen: true },
+      { kind: 'click', selector: '#add', or: ['form.add input'], expect: '#added' },
+    ]
+    const old = setUp()
+    expect(await codeOf(old.browserOf(OWNERS).act(fill))).toBe('extension-too-old')
+    expect(await codeOf(old.browserOf(OWNERS).act(STEPS, { pace: 2_500 }))).toBe(
+      'extension-too-old',
+    )
+    expect(old.sent.some((m) => m.type === 'act')).toBe(false)
+    // An act with none of them still runs on protocol 4, with no pace on the wire.
+    expect((await old.browserOf(OWNERS).act(STEPS)).stop).toBeNull()
+    expect(old.sent.find((m) => m.type === 'act')).not.toHaveProperty('pace')
+
+    const now = setUp({ protocol: UNATTENDED_PROTOCOL, stop: 'not-confirmed' })
+    expect(await now.browserOf(OWNERS).act(fill, { pace: 2_500 })).toEqual({
+      ran: 1,
+      end: 'closed',
+      ticket: null,
+      page: null,
+      stop: 'not-confirmed',
+    })
+    expect(now.sent.find((m) => m.type === 'act')).toMatchObject({ steps: fill, pace: 2_500 })
+    expect(await codeOf(now.browserOf(OWNERS).act(fill, { pace: 6_000 }))).toBe('bad-step')
   })
 
   it('releases a hold for the owner, and answers false once it is gone', async () => {

@@ -102,6 +102,8 @@ export async function wireBrowser(
       stagedVersion: await extensionVersion(STAGED_EXTENSION),
       drawnSites,
       actSites,
+      // A fill the owner asked for may start the linked browser (ADR-0079): through Explorer.
+      launch: async () => (await launcher.startBrowser()) !== null,
       record: (row) =>
         audit.record({
           at: row.at,
