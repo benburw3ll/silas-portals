@@ -214,15 +214,17 @@ type Store = Omit<ReturnType<typeof freshStore>, 'act'> & {
  * A home with the products bought, the Fresh ones from Amazon Fresh, and acting on. `signal` is
  * the call's, so a test can run its time out.
  */
-async function home(store: Store = freshStore(), signal?: AbortSignal) {
+async function home(store: Store = freshStore(), signal?: AbortSignal, closed = false) {
   const fake = fakeContext({
     now: NOW,
     ...(signal === undefined ? {} : { signal }),
     db: testDb(plugin.migrations),
     browser: {
-      state: { linked: true, allowed: [HOST], drawn: [HOST], acting: [HOST] },
+      state: { linked: true, allowed: [HOST], drawn: [HOST], acting: [HOST], away: closed },
       act: store.act,
       page: store.page,
+      // Started, it says hello with what the owner allows.
+      wake: () => ({}),
     },
   })
   await run(importOrders, { csv: CSV }, fake.ctx)
@@ -476,6 +478,18 @@ describe("the confirm's read-back (#1136)", () => {
       'Nothing was ordered: look the cart over on Amazon and buy there.',
     ])
     expect(await waitingIn(fake.ctx)).toEqual({ B0EXFRESH3: 1 })
+  })
+
+  it('starts the closed browser first, then fills the Fresh cart (#1334)', async () => {
+    const store = freshStore()
+    const fake = await home(store, undefined, true)
+    await set(fake.ctx, { B0EXFRESH1: 2 })
+    await run(basketConfirm, {}, fake.ctx)
+    expect(fake.wakes.count).toBe(0)
+    await fake.runAfter()
+    expect(fake.wakes.count).toBe(1)
+    expect(Object.fromEntries(store.cart)).toEqual({ B0EXFRESH1: 2 })
+    expect(await waitingIn(fake.ctx)).toEqual({})
   })
 
   it('runs one fill at a time, and the next confirm with every line in the carts says so (#1332)', async () => {

@@ -359,7 +359,15 @@ export const CONFIRM_NEXT = {
   empty: 'Add things to the basket first, then confirm.',
   inCart: 'Open your cart on Amazon to look it over and buy there.',
   running: 'Wait for its message, then ask again.',
+  actingOff: 'At the PC, turn it on on the Silas extension’s page for your store, then ask again.',
 } as const
+
+/**
+ * Why a confirm with acting off sent nothing (#1334): the switch, that it is the owner's own press
+ * at the PC, and that the lines wait; whether its page is open there now.
+ */
+export const actingOff = (host: string, opened: boolean): string =>
+  `“Let Silas click and type on this site” is off for ${host.replace(/^www\./, '')} in the Silas extension, so nothing went to Amazon and the lines wait for your next ask. Turning it on is your own press, at the PC${opened ? ': its page is open there now' : ''}.`
 
 /** A confirmed line as the texts weigh it. */
 type ConfirmedLine = Pick<BasketLine, 'asin' | 'name' | 'quantity' | 'store'>
@@ -497,18 +505,26 @@ const confirmBasket = async (
   const link = cartUrl(shop.host, main)
   const local = localLinks(shop.host, waiting)
   const browser = await linkState(ctx)
-  // A linked browser that is closed or paused can put nothing in a cart, and whether the owner
-  // let Silas act there isn't known until it answers: nothing is marked, so the next confirm,
-  // with the browser open, sends the same lines.
-  const reach = browser.linked ? (browser.away ? 'away' : browser.paused ? 'paused' : null) : null
-  if (reach !== null) {
-    ctx.log.info({ why: reach, lines: waiting.length }, 'cart not confirmed')
-    throw new ActionError(`browser_${reach}`, NOT_REACHED[reach], 503, CONFIRM_NEXT[reach])
-  }
-  const acting = browser.acting.includes(shop.host)
   const at = ctx.now().toISOString()
   const units = waiting.reduce((n, l) => n + l.quantity, 0)
   const estimate = estimateOf(waiting)
+  const refuse = (why: string, err: ActionError): never => {
+    ctx.log.info({ why, lines: waiting.length }, 'cart not confirmed')
+    throw err
+  }
+  // Closed (#1334): a fill starts the browser itself, so only the in-call checkout can't go.
+  const away = browser.linked && browser.away
+  if (away && toCheckout) {
+    refuse('away', new ActionError('browser_away', NOT_REACHED.away, 503, CONFIRM_NEXT.away))
+  }
+  // Paused: the owner's own switch in the browser; nothing is marked, so the next confirm sends.
+  if (browser.linked && !away && browser.paused) {
+    refuse(
+      'paused',
+      new ActionError('browser_paused', NOT_REACHED.paused, 503, CONFIRM_NEXT.paused),
+    )
+  }
+  const acting = browser.acting.includes(shop.host)
   /** Marks lines `state` as of this confirm. */
   const mark = async (asins: readonly string[], state: 'linked' | 'sent') => {
     if (asins.length === 0) return
@@ -517,9 +533,10 @@ const confirmBasket = async (
       .set({ state, sentAt: at, updatedAt: ctx.now().toISOString() })
       .where(inArray(basketRows.asin, [...asins]))
   }
-  if (!acting) {
-    // Only links: no cart is known to hold the lines, so the next confirm takes them again.
-    ctx.log.info({ why: 'acting-off' }, 'checkout not started')
+  if (!browser.linked) {
+    // No browser: only links, and no cart is known to hold the lines, so the next confirm
+    // takes them again (#1331).
+    ctx.log.info({ why: 'not-linked' }, 'checkout not started')
     await mark(
       waiting.map((l) => l.asin),
       'linked',
@@ -536,8 +553,23 @@ const confirmBasket = async (
       howToAct: howToAct(shop.host),
     }
   }
+  if (!away && !acting) {
+    // The switch is the owner's own press at the PC (ADR-0054): its page opens there and waits for
+    // them, and nothing is marked, so the next ask sends the same lines (#1334).
+    const opened = await ctx.browser.open(shop.host).catch(() => 'failed' as const)
+    refuse(
+      'acting-off',
+      new ActionError(
+        'acting_off',
+        actingOff(shop.host, opened === 'sent'),
+        409,
+        CONFIRM_NEXT.actingOff,
+      ),
+    )
+  }
   if (!toCheckout) {
-    // The fill outlasts the call (#1332): recorded, handed to core, answered at once.
+    // The fill outlasts the call (#1332): recorded, handed to core, answered at once. With the
+    // browser closed, its first step starts it (#1334).
     const id = await recordFill(
       ctx,
       via,
@@ -549,7 +581,7 @@ const confirmBasket = async (
       await endFill(ctx, id, 'stopped', 'failed')
       throw err
     }
-    ctx.log.info({ fill: id, lines: waiting.length }, 'fill handed over')
+    ctx.log.info({ fill: id, lines: waiting.length, away }, 'fill handed over')
     return {
       cartUrl: null,
       localLinks: [],

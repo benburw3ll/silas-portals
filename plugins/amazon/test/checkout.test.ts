@@ -231,10 +231,11 @@ describe('the cart taken to checkout (#1048)', () => {
     ])
   })
 
-  it('with acting off, confirms exactly as before: a link and no act', async () => {
+  it('with acting off, goes to no checkout: refused acting_off, with no act and no message (#1334)', async () => {
     const fake = await home({ state: { linked: true, allowed: [HOST], drawn: [HOST] } })
-    const sent = await run(basketConfirm, { checkout: true }, fake.ctx)
-    expect(sent.checkout).toBeUndefined()
+    await expect(run(basketConfirm, { checkout: true }, fake.ctx)).rejects.toMatchObject({
+      code: 'acting_off',
+    })
     expect(fake.acts).toEqual([])
     expect(fake.raised).toEqual([])
   })

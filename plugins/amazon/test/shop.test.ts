@@ -167,7 +167,9 @@ describe('amazon.wishPick and amazon.basketConfirm', () => {
     ])
     expect((await run(wishes, {}, fake.ctx)).wishes).toEqual([])
 
-    const sent = await run(basketConfirm, {}, fake.ctx)
+    // No browser to fill the cart with: the confirm hands over links (#1331, #1334).
+    const links = { ...fake.ctx, browser: fakeContext().ctx.browser }
+    const sent = await run(basketConfirm, {}, links)
     const link = new URL(sent.cartUrl ?? '')
     expect(link.host).toBe('www.amazon.com')
     expect(link.pathname).toBe('/gp/aws/cart/add.html')
@@ -175,7 +177,7 @@ describe('amazon.wishPick and amazon.basketConfirm', () => {
     expect(sent.estimate).toEqual({ minor: 849, currency: 'USD' })
     // Only its link went: the next confirm takes it again, with a line added since (#1331).
     await run(basketAdd, { items: [{ query: 'oat drink', quantity: 1 }] }, fake.ctx)
-    const next = await run(basketConfirm, {}, fake.ctx)
+    const next = await run(basketConfirm, {}, links)
     expect(next.lines.map((l) => l.asin)).toEqual(['B0EXAMPLE1', 'B0EXSTAND4'])
     const after = await run(basket, {}, fake.ctx)
     expect(after.lines.every((l) => l.state === 'linked')).toBe(true)
@@ -232,7 +234,7 @@ describe('amazon.wishPick and amazon.basketConfirm', () => {
   })
 
   it('starts a sent line again from the new amount, so the next link holds only that', async () => {
-    const fake = await home()
+    const fake = await home({ state: {} })
     await run(basketAdd, { items: [{ query: 'oat drink', quantity: 2 }] }, fake.ctx)
     expect((await run(basketConfirm, {}, fake.ctx)).cartUrl).toContain('Quantity.1=2')
     // A cart on Amazon holds those two now.
@@ -275,7 +277,10 @@ describe('/amazon', () => {
     expect(buttons).toContainEqual({ text: 'Confirm and open', command: '/amazon confirm' })
     const picks = buttons.filter((b) => b.command.startsWith('/amazon pick '))
     expect(picks.map((b) => b.text)).toEqual(['Pick 1', 'Pick 2'])
-    const confirmed = await command?.run('confirm', fake.ctx)
+    const confirmed = await command?.run('confirm', {
+      ...fake.ctx,
+      browser: fakeContext().ctx.browser,
+    })
     expect(confirmed?.text).toContain(
       'https://www.amazon.com/gp/aws/cart/add.html?ASIN.1=B0EXAMPLE1',
     )

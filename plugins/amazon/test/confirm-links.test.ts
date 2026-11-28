@@ -46,11 +46,18 @@ const log = {
 
 type BrowserState = NonNullable<NonNullable<FakeContextOptions['browser']>['state']>
 const HERE: BrowserState = { linked: true, allowed: [HOST], drawn: [HOST] }
+/** No browser linked: the confirm hands over links (#1135, #1331). */
+const NONE: BrowserState = {}
+type Browser = NonNullable<FakeContextOptions['browser']>
 
-/** One main-store product and two Amazon Fresh ones in the basket; acting off for the store. */
-async function home(state: BrowserState = HERE, db = testDb(plugin.migrations)) {
+/** One main-store product and two Amazon Fresh ones in the basket; no browser linked. */
+async function home(
+  state: BrowserState = NONE,
+  db = testDb(plugin.migrations),
+  browser: Omit<Browser, 'state'> = {},
+) {
   said.length = 0
-  const fake = fakeContext({ now: NOW, log, db, browser: { state } })
+  const fake = fakeContext({ now: NOW, log, db, browser: { ...browser, state } })
   await run(importOrders, { csv: CSV }, fake.ctx)
   await fake.ctx.db
     .update(lines)
@@ -70,7 +77,7 @@ async function home(state: BrowserState = HERE, db = testDb(plugin.migrations)) 
   return fake
 }
 
-describe('the confirm with acting off (#1135)', () => {
+describe('the confirm with no browser linked (#1135, #1331)', () => {
   it('links the add page for the main line only, the Fresh cart and its products, and says how to let Silas act', async () => {
     const fake = await home()
     const sent = await run(basketConfirm, {}, fake.ctx)
@@ -105,7 +112,7 @@ describe('the confirm with acting off (#1135)', () => {
     expect([after.cartUrl, after.localLinks]).toEqual([sent.cartUrl, sent.localLinks])
     // One log line says why no checkout started, with no product, page or link in any line.
     expect(said.filter((l) => l.includes('checkout not started'))).toEqual([
-      JSON.stringify([{ why: 'acting-off' }, 'checkout not started']),
+      JSON.stringify([{ why: 'not-linked' }, 'checkout not started']),
     ])
     expect(said.join('\n')).not.toMatch(/Example|Broccoli|https?:/)
     // No cart is known to hold them: the next confirm takes the same lines again.
@@ -156,25 +163,85 @@ describe('the confirm with acting off (#1135)', () => {
   })
 })
 
-describe('the confirm with the browser closed or paused', () => {
-  it.each([
-    ['away', { ...HERE, away: true }],
-    ['paused', { ...HERE, paused: true }],
-  ] as const)(
-    'sends nothing while it is %s, so the next confirm sends the lines',
-    async (why, state) => {
-      const db = testDb(plugin.migrations)
-      const shut = await home(state, db)
-      await expect(run(basketConfirm, {}, shut.ctx)).rejects.toMatchObject({
-        code: `browser_${why}`,
+describe('the confirm with acting off, the browser paused or closed (#1334)', () => {
+  it.each([[{}], [{ via: 'widget' as const }]])(
+    'with acting off opens the switch’s page, sends nothing and says the switch is the owner’s press (%o)',
+    async (input) => {
+      const fake = await home(HERE)
+      const refused = run(basketConfirm, input, fake.ctx)
+      await expect(refused).rejects.toMatchObject({
+        code: 'acting_off',
+        status: 409,
+        message:
+          '“Let Silas click and type on this site” is off for amazon.com in the Silas extension, so nothing went to Amazon and the lines wait for your next ask. Turning it on is your own press, at the PC: its page is open there now.',
+        next: 'At the PC, turn it on on the Silas extension’s page for your store, then ask again.',
       })
-      const waiting = await run(basket, {}, shut.ctx)
-      expect(waiting.lines.map((l) => l.state)).not.toContain('sent')
-      expect(said).toContain(JSON.stringify([{ why, lines: 3 }, 'cart not confirmed']))
-      // The browser back: the same three lines go.
-      const open = fakeContext({ now: NOW, log, db, browser: { state: HERE } })
-      const sent = await run(basketConfirm, {}, open.ctx)
-      expect(sent.lines.map((l) => l.state)).toEqual(['linked', 'linked', 'linked'])
+      // The extension's page at the switch waits for the owner; nothing was marked or acted.
+      expect(fake.switchOpens).toEqual([HOST])
+      expect([fake.acts.length, fake.handed.length]).toEqual([0, 0])
+      expect((await run(basket, {}, fake.ctx)).lines.map((l) => l.state)).toEqual([
+        'added',
+        'added',
+        'added',
+      ])
+      expect(said).toContain(
+        JSON.stringify([{ why: 'acting-off', lines: 3 }, 'cart not confirmed']),
+      )
     },
   )
+
+  it('sends nothing while the extension is paused, so the next confirm sends the lines', async () => {
+    const db = testDb(plugin.migrations)
+    const shut = await home({ ...HERE, paused: true }, db)
+    await expect(run(basketConfirm, {}, shut.ctx)).rejects.toMatchObject({
+      code: 'browser_paused',
+      next: 'Press Resume reading on the Silas extension’s page, then confirm again.',
+    })
+    expect((await run(basket, {}, shut.ctx)).lines.map((l) => l.state)).toEqual([
+      'added',
+      'added',
+      'added',
+    ])
+    expect(said).toContain(JSON.stringify([{ why: 'paused', lines: 3 }, 'cart not confirmed']))
+    // No browser at all now: the same three lines go, as links.
+    const open = fakeContext({ now: NOW, log, db })
+    const sent = await run(basketConfirm, {}, open.ctx)
+    expect(sent.lines.map((l) => l.state)).toEqual(['linked', 'linked', 'linked'])
+  })
+
+  it('with the browser closed starts the fill, which starts the browser first; with no hello it reports browser_away and the lines wait', async () => {
+    const fake = await home({ ...HERE, away: true, acting: [HOST] }, undefined, {
+      wake: () => null,
+    })
+    const answer = await run(basketConfirm, {}, fake.ctx)
+    expect(answer.note).toMatch(/^Filling your Amazon Fresh and Amazon carts…/)
+    await fake.runAfter()
+    expect([fake.wakes.count, fake.acts.length]).toEqual([1, 0])
+    expect(fake.raised.map((r) => [r.alert, r.message.text])).toEqual([
+      [
+        'amazon.cartFilled',
+        '**Amazon:** Silas couldn’t start your browser on the PC, so nothing went in and the basket still waits. Open the browser on your PC, then ask again.',
+      ],
+    ])
+    expect((await run(basket, {}, fake.ctx)).lines.map((l) => l.state)).toEqual([
+      'added',
+      'added',
+      'added',
+    ])
+    // "Take it to checkout" runs in the call: with the browser closed it is refused at once.
+    await expect(run(basketConfirm, { checkout: true }, fake.ctx)).rejects.toMatchObject({
+      code: 'browser_away',
+      next: 'Open the browser on your PC, then confirm again.',
+    })
+  })
+
+  it('reports acting_off when the started browser says the switch is off, with its page opened', async () => {
+    const fake = await home({ ...HERE, away: true }, undefined, { wake: () => ({ acting: [] }) })
+    await run(basketConfirm, {}, fake.ctx)
+    await fake.runAfter()
+    expect(fake.switchOpens).toEqual([HOST])
+    expect(fake.raised[0]?.message.text).toBe(
+      '**Amazon:** “Let Silas click and type on this site” is off for amazon.com in the Silas extension: turning it on is your own press, at the PC. The lines wait for your next ask.',
+    )
+  })
 })
