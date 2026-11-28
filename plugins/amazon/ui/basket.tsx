@@ -5,6 +5,10 @@
 // own cart and product pages instead (#1135); with acting on, Silas fills that cart itself and
 // the confirm's answer says what it holds now, one line per cart (#1136). Nothing is bought here.
 // A press shows its result at once and goes back, with one quiet line, if core refuses.
+// Once confirmed, a line whose links were handed over says so with Send again, which runs the
+// confirm once more; a line a cart on Amazon holds says which cart, with its Open (#1331, #1333).
+// Which it is comes from the basket as it reloads, never from the confirm's answer: a fill can
+// end after the answer, and its end changes the basket.
 import { useAction } from '@silas/sdk/react'
 import { Button, Card, formatAge } from '@silas/ui'
 import { useState, type CSSProperties, type ReactNode } from 'react'
@@ -47,6 +51,16 @@ export function whyText(line: BasketLine): string | null {
 
 /** The store's main cart page, on the add link's own host (the server's, from an allow-list). */
 export const mainCartOf = (addUrl: string): string => `${new URL(addUrl).origin}/gp/cart/view.html`
+
+/**
+ * Where the basket stands, as one string: what a fill's end changes (a line's state or amount,
+ * when it was sent). Equal bodies give equal strings, so a reload that changed nothing keeps it.
+ */
+const placeOf = (basket: Basket): string =>
+  [
+    basket.sentAt ?? '',
+    ...basket.lines.map((l) => `${l.asin}:${l.state}:${String(l.quantity)}`),
+  ].join(' ')
 
 /** Opens an Amazon page in the browser, without giving it this window. */
 export function openOnAmazon(url: string): void {
@@ -116,12 +130,42 @@ export function BasketCard({ basket, acting = false }: { basket: Basket; acting?
   const [pending, setPending] = useState<Record<string, number>>({})
   const [refused, setRefused] = useState<string | null>(null)
   const shown = basket.lines.map((l) => ({ ...l, quantity: pending[l.asin] ?? l.quantity }))
-  const waiting = shown.filter((l) => l.state !== 'sent' && l.quantity > 0)
+  const kept = shown.filter((l) => l.quantity > 0)
+  // The confirm takes every line no cart holds: the new ones, and those whose links it handed
+  // over before (#1331). A line a cart on Amazon holds waits for nothing.
+  const waiting = kept.filter((l) => l.state !== 'sent')
+  const fresh = waiting.filter((l) => l.state !== 'linked')
+  const linkedLines = waiting.filter((l) => l.state === 'linked')
+  const held = kept.filter((l) => l.state === 'sent')
+  const handed = linkedLines.length > 0 || held.length > 0
   const estimate = estimateOf(waiting)
   const empty = basket.lines.length === 0
-  const local = basket.localLinks ?? []
-  const sentLinks = basket.cartUrl !== null || local.length > 0
   const quiet = refused ?? (clear.error ?? confirm.error)?.message ?? null
+  // The confirm's own words ("Filling your Amazon Fresh cart…") stand until the basket changes:
+  // the fill's end writes it, and the lines then say what each cart holds (#1332).
+  const answer = confirm.data
+  const place = placeOf(basket)
+  const [answered, setAnswered] = useState<{ answer: typeof answer; place: string } | null>(null)
+  if (answer !== undefined && answered?.answer !== answer) setAnswered({ answer, place })
+  const note =
+    answer?.note !== undefined && answered?.answer === answer && answered.place === place
+      ? answer.note
+      : null
+  const send = () => {
+    confirm.mutate(
+      { via: 'widget' },
+      {
+        onSuccess: (sent) => {
+          // With a checkout reached, its buttons are here; else, with acting off, Amazon's add
+          // page opens for the main store's lines. With acting on Silas fills the cart, perhaps
+          // still after this answer: never the add page too. A local store's links wait below.
+          if (!sent.acting && sent.checkout === undefined && sent.cartUrl !== null) {
+            openOnAmazon(sent.cartUrl)
+          }
+        },
+      },
+    )
+  }
   const onSet = (line: BasketLine, quantity: number) => {
     setRefused(null)
     setPending((p) => ({ ...p, [line.asin]: quantity }))
@@ -153,38 +197,23 @@ export function BasketCard({ basket, acting = false }: { basket: Basket; acting?
       ) : (
         <>
           <ul style={list} aria-label="Cart">
-            {shown
-              .filter((l) => l.quantity > 0)
-              .map((line) => (
-                <BasketRow
-                  key={line.asin}
-                  line={line}
-                  busy={clear.isPending}
-                  onSet={(quantity) => {
-                    onSet(line, quantity)
-                  }}
-                />
-              ))}
+            {kept.map((line) => (
+              <BasketRow
+                key={line.asin}
+                line={line}
+                busy={clear.isPending}
+                onSet={(quantity) => {
+                  onSet(line, quantity)
+                }}
+              />
+            ))}
           </ul>
-          {waiting.length > 0 && (
+          {fresh.length > 0 && (
             <Button
               variant="primary"
               style={{ marginTop: 10 }}
               disabled={confirm.isPending}
-              onClick={() => {
-                confirm.mutate(
-                  { via: 'widget' },
-                  {
-                    onSuccess: (sent) => {
-                      // With a checkout reached, its buttons are here; else Amazon's add page
-                      // opens for the main store's lines. A local store's links wait below.
-                      if (sent.checkout === undefined && sent.cartUrl !== null) {
-                        openOnAmazon(sent.cartUrl)
-                      }
-                    },
-                  },
-                )
-              }}
+              onClick={send}
             >
               {`${acting ? 'Confirm and get it ready' : 'Confirm and open on Amazon'} · ${counted(units(waiting), 'item', 'items')}${estimate === null ? '' : ` · about ${money(estimate)}`}`}
             </Button>
@@ -192,6 +221,11 @@ export function BasketCard({ basket, acting = false }: { basket: Basket; acting?
           {confirm.isPending && acting && (
             <p style={{ ...muted, margin: '6px 0 0' }} role="status">
               Getting your order ready at Amazon’s checkout…
+            </p>
+          )}
+          {note !== null && (
+            <p style={{ margin: '6px 0 0' }} role="status" data-testid="amazon-confirm-note">
+              {note}
             </p>
           )}
           {confirm.data?.inCart !== undefined && (
@@ -203,48 +237,27 @@ export function BasketCard({ basket, acting = false }: { basket: Basket; acting?
             />
           )}
           {basket.checkout !== undefined && <CheckoutPanel checkout={basket.checkout} />}
-          {basket.sentAt !== null && sentLinks && basket.checkout === undefined && (
-            <div style={{ marginTop: 10 }} data-testid="amazon-sent">
-              <p style={{ margin: 0 }}>
-                {basket.cartUrl === null
-                  ? `Sent ${sentAgo(basket.sentAt)}.`
-                  : acting
-                    ? `Sent ${sentAgo(basket.sentAt)}: in your Amazon cart.`
-                    : `Sent ${sentAgo(basket.sentAt)}: press Add to cart on Amazon’s page, then finish the order there.`}
-              </p>
-              {local.map((g) => (
-                <LocalCart key={g.store.brand} links={g} acting={acting} />
-              ))}
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 6 }}>
-                {basket.cartUrl !== null && (
-                  <Button
-                    onClick={() => {
-                      // With acting on, Silas pressed Add to cart: the cart, never the add page again.
-                      if (basket.cartUrl !== null) {
-                        openOnAmazon(acting ? mainCartOf(basket.cartUrl) : basket.cartUrl)
-                      }
-                    }}
-                  >
-                    {acting ? 'Open your Amazon cart' : 'Open again'}
-                  </Button>
-                )}
-                <Button
-                  disabled={clear.isPending}
-                  onClick={() => {
-                    clear.mutate({})
-                  }}
-                >
-                  Clear
-                </Button>
-              </div>
-            </div>
+          {handed && basket.checkout === undefined && (
+            <HandedOver
+              basket={basket}
+              linked={linkedLines}
+              held={held}
+              // With new lines too, the confirm above sends these again with them.
+              sendAgain={fresh.length === 0}
+              sending={confirm.isPending}
+              clearing={clear.isPending}
+              onSend={send}
+              onClear={() => {
+                clear.mutate({})
+              }}
+            />
           )}
           {confirm.data?.howToAct !== undefined && (
             <p style={{ ...muted, margin: '6px 0 0' }} data-testid="amazon-how-to-act">
               {confirm.data.howToAct}
             </p>
           )}
-          {basket.sentAt === null && (
+          {!handed && (
             <Button
               style={{ marginTop: 8 }}
               disabled={clear.isPending}
@@ -339,18 +352,130 @@ function FilledCarts({
 }
 
 /**
- * A local-market store's sent lines (#1135): Amazon's add page can't reach that store's cart, so
- * each product's page there (where the owner presses Add to cart in the store's box) and the
- * store's own cart. With acting on, Silas pressed it already (#1134): they are in that cart.
+ * What the confirms handed over, under the cart's lines (#1331, #1333). Lines whose links were
+ * sent: "Links sent 2 h ago", their links, and Send again, which runs the confirm once more (with
+ * new lines in the cart too, the confirm above takes them, and Send again stays away). Lines a
+ * cart on Amazon holds: "In your Amazon Fresh cart: 2 items", with that cart's Open.
  */
-function LocalCart({ links, acting }: { links: LocalLink; acting: boolean }) {
+function HandedOver({
+  basket,
+  linked,
+  held,
+  sendAgain,
+  sending,
+  clearing,
+  onSend,
+  onClear,
+}: {
+  basket: Basket
+  linked: readonly BasketLine[]
+  held: readonly BasketLine[]
+  sendAgain: boolean
+  sending: boolean
+  clearing: boolean
+  onSend: () => void
+  onClear: () => void
+}) {
+  const inCart = new Set(held.map((l) => l.asin))
+  // A store's product pages are for the lines still to press; a cart that holds one has its Open.
+  const toPress = (basket.localLinks ?? []).flatMap((g) => {
+    const products = g.products.filter((p) => !inCart.has(p.asin))
+    return products.length === 0 ? [] : [{ ...g, products }]
+  })
+  // The add page fills the main cart: only for main-store lines no cart is known to hold.
+  const addPage = linked.some((l) => l.store === null) ? basket.cartUrl : null
+  const ago = basket.sentAt === null ? '' : ` ${sentAgo(basket.sentAt)}`
+  return (
+    <div style={{ marginTop: 10 }} data-testid="amazon-sent">
+      {linked.length > 0 && (
+        <p style={{ margin: 0 }}>
+          {addPage === null
+            ? `Links sent${ago}.`
+            : `Links sent${ago}: press Add to cart on Amazon’s page, then finish the order there.`}
+        </p>
+      )}
+      {toPress.map((g) => (
+        <LocalCart key={g.store.brand} links={g} />
+      ))}
+      {held.length > 0 && <InYourCarts basket={basket} held={held} />}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 6 }}>
+        {linked.length > 0 && sendAgain && (
+          <Button variant="primary" disabled={sending} aria-busy={sending} onClick={onSend}>
+            Send again
+          </Button>
+        )}
+        {addPage !== null && (
+          <Button
+            onClick={() => {
+              openOnAmazon(addPage)
+            }}
+          >
+            Open again
+          </Button>
+        )}
+        <Button disabled={clearing} onClick={onClear}>
+          Clear
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * Each cart on Amazon that holds lines of the basket, with how many and its Open: a local-market
+ * store's own cart (its `localLinks` entry), or the main cart, on the host of the server's own
+ * links. A store whose cart link the basket doesn't give says so without an Open.
+ */
+function InYourCarts({ basket, held }: { basket: Basket; held: readonly BasketLine[] }) {
+  const carts = new Map<string, { name: string; units: number; link: string | null }>()
+  for (const line of held) {
+    const key = line.store?.brand ?? ''
+    const link =
+      line.store === null
+        ? mainCartOf(basket.cartUrl ?? line.url)
+        : ((basket.localLinks ?? []).find((g) => g.store.brand === line.store?.brand)?.cartUrl ??
+          null)
+    const was = carts.get(key)
+    carts.set(key, {
+      name: line.store?.name ?? 'Amazon',
+      units: (was?.units ?? 0) + line.quantity,
+      link: was?.link ?? link,
+    })
+  }
+  return (
+    <>
+      {[...carts].map(([key, c]) => (
+        <div key={key} style={{ ...row, marginTop: 6 }}>
+          <p style={{ margin: 0, flex: 1, minWidth: 0 }}>
+            {`In your ${c.name} cart: ${counted(c.units, 'item', 'items')}`}
+          </p>
+          {c.link !== null && (
+            <Button
+              aria-label={`Open your ${c.name} cart`}
+              onClick={() => {
+                if (c.link !== null) openOnAmazon(c.link)
+              }}
+            >
+              Open
+            </Button>
+          )}
+        </div>
+      ))}
+    </>
+  )
+}
+
+/**
+ * A local-market store's lines whose links were handed over (#1135): Amazon's add page can't
+ * reach that store's cart, so each product's page there (where the owner presses Add to cart in
+ * the store's box) and the store's own cart.
+ */
+function LocalCart({ links }: { links: LocalLink }) {
   const store = links.store.name
   return (
     <div style={{ marginTop: 8 }} data-testid="amazon-local-links">
       <p style={{ ...muted, margin: 0 }}>
-        {acting
-          ? `${store}: in your ${store} cart.`
-          : `${store}: on each product’s page, press Add to cart in its ${store} box.`}
+        {`${store}: on each product’s page, press Add to cart in its ${store} box.`}
       </p>
       <ul style={{ ...list, marginTop: 4 }} aria-label={`${store} products`}>
         {links.products.map((p) => (
@@ -398,7 +523,8 @@ function BasketRow({
               line.store?.name ?? null,
               line.price === null ? 'Price not known' : `${money(line.price)} each`,
               whyText(line),
-              line.state === 'sent' ? 'sent' : null,
+              // Where it stands once confirmed (#1331): its links went out, or a cart holds it.
+              line.state === 'sent' ? 'in your cart' : line.state === 'linked' ? 'link sent' : null,
             ]
               .filter((p) => p !== null)
               .join(' · ')}
