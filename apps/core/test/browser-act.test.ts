@@ -301,4 +301,28 @@ describe('the dev fake browser acts over the Amazon fixture pages (ADR-0054)', (
       'not-held',
     )
   })
+
+  it("stops a wait on a page without its selector once the wait's time ran out (#1330)", async () => {
+    const f = fake()
+    const b = f.forPlugin('amazon', [store], undefined, undefined, [store], grant)
+    const page = `https://${store}/dp/B0EXFRESH0?almBrandId=QW1hem9uIEZyZXNo&fpw=alm`
+    // That product's page has no store button: the wait runs its 20 s on the fake clock.
+    const out = await b.act([
+      { kind: 'open', url: page },
+      { kind: 'wait', selector: '#add-to-cart-button-grocery' },
+      { kind: 'click', selector: '#add-to-cart-button-grocery' },
+    ])
+    expect(out).toMatchObject({ ran: 1, stop: 'control-not-found', end: 'closed' })
+    expect(f.clockMs).toBeGreaterThanOrEqual(20_000)
+    // The buy box's own add is there, and a never selector still refuses it.
+    const refused = await b.act(
+      [
+        { kind: 'open', url: page },
+        { kind: 'wait', selector: '#add-to-cart-button' },
+        { kind: 'click', selector: '#add-to-cart-button' },
+      ],
+      { never: ['form#addToCart'] },
+    )
+    expect(refused).toMatchObject({ ran: 2, stop: 'buy-control' })
+  })
 })

@@ -89,6 +89,13 @@ export const OPEN_PROTOCOL = 3
 /** The extension's protocol that can act, place and release (ADR-0054). */
 export const ACT_PROTOCOL = 4
 
+/**
+ * The extension's protocol that takes ADR-0079's steps: a click's `or` and `expect`, `unseen`,
+ * and an act's `pace` (`actNeedsUnattended`). An older one is answered `extension-too-old` for
+ * such an act; every other act still runs on ACT_PROTOCOL.
+ */
+export const UNATTENDED_PROTOCOL = 5
+
 /** How long a place may take once it left: the press, then the page it led to. */
 export const PLACE_TIMEOUT_MS = 45_000
 
