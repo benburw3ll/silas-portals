@@ -19,6 +19,32 @@ describe("Silas's words for the basket and Amazon's carts (#1137)", () => {
     expect(basket.description).not.toMatch(/wish/i)
   })
 
+  it('tells Silas what to say for a fill, every refusal and checkout, and never to invent the result (#1332, #1333, #1334, ADR-0080)', () => {
+    const words = basketConfirm.description
+    for (const w of [
+      // The fill: under way, it reports by itself, nothing ordered, and right after basketAdd.
+      '`note` says "Filling your Amazon Fresh cart…"; say that it is under way',
+      'It sends the owner one message by itself when it ends',
+      'never guess or make up its result',
+      "Run it straight after amazon.basketAdd when the owner's own message asked for things in their cart.",
+      'Say plainly that nothing was ordered',
+      // Each refusal, and what the owner hears for it.
+      '(`all_in_cart`): say what its words say each cart holds, with its link, and that nothing was ordered',
+      'an empty basket is `nothing_to_confirm`',
+      '(`fill_running`)',
+      "(`acting_off`): say that the switch is off, that turning it on is the owner's own press at the PC",
+      'the lines wait for their next ask',
+      '(`browser_paused`)',
+      'say its words and its one next step',
+      // Checkout only on the owner's explicit ask.
+      'Set `checkout` only when the owner asks to go to checkout',
+    ]) {
+      expect(words).toContain(w)
+    }
+    expect(basketConfirm.input.shape.checkout.description).toMatch(/^True only when the owner asks/)
+    expect(basketConfirm.input.parse({})).toEqual({ via: 'silas', checkout: false })
+  })
+
   it("never confirms a line Silas called wrong, and says what shop's Save will do", () => {
     expect(basketConfirm.description).toContain(
       "Don't confirm a line you told the owner is wrong: take it out first (amazon.basketSet with quantity 0) or ask.",

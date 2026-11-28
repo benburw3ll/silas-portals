@@ -2,7 +2,7 @@
 // the main store's lines only, a local-market store's lines get that store's own cart and product
 // pages, the answer says how to let Silas fill the cart, and no word says a link adds anything.
 // Invented products, ids and prices only.
-import type { ActionContract, PluginContext } from '@silas/sdk'
+import { ActionError, type ActionContract, type PluginContext } from '@silas/sdk'
 import { fakeContext, type FakeContextOptions } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { inArray } from 'drizzle-orm'
@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { Basket, basket, basketAdd, basketConfirm, importOrders } from '../contract.ts'
 import { amazonPlugin } from '../server/index.ts'
-import { lines } from '../server/schema.ts'
+import { basket as basketRows, lines } from '../server/schema.ts'
 
 const NOW = new Date('2026-04-02T12:00:00.000Z')
 const HOST = 'www.amazon.com'
@@ -242,6 +242,65 @@ describe('the confirm with acting off, the browser paused or closed (#1334)', ()
     expect(fake.switchOpens).toEqual([HOST])
     expect(fake.raised[0]?.message.text).toBe(
       '**Amazon:** “Let Silas click and type on this site” is off for amazon.com in the Silas extension: turning it on is your own press, at the PC. The lines wait for your next ask.',
+    )
+  })
+})
+
+describe("the confirm's refusals and its Run text (#1333)", () => {
+  it('gives every refusal its one next step, never inside its message, and /amazon confirm says both', async () => {
+    const refusals: { code: string; message: string; next: string | null }[] = []
+    const refusedBy = async (
+      ctx: PluginContext,
+      input: z.input<typeof basketConfirm.input> = {},
+    ) => {
+      try {
+        await run(basketConfirm, input, ctx)
+      } catch (err) {
+        if (!(err instanceof ActionError)) throw err
+        refusals.push({ code: err.code, message: err.message, next: err.next })
+        return
+      }
+      throw new Error('the confirm was not refused')
+    }
+    const empty = fakeContext({ now: NOW, log, db: testDb(plugin.migrations) })
+    await refusedBy(empty.ctx)
+    await refusedBy((await home({ ...HERE, paused: true })).ctx)
+    await refusedBy((await home(HERE)).ctx)
+    await refusedBy((await home({ ...HERE, away: true })).ctx, { checkout: true })
+    const running = await home({ ...HERE, acting: [HOST] })
+    await run(basketConfirm, {}, running.ctx)
+    await refusedBy(running.ctx)
+    const held = await home()
+    await held.ctx.db.update(basketRows).set({ state: 'sent', sentAt: NOW.toISOString() })
+    await refusedBy(held.ctx)
+    expect(refusals.map((r) => r.code)).toEqual([
+      'nothing_to_confirm',
+      'browser_paused',
+      'acting_off',
+      'browser_away',
+      'fill_running',
+      'all_in_cart',
+    ])
+    for (const r of refusals) {
+      expect(r.next, r.code).toMatch(/^[A-Z].+\.$/)
+      expect(r.message, r.code).not.toContain(r.next ?? '')
+    }
+    // With no Silas in between, /amazon confirm puts the step after the words.
+    const command = plugin.commands.find((c) => c.command === 'amazon')
+    expect((await command?.run('confirm', empty.ctx))?.text).toBe(
+      [
+        '**Amazon:** The basket is empty: nothing waits for a confirm.',
+        'Add things to the basket first, then confirm.',
+      ].join('\n'),
+    )
+  })
+
+  it("shows the owner's Run on a held confirm that the fill is under way (#306, #1332)", async () => {
+    const fake = await home({ ...HERE, acting: [HOST] })
+    const sent = await run(basketConfirm, {}, fake.ctx)
+    const told = plugin.actions.find((a) => a.contract === basketConfirm)?.told?.(sent) ?? ''
+    expect(told).toBe(
+      'Filling your Amazon Fresh and Amazon carts… A message says what went in once it’s done; nothing is ordered.',
     )
   })
 })
