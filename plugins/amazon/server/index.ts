@@ -292,8 +292,9 @@ const basketView = async (ctx: PluginContext, shop: Shop): Promise<Basket> => {
 }
 
 /**
- * The write that puts a product in the basket, or adds to its amount up to 99. A line already
- * sent to Amazon comes back to wait for the next confirm, with the new reason.
+ * The write that puts a product in the basket, or adds to its amount up to 99. A line a confirm
+ * already sent or linked (#1331) comes back to wait for the next confirm with the new amount and
+ * reason: a second "x3" after a links-only confirm is 3, never 6.
  */
 const basketPut = (
   ctx: PluginContext,
@@ -326,14 +327,15 @@ const basketPut = (
       target: basketRows.asin,
       set: {
         name: line.name,
-        // A sent line starts again from the new amount: the old one went to Amazon already.
-        quantity: sql`case when ${basketRows.state} = 'sent' then excluded.quantity else min(${MAX_QUANTITY}, ${basketRows.quantity} + excluded.quantity) end`,
+        // A sent or linked line starts again from the new amount: the old one went to Amazon, or
+        // its links to the owner, already.
+        quantity: sql`case when ${basketRows.state} in ('sent', 'linked') then excluded.quantity else min(${MAX_QUANTITY}, ${basketRows.quantity} + excluded.quantity) end`,
         query: sql`coalesce(excluded.query, ${basketRows.query})`,
-        state: sql`case when ${basketRows.state} = 'sent' then excluded.state else ${basketRows.state} end`,
-        why: sql`case when ${basketRows.state} = 'sent' then excluded.why else ${basketRows.why} end`,
+        state: sql`case when ${basketRows.state} in ('sent', 'linked') then excluded.state else ${basketRows.state} end`,
+        why: sql`case when ${basketRows.state} in ('sent', 'linked') then excluded.why else ${basketRows.why} end`,
         priceMinor: sql`coalesce(excluded.price_minor, ${basketRows.priceMinor})`,
         currency: sql`coalesce(excluded.currency, ${basketRows.currency})`,
-        sentAt: sql`case when ${basketRows.state} = 'sent' then null else ${basketRows.sentAt} end`,
+        sentAt: sql`case when ${basketRows.state} in ('sent', 'linked') then null else ${basketRows.sentAt} end`,
         updatedAt: at,
       },
     })

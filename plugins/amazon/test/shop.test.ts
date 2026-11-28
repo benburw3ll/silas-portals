@@ -246,6 +246,26 @@ describe('amazon.wishPick and amazon.basketConfirm', () => {
     )
   })
 
+  it('starts a linked line again from the new amount: a second x3 after a links-only confirm is 3, not 6 (#1331)', async () => {
+    const fake = await home({ state: {} })
+    await run(basketAdd, { items: [{ query: 'oat drink', quantity: 3 }] }, fake.ctx)
+    await run(basketConfirm, {}, fake.ctx)
+    expect((await run(basket, {}, fake.ctx)).lines.map((l) => [l.state, l.quantity])).toEqual([
+      ['linked', 3],
+    ])
+    await run(basketAdd, { items: [{ query: 'oat drink', quantity: 3 }] }, fake.ctx)
+    const [line] = await fake.ctx.db.select().from(basketRows)
+    expect([line?.state, line?.quantity, line?.why, line?.sentAt]).toEqual([
+      'added',
+      3,
+      'owner',
+      null,
+    ])
+    expect((await run(basketConfirm, {}, fake.ctx)).cartUrl).toBe(
+      'https://www.amazon.com/gp/aws/cart/add.html?ASIN.1=B0EXAMPLE1&Quantity.1=3',
+    )
+  })
+
   it('marks the confirm never automatable, risky with money, and shipped as ask', () => {
     // An automation can't call it (#109), and a nudge's steps (message, cue, lock, voice) call no
     // portal's action: the confirm runs only on the owner's own say-so.
