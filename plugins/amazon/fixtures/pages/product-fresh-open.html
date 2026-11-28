@@ -1,0 +1,79 @@
+<!doctype html>
+<!--
+  Hand-written from a description of a product page with an Amazon Fresh offer, not saved from a
+  real store (#1336). The two-row buy box with the Fresh row open: the default row, "One-time
+  purchase" (`form#addToCart` with `#add-to-cart-button` and `#buy-now-button`, which fill the
+  main cart), folded shut by Amazon's `aok-hidden`; the Fresh row (`#almAccordionRow`) open, its
+  `form#groceryAxAddToCart` posting to /cart/add-to-cart/local-market/<brand>/… with
+  `input#add-to-cart-button-grocery` to be seen. A success alert waits hidden as a template, as
+  Amazon's pages carry them. A recommendation's add posts to /cart/add-to-cart/ref=…. An invented
+  product, ids, offer ids and price.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Example product</title>
+    <style>
+      .aok-hidden {
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="dp">
+      <span id="productTitle">Example Oat Drink 64 oz</span>
+      <div id="corePrice_feature_div">
+        <span class="a-price"><span class="a-offscreen">$3.49</span></span>
+      </div>
+      <div id="buyBoxAccordion" class="a-accordion">
+        <div id="newAccordionRow_0" class="a-box-group">
+          <div class="a-accordion-row"><h5>One-time purchase</h5></div>
+          <div class="a-accordion-inner aok-hidden">
+            <form id="addToCart" method="post" action="/gp/product/handle-buy-box/ref=dp_start-bbf">
+              <input type="hidden" name="offerListingID" value="EXAMPLEMAINOFFER" />
+              <span class="a-button"
+                ><input
+                  id="add-to-cart-button"
+                  type="submit"
+                  name="submit.add-to-cart"
+                  value="Add to Cart"
+              /></span>
+              <span class="a-button"
+                ><input id="buy-now-button" type="submit" name="submit.buy-now" value="Buy Now"
+              /></span>
+            </form>
+          </div>
+        </div>
+        <div id="almAccordionRow" class="a-box-group">
+          <div class="a-accordion-row"><h5>Amazon Fresh</h5></div>
+          <div class="a-accordion-inner">
+            <div id="almAddToCart_feature_div">
+              <form
+                id="groceryAxAddToCart"
+                method="post"
+                action="/cart/add-to-cart/local-market/QW1hem9uIEZyZXNo/ref=dp_alm_atc"
+              >
+                <input type="hidden" name="cartType" value="LOCAL_MARKET" />
+                <input type="hidden" name="offerListingId" value="EXAMPLEFRESHOFFER" />
+                <input type="hidden" name="ASIN" value="B0EXFRESH1" />
+                <input type="hidden" name="quantity" value="1" />
+                <span class="a-button"
+                  ><input id="add-to-cart-button-grocery" type="submit" value="Add to Cart"
+                /></span>
+              </form>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div id="atc-alert-template" class="aok-hidden">
+        <div class="a-alert a-alert-success"><h4>Added to Cart</h4></div>
+      </div>
+      <div class="a-carousel-container">
+        <form method="post" action="/cart/add-to-cart/ref=pd_sim_atc_1">
+          <input type="hidden" name="items[0.base][asin]" value="B0EXAMPLE9" />
+          <input type="submit" name="submit.addToCart" value="Add to cart" />
+        </form>
+      </div>
+    </div>
+  </body>
+</html>

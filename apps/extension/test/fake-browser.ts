@@ -20,7 +20,7 @@ export interface Pressed {
   url: string
   id: string
   name: string | null
-  /** The action of the form the pressed control submits, if any. */
+  /** Where the pressed control posts: its `formaction`, else its form's action, if any. */
   form: string | null
 }
 
@@ -89,7 +89,10 @@ export function fakeBrowser(play: FakeOptions) {
   const laterDone = new Set<number>()
 
   const load = (tab: Tab, url: string) => {
-    const dom = new JSDOM(`<html><body>${play.page(url) ?? ''}</body></html>`, {
+    // A whole saved page as it is; a fragment inside a body.
+    const html = play.page(url) ?? ''
+    const whole = /^\s*(<!doctype|<html)/i.test(html)
+    const dom = new JSDOM(whole ? html : `<html><body>${html}</body></html>`, {
       url,
       runScripts: 'outside-only',
     })
@@ -105,7 +108,7 @@ export function fakeBrowser(play: FakeOptions) {
         url,
         id: t.id,
         name: t.getAttribute('name'),
-        form: form?.getAttribute('action') ?? null,
+        form: t.getAttribute('formaction') ?? form?.getAttribute('action') ?? null,
       }
       pressed.push(p)
       const to = play.route?.(p, t) ?? null
