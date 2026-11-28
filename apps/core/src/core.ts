@@ -21,7 +21,7 @@ import { createLogger, flushLogger, type Logger } from './log.ts'
 import type { NudgeEngine } from './nudges/engine.ts'
 import { adoptLegacyHome, legacyLines, type Keyring } from './ops/legacy-home.ts'
 import { ensureDirs, resolvePaths, type Paths } from './paths.ts'
-import type { PluginHost } from './plugins/host.ts'
+import { AFTER_STOP_MS, type PluginHost } from './plugins/host.ts'
 import type { UrlOpener } from './plugins/loopback.ts'
 import { PLUGINS } from './plugins/plugins.gen.ts'
 import { PluginRegistry } from './plugins/registry.ts'
@@ -342,8 +342,12 @@ async function startLocked(
         log.warn({ err }, "couldn't note that core is alive")
       })
       host.stop()
+      // Handed-over work (a cart fill, ADR-0079) was told to end with the actions: its last
+      // write lands before the database closes, two seconds at most.
+      const handedStopped = host.afterIdle(AFTER_STOP_MS)
       await http.close()
       await servicesStopped
+      if (!(await handedStopped)) log.warn({ limitMs: AFTER_STOP_MS }, 'handed-over work left')
       db.close()
       await removeCoreFile(paths.coreFile, process.pid)
       homeLock.release()

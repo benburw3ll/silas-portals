@@ -8,6 +8,8 @@ import {
   checkPayload,
   cleanStatus,
   failing,
+  DEFAULT_ACTION_TIMEOUT_MS,
+  MAX_AFTER_MS,
   MAX_NUDGE_KEY_CHARS,
   needsSetup,
   ownerOf,
@@ -396,6 +398,37 @@ function chainOf(caller: Caller, cause: Cause | undefined): Cause {
   return base.chain.at(-1) === step ? base : { ...base, chain: [...base.chain, step] }
 }
 
+/**
+ * Work a context handed core with ctx.after (ADR-0079), and what its own context is made from:
+ * the portal, the call it served, the chain it ran in and its site, never the caller's signal.
+ */
+export interface Handed {
+  readonly run: (ctx: PluginContext) => Promise<void>
+  /** Its own limit, when the portal gave one. */
+  readonly timeoutMs: number | undefined
+  readonly pluginId: string
+  readonly call: CallSite | undefined
+  readonly chain: Cause
+  readonly site: string | undefined
+}
+
+/**
+ * Where a context's ctx.after puts its work until the code that got the context has answered
+ * (ADR-0079): an action call's (#execute), or a Telegram command's or an alert button's
+ * (watched()). `open` until then; what it holds starts only once that code answered without
+ * throwing, under `limitMs` unless the work gives its own.
+ */
+export interface AfterScope {
+  readonly handed: Handed[]
+  /** The action, or the command or alert, for the log and the audit. */
+  readonly what: string
+  readonly limitMs: number
+  open: boolean
+}
+
+/** How long core's stop waits for handed-over work to end once it was told to (ADR-0079). */
+export const AFTER_STOP_MS = 2_000
+
 /** A portal service's cause when its `start` threw anything but an ActionError. */
 export const SERVICE_BROKEN_CAUSE = "Its service didn't start; core's log has the error's name."
 
@@ -450,6 +483,10 @@ export class PluginHost {
   #services: StartedService[] = []
   /** What a service's start left a portal reporting: failing, or waiting for its switch. */
   readonly #serviceStates = new Map<string, PortalStatus>()
+  /** The hand-over scope of each command or alert button under way, by the signal it runs on. */
+  readonly #scopes = new WeakMap<AbortSignal, AfterScope>()
+  /** Handed-over work under way (ADR-0079): core's stop ends it and waits for it. */
+  readonly #handedRunning = new Set<Promise<void>>()
 
   constructor(
     registry: PluginRegistry,
@@ -569,7 +606,10 @@ export class PluginHost {
    * a chain the assistant, MCP or an automation began, gets a ctx.ai that refuses with `no_ai`.
    * Its ctx.call reaches only the manifest's `uses`, one level deeper in the chain (#157).
    * `site` names what runs when it serves no action (a job, a command, an alert's button), for
-   * the AI ledger's feature.
+   * the AI ledger's feature. `after` is where its ctx.after puts work (ADR-0079): an action
+   * call's scope, or `none` for a job, a listener, a service and handed-over work, whose
+   * ctx.after throws. Without it, the scope of the command or alert button running on `signal`
+   * (watched()), and ctx.after throws where none is.
    */
   context(
     pluginId: string,
@@ -577,6 +617,7 @@ export class PluginHost {
     call?: CallSite,
     cause?: Cause,
     site?: string,
+    after?: AfterScope | 'none',
   ): PluginContext {
     const manifest = this.registry.plugins.find((p) => p.manifest.id === pluginId)?.manifest
     const log = this.#log.child({ plugin: pluginId })
@@ -646,9 +687,21 @@ export class PluginHost {
         this.#bus.dropRetained(event.topic)
       },
       call: callOther,
-      // The contract's stub (ADR-0079, #1332): #execute hands an action's context the real one.
-      after: () => {
-        throw new Error(`"${pluginId}" can't hand work over here: ctx.after is an action's.`)
+      // Kept until the code that got this context answers (ADR-0079): never run before, never
+      // after it threw, and never taken once it answered.
+      after: (run, opts) => {
+        const scope = after ?? this.#scopes.get(signal)
+        if (scope === undefined || scope === 'none' || !scope.open) {
+          throw new Error(
+            `"${pluginId}" can't hand work over here: ctx.after serves an action, a Telegram command or an alert's button, while it runs.`,
+          )
+        }
+        if (typeof run !== 'function') throw new TypeError('ctx.after takes a function.')
+        const limit = opts?.timeoutMs
+        if (limit !== undefined && !(Number.isInteger(limit) && limit > 0)) {
+          throw new RangeError("ctx.after's timeoutMs is a whole number of milliseconds.")
+        }
+        scope.handed.push({ run, timeoutMs: limit, pluginId, call, chain, site })
       },
       ai: noAiWhy === null ? ai : noAi(ai, noAiWhy),
       db: this.#db,
@@ -947,18 +1000,126 @@ export class PluginHost {
 
   /**
    * Runs plugin code that is no action (a command, an alert's button) so watchers note it like
-   * one (#202). `signal` is the one it runs under: aborted, it may have changed something.
+   * one (#202). `signal` is the one it runs under: aborted, it may have changed something. A
+   * context made on `signal` while it runs may hand work over (ctx.after, ADR-0079): it starts
+   * once `run` answered without throwing, under the command's or the button's own limit.
    */
   async watched<T>(call: WatchedCall, signal: AbortSignal, run: () => Promise<T>): Promise<T> {
     const end = await this.#watchStart(call)
+    // A watched run inside another on the same signal joins its scope.
+    const scope =
+      this.#scopes.get(signal) === undefined
+        ? { handed: [], what: call.action, limitMs: this.#siteLimit(call.action), open: true }
+        : null
+    if (scope !== null) this.#scopes.set(signal, scope)
     try {
       const out = await run()
+      if (scope !== null) this.#startHanded(scope)
       await end('done')
       return out
     } catch (err) {
+      if (scope !== null) this.#dropHanded(scope)
       await end(signal.aborted && !(err instanceof ActionError) ? 'unsure' : 'failed')
       throw err
+    } finally {
+      if (scope !== null) this.#scopes.delete(signal)
     }
+  }
+
+  /** A command's or an alert button's own time limit, by what watched() names it. */
+  #siteLimit(what: string): number {
+    if (what.startsWith('/')) {
+      return this.registry.command(what.slice(1))?.def.timeoutMs ?? DEFAULT_ACTION_TIMEOUT_MS
+    }
+    const alert = this.registry.alerts.find((a) => a.name === what)
+    return alert?.buttonTimeoutMs ?? DEFAULT_ACTION_TIMEOUT_MS
+  }
+
+  /**
+   * Starts what a scope holds, now its code has answered (ADR-0079): each piece in the same
+   * portal and chain one call deeper, so it may act exactly when the call could and never
+   * place, on a signal of its own (its limit, at most MAX_AFTER_MS, and core's stop), never the
+   * caller's. Each is logged and audited as it ends: the portal, what handed it over, how it
+   * ended and how long it took, never a value.
+   */
+  #startHanded(scope: AfterScope): void {
+    scope.open = false
+    for (const work of scope.handed.splice(0)) {
+      const limit = Math.min(work.timeoutMs ?? scope.limitMs, MAX_AFTER_MS)
+      const signal = AbortSignal.any([AbortSignal.timeout(limit), this.#stopping.signal])
+      const chain = called(work.chain)
+      const ctx: PluginContext = {
+        ...this.context(work.pluginId, signal, work.call, chain, work.site, 'none'),
+        startedBy: 'other',
+      }
+      const running = Promise.resolve().then(async () => {
+        const t0 = performance.now()
+        let outcome = 'ok'
+        try {
+          signal.throwIfAborted()
+          await abortable(work.run(ctx), signal)
+        } catch (err) {
+          if (signal.aborted) outcome = timedOut(signal) ? 'timeout' : 'aborted'
+          else if (err instanceof ActionError) outcome = err.code
+          else {
+            outcome = 'failed'
+            this.#log.error(
+              { err: errFields(err), plugin: work.pluginId },
+              'handed-over work failed',
+            )
+          }
+        }
+        const ms = Math.round(performance.now() - t0)
+        this.#log.info(
+          { plugin: work.pluginId, what: scope.what, outcome, ms },
+          'handed-over work ended',
+        )
+        // As a portal's call is audited (#157): metadata only, never what the work did.
+        await this.#record({
+          at: this.#now().toISOString(),
+          callerKind: 'plugin',
+          callerId: work.pluginId,
+          action: `after:${scope.what}`,
+          outcome,
+          ms,
+          causeId: chain.origin,
+          depth: chain.depth,
+        })
+      })
+      this.#handedRunning.add(running)
+      void running.finally(() => this.#handedRunning.delete(running))
+    }
+  }
+
+  /** The code that got the scope failed: what it handed over never starts. */
+  #dropHanded(scope: AfterScope): void {
+    scope.open = false
+    const dropped = scope.handed.splice(0).length
+    if (dropped > 0) this.#log.info({ what: scope.what, dropped }, 'handed-over work not started')
+  }
+
+  /**
+   * Waits until no handed-over work runs (ADR-0079), at most `limitMs`: true when none is left.
+   * Core's stop waits on it once it told the work to end; tests wait on it for a fill.
+   */
+  async afterIdle(limitMs = Number.POSITIVE_INFINITY): Promise<boolean> {
+    const deadline = performance.now() + limitMs
+    while (this.#handedRunning.size > 0) {
+      const left = deadline - performance.now()
+      if (left <= 0) return false
+      let timer: NodeJS.Timeout | undefined
+      const all = Promise.allSettled([...this.#handedRunning])
+      await (Number.isFinite(left)
+        ? Promise.race([
+            all,
+            new Promise((resolve) => {
+              timer = setTimeout(resolve, left)
+            }),
+          ])
+        : all)
+      clearTimeout(timer)
+    }
+    return true
   }
 
   /** Adds a watcher of the calls that reach their action; answers what removes it. */
@@ -1006,13 +1167,15 @@ export class PluginHost {
     ])
     const t0 = performance.now()
     const ms = () => Math.round(performance.now() - t0)
+    // What the action hands over (ctx.after) starts only once it answered well (ADR-0079).
+    const after: AfterScope = { handed: [], what: name, limitMs: contract.timeoutMs, open: true }
     try {
       // A ctx.call has no `via`: its cause decides what ctx.ai allows (noAiReason()). An
       // automation's or a nudge's call is refused AI by its `via` too.
       const unattended = opts.caller !== undefined && UNATTENDED_CALLERS.has(opts.caller.kind)
       const via = unattended ? 'automation' : (opts.via ?? 'http')
       const ctx: PluginContext = {
-        ...this.context(owner, signal, { action: name, via }, opts.cause),
+        ...this.context(owner, signal, { action: name, via }, opts.cause, undefined, after),
         startedBy: startedByOf(opts),
       }
       // A caller that is already gone starts nothing (#157): its target never runs late.
@@ -1033,6 +1196,7 @@ export class PluginHost {
         }
       }
       this.#log.debug({ action: name, ms: ms() }, 'action done')
+      this.#startHanded(after)
       return { ok: true, output: output.data }
     } catch (err) {
       if (err instanceof ActionError) {
@@ -1055,6 +1219,9 @@ export class PluginHost {
       // A portal's or an outside service's error: its name, code and status, never its text.
       this.#log.error({ err: errFields(err), action: name, ms: ms() }, 'action failed')
       return { ok: false, status: 500, error: 'action_failed' }
+    } finally {
+      // Answered any other way than well: what it handed over never starts.
+      if (after.open) this.#dropHanded(after)
     }
   }
 
@@ -1069,7 +1236,15 @@ export class PluginHost {
       timeoutMs: job.timeoutMs,
       run: (signal, scheduledFor) =>
         job.run({
-          ...this.context(ownerOf(job.name), signal, undefined, freshCause('job'), job.name),
+          // A job hands nothing over (ADR-0079): it runs for no one's ask.
+          ...this.context(
+            ownerOf(job.name),
+            signal,
+            undefined,
+            freshCause('job'),
+            job.name,
+            'none',
+          ),
           scheduledFor,
         }),
     }))
@@ -1090,7 +1265,7 @@ export class PluginHost {
         run: (event, signal) => {
           const limited = AbortSignal.any([signal, this.#stopping.signal])
           const cause = deeper(event.cause ?? freshCause('job'), name)
-          const ctx = this.context(pluginId, limited, undefined, cause)
+          const ctx = this.context(pluginId, limited, undefined, cause, undefined, 'none')
           const { payload, at, seq } = event
           return def.run({ topic: event.topic, payload, at, seq }, ctx)
         },
@@ -1125,7 +1300,7 @@ export class PluginHost {
       }
       const signal = this.#servicesStopping.signal
       const cause: Cause = { ...freshCause('job'), chain: [`service:${id}`] }
-      const base = this.context(id, signal, undefined, cause)
+      const base = this.context(id, signal, undefined, cause, undefined, 'none')
       const ctx: PluginContext = {
         ...base,
         ai: noAi(base.ai, 'A portal service runs without AI (ADR-0034).'),
@@ -1195,7 +1370,7 @@ export class PluginHost {
     }
   }
 
-  /** Aborts every running action; core is shutting down. */
+  /** Aborts every running action and handed-over work; core is shutting down. */
   stop(): void {
     this.#stopping.abort(new Error('core is stopping'))
   }
