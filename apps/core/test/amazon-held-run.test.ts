@@ -589,27 +589,34 @@ describe('a cart ask starts the closed browser, and says the switch is off (#133
 })
 
 describe("the owner's own cart ask confirms with no Run press (#1338)", () => {
-  it('fills the Fresh cart from "Example Oat Drink x3" on Telegram, and one report follows', async () => {
-    const s = await shop({
-      respond: script(
-        {
-          content: [
-            use('amazon.basketAdd', { items: [{ query: 'Example Oat Drink', quantity: 3 }] }),
-          ],
-        },
-        { content: [use('amazon.basketConfirm', {})] },
-        { text: 'Filling your Amazon Fresh cart now.' },
-      ),
-    })
-    await s.say('Example Oat Drink x3')
-    const end = await s.fillEnded()
-    expect(end.cart).toEqual({ [OAT]: 3 })
-    expect(states(end.lines)).toEqual({ [OAT]: 'sent' })
-    expect(end.reports).toHaveLength(1)
-    expect(end.reports[0]).toContain('In your Amazon Fresh cart: 3 items')
-    // No question with Run and Cancel was sent: nothing waited for a press.
-    expect(JSON.stringify(s.t.fakeTelegram.sent)).not.toContain('wc:')
-  })
+  // Silas sends the confirm with no input, or with its two fields at their defaults (#1340).
+  it.each([
+    ['no input', {}],
+    ['its defaults spelled out', { via: 'silas', checkout: false }],
+  ])(
+    'fills the Fresh cart from "Example Oat Drink x3" on Telegram, confirm with %s, and one report follows',
+    async (_, input) => {
+      const s = await shop({
+        respond: script(
+          {
+            content: [
+              use('amazon.basketAdd', { items: [{ query: 'Example Oat Drink', quantity: 3 }] }),
+            ],
+          },
+          { content: [use('amazon.basketConfirm', input)] },
+          { text: 'Filling your Amazon Fresh cart now.' },
+        ),
+      })
+      await s.say('Example Oat Drink x3')
+      const end = await s.fillEnded()
+      expect(end.cart).toEqual({ [OAT]: 3 })
+      expect(states(end.lines)).toEqual({ [OAT]: 'sent' })
+      expect(end.reports).toHaveLength(1)
+      expect(end.reports[0]).toContain('In your Amazon Fresh cart: 3 items')
+      // No question with Run and Cancel was sent: nothing waited for a press.
+      expect(JSON.stringify(s.t.fakeTelegram.sent)).not.toContain('wc:')
+    },
+  )
 })
 
 describe('a main-store line goes in by its product page (#1332)', () => {

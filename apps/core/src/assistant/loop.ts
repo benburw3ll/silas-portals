@@ -50,7 +50,13 @@ import { RULE_CHANGE_KIND, ruleChangeButtons, TurnConfirm } from './rule-change.
 import type { Remembered } from './memory.ts'
 import { callShape, deletesByOp, namedBy, switchKeys } from './named.ts'
 import { OUTSIDE_HOLD, PHOTO_CLOSE, PHOTO_OPEN, wrapOutside } from './outside.ts'
-import { OWN_CART_ADD_ACTION, OWN_CART_ASK, ownCartAsk } from './own-ask.ts'
+import {
+  meansEmpty,
+  OWN_CART_ADD_ACTION,
+  OWN_CART_ASK,
+  OWN_CART_ASK_ACTION,
+  ownCartAskMiss,
+} from './own-ask.ts'
 import type { ProgressListener, TurnProgress } from './progress.ts'
 import { AUTOMATION_CHANGE_KIND, changesAutomation } from './automation-change.ts'
 import { MEMORY_FORGET_KIND, memoryChange } from './memory-forget.ts'
@@ -573,14 +579,27 @@ export async function runTurn(
     // turn's add came back ok, lifts for this one call the holds outside text made (this turn's,
     // and the ten minutes after one) and the plain message's hold on a later change of another
     // action (below). Granted once a turn, the moment it is decided, before any await: a second
-    // confirm, in the same round or a later one, is held as before.
-    const ownAsk =
-      !ownAskUsed &&
-      tool !== undefined &&
-      !reads &&
-      (outside || holdAfter?.named === true) &&
-      ownCartAsk(tool.action, call.input, { typed, outsideFrom, added: cartAdded.before })
+    // confirm, in the same round or a later one, is held as before. Its input may spell its
+    // defaults out (#1340): it counts when it means the same as an empty one to its own schema.
+    const cartAsk =
+      tool?.action === OWN_CART_ASK_ACTION && !reads && (outside || holdAfter?.named === true)
+    const miss = cartAsk
+      ? ownCartAskMiss(impl !== undefined && meansEmpty(impl.contract.input, call.input), {
+          typed,
+          outsideFrom,
+          added: cartAdded.before,
+          used: ownAskUsed,
+        })
+      : null
+    const ownAsk = cartAsk && miss === null
     if (ownAsk) ownAskUsed = true
+    if (miss !== null) {
+      // The first condition that failed, by its code: never the owner's words or the input.
+      deps.log.info(
+        { tool: call.name, rule: OWN_CART_ASK, miss },
+        "the owner's own cart ask did not apply to the confirm",
+      )
+    }
     let why =
       tool === undefined
         ? null
