@@ -161,6 +161,14 @@ export type ActionDescribe<I extends z.ZodType = z.ZodType> = (
   ctx: ActionContext,
 ) => string | null | Promise<string | null>
 
+/**
+ * What a call's answer tells the owner, in plain text, or null when "done" says it all. Core shows
+ * it where it ran the call with no Silas to read the answer: the owner's Run on held calls (#306),
+ * so an answer that carries links or what to do next isn't lost. Plain text, no markup; pure: it
+ * reads only the output and calls nothing.
+ */
+export type ActionTold<O extends z.ZodType = z.ZodType> = (output: z.output<O>) => string | null
+
 /** A contract plus the server code that runs it. */
 export interface ActionImpl<I extends z.ZodType = z.ZodType, O extends z.ZodType = z.ZodType> {
   readonly contract: ActionContract<I, O>
@@ -168,18 +176,21 @@ export interface ActionImpl<I extends z.ZodType = z.ZodType, O extends z.ZodType
   run(input: z.output<I>, ctx: ActionContext): Promise<z.input<O>>
   /** What a call with this input would change, in one line (#992); absent for most actions. */
   describe?(input: z.output<I>, ctx: ActionContext): Promise<string | null>
+  /** What a call's answer tells the owner when no Silas reads it; absent for most actions. */
+  told?(output: z.output<O>): string | null
 }
 
 export function implement<I extends z.ZodType, O extends z.ZodType>(
   contract: ActionContract<I, O>,
   run: (input: z.output<I>, ctx: ActionContext) => z.input<O> | Promise<z.input<O>>,
-  hooks: { describe?: ActionDescribe<I> } = {},
+  hooks: { describe?: ActionDescribe<I>; told?: ActionTold<O> } = {},
 ): ActionImpl<I, O> {
-  const { describe } = hooks
+  const { describe, told } = hooks
   return {
     contract,
     run: async (input, ctx) => run(input, ctx),
     ...(describe === undefined ? {} : { describe: async (input, ctx) => describe(input, ctx) }),
+    ...(told === undefined ? {} : { told }),
   }
 }
 
