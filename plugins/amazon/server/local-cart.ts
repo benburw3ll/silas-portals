@@ -26,12 +26,34 @@ export { LOCAL_UNIT_LIMIT }
  * The store's own control, as the portal expects it. Seen on a real product page with a
  * local-market offer (2026-11, #1134): a two-row buy box whose collapsed `#almAccordionRow` holds
  * `form#groceryAxAddToCart` (posting to /cart/add-to-cart/local-market/<brand>/…, its quantity a
- * hidden 1) and this button. No act was run on a real store: the first real run is one the owner
- * watches, and a redesign shows as a stop (`control-not-found`).
+ * hidden 1) and this button. No act was run on a real store, and no session may look at one
+ * (ADR-0079), so the rest are candidates (#1336): the store's own form by where it posts, which
+ * holds whatever the button is called, then the ids public projects that fill a Fresh cart press.
+ * Each was weighed against LOCAL_NEVER: `#add-to-cart-button` and `input[name="submit.add-to-cart"]`
+ * are the buy box's main row, which fills the main cart, and stay out, as do a search page's
+ * quick-add and `#add-to-cart-button-ubb`, whose cart isn't known. A redesign shows as a stop
+ * (`control-not-found`), with the page's skeleton written for the next fix.
  */
 export const LOCAL_SELECTORS = Object.freeze({
   addButton: '#add-to-cart-button-grocery',
+  /** Tried in this order after `addButton`: the first that can be seen and isn't refused. */
+  addOr: Object.freeze([
+    'form[action*="/cart/add-to-cart/local-market/"] input[type="submit"]',
+    'form[action*="/cart/add-to-cart/local-market/"] button[type="submit"]',
+    '#freshAddToCartButton',
+    '#add-to-fresh-cart-button',
+    '#add-to-fresh-cart',
+  ]),
+  /** Any of the store's own add controls, or its form: what the wait waits for. */
+  addAny:
+    '#add-to-cart-button-grocery, form[action*="/cart/add-to-cart/local-market/"], #freshAddToCartButton, #add-to-fresh-cart-button, #add-to-fresh-cart',
+  /** What Amazon shows once an add went in (candidates, as above). */
+  added:
+    '#sw-atc-confirmation, #NATC_SMART_WAGON_CONF_MSG_SUCCESS, .a-alert-success, [data-testid="atc-confirmation"]',
 })
+
+/** The fixed wait between one unit's page and the next (#1336): steady, never random. */
+export const LOCAL_PACE_MS = 2_500
 
 /** Units an act holds: each is three steps, and an act is at most 12 (MAX_ACT_STEPS). */
 export const UNITS_PER_ACT = 4
@@ -61,15 +83,31 @@ export const LOCAL_NEVER: readonly string[] = Object.freeze([
   '[aria-label*="Reserve a time"]',
 ])
 
-/** One act's steps: each unit (an ASIN, once per item) opens its page there, waits, clicks. */
-export function localSteps(host: string, brand: string, units: readonly string[]): ActStep[] {
+/**
+ * One act's steps: each unit (an ASIN, once per item) opens its page there, waits for the store's
+ * own add control and clicks it. The control may sit in a row of the buy box that is folded shut
+ * (`unseen`): its form still takes the press. With `confirm` (the default) the click must be
+ * followed by Amazon's own sign that the add went in, else it stops `not-confirmed`.
+ */
+export function localSteps(
+  host: string,
+  brand: string,
+  units: readonly string[],
+  opts: { confirm?: boolean } = {},
+): ActStep[] {
   if (units.length === 0 || units.length > UNITS_PER_ACT) {
     throw new RangeError(`an act holds 1 to ${String(UNITS_PER_ACT)} units`)
   }
   return units.flatMap((asin): ActStep[] => [
     { kind: 'open', url: localProductUrl(host, asin, brand) },
-    { kind: 'wait', selector: LOCAL_SELECTORS.addButton },
-    { kind: 'click', selector: LOCAL_SELECTORS.addButton },
+    { kind: 'wait', selector: LOCAL_SELECTORS.addAny, unseen: true },
+    {
+      kind: 'click',
+      selector: LOCAL_SELECTORS.addButton,
+      or: LOCAL_SELECTORS.addOr,
+      ...(opts.confirm === false ? {} : { expect: LOCAL_SELECTORS.added }),
+      unseen: true,
+    },
   ])
 }
 
@@ -181,6 +219,7 @@ export async function fillStore(
         never: LOCAL_NEVER,
         end: 'close',
         onStop: 'close',
+        pace: LOCAL_PACE_MS,
       })
     } catch (err) {
       // The call's time ran out: what went in still settles, and nothing more goes to Amazon.

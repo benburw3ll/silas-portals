@@ -1,0 +1,96 @@
+{
+  "about": "One act of the Amazon portal’s local-market fill, as localSteps() builds it. Invented products. Made by make-local-fill.mjs; never edit by hand.",
+  "host": "www.amazon.com",
+  "brand": "QW1hem9uIEZyZXNo",
+  "units": ["B0EXFRESH1", "B0EXFRESH1", "B0EXFRESH2"],
+  "pace": 2500,
+  "never": [
+    "input[name=placeYourOrder1]",
+    "#submitOrderButtonId",
+    "#bottomSubmitOrderButtonId",
+    "#placeYourOrder",
+    "#buy-now-button",
+    "#one-click-button",
+    "[id^=turbo-checkout]",
+    "a[href*=\"/cpe/yourpayments\"]",
+    "a[href*=\"/a/addresses\"]",
+    "#add-to-cart-button",
+    "form#addToCart",
+    "form[action*=\"/cart/add-to-cart/ref\"]",
+    "[name*=proceedToALMCheckout]",
+    "[name*=proceedToRetailCheckout]",
+    "[href*=\"/alm/checkout\"]",
+    "[value*=\"Checkout Fresh\"]",
+    "[aria-label*=\"Checkout Fresh\"]",
+    "[value*=\"Reserve a time\"]",
+    "[aria-label*=\"Reserve a time\"]"
+  ],
+  "steps": [
+    {
+      "kind": "open",
+      "url": "https://www.amazon.com/dp/B0EXFRESH1?almBrandId=QW1hem9uIEZyZXNo&fpw=alm"
+    },
+    {
+      "kind": "wait",
+      "selector": "#add-to-cart-button-grocery, form[action*=\"/cart/add-to-cart/local-market/\"], #freshAddToCartButton, #add-to-fresh-cart-button, #add-to-fresh-cart",
+      "unseen": true
+    },
+    {
+      "kind": "click",
+      "selector": "#add-to-cart-button-grocery",
+      "or": [
+        "form[action*=\"/cart/add-to-cart/local-market/\"] input[type=\"submit\"]",
+        "form[action*=\"/cart/add-to-cart/local-market/\"] button[type=\"submit\"]",
+        "#freshAddToCartButton",
+        "#add-to-fresh-cart-button",
+        "#add-to-fresh-cart"
+      ],
+      "expect": "#sw-atc-confirmation, #NATC_SMART_WAGON_CONF_MSG_SUCCESS, .a-alert-success, [data-testid=\"atc-confirmation\"]",
+      "unseen": true
+    },
+    {
+      "kind": "open",
+      "url": "https://www.amazon.com/dp/B0EXFRESH1?almBrandId=QW1hem9uIEZyZXNo&fpw=alm"
+    },
+    {
+      "kind": "wait",
+      "selector": "#add-to-cart-button-grocery, form[action*=\"/cart/add-to-cart/local-market/\"], #freshAddToCartButton, #add-to-fresh-cart-button, #add-to-fresh-cart",
+      "unseen": true
+    },
+    {
+      "kind": "click",
+      "selector": "#add-to-cart-button-grocery",
+      "or": [
+        "form[action*=\"/cart/add-to-cart/local-market/\"] input[type=\"submit\"]",
+        "form[action*=\"/cart/add-to-cart/local-market/\"] button[type=\"submit\"]",
+        "#freshAddToCartButton",
+        "#add-to-fresh-cart-button",
+        "#add-to-fresh-cart"
+      ],
+      "expect": "#sw-atc-confirmation, #NATC_SMART_WAGON_CONF_MSG_SUCCESS, .a-alert-success, [data-testid=\"atc-confirmation\"]",
+      "unseen": true
+    },
+    {
+      "kind": "open",
+      "url": "https://www.amazon.com/dp/B0EXFRESH2?almBrandId=QW1hem9uIEZyZXNo&fpw=alm"
+    },
+    {
+      "kind": "wait",
+      "selector": "#add-to-cart-button-grocery, form[action*=\"/cart/add-to-cart/local-market/\"], #freshAddToCartButton, #add-to-fresh-cart-button, #add-to-fresh-cart",
+      "unseen": true
+    },
+    {
+      "kind": "click",
+      "selector": "#add-to-cart-button-grocery",
+      "or": [
+        "form[action*=\"/cart/add-to-cart/local-market/\"] input[type=\"submit\"]",
+        "form[action*=\"/cart/add-to-cart/local-market/\"] button[type=\"submit\"]",
+        "#freshAddToCartButton",
+        "#add-to-fresh-cart-button",
+        "#add-to-fresh-cart"
+      ],
+      "expect": "#sw-atc-confirmation, #NATC_SMART_WAGON_CONF_MSG_SUCCESS, .a-alert-success, [data-testid=\"atc-confirmation\"]",
+      "unseen": true
+    }
+  ]
+}
