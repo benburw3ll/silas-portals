@@ -862,6 +862,28 @@ export class PluginHost {
   }
 
   /**
+   * What a call's answer tells the owner when no Silas reads it (the action's `told`): null when
+   * it has none, the output doesn't fit its contract, or the hook fails. It calls nothing.
+   */
+  told(name: string, output: unknown): string | null {
+    const action = this.action(this.registry.resolveAction(name))
+    if (action?.told === undefined) return null
+    const parsed = action.contract.output.safeParse(output)
+    if (!parsed.success) return null
+    try {
+      const text = action.told(parsed.data)
+      return typeof text === 'string' && text.trim() !== '' ? text : null
+    } catch (err) {
+      // The action's name and the error's name only: what the answer holds is the owner's data.
+      this.#log.warn(
+        { action: action.contract.name, err: err instanceof Error ? err.name : 'unknown' },
+        'an action’s told was left out',
+      )
+      return null
+    }
+  }
+
+  /**
    * The `may` of core's action `name` for the portal that names it (ADR-0037): `nudges` has no
    * master, so the owner sets it in that portal's. `never` when it can't be read.
    */

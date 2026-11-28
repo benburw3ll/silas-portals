@@ -12,6 +12,7 @@ export {
   onlyReads,
   type ActionContract,
   type ActionDescribe,
+  type ActionTold,
   type ActionImpl,
   type ActionRisk,
 } from './action.ts'

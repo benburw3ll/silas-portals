@@ -44,15 +44,13 @@ const log = {
   child: () => log,
 } as unknown as NonNullable<FakeContextOptions['log']>
 
+type BrowserState = NonNullable<NonNullable<FakeContextOptions['browser']>['state']>
+const HERE: BrowserState = { linked: true, allowed: [HOST], drawn: [HOST] }
+
 /** One main-store product and two Amazon Fresh ones in the basket; acting off for the store. */
-async function home() {
+async function home(state: BrowserState = HERE, db = testDb(plugin.migrations)) {
   said.length = 0
-  const fake = fakeContext({
-    now: NOW,
-    log,
-    db: testDb(plugin.migrations),
-    browser: { state: { linked: true, allowed: [HOST], drawn: [HOST] } },
-  })
+  const fake = fakeContext({ now: NOW, log, db, browser: { state } })
   await run(importOrders, { csv: CSV }, fake.ctx)
   await fake.ctx.db
     .update(lines)
@@ -136,4 +134,41 @@ describe('the confirm with acting off (#1135)', () => {
     ]
     for (const w of words) expect(w).not.toMatch(/will add|adds (?:it|them|the)/i)
   })
+
+  it("gives the owner's Run on a held confirm the same links and next step (#306)", async () => {
+    const fake = await home()
+    const sent = await run(basketConfirm, {}, fake.ctx)
+    const told = plugin.actions.find((a) => a.contract === basketConfirm)?.told?.(sent) ?? ''
+    expect(told.split('\n')).toEqual([
+      `Amazon's add page shows them: press Add to cart there. ${sent.cartUrl ?? ''}`,
+      "Amazon Fresh: on each product's page, press Add to cart in its Amazon Fresh box.",
+      `2x Example Broccoli Crowns: https://${HOST}/dp/B0EXFRESH1?almBrandId=${FRESH}&fpw=alm`,
+      `1x Example Bananas: https://${HOST}/dp/B0EXFRESH2?almBrandId=${FRESH}&fpw=alm`,
+      `Your Amazon Fresh cart: https://${HOST}/cart/localmarket?almBrandId=${FRESH}`,
+      sent.howToAct,
+    ])
+  })
+})
+
+describe('the confirm with the browser closed or paused', () => {
+  it.each([
+    ['away', { ...HERE, away: true }],
+    ['paused', { ...HERE, paused: true }],
+  ] as const)(
+    'sends nothing while it is %s, so the next confirm sends the lines',
+    async (why, state) => {
+      const db = testDb(plugin.migrations)
+      const shut = await home(state, db)
+      await expect(run(basketConfirm, {}, shut.ctx)).rejects.toMatchObject({
+        code: `browser_${why}`,
+      })
+      const waiting = await run(basket, {}, shut.ctx)
+      expect(waiting.lines.map((l) => l.state)).not.toContain('sent')
+      expect(said).toContain(JSON.stringify([{ why, lines: 3 }, 'cart not confirmed']))
+      // The browser back: the same three lines go.
+      const open = fakeContext({ now: NOW, log, db, browser: { state: HERE } })
+      const sent = await run(basketConfirm, {}, open.ctx)
+      expect(sent.lines.map((l) => l.state)).toEqual(['sent', 'sent', 'sent'])
+    },
+  )
 })

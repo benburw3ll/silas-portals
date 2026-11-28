@@ -106,10 +106,14 @@ export async function answerTurn(
 /** A call's input as the question shows it: JSON, with nothing invisible in it. */
 const shownInput = (input: unknown): string => visible(JSON.stringify(input ?? {}))
 
+/** An input with nothing in it: the question shows the label alone, never a bare `{}`. */
+const EMPTY_INPUT = '{}'
+
 /** The question's lines: each call's label and its input, cut at `max` characters. */
 export function heldLines(calls: readonly HeldCall[], max = SHOWN_INPUT_CHARS): string[] {
   return calls.map((c) => {
     const input = shownInput(c.input)
+    if (input === EMPTY_INPUT) return `• ${esc(c.label)}`
     const shown = input.length > max ? `${input.slice(0, max)}…` : input
     return `• ${esc(c.label)} <code>${esc(shown)}</code>`
   })
@@ -136,7 +140,12 @@ export function heldWhole(
 
 /** What the hub's question says of its calls, in plain words: each label and its whole input. */
 const hubChange = (calls: Payload['calls']): string =>
-  calls.map((c) => `${c.label} ${shownInput(c.input)}`).join(' · ')
+  calls
+    .map((c) => {
+      const input = shownInput(c.input)
+      return input === EMPTY_INPUT ? c.label : `${c.label} ${input}`
+    })
+    .join(' · ')
 
 /** Why the hub's chat held calls: its turn read outside text, or the chat's memory holds some. */
 export const HUB_HELD_TITLE = 'Held, not run yet'
@@ -189,7 +198,8 @@ const asksAgain = (output: unknown): boolean =>
   (output as { pending?: unknown }).pending === true
 
 export function heldHandler(deps: {
-  host: Pick<PluginHost, 'call'>
+  /** Runs the calls; with `told`, what an answer tells the owner follows its line. */
+  host: Pick<PluginHost, 'call'> & Partial<Pick<PluginHost, 'told'>>
   /** What the owner lets the action do now (ADR-0025); a stored tool switch-off is `never`. */
   may: (action: string) => Promise<May>
   log: Logger
@@ -227,6 +237,9 @@ export function heldHandler(deps: {
       } else if (outcome.ok) {
         ran.push(call.action)
         lines.push(`✅ ${label}`)
+        // No Silas reads this answer: what it tells the owner (links, what to do next) follows.
+        const told = deps.host.told?.(call.action, outcome.output) ?? null
+        if (told !== null) lines.push(esc(told))
       } else {
         failed++
         lines.push(`⚠️ ${label}: ${esc(outcome.message ?? `failed (${outcome.error})`)}`)
@@ -250,7 +263,7 @@ export function heldHandler(deps: {
 export function registerHeld(
   confirms: Pick<ConfirmService, 'on'>,
   deps: {
-    host: Pick<PluginHost, 'call'>
+    host: Pick<PluginHost, 'call'> & Partial<Pick<PluginHost, 'told'>>
     may: (action: string) => Promise<May>
     log: Logger
     trust?: Pick<MayTrust, 'answered'>

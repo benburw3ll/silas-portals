@@ -329,6 +329,13 @@ const basketPut = (
 export const howToAct = (host: string): string =>
   `To let Silas fill the cart next time, turn on “Let Silas click and type on this site” for ${host.replace(/^www\./, '')} in the Silas extension: the Checkout line in the Amazon portal’s Connection tab opens it.`
 
+/** Why a confirm put nothing in a cart: the linked browser is closed, or the owner paused it. */
+export const NOT_REACHED = {
+  away: 'Silas can’t reach your browser (it’s closed, or the Silas extension is off), so nothing went to Amazon and the cart still waits. Open the browser on your PC, then confirm again.',
+  paused:
+    'The Silas extension is paused, so nothing went to Amazon and the cart still waits. Press Resume reading on its page, then confirm again.',
+} as const
+
 /**
  * The one gate (#1019): the lines not yet sent (at most CART_LIMIT) marked sent, with Amazon's
  * add-to-cart link for the main store's lines and, for a local-market store's lines, which the
@@ -353,6 +360,14 @@ const confirmBasket = async (
   const link = cartUrl(shop.host, main)
   const local = localLinks(shop.host, waiting)
   const browser = await linkState(ctx)
+  // A linked browser that is closed or paused can put nothing in a cart, and whether the owner
+  // let Silas act there isn't known until it answers: nothing is marked sent, so the next confirm,
+  // with the browser open, sends the same lines instead of finding nothing that waits.
+  const reach = browser.linked ? (browser.away ? 'away' : browser.paused ? 'paused' : null) : null
+  if (reach !== null) {
+    ctx.log.info({ why: reach, lines: waiting.length }, 'cart not confirmed')
+    throw new ActionError(`browser_${reach}`, NOT_REACHED[reach], 503)
+  }
   const acting = browser.acting.includes(shop.host)
   const filling = acting && locals.length > 0
   const at = ctx.now().toISOString()
@@ -496,41 +511,55 @@ const cartSum = (c: InCart): string => {
   return `${plural(n, 'item', 'items')}${c.subtotal === null ? '' : `, ${moneyText(c.subtotal)}`}`
 }
 
+/** What a confirm answered, as its texts read it. */
+interface Sent {
+  cartUrl: string | null
+  localLinks: readonly LocalLinks[]
+  units: number
+  howToAct?: string | undefined
+  checkout?: { line: string } | undefined
+  inCart?: readonly InCart[] | undefined
+  missing?: readonly Missing[] | undefined
+  note?: string | undefined
+}
+
+/** The confirm's answer after its head: the links, or the carts as read back, and what's next. */
+const confirmBody = (sent: Sent): string[] => [
+  ...(sent.checkout === undefined && sent.cartUrl !== null
+    ? [`Amazon's add page shows them: press Add to cart there. ${sent.cartUrl}`]
+    : []),
+  ...(sent.missing === undefined
+    ? localText(sent.localLinks)
+    : [
+        ...filledText(sent.localLinks, sent.inCart ?? [], sent.missing),
+        'Nothing was ordered: it waits in your cart on Amazon.',
+      ]),
+  ...(sent.note === undefined ? [] : [sent.note]),
+  ...(sent.howToAct === undefined ? [] : [sent.howToAct]),
+]
+
 /**
  * /amazon confirm's answer (#1135): the checkout's line when Silas reached one, else the add
  * page's link and what the owner presses there; each local-market store's links, or with acting
  * on its cart as read back and what isn't in it (#1136), and that nothing was ordered; and, with
  * acting off, how to let Silas fill the cart. No link is said to add anything by itself.
  */
-export function confirmText(sent: {
-  cartUrl: string | null
-  localLinks: readonly LocalLinks[]
-  units: number
-  howToAct?: string
-  checkout?: { line: string }
-  inCart?: readonly InCart[]
-  missing?: readonly Missing[]
-  note?: string
-}): string {
+export function confirmText(sent: Sent): string {
   const head =
     sent.checkout === undefined
       ? `**Amazon:** Confirmed ${plural(sent.units, 'item', 'items')}.`
       : `**Amazon:** ${sent.checkout.line}`
-  return [
-    head,
-    ...(sent.checkout === undefined && sent.cartUrl !== null
-      ? [`Amazon's add page shows them: press Add to cart there. ${sent.cartUrl}`]
-      : []),
-    ...(sent.missing === undefined
-      ? localText(sent.localLinks)
-      : [
-          ...filledText(sent.localLinks, sent.inCart ?? [], sent.missing),
-          'Nothing was ordered: it waits in your cart on Amazon.',
-        ]),
-    ...(sent.note === undefined ? [] : [sent.note]),
-    ...(sent.howToAct === undefined ? [] : [sent.howToAct]),
-  ].join('\n')
+  return [head, ...confirmBody(sent)].join('\n')
 }
+
+/**
+ * What the owner's Run on a held confirm shows under its "✅ Confirm the cart" (#306): no Silas
+ * reads that answer, so its links, the carts read back and how to let Silas fill the cart would
+ * otherwise be lost. Plain text: the checkout's line when Silas reached one, then the same lines
+ * as /amazon confirm.
+ */
+export const confirmTold = (sent: Sent): string =>
+  [...(sent.checkout === undefined ? [] : [sent.checkout.line]), ...confirmBody(sent)].join('\n')
 
 /** After a press in the body: the Telegram message, if one was sent, says what happened. */
 const settled = async <V extends { id: number; line: string }>(
@@ -1516,8 +1545,11 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
         wishDropWords,
       ),
 
-      implement(basketConfirm, async (input, ctx) =>
-        confirmBasket(ctx, await loadShop(ctx), input.via, { writeSkeleton }),
+      implement(
+        basketConfirm,
+        async (input, ctx) => confirmBasket(ctx, await loadShop(ctx), input.via, { writeSkeleton }),
+        // The owner's Run on a held confirm (#306) shows the links and what's next.
+        { told: confirmTold },
       ),
       // The owner's own presses (ADR-0054): none is a tool, none is automatable.
       implement(checkoutBuy, async ({ id }, ctx) => settled(ctx, await buyNow(ctx, id))),
