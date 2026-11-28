@@ -502,6 +502,28 @@ describe("the confirm's read-back (#1136)", () => {
     expect((await run(overview, {}, fake.ctx)).source.attention).toBeNull()
   })
 
+  it("tells Silas to quote the cart's subtotal, the missing line and the link, never the estimate, and that nothing was ordered", async () => {
+    const words = basketConfirm.description
+    for (const w of ['`inCart`', 'subtotal', '`missing`', 'never quote `estimate`']) {
+      expect(words).toContain(w)
+    }
+    expect(words).toMatch(/nothing was ordered/i)
+    // A checkout ask's answer holds each of those (an estimate beside the cart read); the owner's
+    // Run on a held confirm says them in its words.
+    const fake = await home(freshStore({ drops: ['B0EXFRESH3'] }))
+    await set(fake.ctx, { B0EXFRESH1: 2, B0EXFRESH3: 1 })
+    const sent = await run(basketConfirm, { via: 'widget', checkout: true }, fake.ctx)
+    expect(sent.estimate).not.toBeNull()
+    expect(sent.inCart?.map((c) => c.subtotal)).toEqual([usd(2 * 229)])
+    const fresh = `https://${HOST}/cart/localmarket?almBrandId=${FRESH}`
+    const told = plugin.actions.find((a) => a.contract === basketConfirm)?.told?.(sent) ?? ''
+    expect(told.split('\n')).toEqual([
+      `In your Amazon Fresh cart: 2 items, $4.58 · 1 not added: Example Bananas. ${fresh}`,
+      `Example Bananas (not added): ${localProductUrl(HOST, 'B0EXFRESH3', FRESH)}`,
+      'Nothing was ordered: it waits in your cart on Amazon.',
+    ])
+  })
+
   it('reports once on Telegram when the fill ends: each cart at Amazon’s prices, what is missing and why, the links, and that nothing was ordered (#1332)', async () => {
     const store = freshStore({ drops: ['B0EXFRESH3'] })
     const fake = await home(store)
