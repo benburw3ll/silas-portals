@@ -302,6 +302,9 @@ export class FakeBrowser implements BrowserSource {
         this.#holds.delete(ticket)
         return Promise.resolve(held?.plugin === id)
       },
+      // The contract's stubs (ADR-0079, #1330 and #1334): the core lane builds both.
+      open: () => Promise.resolve('sent'),
+      wake: () => Promise.resolve(this.#connected()),
     }
   }
 

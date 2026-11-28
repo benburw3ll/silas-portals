@@ -1,0 +1,36 @@
+# 0080. The owner's own cart ask confirms the cart with no Run press
+
+- Status: Accepted (2026-11-27, in the pull request that builds it)
+- Date: 2026-11-27
+- Deciders: Benny (owner: "have it done through silas telegram chat as ive been sending with teh item and quantiy x3 type thing then i just look at my phoen and its all in my cart is the end goal", on the O43 milestone); drafted by Claude (#1338)
+- Amends: [0059](0059-outside-content-is-data.md) decision 3 and [0061](0061-outside-hold-ten-minutes.md), for one action in one kind of turn. Everything else in both stands.
+
+## Context
+
+The owner sends "<item> x3" from their phone and is not at the PC to press anything. Today the cart ask itself makes the hold: `amazon.basketAdd` answers with product names from Amazon, which is outside text, so every change after it in that turn waits for the owner's Run (ADR-0059 decision 3). That includes the `amazon.basketConfirm` that fills the cart (ADR-0079).
+
+The hold exists because outside text can steer a change. An exemption has to be decided by code from where the words came from, never by the model, and it has to let through only what the owner's own words already asked for.
+
+## Decision
+
+1. **One action, named in core, in one place.** `amazon.basketConfirm` with empty input may run with no Run press in a turn that read outside text, when every condition below holds. The rule, its words and its tests live in one file of core's assistant. No contract flag opens it: a portal cannot grant itself the exemption.
+2. **The owner's own typed message asked for the cart.** The turn's message is one the owner typed at a door: never a forwarded or quoted message, a photo's words, a voice note's transcript, chat memory, a held call's Run or a turn core started. Its text holds an amount in the owner's usual shape ("x3", "3x", "3 of") or names the cart ("put it in my cart", "add to my Amazon cart"). That test is a fixed pattern, with no AI.
+3. **The only outside text is Amazon's own.** Every outside result the turn read came from an action of the Amazon portal. A turn that also read a web page, another portal's outside text or a forward gets no exemption.
+4. **It lets through a fill and nothing else.** The confirm takes the lines the basket holds, fills the cart and places nothing (ADR-0054, ADR-0079). `amazon.basketSet`, `amazon.basketClear`, every other Amazon write and every other portal's write stay held, in the same turn and for the ten minutes after (ADR-0061). A `basketConfirm` with any input but empty is held.
+5. **Inside the ten minutes after an outside turn, a new cart ask is still a cart ask.** A second "<item> x2" a few minutes later adds and confirms as the first did, because its own words meet point 2. Nothing else the turn-after rule holds is changed.
+6. **Every other rule still decides.** `may` (`never` stays never), the naming rule of ADR-0056 and ADR-0062, the AI caps and the act grant apply after the exemption as before. The confirm is still refused to an automation, a nudge, a listener and a job, and is still never offered as auto.
+7. **Logs hold the action, the rule's name and counts,** never the owner's words.
+
+## Consequences
+
+- **What an injected product name can still do:** make Silas call the confirm in a turn where the owner's own words asked for the cart. That fills the cart with what the basket holds, which can include lines Silas proposed earlier and the owner had not confirmed yet. Nothing is bought: the fill's report names every line, and Buy is the owner's press on their phone. It cannot change, clear or add a line, and cannot reach another portal.
+- **A voice note that asks for the cart still gets a Run button.** Core cannot tell whose voice a transcript holds (ADR-0059). That is the owner's to revisit.
+- **A new product still asks once.** A thing never bought goes through a search (`amazon.shop`), whose results are outside text read before the add, so the add itself is held as before.
+- The real-model eval gains a scenario for "<item> x3" with invented products.
+
+## Alternatives considered
+
+- **A contract flag any action could set** (`runsAfterOutside`): one line in a portal would then open the hold. Refused: the list is core's, and has one entry.
+- **One call that adds and confirms** (`basketAdd` with a fill flag): the model would decide before any outside text is read, which is safe, but the confirm would then skip its own `may` and its own audit row. The confirm stays one action with one gate.
+- **Let the model judge whether the owner asked:** that is the thing being attacked (ADR-0059).
+- **Exempt every Amazon write:** a product name could then clear or change the basket.

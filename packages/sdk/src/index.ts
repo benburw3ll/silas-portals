@@ -110,9 +110,12 @@ export {
   ACT_STOP_CODES,
   ACT_TIMEOUT_MS,
   actListsProblem,
+  actNeedsUnattended,
+  actPaceProblem,
   actStepsProblem,
   BROWSER_ERROR_CODES,
   BROWSER_TIMEOUT_MS,
+  BROWSER_WAKE_MS,
   BrowserError,
   browserActHostsProblems,
   browserDrawnHostsProblems,
@@ -120,6 +123,8 @@ export {
   drawnSelectorProblem,
   isBrowserError,
   MAX_ACT_NEVER,
+  MAX_ACT_OR,
+  MAX_ACT_PACE_MS,
   MAX_ACT_STEPS,
   MAX_ACT_TEXT_CHARS,
   MAX_BROWSER_PAGE_BYTES,
@@ -176,6 +181,7 @@ export {
   type IncomingPhoto,
   type PhotoClaim,
 } from './command.ts'
+export { MAX_AFTER_MS } from './context.ts'
 export type {
   ActionContext,
   JobContext,

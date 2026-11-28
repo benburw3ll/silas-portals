@@ -3,6 +3,7 @@
 - Status: Accepted (2026-11-24, in the pull request that builds it)
 - Date: 2026-11-24
 - Deciders: the owner (#1181); drafted by Claude
+- Amended in part by: [0080](0080-a-cart-ask-confirms.md) (a new cart ask inside the ten minutes is still a cart ask)
 - Amends: [0059](0059-outside-content-is-data.md) decision 6, and decision 7 with it. The rest of 0059 stands.
 
 ## Context

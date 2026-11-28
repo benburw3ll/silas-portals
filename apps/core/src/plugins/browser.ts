@@ -923,6 +923,9 @@ export class BrowserService implements BrowserSource {
       act: (steps, opts) => this.#act(id, grant, steps, opts, signalOf(opts), causeId),
       place: (ticket, opts) => this.#place(id, grant, ticket, opts, signalOf(opts), causeId),
       release: (ticket, how, opts) => this.#release(id, grant, ticket, how, signalOf(opts)),
+      // The contract's stubs (ADR-0079, #1334): the core lane builds both.
+      open: () => Promise.reject(new BrowserError('not-owners', 'ctx.browser.open is not built.')),
+      wake: () => Promise.resolve(this.#link !== null),
     }
   }
 

@@ -95,6 +95,18 @@ export interface PluginContext {
    */
   call(name: string, input: object): Promise<unknown>
   call<O extends z.ZodType>(name: string, input: object, opts: { output: O }): Promise<z.output<O>>
+  /**
+   * Hands core work that runs after this action call has answered (ADR-0079): a cart fill that
+   * outlasts a Telegram turn. Only from an action's context, and only once the action answers
+   * without throwing (work handed over by a call that then fails never starts). `run` gets a
+   * context of its own: the same portal and the same chain one call deeper, so it may act in the
+   * owner's browser exactly when the call could, and may never place (it is no press); a fresh
+   * `signal` that ends after `timeoutMs` (the action's own `timeoutMs` when not given, at most
+   * MAX_AFTER_MS) or when core stops, never with the caller's turn. Core logs how it ended and
+   * keeps it out of every turn; what it tells the owner is the portal's own alert. Throws when
+   * called from a job, a listener, a command or an alert's button.
+   */
+  after(run: (ctx: PluginContext) => Promise<void>, opts?: { timeoutMs?: number }): void
   /** Claude, priced and capped. Calls are aborted along with `signal`. */
   readonly ai: PluginAi
   /** The database, for this plugin's own tables. */
@@ -143,6 +155,9 @@ export interface PluginContext {
    */
   readonly automation: string | null
 }
+
+/** The longest `ctx.after` work may run. */
+export const MAX_AFTER_MS = 15 * 60_000
 
 export type ActionContext = PluginContext
 

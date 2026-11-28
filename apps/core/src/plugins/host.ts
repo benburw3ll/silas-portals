@@ -262,6 +262,8 @@ export type ActionOutcome =
       error: string
       /** Only for ActionErrors (`not_set_up`'s is the step to take): written for the caller. */
       message?: string
+      /** An ActionError's one next step for the owner (#1333), when it carries one. */
+      next?: string
       /** Only for bad input and an output that doesn't fit the contract. */
       issues?: z.core.$ZodIssue[]
     }
@@ -644,6 +646,10 @@ export class PluginHost {
         this.#bus.dropRetained(event.topic)
       },
       call: callOther,
+      // The contract's stub (ADR-0079, #1332): #execute hands an action's context the real one.
+      after: () => {
+        throw new Error(`"${pluginId}" can't hand work over here: ctx.after is an action's.`)
+      },
       ai: noAiWhy === null ? ai : noAi(ai, noAiWhy),
       db: this.#db,
       exports: this.#exports.forPlugin(pluginId, manifest?.name ?? pluginId),
@@ -1031,7 +1037,13 @@ export class PluginHost {
     } catch (err) {
       if (err instanceof ActionError) {
         this.#log.info({ action: name, code: err.code, ms: ms() }, 'action refused')
-        return { ok: false, status: err.status, error: err.code, message: err.message }
+        return {
+          ok: false,
+          status: err.status,
+          error: err.code,
+          message: err.message,
+          ...(err.next === null ? {} : { next: err.next }),
+        }
       }
       if (signal.aborted) {
         const timeout = timedOut(signal)

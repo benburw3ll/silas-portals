@@ -224,8 +224,11 @@ export const Usual = z.object({
 })
 export type Usual = z.infer<typeof Usual>
 
-/** Where a basket line stands (#1019): the owner's, Silas's waiting for the confirm, or sent. */
-export const BASKET_STATES = ['added', 'proposed', 'sent'] as const
+/**
+ * Where a basket line stands (#1019, #1331): the owner's, Silas's waiting for the confirm, handed
+ * over as links only (`linked`: the next confirm takes it again), or in a cart on Amazon (`sent`).
+ */
+export const BASKET_STATES = ['added', 'proposed', 'linked', 'sent'] as const
 /** Why a line is there: the owner put it in, it is their usual, or picked from a search. */
 export const BASKET_WHYS = ['owner', 'usual', 'picked'] as const
 
@@ -242,7 +245,9 @@ export const BasketLine = Usual.extend({
   ),
   state: z
     .enum(BASKET_STATES)
-    .describe('added: the owner put it in; proposed: Silas did, for the confirm; sent: confirmed.'),
+    .describe(
+      'added: the owner put it in; proposed: Silas did, for the confirm; linked: a confirm handed its link over and no cart is known to hold it, so the next confirm takes it again; sent: a cart on Amazon holds it.',
+    ),
   why: z.enum(BASKET_WHYS).describe('owner, usual (bought before) or picked (from a search).'),
   from: z
     .int()
