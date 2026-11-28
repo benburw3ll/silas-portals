@@ -50,7 +50,7 @@ import { RULE_CHANGE_KIND, ruleChangeButtons, TurnConfirm } from './rule-change.
 import type { Remembered } from './memory.ts'
 import { callShape, deletesByOp, namedBy, switchKeys } from './named.ts'
 import { OUTSIDE_HOLD, PHOTO_CLOSE, PHOTO_OPEN, wrapOutside } from './outside.ts'
-import { OWN_CART_ASK, ownCartAsk } from './own-ask.ts'
+import { OWN_CART_ADD_ACTION, OWN_CART_ASK, ownCartAsk } from './own-ask.ts'
 import type { ProgressListener, TurnProgress } from './progress.ts'
 import { AUTOMATION_CHANGE_KIND, changesAutomation } from './automation-change.ts'
 import { MEMORY_FORGET_KIND, memoryChange } from './memory-forget.ts'
@@ -450,6 +450,14 @@ export async function runTurn(
   let outside = input.outside === true || image !== null
   /** The actions whose outside results this turn read, for the owner's cart ask (ADR-0080). */
   const outsideFrom = new Set<string>()
+  /**
+   * The cart's add (ADR-0080): `now`, it came back ok in a round of this turn; `before`, in an
+   * earlier round, which is what a confirm reads. `before` is set only between rounds, so a
+   * confirm asked beside the add, in the same round, never sees it.
+   */
+  const cartAdded = { now: false, before: false }
+  /** The owner's cart ask was granted this turn: once, so a second confirm is held. */
+  let ownAskUsed = false
   // The owner's typed words count only in a turn with nothing else to say they aren't (ADR-0080):
   // its door's outside text, a photo, an old message's or a plan's hold, or Silas starting it.
   const typed =
@@ -561,13 +569,18 @@ export async function runTurn(
     // names included. `never` isn't offered, and is refused here if asked for. Decided before the
     // first await: a call asked for beside an outside read, in the same round, was chosen before
     // its result came back.
-    // The one exception (ADR-0080, own-ask.ts): the owner's own cart ask's confirm lifts a hold
-    // that outside text made, this turn's or the ten minutes after one, and no other hold.
+    // The one exception (ADR-0080, own-ask.ts): the owner's own cart ask's confirm, after this
+    // turn's add came back ok, lifts for this one call the holds outside text made (this turn's,
+    // and the ten minutes after one) and the plain message's hold on a later change of another
+    // action (below). Granted once a turn, the moment it is decided, before any await: a second
+    // confirm, in the same round or a later one, is held as before.
     const ownAsk =
+      !ownAskUsed &&
       tool !== undefined &&
       !reads &&
       (outside || holdAfter?.named === true) &&
-      ownCartAsk(tool.action, call.input, { typed, outsideFrom })
+      ownCartAsk(tool.action, call.input, { typed, outsideFrom, added: cartAdded.before })
+    if (ownAsk) ownAskUsed = true
     let why =
       tool === undefined
         ? null
@@ -628,9 +641,11 @@ export async function runTurn(
         holdAfter.runs = runs + 1
         first = true
       } else if (ownAsk) {
-        // The owner's own cart ask (ADR-0080): its confirm follows the add the words asked for,
-        // though it is another action and its empty input names nothing. Only this call: it
-        // takes the first change's place when that is still free, so nothing else gets it.
+        // The owner's own cart ask (ADR-0080 decision 6): its confirm follows the add the words
+        // asked for, though it is another action and its empty input names nothing, so this hold
+        // on a later change (and, after a recent outside turn, its naming test) is lifted for
+        // this one call. It takes the first change's place when that is still free, so nothing
+        // else gets it, and it counts as one of the turn's runs.
         if (holdAfter.left > 0) holdAfter.left--
         holdAfter.runs = runs + 1
         first = true
@@ -778,6 +793,8 @@ export async function runTurn(
         }
       }
       failed = !outcome.ok
+      // The cart's add went through (ADR-0080): a confirm in a later round may follow it.
+      if (outcome.ok && tool.action === OWN_CART_ADD_ACTION) cartAdded.now = true
       // The tool's own question, of its one kind: nothing has changed yet.
       const kind = ASKING.get(tool.action)
       const parsedAsk = outcome.ok && kind !== undefined ? Asked.safeParse(outcome.output) : null
@@ -946,6 +963,8 @@ export async function runTurn(
       if (aborted()) return cancelled(rounds)
       throw err
     }
+    // Between rounds only (ADR-0080): an add of this round lets a confirm of the next one through.
+    if (cartAdded.now) cartAdded.before = true
     messages.push({ role: 'user', content: results })
   }
 }

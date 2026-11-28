@@ -12,10 +12,18 @@
 //     message or a turn core started);
 //   - those words ask for the cart: an amount in the owner's shape ("x3", "3x", "3 of") or the cart
 //     named ("put it in my cart", "add to my Amazon cart"), by a fixed pattern;
-//   - every outside result the turn read so far came from an Amazon action.
-// It lifts only a hold that outside text made: the turn's own (ADR-0059 decision 3) and the ten
-// minutes after one (ADR-0061). `may` (`never` stays never), the AI caps, consent and every other
-// hold decide as before. Logs hold the action, the rule's name and counts, never the words.
+//   - `amazon.basketAdd` came back ok in an earlier round of this turn, so the confirm follows the
+//     add the words asked for. An add that was held (an outside read came first) leaves the
+//     confirm held too, and so does a confirm asked in the same round as the add. "Put it in my
+//     cart" with no add this turn gets no exemption: the pattern only counts beside an add;
+//   - every outside result the turn read so far came from an Amazon action;
+//   - it wasn't granted already this turn: a second confirm is held.
+// It lifts, for this one call, the holds that outside text made, the turn's own (ADR-0059
+// decision 3) and the ten minutes after one (ADR-0061), and the plain message's hold on a later
+// change of another action (ADR-0056, ADR-0062), which the confirm after the add is and whose
+// empty input names nothing (ADR-0080 decision 6). `may` (`never` stays never), the AI caps,
+// consent, an old message's and a plan's holds and a turn Silas started decide as before. Logs
+// hold the action, the rule's name and counts, never the words.
 import { ownerOf } from '@silas/sdk'
 
 /** The rule's name, as the log gives it. */
@@ -23,6 +31,9 @@ export const OWN_CART_ASK = 'own-cart-ask'
 
 /** The one action the exemption covers, and only with empty input. */
 export const OWN_CART_ASK_ACTION = 'amazon.basketConfirm'
+
+/** The add that must have come back ok in an earlier round of the turn for the confirm to pass. */
+export const OWN_CART_ADD_ACTION = 'amazon.basketAdd'
 
 /** The one portal whose outside text the turn may have read (ADR-0080 decision 3). */
 const CART_PORTAL = 'amazon'
@@ -83,17 +94,21 @@ export interface OwnAskTurn {
   typed: string | null
   /** The actions whose outside results the turn read so far. */
   outsideFrom: ReadonlySet<string>
+  /** OWN_CART_ADD_ACTION came back ok in an earlier round of this turn. */
+  added: boolean
 }
 
 /**
  * Whether this call is the owner's own cart ask's confirm (ADR-0080): `amazon.basketConfirm`
- * with empty input, in a turn whose typed words ask for the cart and whose outside text so far is
- * all Amazon's. Pure, with no AI: the caller decides only which hold it lifts.
+ * with empty input, after this turn's add came back ok, in a turn whose typed words ask for the
+ * cart and whose outside text so far is all Amazon's. Pure, with no AI: the caller grants it once
+ * a turn and decides which holds it lifts.
  */
 export function ownCartAsk(action: string, input: unknown, turn: OwnAskTurn): boolean {
   return (
     action === OWN_CART_ASK_ACTION &&
     emptyInput(input) &&
+    turn.added &&
     turn.typed !== null &&
     asksForCart(turn.typed) &&
     [...turn.outsideFrom].every((a) => ownerOf(a) === CART_PORTAL)
