@@ -516,11 +516,11 @@ interface Sent {
   cartUrl: string | null
   localLinks: readonly LocalLinks[]
   units: number
-  howToAct?: string
-  checkout?: { line: string }
-  inCart?: readonly InCart[]
-  missing?: readonly Missing[]
-  note?: string
+  howToAct?: string | undefined
+  checkout?: { line: string } | undefined
+  inCart?: readonly InCart[] | undefined
+  missing?: readonly Missing[] | undefined
+  note?: string | undefined
 }
 
 /** The confirm's answer after its head: the links, or the carts as read back, and what's next. */
