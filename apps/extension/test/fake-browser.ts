@@ -207,6 +207,12 @@ export function fakeBrowser(play: FakeOptions) {
         arrive(t)
         return Promise.resolve(asTab(id, t))
       },
+      query: (q) => {
+        calls.push({ api: 'tabs.query', args: [q] })
+        return Promise.resolve(
+          [...tabs].filter(([, t]) => t.windowId === q.windowId).map(([id, t]) => asTab(id, t)),
+        )
+      },
       update: (id, p) => {
         calls.push({ api: 'tabs.update', args: [id, p] })
         const t = tabs.get(id)
@@ -252,8 +258,8 @@ export function fakeBrowser(play: FakeOptions) {
         const id = nextWindow++
         if (focused) for (const w of windows.values()) w.focused = false
         windows.set(id, { focused, state })
-        newTab(p.url, id, true)
-        return Promise.resolve({ id, focused, state })
+        const holder = newTab(p.url, id, true)
+        return Promise.resolve({ id, focused, state, tabs: [{ id: holder, active: true }] })
       },
       update: (id, p) => {
         calls.push({ api: 'windows.update', args: [id, p] })

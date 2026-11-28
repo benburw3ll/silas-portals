@@ -17,7 +17,7 @@
 // A drawn read never clicks, types or posts (an act does, act.ts, ADR-0054). A final URL off the asked host gives the page with no
 // text (core refuses it, `left-host`); the size cap is the fetch's.
 import { hostOf, MAX_PAGE_BYTES, originOf, type Answer } from './fetch.ts'
-import { openOwnTab } from './window.ts'
+import { DRAWN_TABS_KEY, openOwnTab } from './window.ts'
 
 /**
  * The hello's protocol: 2 draws pages as well as fetching them (core's DRAWN_PROTOCOL); 3 also
@@ -38,7 +38,7 @@ export const MAX_SELECTOR_CHARS = 200
 /** `chrome.storage.local`: the sites the owner turned drawn reading on for. */
 export const SWITCHES_KEY = 'drawnSites'
 /** `chrome.storage.session`: the ids of the tabs a drawn read opened and hasn't closed yet. */
-export const OPENED_KEY = 'drawnTabs'
+export const OPENED_KEY = DRAWN_TABS_KEY
 const SCRIPTING: ChromePermissions = { permissions: ['scripting'] }
 
 /** The part of chrome.* a drawn read uses: the worker passes `chrome`, the tests a fake. */

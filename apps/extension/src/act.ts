@@ -37,7 +37,15 @@
 // or logged. One act, place or drawn read at a time (the gate shared with draw.ts).
 import { readPage, selectorOk, type DrawChrome, type Gate } from './draw.ts'
 import { hostOf, MAX_PAGE_BYTES, originOf } from './fetch.ts'
-import { forgetOwnWindow, openOwnTab, OWN_WINDOW_KEY, sweepOwnWindow } from './window.ts'
+import {
+  ACT_TABS_KEY,
+  forgetOwnWindow,
+  keptOwnWindow,
+  openOwnTab,
+  sweepOwnWindow,
+} from './window.ts'
+
+export { ACT_TABS_KEY }
 
 /** The most steps one act may have. */
 export const MAX_STEPS = 12
@@ -71,8 +79,6 @@ export const POLL_MS = 250
 export const ACT_SWITCHES_KEY = 'actSites'
 /** `chrome.storage.local`: how many places the extension made, and on which day. */
 export const PLACED_KEY = 'placedToday'
-/** `chrome.storage.session`: the ids of the tabs an act opened and hasn't closed or handed over. */
-export const ACT_TABS_KEY = 'actTabs'
 /** `chrome.storage.session`: the held tabs, with their ticket and since when. */
 export const HELD_KEY = 'heldTabs'
 
@@ -728,6 +734,7 @@ interface Held {
 export interface ActChrome extends DrawChrome {
   tabs: DrawChrome['tabs'] & {
     update(tabId: number, p: { active?: boolean; url?: string }): Promise<ChromeTab | undefined>
+    query(q: { windowId: number }): Promise<ChromeTab[]>
   }
   windows: ChromeWindows
 }
@@ -952,7 +959,7 @@ export function actor(c: ActChrome, opts: ActorOptions) {
     const tab = await c.tabs.update(tabId, { active: true }).catch(() => undefined)
     const windowId = tab?.windowId ?? (await c.tabs.get(tabId).catch(() => undefined))?.windowId
     if (windowId === undefined) return
-    const own = (await c.storage.session.get(OWN_WINDOW_KEY))[OWN_WINDOW_KEY] === windowId
+    const own = (await keptOwnWindow(c).catch(() => null))?.windowId === windowId
     await forgetOwnWindow(c, windowId).catch(() => undefined)
     // Its own window was opened minimized: shown as well as focused, for the owner.
     await c.windows

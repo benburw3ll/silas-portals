@@ -41,7 +41,7 @@ import {
   PERMISSIONS,
 } from '../src/manifest.ts'
 import { ACT_LABEL, ACT_SENTENCE, hostPage, type View } from '../src/page.ts'
-import { HOLDER_URL, OWN_WINDOW_KEY } from '../src/window.ts'
+import { HOLDER_URL, OWN_WINDOW_KEY, type OwnWindow } from '../src/window.ts'
 import { fakeBrowser, focusing, OWNER_TAB, OWNER_WINDOW, type FakeOptions } from './fake-browser.ts'
 
 const HOST = 'shop.example.com'
@@ -481,8 +481,10 @@ describe('an act with nobody at the PC (ADR-0079)', () => {
     expect(made).toEqual([
       { api: 'windows.create', args: [{ url: HOLDER_URL, state: 'minimized' }] },
     ])
-    const own = f.session.get(OWN_WINDOW_KEY) as number
+    const { windowId: own, holderId } = f.session.get(OWN_WINDOW_KEY) as OwnWindow
     expect(f.windows.get(own)).toEqual({ focused: false, state: 'minimized' })
+    // Kept with its holder tab, the blank page that keeps it open between acts.
+    expect(f.tabs.get(holderId)).toMatchObject({ url: HOLDER_URL, windowId: own })
     // The act's tab opened in that window, in the background, and was closed; the window stays.
     expect(f.calls.find((x) => x.api === 'tabs.create')?.args).toEqual([
       { url: at('/plain'), active: false, windowId: own },
@@ -494,7 +496,7 @@ describe('an act with nobody at the PC (ADR-0079)', () => {
   it('reuses that window for the next act, and a worker that starts again closes it', async () => {
     const f = await switchedOn({ noWindow: true })
     await f.runner.answer(fill('u1'))
-    const own = f.session.get(OWN_WINDOW_KEY) as number
+    const own = (f.session.get(OWN_WINDOW_KEY) as OwnWindow).windowId
     // The owner opens a window meanwhile: the act still goes to its own.
     await f.c.windows.create({ url: at('/'), focused: true })
     const out = await f.runner.answer(fill('u2'))
@@ -509,6 +511,62 @@ describe('an act with nobody at the PC (ADR-0079)', () => {
     await next.sweep()
     expect(f.windows.has(own)).toBe(false)
     expect(f.session.get(OWN_WINDOW_KEY)).toBeNull()
+  })
+
+  it('never closes the owner’s tab: an own window the owner opened a tab in is theirs from then on', async () => {
+    const f = await switchedOn({ noWindow: true })
+    await f.runner.answer(fill('u1'))
+    const { windowId: own, holderId } = f.session.get(OWN_WINDOW_KEY) as OwnWindow
+    // The owner restores the act's window and opens a page there; an act's tab is left over too.
+    const mine = await f.c.tabs.create({ url: at('/cart'), active: true, windowId: own })
+    const leftover = await f.c.tabs.create({ url: at('/plain'), active: false, windowId: own })
+    await f.c.storage.session.set({ [ACT_TABS_KEY]: [leftover.id] })
+    // A worker that starts again closes only the extension's own tabs there.
+    const next = actor(f.c, f.options())
+    await next.sweep()
+    expect(f.windows.has(own)).toBe(true)
+    expect(f.tabs.has(mine.id ?? -1)).toBe(true)
+    expect(f.tabs.has(holderId)).toBe(false)
+    expect(f.tabs.has(leftover.id ?? -1)).toBe(false)
+    expect(f.calls.filter((x) => x.api === 'windows.remove')).toEqual([])
+    expect(f.session.get(OWN_WINDOW_KEY)).toBeNull()
+    // The next act opens its tab in a new window of its own, never in the owner's.
+    const out = await next.answer(fill('u2'))
+    expect(actedOf(out)).toMatchObject({ code: null, ran: 3 })
+    const made = (f.session.get(OWN_WINDOW_KEY) as OwnWindow).windowId
+    expect(made).not.toBe(own)
+    expect(f.windows.get(made)).toEqual({ focused: false, state: 'minimized' })
+    expect(f.calls.filter((x) => x.api === 'tabs.create').at(-1)?.args).toEqual([
+      { url: at('/plain'), active: false, windowId: made },
+    ])
+    // And a worker after that sweeps the new one, and still leaves the owner's.
+    await actor(f.c, f.options()).sweep()
+    expect(f.windows.has(made)).toBe(false)
+    expect(f.windows.has(own)).toBe(true)
+    expect(f.tabs.has(mine.id ?? -1)).toBe(true)
+  })
+
+  it('reuses no own window the owner opened a tab in, even with no restart between', async () => {
+    const f = await switchedOn({ noWindow: true })
+    await f.runner.answer(fill('u1'))
+    const { windowId: own, holderId } = f.session.get(OWN_WINDOW_KEY) as OwnWindow
+    const mine = await f.c.tabs.create({ url: at('/cart'), active: true, windowId: own })
+    const out = await f.runner.answer(fill('u2'))
+    expect(actedOf(out)).toMatchObject({ code: null, ran: 3 })
+    // Its holder, the extension's own tab, is closed; the owner's window and tab are as they were.
+    expect(f.tabs.has(holderId)).toBe(false)
+    expect(f.tabs.get(mine.id ?? -1)).toMatchObject({ windowId: own, active: true })
+    expect(f.tabs.get(mine.id ?? -1)?.url).toBe(at('/cart'))
+    const made = (f.session.get(OWN_WINDOW_KEY) as OwnWindow).windowId
+    expect(made).not.toBe(own)
+    expect(
+      f.calls
+        .filter((x) => x.api === 'tabs.create')
+        .filter((x) => {
+          const p = x.args[0] as { windowId?: number; url: string }
+          return p.windowId === own && p.url === at('/plain')
+        }),
+    ).toHaveLength(1)
   })
 
   it('never focuses a window or makes a tab active, in the owner’s window, its own, or on a stop', async () => {

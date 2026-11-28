@@ -132,6 +132,8 @@ declare const chrome: {
     get(tabId: number): Promise<ChromeTab>
     remove(tabId: number): Promise<void>
     update(tabId: number, p: { active?: boolean; url?: string }): Promise<ChromeTab | undefined>
+    /** The tabs of one window: their ids and states, never their addresses without a grant. */
+    query(q: { windowId: number }): Promise<ChromeTab[]>
   }
   windows: ChromeWindows
   /** Undefined until the owner grants the optional `scripting` permission. */
