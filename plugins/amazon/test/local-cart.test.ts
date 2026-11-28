@@ -16,6 +16,7 @@ import {
 } from '@silas/sdk'
 import { fakeContext, type FakeContextOptions } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
+import { readFileSync } from 'node:fs'
 import { inArray } from 'drizzle-orm'
 import { JSDOM } from 'jsdom'
 import { describe, expect, it } from 'vitest'
@@ -24,7 +25,13 @@ import { basket, basketAdd, basketConfirm, basketSet, importOrders, overview } f
 import { localProductUrl } from '../server/cart.ts'
 import { cartSteps, NEVER, SELECTORS } from '../server/checkout.ts'
 import { amazonPlugin } from '../server/index.ts'
-import { LOCAL_NEVER, LOCAL_SELECTORS, LOCAL_UNIT_LIMIT, localSteps } from '../server/local-cart.ts'
+import {
+  LOCAL_NEVER,
+  LOCAL_PACE_MS,
+  LOCAL_SELECTORS,
+  LOCAL_UNIT_LIMIT,
+  localSteps,
+} from '../server/local-cart.ts'
 import { lines } from '../server/schema.ts'
 import { fixture } from './fixtures.ts'
 
@@ -230,7 +237,12 @@ describe('the local-market acts (#1134)', () => {
     const sent = await run(basketConfirm, { via: 'widget' }, fake.ctx)
     expect(fake.acts).toHaveLength(1)
     const [act] = fake.acts
-    expect(act?.opts).toEqual({ never: LOCAL_NEVER, end: 'close', onStop: 'close' })
+    expect(act?.opts).toEqual({
+      never: LOCAL_NEVER,
+      end: 'close',
+      onStop: 'close',
+      pace: LOCAL_PACE_MS,
+    })
     expect(opened(fake.acts)).toEqual([
       ['B0EXFRESH1', 'B0EXFRESH1', 'B0EXFRESH1', 'B0EXFRESH2'].map((a) =>
         localProductUrl(HOST, a, FRESH),
@@ -308,12 +320,30 @@ describe('the local-market acts (#1134)', () => {
       expect(el, what).not.toBeNull()
       if (el !== null) expect(refused(el, LOCAL_NEVER), what).toBe(true)
     }
-    // Every wait and click of an act finds the store's own button, and nothing on a cart.
+    // Every wait finds the store's own form or button, every click and each of its fallbacks the
+    // button itself or nothing, and none of them anything on a cart.
     for (const s of localSteps(HOST, FRESH, ['B0EXFRESH1', 'B0EXFRESH2'])) {
+      if (s.kind === 'wait') expect(product.querySelector(s.selector)?.contains(fresh)).toBe(true)
       if (s.kind !== 'wait' && s.kind !== 'click') continue
-      expect(product.querySelector(s.selector)).toBe(fresh)
-      expect(cart.querySelector(s.selector)).toBeNull()
+      const tried = s.kind === 'click' ? [s.selector, ...(s.or ?? [])] : [s.selector]
+      if (s.kind === 'click') expect(product.querySelector(s.selector) === fresh).toBe(true)
+      for (const sel of tried) {
+        const el = product.querySelector(sel)
+        if (s.kind === 'click') expect(el === fresh || el === null, sel).toBe(true)
+        expect(cart.querySelector(sel) === null, sel).toBe(true)
+      }
     }
+  })
+
+  it('keeps fixtures/acts/local-fill.json as localSteps(), LOCAL_NEVER and LOCAL_PACE_MS build it', () => {
+    const file = JSON.parse(
+      readFileSync(new URL('../fixtures/acts/local-fill.json', import.meta.url), 'utf8'),
+    ) as { host: string; brand: string; units: string[]; pace: number; never: string[] }
+    expect(file).toMatchObject({
+      pace: LOCAL_PACE_MS,
+      never: [...LOCAL_NEVER],
+      steps: localSteps(file.host, file.brand, file.units),
+    })
   })
 
   it('still takes the main-store lines of the same confirm to checkout, as before', async () => {
