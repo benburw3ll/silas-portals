@@ -4,6 +4,7 @@
 - Date: 2026-11-24
 - Deciders: the owner (#1183); drafted by Claude
 - Amends: [0056](0056-a-telegram-message-runs-the-changes-it-names.md) decision 1. The rest of 0056 stands, and so does [0059](0059-outside-content-is-data.md) with [0061](0061-outside-hold-ten-minutes.md).
+- Amended in part by: [0080](0080-a-cart-ask-confirms.md) (decision 1's naming rule steps aside for the owner's own cart ask: the Amazon confirm that follows the add)
 
 ## Context
 
