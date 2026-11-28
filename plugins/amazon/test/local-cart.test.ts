@@ -117,6 +117,8 @@ interface StoreOptions {
   drops?: readonly string[]
   /** The most of a product the cart takes. */
   most?: Readonly<Record<string, number>>
+  /** What the main cart held before the confirm. */
+  mainBefore?: Readonly<Record<string, number>>
   /** What the Fresh cart held before the confirm. */
   before?: Readonly<Record<string, number>>
   /** The Fresh cart's address answers with the main cart, as a redirect there would. */
@@ -133,8 +135,10 @@ interface StoreOptions {
 function freshStore(o: StoreOptions = {}) {
   const without = o.without ?? []
   const cart = new Map<string, number>(Object.entries(o.before ?? {}))
-  const main = new Map<string, number>()
+  const main = new Map<string, number>(Object.entries(o.mainBefore ?? {}))
   const cartPage = (held: ReadonlyMap<string, number>) => {
+    // An empty cart is the store's own empty page.
+    if (held.size === 0) return fixture('cart-local-empty.html')
     const rows = [...held].map(
       ([asin, q]) =>
         `<div class="a-row sc-list-item" data-asin="${asin}" data-itemtype="active" data-price="${NOW_PRICES[asin] ?? ''}" data-quantity="${String(q)}" data-producttitle="${NAMES[asin] ?? ''}" data-outofstock="0"></div>`,
@@ -444,7 +448,10 @@ describe("the confirm's read-back (#1136)", () => {
     const fake = await home(store)
     await set(fake.ctx, { B0EXFRESH1: 2, B0EXFRESH2: 1, B0EXFRESH3: 1 })
     const sent = await run(basketConfirm, { via: 'widget', checkout: true }, fake.ctx)
-    expect(fake.fetched).toEqual([`https://${HOST}/cart/localmarket?almBrandId=${FRESH}`])
+    // Read once before the adds (#1331) and once after.
+    expect(fake.fetched).toEqual(
+      Array.from({ length: 2 }, () => `https://${HOST}/cart/localmarket?almBrandId=${FRESH}`),
+    )
     // What the cart holds now, the owner's own bread too, at the cart's prices: never last paid.
     expect(sent.inCart).toEqual([
       {
@@ -522,6 +529,50 @@ describe("the confirm's read-back (#1136)", () => {
       'Nothing was ordered: look the cart over on Amazon and buy there.',
     ])
     expect(await waitingIn(fake.ctx)).toEqual({ B0EXFRESH3: 1 })
+  })
+
+  it('puts in only what a cart doesn’t hold yet: one of a line of 3 it holds 2 of, none of one it holds in full (#1331)', async () => {
+    const store = freshStore({ before: { B0EXFRESH1: 2, B0EXFRESH2: 1 } })
+    const fake = await home(store)
+    await set(fake.ctx, { B0EXFRESH1: 3, B0EXFRESH2: 1 })
+    await run(basketConfirm, {}, fake.ctx)
+    await fake.runAfter()
+    // One act of one unit: the broccoli's third; the peas were in already.
+    expect(opened(fake.acts)).toEqual([[localProductUrl(HOST, 'B0EXFRESH1', FRESH)]])
+    expect(Object.fromEntries(store.cart)).toEqual({ B0EXFRESH1: 3, B0EXFRESH2: 1 })
+    expect(await waitingIn(fake.ctx)).toEqual({})
+    // Asked again after that, nothing goes in twice: every line is in the cart.
+    await expect(run(basketConfirm, {}, fake.ctx)).rejects.toMatchObject({ code: 'all_in_cart' })
+    expect(Object.fromEntries(store.cart)).toEqual({ B0EXFRESH1: 3, B0EXFRESH2: 1 })
+  })
+
+  it('presses nothing for a main-store line the main cart holds in full, and sends it (#1331)', async () => {
+    const store = freshStore({ mainBefore: { B0EXAMPLE1: 1 } })
+    const fake = await home(store)
+    await run(basketAdd, { items: [{ query: 'oat drink', quantity: 1 }] }, fake.ctx)
+    await run(basketConfirm, {}, fake.ctx)
+    await fake.runAfter()
+    expect(fake.acts).toEqual([])
+    expect(Object.fromEntries(store.main)).toEqual({ B0EXAMPLE1: 1 })
+    expect((await run(basket, {}, fake.ctx)).lines.map((l) => l.state)).toEqual(['sent'])
+    expect(fake.raised[0]?.message.text).toContain(
+      `In your Amazon cart: 1 item, $4.79. https://${HOST}/gp/cart/view.html`,
+    )
+  })
+
+  it('ends the fill at a sign-in on the first read of a cart, pressing nothing (#1331)', async () => {
+    const store = freshStore()
+    const signIn: Store['page'] = (url) =>
+      new URL(url).pathname === '/cart/localmarket'
+        ? { url, html: fixture('sign-in.html') }
+        : store.page(url)
+    const fake = await home({ ...store, page: signIn })
+    await set(fake.ctx, { B0EXFRESH1: 2 })
+    await run(basketConfirm, {}, fake.ctx)
+    await fake.runAfter()
+    expect(fake.acts).toEqual([])
+    expect(await waitingIn(fake.ctx)).toEqual({ B0EXFRESH1: 2 })
+    expect(fake.raised[0]?.message.text).toContain('Amazon wants you to sign in')
   })
 
   it('starts the closed browser first, then fills the Fresh cart (#1334)', async () => {
@@ -637,7 +688,8 @@ describe("the review's fixes (#1134, #1136)", () => {
     await set(fake.ctx, { B0EXFRESH1: 6 })
     const sent = await run(basketConfirm, { via: 'widget', checkout: true }, fake.ctx)
     expect(sent.note).toBe('The browser gave no answer in time.')
-    expect(fake.fetched).toEqual([])
+    // Read once before the adds (#1331); after the time ran out, never again.
+    expect(fake.fetched).toEqual([`https://${HOST}/cart/localmarket?almBrandId=${FRESH}`])
     // The four that went in count; only the two still to press wait.
     expect(sent.missing).toEqual([
       { asin: 'B0EXFRESH1', name: 'Example Broccoli Crowns', why: 'not-read' },
@@ -656,7 +708,10 @@ describe("the review's fixes (#1134, #1136)", () => {
     const fake = await home({ ...store, act })
     await set(fake.ctx, { B0EXFRESH1: 6 })
     const sent = await run(basketConfirm, { via: 'widget', checkout: true }, fake.ctx)
-    expect(fake.fetched).toEqual([`https://${HOST}/cart/localmarket?almBrandId=${FRESH}`])
+    // Read once before the adds (#1331) and once after.
+    expect(fake.fetched).toEqual(
+      Array.from({ length: 2 }, () => `https://${HOST}/cart/localmarket?almBrandId=${FRESH}`),
+    )
     expect(sent.missing).toEqual([
       { asin: 'B0EXFRESH1', name: 'Example Broccoli Crowns', why: 'fewer', inCart: 4 },
     ])

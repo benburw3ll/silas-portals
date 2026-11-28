@@ -204,14 +204,10 @@ export interface StorePlan {
 }
 
 /**
- * The fill's units, store by store (the local-market stores in the order first seen, then the
- * main store), each line's ASIN once per item: the first LOCAL_UNIT_LIMIT of them across every
- * store, and how many of each product that holds.
+ * A fill's lines by store, in the order they go in: the local-market stores as first seen, then
+ * the main store. Each plan's units are filled in at its turn, once its cart was read (#1331).
  */
-export function planUnits(
-  lines: readonly CartLine[],
-  limit = LOCAL_UNIT_LIMIT,
-): { stores: StorePlan[]; planned: Map<string, number> } {
+export function storePlans(lines: readonly CartLine[]): StorePlan[] {
   const by = new Map<string, StorePlan>()
   for (const l of [
     ...lines.filter((x) => x.store !== null),
@@ -225,17 +221,43 @@ export function planUnits(
     }
     plan.lines.push(l)
   }
+  return [...by.values()]
+}
+
+/**
+ * One store's units, each line's ASIN once per item its cart doesn't hold yet (`held`, what the
+ * cart showed before the adds), within what is `left` of the fill's LOCAL_UNIT_LIMIT. Writes how
+ * many of each product that holds into `planned` and answers how many are left.
+ */
+export function planStore(
+  plan: StorePlan,
+  held: ReadonlyMap<string, number>,
+  planned: Map<string, number>,
+  left: number,
+): number {
+  for (const l of plan.lines) {
+    const n = Math.max(0, Math.min(l.quantity - (held.get(l.asin) ?? 0), left))
+    left -= n
+    planned.set(l.asin, (planned.get(l.asin) ?? 0) + n)
+    for (let i = 0; i < n; i += 1) plan.units.push(l.asin)
+  }
+  return left
+}
+
+/**
+ * The fill's units, store by store (the local-market stores in the order first seen, then the
+ * main store), each line's ASIN once per item: the first LOCAL_UNIT_LIMIT of them across every
+ * store, and how many of each product that holds. As a fill plans them when no cart was read.
+ */
+export function planUnits(
+  lines: readonly CartLine[],
+  limit = LOCAL_UNIT_LIMIT,
+): { stores: StorePlan[]; planned: Map<string, number> } {
+  const stores = storePlans(lines)
   const planned = new Map<string, number>()
   let left = limit
-  for (const plan of by.values()) {
-    for (const l of plan.lines) {
-      const n = Math.max(0, Math.min(l.quantity, left))
-      left -= n
-      planned.set(l.asin, (planned.get(l.asin) ?? 0) + n)
-      for (let i = 0; i < n; i += 1) plan.units.push(l.asin)
-    }
-  }
-  return { stores: [...by.values()], planned }
+  for (const plan of stores) left = planStore(plan, new Map(), planned, left)
+  return { stores, planned }
 }
 
 /** How far the acts got. */
@@ -408,7 +430,8 @@ export interface Compared {
  * `failed` when a read was tried), by ASIN: in full is sent; fewer, out of stock, absent (not on
  * the store when its page had no button), past the fill's limit, or not known when the cart
  * couldn't be read. Something in the cart before the confirm counts as the owner's: a line the
- * cart holds in full is sent, whoever put it there.
+ * cart holds in full is sent, whoever put it there. `held` is what the cart showed before the
+ * adds (#1331): with the cart not read afterwards, it counts with the presses.
  */
 export function compareCart(
   lines: readonly CartLine[],
@@ -416,6 +439,7 @@ export function compareCart(
   filled: Filled,
   cart: AmazonCart | null,
   failed: boolean,
+  held: ReadonlyMap<string, number> = new Map(),
 ): Compared {
   const rows = new Map((cart?.lines ?? []).map((l) => [l.asin, l]))
   const out: Compared = { missing: [], sent: [], fewer: new Map() }
@@ -429,13 +453,16 @@ export function compareCart(
       })
     const row = rows.get(l.asin)
     const off = filled.notOnStore.has(l.asin)
-    if ((planned.get(l.asin) ?? 0) === 0) miss('over-limit')
+    const had = held.get(l.asin) ?? 0
+    if (had < l.quantity && (planned.get(l.asin) ?? 0) === 0) miss('over-limit')
     else if (cart === null) {
-      miss(off ? 'not-on-store' : failed || filled.went.has(l.asin) ? 'not-read' : 'not-added')
-      // Not read: what the acts pressed counts, so only the rest waits and nothing is doubled.
-      const went = filled.went.get(l.asin) ?? 0
-      if (went >= l.quantity) out.sent.push(l.asin)
-      else if (went > 0) out.fewer.set(l.asin, l.quantity - went)
+      // Not read: what was there and what the acts pressed count, so nothing is doubled.
+      const count = had + (filled.went.get(l.asin) ?? 0)
+      if (count < l.quantity || failed || filled.went.has(l.asin)) {
+        miss(off ? 'not-on-store' : failed || filled.went.has(l.asin) ? 'not-read' : 'not-added')
+      }
+      if (count >= l.quantity) out.sent.push(l.asin)
+      else if (count > 0) out.fewer.set(l.asin, l.quantity - count)
     } else if (row === undefined) miss(off ? 'not-on-store' : 'not-added')
     else if (!row.inStock) miss('out-of-stock', row.quantity)
     else if (row.quantity >= l.quantity) out.sent.push(l.asin)
@@ -489,13 +516,17 @@ const cartPageOf = (host: string, store: FillStore): string =>
   store === null ? mainCartUrl(host) : localCartUrl(host, store.brand)
 
 /**
- * A fill's lines into their stores' carts, one store after another: its acts, then one read of
- * its cart (readCartPage, drawn when the fetch doesn't read and the owner turned that on),
- * compared by ASIN; `settle` then writes that store's lines at once, so a fill cut short keeps
- * what the stores before it settled. A store whose filling ended on a sign-in, a pause or the
- * owner's switch, or with the fill's time run out, isn't read, nor one never reached: its lines
- * count the units the acts pressed. Today's prices of things bought that a cart showed are kept.
- * Logs counts and the code that ended it.
+ * A fill's lines into their stores' carts, one store after another. First one read of the
+ * store's cart (#1331), so only what it doesn't hold yet goes in: a line it holds in full gets no
+ * press and is sent, one it holds 2 of 3 of gets one. A read that ends the fill (a sign-in, the
+ * extension paused, the browser gone) ends it there; one that only couldn't read the cart goes on
+ * as if it were empty. Then its acts, then one read of its cart again (readCartPage, drawn when
+ * the fetch doesn't read and the owner turned that on), compared by ASIN; `settle` then writes
+ * that store's lines at once, so a fill cut short keeps what the stores before it settled. A store
+ * whose filling ended on a sign-in, a pause or the owner's switch, or with the fill's time run
+ * out, isn't read again, nor one never reached: its lines count what was there and the units the
+ * acts pressed. Today's prices of things bought that a cart showed are kept. Logs counts and the
+ * code that ended it.
  */
 export async function fillCarts(
   ctx: PluginContext,
@@ -503,38 +534,59 @@ export async function fillCarts(
   lines: readonly CartLine[],
   opts: FillOptions & { settle: (done: Compared) => Promise<void> },
 ): Promise<CartsOutcome> {
-  const { stores, planned } = planUnits(lines)
+  const stores = storePlans(lines)
+  const planned = new Map<string, number>()
+  let left = LOCAL_UNIT_LIMIT
   const currency = currencyOf(shop.host)
   const filled = noneFilled()
   const out: CartsOutcome = { filled, carts: [], missing: [] }
   let read = 0
+  /** One read of a store's cart: the cart, null when it couldn't be read, or the end it met. */
+  const readCart = async (store: FillStore): Promise<AmazonCart | null | ReadStop> => {
+    const target = { store, url: cartPageOf(shop.host, store) }
+    const got = await readCartPage(ctx, target.url, {
+      currency,
+      drawn: opts.drawn,
+      writeSkeleton: opts.writeSkeleton,
+    })
+    if ('stop' in got) return READ_ENDS.has(got.stop) ? got.stop : null
+    if (got.read.kind === 'unknown') return null
+    const cart = cartOf(target, got.read, currency)
+    read += 1
+    await pageGood(ctx)
+    await keepCartPrices(ctx, shop, [cart], currency)
+    return cart
+  }
   for (const plan of stores) {
+    // What the cart holds before any press: only the rest goes in.
+    let first: AmazonCart | null = null
+    if (filled.ended === null && !ctx.signal.aborted) {
+      const got = await readCart(plan.store)
+      if (typeof got === 'string') filled.ended = got
+      else first = got
+    }
+    const held = new Map((first?.lines ?? []).map((l) => [l.asin, l.quantity]))
+    left = planStore(plan, held, planned, left)
     const before = filled.acts
-    if (filled.ended === null) await fillStore(ctx, shop.host, plan, filled, opts)
+    if (filled.ended === null && plan.units.length > 0) {
+      await fillStore(ctx, shop.host, plan, filled, opts)
+    }
     let cart: AmazonCart | null = null
     let failed = false
     const readable = filled.ended === null || !NO_READ.has(filled.ended)
     if (filled.acts > before && readable && !ctx.signal.aborted) {
-      const target = { store: plan.store, url: cartPageOf(shop.host, plan.store) }
-      const got = await readCartPage(ctx, target.url, {
-        currency,
-        drawn: opts.drawn,
-        writeSkeleton: opts.writeSkeleton,
-      })
-      if ('stop' in got) {
+      const got = await readCart(plan.store)
+      if (typeof got === 'string') {
         failed = true
-        if (READ_ENDS.has(got.stop)) filled.ended = got.stop
-      } else if (got.read.kind === 'unknown') {
-        failed = true
-      } else {
-        cart = cartOf(target, got.read, currency)
-        out.carts.push(filledOf({ ...cart, store: plan.store }))
-        read += 1
-        await pageGood(ctx)
-        await keepCartPrices(ctx, shop, [cart], currency)
-      }
+        filled.ended = got
+      } else if (got === null) failed = true
+      else cart = got
+    } else if (filled.acts === before) {
+      // Nothing was pressed here: the cart as first read is the cart as it is.
+      cart = first
     }
-    const done = compareCart(plan.lines, planned, filled, cart, failed)
+    if (cart !== null) out.carts.push(filledOf({ ...cart, store: plan.store }))
+    const done = compareCart(plan.lines, planned, filled, cart, failed, held)
     out.missing.push(...done.missing)
     await opts.settle(done)
   }
