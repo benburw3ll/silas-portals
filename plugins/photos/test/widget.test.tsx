@@ -4,7 +4,7 @@ import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
 import { afterEach, describe, expect, it } from 'vitest'
-import { file, image, list, remove, type Item, type Kind } from '../contract.ts'
+import { add, file, image, list, remove, send, type Item, type Kind } from '../contract.ts'
 import Widget from '../ui/index.tsx'
 
 let client: CoreClient | undefined
@@ -110,5 +110,48 @@ describe('the Files widget', () => {
     })
     expect(screen.queryByRole('img')).toBeNull()
     expect(asked).toEqual(expect.arrayContaining(['photo', 'video', 'file']))
+  })
+
+  it('adds a chosen photo only on a press: Send to Telegram keeps it then sends it, Just keep it only keeps it (ADR-0081)', async () => {
+    const items = [item(1)]
+    const calls: string[] = []
+    const mock = new MockCore()
+      .handle(list, () => ({ items, total: items.length, counts: countsOf(items) }))
+      .handle(image, () => ({ type: 'image/jpeg', data: 'AAAA' }))
+      .handle(add, ({ data }) => {
+        calls.push(`add ${data}`)
+        return { id: item(2).id, added: true, total: 2 }
+      })
+      .handle(send, ({ id, copy }) => {
+        calls.push(`send ${id} ${copy === undefined ? 'as it is' : 'a copy'}`)
+        return { status: 'sent' as const }
+      })
+    client = mock.client({ plugin: 'photos' })
+    render(
+      <CoreProvider client={client}>
+        <Widget />
+      </CoreProvider>,
+    )
+    await screen.findByText('1 photo')
+    const choose = () => {
+      const photo = new File([new Uint8Array([0xff, 0xd8, 0xff])], 'example.jpg', {
+        type: 'image/jpeg',
+      })
+      fireEvent.change(screen.getByLabelText('Photos to add'), { target: { files: [photo] } })
+    }
+
+    choose()
+    // Staged, with nothing kept or sent yet.
+    await screen.findByText('Add 1 photo')
+    expect(calls).toEqual([])
+    fireEvent.click(screen.getByRole('button', { name: 'Send to Telegram' }))
+    await screen.findByText('Sent to Telegram, and kept here.')
+    expect(calls).toEqual(['add /9j/', `send ${item(2).id} as it is`])
+
+    choose()
+    fireEvent.click(await screen.findByRole('button', { name: 'Just keep it' }))
+    await screen.findByText('Kept.')
+    expect(calls).toHaveLength(3)
+    expect(calls[2]).toBe('add /9j/')
   })
 })

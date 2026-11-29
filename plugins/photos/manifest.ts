@@ -5,7 +5,7 @@ export const manifest = defineManifest({
   // names are public, so only its name changed.
   id: 'photos',
   name: 'Files',
-  version: '0.2.0',
+  version: '0.3.0',
   description:
     'Keeps every photo, video and file sent to the bot, under Photos, Videos and Files tabs you view, save from and clean up.',
   apiVersion: SDK_API_VERSION,
@@ -16,10 +16,11 @@ export const manifest = defineManifest({
   // the console's rail never calls a portal holding photos "No data yet" (server/glance.ts).
   scene: { glyph: 'frame', glance: [{ id: 'line', label: 'At a glance', shape: 'line' }] },
   // The portal master (ADR-0025): it keeps what comes and wants nothing; deleting asks first.
+  // Adding a photo and sending one to the chat are the widget's alone (ADR-0081): not tools.
   master: defineMaster({
     knows: {
       catalog: [
-        'Every photo, video and file the owner sent the bot: when it came, its kind, name, size and caption.',
+        'Every photo, video and file sent to the bot or added in the widget: when it came, its kind, size and caption.',
         'Whether a copy of each is in the folder the owner set for this portal.',
         "Never what a file says: its contents aren't read.",
       ],
@@ -32,7 +33,7 @@ export const manifest = defineManifest({
             'Every photo, video and file sent to the bot: its stored bytes, kind, name, size, caption and day',
           granularity: 'moment',
           class: 'media',
-          readBy: ['photos.list', 'photos.image', 'photos.file'],
+          readBy: ['photos.list', 'photos.image', 'photos.file', 'photos.send'],
         },
       ],
     },

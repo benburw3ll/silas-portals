@@ -3,7 +3,8 @@
 // its time and size, and Copy (to the clipboard), Save (a download) and Delete. Videos and files
 // are rows: a click opens one, a video playing in place, a file with Save only (its contents are
 // never shown here). Select turns the tab's items into checkboxes for deleting several at once,
-// with one confirm. "Show more" pages on.
+// with one confirm. "Show more" pages on. A photo is added here too (ADR-0081): Add photo, a paste
+// or a drop stages it (ui/add.tsx), and Send to Telegram puts a kept photo in the chat.
 import { useAction, useConnection, useOwner, useQuery } from '@silas/sdk/react'
 import {
   Button,
@@ -15,9 +16,28 @@ import {
   WidgetFrame,
   type CompactLine,
 } from '@silas/ui'
-import { useEffect, useMemo, useState, type CSSProperties } from 'react'
-import { file, image, list, MAX_LIST, remove, updated, type Item, type Kind } from '../contract.ts'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import {
+  file,
+  image,
+  list,
+  MAX_LIST,
+  remove,
+  send,
+  updated,
+  type Item,
+  type Kind,
+} from '../contract.ts'
 import { manifest } from '../manifest.ts'
+import {
+  AddStep,
+  imagesOf,
+  MAX_STAGED,
+  release,
+  sendToTelegram,
+  stagedOf,
+  type Staged,
+} from './add.tsx'
 
 const WIDTH = 360
 /** Small text in the family's muted colour, as the other bodies write it (#895). */
@@ -32,7 +52,8 @@ const TABS: readonly { kind: Kind; label: string; one: string; many: string }[] 
 const tabOf = (kind: Kind) =>
   TABS.find((t) => t.kind === kind) ?? { kind, label: '', one: kind, many: `${kind}s` }
 const EMPTY: Record<Kind, string> = {
-  photo: 'No photos yet. Send the bot a photo with no caption and it lands here.',
+  photo:
+    'No photos yet. Send the bot a photo with no caption and it lands here, or add one: Add photo, paste (Ctrl+V) or drop it here.',
   video: 'No videos yet. Send the bot a video and it lands here.',
   file: 'No files yet. Send the bot a file (up to 20 MB) and it lands here.',
 }
@@ -326,7 +347,18 @@ function Enlarged(props: {
 }) {
   const img = useQuery(image, { id: props.item.id })
   const [note, setNote] = useState<string | null>(null)
+  const toChat = useAction(send)
+  const [sending, setSending] = useState(false)
   const it = props.item
+  const toTelegram = async () => {
+    if (img.data === undefined) return
+    setSending(true)
+    setNote('Sending…')
+    const blob = new Blob([bytesOf(img.data.data)], { type: img.data.type })
+    const went = await sendToTelegram(blob, it.id, toChat.mutateAsync)
+    setNote(went.line)
+    setSending(false)
+  }
   const copy = async () => {
     if (img.data === undefined) return
     try {
@@ -365,6 +397,9 @@ function Enlarged(props: {
         <Button onClick={save} disabled={img.data === undefined}>
           Save
         </Button>
+        <Button onClick={() => void toTelegram()} disabled={img.data === undefined || sending}>
+          Send to Telegram
+        </Button>
         <DeleteButton
           onDelete={() => {
             props.onDelete(it.id)
@@ -372,7 +407,11 @@ function Enlarged(props: {
         />
         <Button onClick={props.onClose}>Back</Button>
       </div>
-      {note === null ? null : <p style={{ margin: 0, fontSize: 12 }}>{note}</p>}
+      {note === null ? null : (
+        <p role="status" style={{ margin: 0, fontSize: 12 }}>
+          {note}
+        </p>
+      )}
     </div>
   )
 }
@@ -459,6 +498,13 @@ export default function Widget() {
   const [selecting, setSelecting] = useState(false)
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
   const [confirming, setConfirming] = useState(false)
+  // Photos chosen, pasted or dropped, waiting for the owner's press (ADR-0081).
+  const [staged, setStaged] = useState<readonly Staged[] | null>(null)
+  const [leftOut, setLeftOut] = useState(0)
+  /** The staged photos as the handlers last set them, for letting their previews go. */
+  const live = useRef<readonly Staged[]>([])
+  const [note, setNote] = useState<string | null>(null)
+  const chooser = useRef<HTMLInputElement>(null)
 
   const data = query.data
   const shown = data?.items ?? []
@@ -481,8 +527,46 @@ export default function Widget() {
     setTab(kind)
     setLimit(PAGE)
     setOpen(null)
+    setNote(null)
     stopSelecting()
   }
+  /**
+   * Stages the images among `files`, the first MAX_STAGED of them; false when there is none.
+   * While photos already wait, nothing new is staged: a run in hand keeps its own photos.
+   */
+  const stage = (files: FileList | readonly File[] | null | undefined): boolean => {
+    if (staged !== null) return true
+    const images = imagesOf(files)
+    if (images.length === 0) return false
+    pick('photo')
+    const next = stagedOf(images.slice(0, MAX_STAGED))
+    live.current = next
+    setLeftOut(Math.max(0, images.length - MAX_STAGED))
+    setStaged(next)
+    return true
+  }
+  const unstage = () => {
+    release(live.current)
+    live.current = []
+    setStaged(null)
+  }
+  // Previews still waiting when the widget goes are let go with it.
+  useEffect(() => {
+    const waiting = live
+    return () => {
+      release(waiting.current)
+    }
+  }, [])
+  const addButton = (
+    <Button
+      title="Or paste one (Ctrl+V), or drop it here"
+      onClick={() => {
+        chooser.current?.click()
+      }}
+    >
+      Add photo
+    </Button>
+  )
   const deleteIds = (ids: string[]) => {
     del.mutate(
       { ids },
@@ -512,9 +596,50 @@ export default function Widget() {
         />
       }
     >
-      <div style={{ display: 'grid', gap: 8 }}>
-        {openItem === undefined && <Tabs value={tab} counts={data?.counts} onChange={pick} />}
-        {data === undefined ? (
+      {/* A copied image pasted with the widget in focus, or image files dropped on it, are staged. */}
+      <div
+        tabIndex={-1}
+        style={{ display: 'grid', gap: 8, outline: 'none' }}
+        onPaste={(e) => {
+          if (stage(e.clipboardData.files)) e.preventDefault()
+        }}
+        onDragOver={(e) => {
+          if (e.dataTransfer.types.includes('Files')) e.preventDefault()
+        }}
+        onDrop={(e) => {
+          if (e.dataTransfer.files.length === 0) return
+          e.preventDefault()
+          if (!stage(e.dataTransfer.files)) setNote('That is not a photo.')
+        }}
+      >
+        <input
+          ref={chooser}
+          type="file"
+          accept="image/*"
+          multiple
+          aria-label="Photos to add"
+          tabIndex={-1}
+          style={{ display: 'none' }}
+          onChange={(e) => {
+            if (!stage(e.currentTarget.files)) setNote('That is not a photo.')
+            // The same file chosen again is still a change.
+            e.currentTarget.value = ''
+          }}
+        />
+        {openItem === undefined && staged === null && (
+          <Tabs value={tab} counts={data?.counts} onChange={pick} />
+        )}
+        {staged !== null ? (
+          <AddStep
+            staged={staged}
+            leftOut={leftOut}
+            onDone={(line) => {
+              unstage()
+              setNote(line)
+            }}
+            onCancel={unstage}
+          />
+        ) : data === undefined ? (
           <p>{query.isError ? "Couldn't load them." : 'Loading…'}</p>
         ) : openItem !== undefined ? (
           openItem.kind === 'photo' ? (
@@ -541,7 +666,10 @@ export default function Widget() {
             />
           )
         ) : data.total === 0 ? (
-          <p>{EMPTY[tab]}</p>
+          <>
+            <p style={{ margin: 0 }}>{EMPTY[tab]}</p>
+            {tab === 'photo' ? <div>{addButton}</div> : null}
+          </>
         ) : (
           <>
             <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -549,13 +677,16 @@ export default function Widget() {
                 {String(data.total)} {data.total === 1 ? named.one : named.many}
               </span>
               {!selecting ? (
-                <Button
-                  onClick={() => {
-                    setSelecting(true)
-                  }}
-                >
-                  Select
-                </Button>
+                <>
+                  {tab === 'photo' ? addButton : null}
+                  <Button
+                    onClick={() => {
+                      setSelecting(true)
+                    }}
+                  >
+                    Select
+                  </Button>
+                </>
               ) : confirming ? (
                 <>
                   <Button
@@ -639,6 +770,11 @@ export default function Widget() {
               </Button>
             ) : null}
           </>
+        )}
+        {note === null || staged !== null || openItem !== undefined ? null : (
+          <p role="status" style={{ margin: 0, fontSize: 12 }}>
+            {note}
+          </p>
         )}
         {del.isError ? <p style={{ margin: 0 }}>Couldn't delete: {del.error.message}</p> : null}
       </div>

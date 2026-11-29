@@ -122,9 +122,9 @@ What each portal keeps, one entry per table (#106, [ADR-0020](adr/0020-data-and-
 
 ## Files (`photos`)
 
-| Name           | Kind  | About                                                                                            | Unit | Granularity | Class | Read by                                      |
-| -------------- | ----- | ------------------------------------------------------------------------------------------------ | ---- | ----------- | ----- | -------------------------------------------- |
-| `photos_items` | table | Every photo, video and file sent to the bot: its stored bytes, kind, name, size, caption and day |      | moment      | media | `photos.list`, `photos.image`, `photos.file` |
+| Name           | Kind  | About                                                                                            | Unit | Granularity | Class | Read by                                                     |
+| -------------- | ----- | ------------------------------------------------------------------------------------------------ | ---- | ----------- | ----- | ----------------------------------------------------------- |
+| `photos_items` | table | Every photo, video and file sent to the bot: its stored bytes, kind, name, size, caption and day |      | moment      | media | `photos.list`, `photos.image`, `photos.file`, `photos.send` |
 
 ## Physique (`physique`)
 
