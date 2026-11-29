@@ -5,8 +5,9 @@ import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { randomBytes } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { file, list, ListOutput, remove } from '../contract.ts'
+import { add, file, list, ListOutput, remove, send } from '../contract.ts'
 import plugin, { extensionOf, fileNameOf, keep } from '../server/index.ts'
+import { items } from '../server/schema.ts'
 
 const NOW = new Date('2026-01-02T03:04:05.000Z')
 const action = (contract: unknown) => {
@@ -136,6 +137,82 @@ describe('photos on the server', () => {
     expect(got.name).toBe('example form.pdf')
     expect(Buffer.from(got.data, 'base64').equals(Buffer.from(pdf))).toBe(true)
     expect(await plugin.knows?.dailyLine('2026-01-02', fake.ctx)).toBe('1 video and 1 file kept.')
+  })
+
+  it('keeps a photo added in the widget, once, and refuses what is not a photo (ADR-0081)', async () => {
+    const fake = fakeContext({ now: NOW, db: testDb(plugin.migrations) })
+    const jpeg = photoOf().data
+    const input = { data: Buffer.from(jpeg).toString('base64'), width: 640, height: 480 }
+    const first = (await action(add).run(input, fake.ctx)) as { id: string; added: boolean }
+    expect(first.added).toBe(true)
+    expect(await action(add).run(input, fake.ctx)).toEqual({ id: first.id, added: false, total: 1 })
+    const rows = await fake.ctx.db.select().from(items)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({
+      kind: 'photo',
+      source: 'desktop',
+      width: 640,
+      bytes: jpeg.length,
+    })
+    expect(fake.blobs.size).toBe(1)
+    expect([...fake.files.keys()]).toEqual([rows[0]?.fileName])
+    const text = { data: Buffer.from('not a photo at all').toString('base64'), width: 0, height: 0 }
+    await expect(action(add).run(text, fake.ctx)).rejects.toMatchObject({
+      code: 'not_a_photo',
+      status: 400,
+    })
+  })
+
+  it('sends a kept photo to the chat as its own alert, or the copy the widget made (ADR-0081)', async () => {
+    const fake = fakeContext({ now: NOW, db: testDb(plugin.migrations) })
+    const jpeg = photoOf().data
+    const webp = new Uint8Array([
+      ...Buffer.from('RIFF'),
+      0,
+      0,
+      0,
+      0,
+      ...Buffer.from('WEBP'),
+      ...randomBytes(32),
+    ])
+    const kept = async (data: Uint8Array) =>
+      (
+        (await action(add).run(
+          { data: Buffer.from(data).toString('base64'), width: 0, height: 0 },
+          fake.ctx,
+        )) as { id: string }
+      ).id
+    const id = await kept(jpeg)
+    expect(await action(send).run({ id }, fake.ctx)).toEqual({ status: 'sent' })
+    // Closed as it went: the same photo goes again.
+    expect(await action(send).run({ id }, fake.ctx)).toEqual({ status: 'sent' })
+    expect(fake.raised).toHaveLength(2)
+    expect(fake.raised[0]).toMatchObject({ alert: 'photos.toPhone', key: id, status: 'sent' })
+    expect(fake.raised[0]?.message.photo?.mediaType).toBe('image/jpeg')
+    expect(Buffer.from(fake.raised[0]?.message.photo?.data ?? []).equals(Buffer.from(jpeg))).toBe(
+      true,
+    )
+
+    // A WebP can't go as it is: the widget's JPEG copy goes in its place, checked by its bytes.
+    const other = await kept(webp)
+    await expect(action(send).run({ id: other }, fake.ctx)).rejects.toMatchObject({
+      code: 'needs_copy',
+    })
+    const copy = Buffer.from(photoOf().data).toString('base64')
+    expect(await action(send).run({ id: other, copy }, fake.ctx)).toEqual({ status: 'sent' })
+    expect(fake.raised[2]?.message.photo?.data.length).toBe(68)
+    await expect(
+      action(send).run({ id: other, copy: Buffer.from(webp).toString('base64') }, fake.ctx),
+    ).rejects.toMatchObject({ code: 'invalid_copy', status: 400 })
+    expect(fake.raised).toHaveLength(3)
+
+    const off = fakeContext({
+      now: NOW,
+      db: fake.ctx.db,
+      blobs: fake.blobs,
+      alertsOff: ['photos.toPhone'],
+    })
+    expect(await action(send).run({ id }, off.ctx)).toEqual({ status: 'off' })
   })
 
   it('names a file by when it came, in the owner’s time zone', () => {

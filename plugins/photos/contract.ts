@@ -2,7 +2,13 @@
 // ADR-0078). The portal's id and names stay `photos.*` from before it kept videos and files:
 // they are public, and renaming one needs an alias. No server code here, so the widget imports it
 // too.
-import { defineAction, defineEvent, EventId } from '@silas/sdk'
+import {
+  ALERT_STATUSES,
+  defineAction,
+  defineEvent,
+  EventId,
+  MAX_ALERT_PHOTO_BYTES,
+} from '@silas/sdk'
 import { z } from 'zod'
 
 /** A row id: a UUIDv7 (ADR-0020 rule 4). */
@@ -97,6 +103,66 @@ export const remove = defineAction({
   tool: false,
   automatable: false,
   risk: 'delete',
+})
+
+/** The largest photo the widget may add: 20 MiB, under core's cap for a blob. */
+export const MAX_ADD_BYTES = 20 * 1024 * 1024
+
+/** The largest photo Telegram takes, and so the largest `photos.send` sends: 10 MiB. */
+export const MAX_SEND_BYTES = MAX_ALERT_PHOTO_BYTES
+
+/** How many base64 characters hold `bytes` bytes. */
+const base64Chars = (bytes: number) => Math.ceil(bytes / 3) * 4
+
+export const add = defineAction({
+  name: 'photos.add',
+  label: 'Add a photo',
+  description:
+    'Keeps a photo the owner chose, pasted or dropped in the widget, like one sent to the bot (ADR-0081). The same bytes as a kept photo add nothing and answer that photo. The widget only.',
+  input: z.object({
+    data: z
+      .base64()
+      .min(1)
+      .max(base64Chars(MAX_ADD_BYTES))
+      .describe('The photo, base64: a JPEG, PNG, GIF or WebP of at most 20 MB.'),
+    width: z.int().min(0).max(100_000).default(0).describe('Its width in pixels, when known.'),
+    height: z.int().min(0).max(100_000).default(0).describe('Its height in pixels, when known.'),
+  }),
+  output: z.object({
+    id: PhotoId,
+    /** False when the same bytes were kept already: `id` is that photo's. */
+    added: z.boolean(),
+    total: z.int().min(0),
+  }),
+  mutates: true,
+  tool: false,
+  automatable: false,
+})
+
+/** What sending did, as core's alerts say it: only `sent` put the photo in the chat. */
+export const SendStatus = z.enum(ALERT_STATUSES)
+export type SendStatus = z.output<typeof SendStatus>
+
+export const send = defineAction({
+  name: 'photos.send',
+  label: 'Send a photo to Telegram',
+  description:
+    "Sends one kept photo to the owner's Telegram chat, so the phone has it (ADR-0081). Only the owner's press in the widget calls it.",
+  input: z.object({
+    id: PhotoId,
+    copy: z
+      .base64()
+      .min(1)
+      .max(base64Chars(MAX_SEND_BYTES))
+      .optional()
+      .describe(
+        'A JPEG the widget made of a photo Telegram would not take as it is (a GIF or WebP, over 10 MB, or too large in pixels); sent in its place.',
+      ),
+  }),
+  output: z.object({ status: SendStatus }),
+  mutates: true,
+  tool: false,
+  automatable: false,
 })
 
 /** For the portal's own widget: how many items there are now. */

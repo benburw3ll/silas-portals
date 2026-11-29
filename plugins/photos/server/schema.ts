@@ -26,7 +26,7 @@ export const items = sqliteTable(
     bytes: integer('bytes').notNull(),
     /** The caption it came with; "" when none. */
     caption: text('caption').notNull(),
-    /** The door it came through: "telegram". */
+    /** Where it came from: "telegram" (the door), or "desktop" for one added in the widget (ADR-0081). */
     source: text('source').notNull(),
     /** Its file's name in the owner's folder (and the export folders). */
     fileName: text('file_name').notNull(),

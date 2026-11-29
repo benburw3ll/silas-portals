@@ -3,10 +3,13 @@
 // a plain file in the owner's folder when they set one (`cli plugins folder photos <folder>`). A
 // photo with no caption is claimed as a fallback, so it goes nowhere else; the reply only says it
 // was saved. A file that isn't a photo or an MP4 is kept as opaque bytes: never opened, only
-// handed back to be saved. No AI anywhere here.
+// handed back to be saved. A photo the owner adds in the widget is kept the same way, and one
+// press there sends a kept photo to the chat, as the portal's own alert with the photo
+// (ADR-0081). No AI anywhere here.
 import {
   ActionError,
   ANY_BLOB_TYPES,
+  defineAlert,
   defineCommand,
   definePlugin,
   FILE_BLOB_TYPE,
@@ -14,6 +17,8 @@ import {
   implement,
   OWN_FOLDER,
   READY,
+  sniffImageType,
+  type AlertPhotoType,
   type BlobType,
   type IncomingFile,
   type IncomingPhoto,
@@ -21,7 +26,20 @@ import {
 } from '@silas/sdk'
 import { count, desc, eq, inArray } from 'drizzle-orm'
 import { randomBytes } from 'node:crypto'
-import { file, image, Kind, kept, list, remove, updated, type Item } from '../contract.ts'
+import {
+  add,
+  file,
+  image,
+  Kind,
+  kept,
+  list,
+  MAX_ADD_BYTES,
+  MAX_SEND_BYTES,
+  remove,
+  send,
+  updated,
+  type Item,
+} from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { photosGlance } from './glance.ts'
 import { items } from './schema.ts'
@@ -156,13 +174,21 @@ interface Keeping {
   height: number
   seconds: number
   caption: string
+  /** Where it came from: the Telegram door unless said (`desktop` for one added in the widget). */
+  source?: 'telegram' | 'desktop'
+}
+
+/** A kept item's id, and whether this keep made it. */
+interface Kept {
+  id: string
+  isNew: boolean
 }
 
 /**
  * Keeps a photo, video or file (ADR-0041, ADR-0078): its bytes as a blob, a copy in the folders,
- * and a row. The same bytes again change nothing. True when it was new.
+ * and a row. The same bytes again change nothing, and answer the row they are kept under.
  */
-async function store(k: Keeping, ctx: PluginContext): Promise<boolean> {
+async function store(k: Keeping, ctx: PluginContext): Promise<Kept> {
   // An MP4 is a video only when Telegram says so: an .m4a or a .mov shares its `ftyp` header, and
   // the widget can't be sure to play those, so they are files.
   const types =
@@ -173,7 +199,7 @@ async function store(k: Keeping, ctx: PluginContext): Promise<boolean> {
         : NOT_VIDEO_TYPES
   const blob = await ctx.blobs.put(k.data, { types })
   const [known] = await ctx.db.select({ id: items.id }).from(items).where(eq(items.blobId, blob.id))
-  if (known !== undefined) return false
+  if (known !== undefined) return { id: known.id, isNew: false }
   const now = ctx.now()
   const at = now.toISOString()
   const opaque = blob.type === FILE_BLOB_TYPE
@@ -204,7 +230,7 @@ async function store(k: Keeping, ctx: PluginContext): Promise<boolean> {
       height: k.height,
       bytes: blob.bytes,
       caption: k.caption,
-      source: 'telegram',
+      source: k.source ?? 'telegram',
       fileName,
       inFolder,
       day: ctx.dayOf(now),
@@ -217,25 +243,30 @@ async function store(k: Keeping, ctx: PluginContext): Promise<boolean> {
     // The same bytes arrived twice at once and the other arrival's row won: its file is the
     // kept one, so this file would be one no row points to.
     await ctx.exports.remove(fileName)
-    return false
+    const [winner] = await ctx.db
+      .select({ id: items.id })
+      .from(items)
+      .where(eq(items.blobId, blob.id))
+    return { id: winner?.id ?? id, isNew: false }
   }
   ctx.log.info({ kind, bytes: blob.bytes, inFolder }, 'item kept')
   ctx.emit(updated, { total: await totalOf(ctx), at })
   ctx.emit(kept, { id, at })
-  return true
+  return { id, isNew: true }
 }
 
 /** Keeps a door's photo (ADR-0041). True when it was new. */
 export async function keep(photo: IncomingPhoto, ctx: PluginContext): Promise<boolean> {
-  return await store(
+  const { isNew } = await store(
     { kind: 'photo', name: '', seconds: 0, ...photo, mediaType: photo.mediaType },
     ctx,
   )
+  return isNew
 }
 
 /** Keeps a door's video or file (ADR-0078) and says so in one line. */
 export async function keepFile(f: IncomingFile, ctx: PluginContext): Promise<string> {
-  const isNew = await store(f, ctx)
+  const { isNew } = await store(f, ctx)
   const today = countWords(await countsOn(ctx, ctx.dayOf()))
   const noun = f.kind === 'video' ? 'video' : 'file'
   return isNew ? `Saved to Files (${today} today).` : `That ${noun} is in Files already.`
@@ -255,6 +286,23 @@ const whenOf = (at: string, timeZone: string) =>
     hour: 'numeric',
     minute: '2-digit',
   })
+
+/**
+ * A kept photo on its way to the phone (ADR-0081): the photo with one line, raised only by
+ * `photos.send`, which only the owner's press in the widget calls. Nothing answers it, so core
+ * closes it as it goes and the same photo can be sent again.
+ */
+const toPhone = defineAlert({
+  name: 'photos.toPhone',
+  title: 'Photo sent to the phone',
+  description:
+    'Sends a photo to the chat when you press Send to Telegram in Files. Nothing else sends it.',
+  closeOnSend: true,
+})
+
+/** The types Telegram takes as a photo. */
+const isSendable = (type: string): type is AlertPhotoType =>
+  type === 'image/jpeg' || type === 'image/png'
 
 export default definePlugin({
   manifest,
@@ -300,6 +348,68 @@ export default definePlugin({
       const name = row.name === '' ? row.fileName : row.name
       return { type: blob.type, name, data: Buffer.from(blob.data).toString('base64') }
     }),
+    implement(add, async ({ data, width, height }, ctx) => {
+      const bytes = Buffer.from(data, 'base64')
+      const mediaType = sniffImageType(bytes)
+      if (mediaType === null) {
+        throw new ActionError(
+          'not_a_photo',
+          'That is not a photo: a JPEG, PNG, GIF or WebP is.',
+          400,
+        )
+      }
+      if (bytes.length > MAX_ADD_BYTES) {
+        throw new ActionError('too_big', 'That photo is over 20 MB.', 400)
+      }
+      const got = await store(
+        {
+          kind: 'photo',
+          data: bytes,
+          name: '',
+          mediaType,
+          width,
+          height,
+          seconds: 0,
+          caption: '',
+          source: 'desktop',
+        },
+        ctx,
+      )
+      return { id: got.id, added: got.isNew, total: await totalOf(ctx) }
+    }),
+    implement(send, async ({ id, copy }, ctx) => {
+      const [row] = await ctx.db
+        .select({ blobId: items.blobId, kind: items.kind })
+        .from(items)
+        .where(eq(items.id, id))
+      if (row === undefined) throw new ActionError('not_found', 'That photo is gone.', 404)
+      if (row.kind !== 'photo') {
+        throw new ActionError('not_a_photo', 'Only a photo can go to Telegram from here.', 400)
+      }
+      let photo: { mediaType: AlertPhotoType; data: Uint8Array }
+      if (copy !== undefined) {
+        // The widget's JPEG of a photo Telegram would refuse as it is: checked by its bytes.
+        const data = Buffer.from(copy, 'base64')
+        if (sniffImageType(data) !== 'image/jpeg' || data.length > MAX_SEND_BYTES) {
+          throw new ActionError('invalid_copy', 'The copy must be a JPEG of at most 10 MB.', 400)
+        }
+        photo = { mediaType: 'image/jpeg', data }
+      } else {
+        const blob = await ctx.blobs.get(row.blobId)
+        if (blob === null) throw new ActionError('not_found', 'That photo is gone.', 404)
+        if (!isSendable(blob.type) || blob.bytes > MAX_SEND_BYTES) {
+          throw new ActionError(
+            'needs_copy',
+            'Telegram takes a JPEG or PNG photo of at most 10 MB.',
+            400,
+          )
+        }
+        photo = { mediaType: blob.type, data: blob.data }
+      }
+      const status = await ctx.alerts.raise(toPhone, id, { text: 'Sent from Files.', photo })
+      ctx.log.info({ status, copy: copy !== undefined, bytes: photo.data.length }, 'photo sent')
+      return { status }
+    }),
     implement(remove, async ({ ids }, ctx) => {
       const rows = await ctx.db.select().from(items).where(inArray(items.id, ids))
       if (rows.length > 0) {
@@ -322,6 +432,7 @@ export default definePlugin({
     }),
   ],
   events: [updated, kept],
+  alerts: [toPhone],
   commands: [
     defineCommand({
       command: 'photos',
