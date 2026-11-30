@@ -34,6 +34,7 @@
 // counts once against its hourly limit and cooldown, when it starts; each stretch of actions
 // counts against the global limit when it runs, and every resumed call is checked again. The
 // run-log row is written when the run ends, with the time it started.
+import { createHash, randomUUID } from 'node:crypto'
 import {
   AutomationSpec,
   clamp,
@@ -44,10 +45,12 @@ import {
   ownerOf,
   paramValue as paramSchema,
   type AutomationSpec as Spec,
+  type May,
   type OwnerProfile,
 } from '@silas/sdk'
 import { z } from 'zod'
 import type { AlertService } from '../alerts/service.ts'
+import type { CallAudit } from '../plugins/audit.ts'
 import type { Db } from '../db/client.ts'
 import type { AutomationRunAction } from '../db/schema/core.ts'
 import type { BusEvent, EventBus } from '../events/bus.ts'
@@ -265,6 +268,45 @@ export const OWNER_SLUG = /^[a-z][a-zA-Z0-9_]{0,58}$/
 /** How long the event subscriber's callback may take: it only starts runs. */
 const SUBSCRIBER_TIMEOUT_MS = 5_000
 
+/**
+ * Where the owner's OK stands (ADR-0082): `held` while its stamp matches the spec and the values
+ * that apply now, `lapsed` once either changed, `none` when it was never given or was taken away.
+ */
+export type OkState = 'held' | 'lapsed' | 'none'
+
+/** The two presses that give the OK (ADR-0082 point 3): the desktop list's Save, the hub's switch. */
+export type OkDoor = 'desktop' | 'hub'
+
+/** The audit row's action for the OK's giving and taking away (ADR-0082 point 8): ids only. */
+export const OK_AUDIT_ACTION = 'core.automationOk'
+
+/** JSON with every object's keys sorted, so the same spec and values always read the same. */
+function stable(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stable).join(',')}]`
+  if (typeof v === 'object' && v !== null) {
+    const o = v as Record<string, unknown>
+    const keys = Object.keys(o)
+      .filter((k) => o[k] !== undefined)
+      .sort()
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${stable(o[k])}`).join(',')}}`
+  }
+  return v === undefined ? 'null' : JSON.stringify(v)
+}
+
+/**
+ * What the owner's OK covers (ADR-0082 decision 1): a hash of the spec, of the param values that
+ * apply and of its calls whose `may` is `ask` (sorted), computed by core, never taken from a
+ * request. So the OK lapses when the owner later sets one of its `auto` calls to `ask`.
+ */
+export const okStamp = (
+  spec: Spec,
+  values: Record<string, unknown>,
+  asks: readonly string[],
+): string =>
+  createHash('sha256')
+    .update(stable({ spec, values, asks: [...asks].sort() }))
+    .digest('hex')
+
 /** One automation as the API and `cli automations list` show it. */
 export interface AutomationView {
   /** The short number for Telegram buttons (#159). */
@@ -306,6 +348,10 @@ export interface AutomationView {
    * read-only with no input, so a door asking it for the choices changes nothing.
    */
   choicesFrom: Record<string, string>
+  /** The owner's OK for its own calls (ADR-0082). */
+  ok: OkState
+  /** The actions its calls name whose `may` is `ask` now: what the OK lets it do by itself. */
+  asks: string[]
 }
 
 /** What core needs of a row to say whether it can run (#159). */
@@ -345,6 +391,13 @@ export class AutomationEngine {
   readonly #profile: () => OwnerProfile
   readonly #log: Logger
   readonly #now: () => Date
+  readonly #mayFor: ((action: string) => Promise<May>) | null
+  readonly #audit: Pick<CallAudit, 'record'> | null
+  /**
+   * Each stretch of a run that is going, by its own key: its automation and the OK stamp of the
+   * spec and values it runs with (ADR-0082). Kept in memory only, and gone when it ends or parks.
+   */
+  readonly #runStamps = new Map<string, { id: string; stamp: string }>()
   readonly #stop = new AbortController()
   #delivery: Delivery | null = null
   /** Runnable automations by id, from the last reload. */
@@ -392,7 +445,13 @@ export class AutomationEngine {
     profile: () => OwnerProfile
     log: Logger
     now?: () => Date
+    /** An action's `may` now, for a view's `asks` (ADR-0082); none read without it. */
+    mayFor?: (action: string) => Promise<May>
+    /** Where the OK's giving and taking away are audited (#157); nowhere without it. */
+    audit?: Pick<CallAudit, 'record'>
   }) {
+    this.#mayFor = deps.mayFor ?? null
+    this.#audit = deps.audit ?? null
     this.#store = new AutomationStore(deps.db)
     this.#registry = deps.registry
     this.#host = deps.host
@@ -1243,6 +1302,20 @@ export class AutomationEngine {
    */
   async #steps(live: Live, run: RunState, from: number, now: Date): Promise<void> {
     const { id } = live.row
+    // This stretch's own key and the stamp of the spec and values it runs with (ADR-0082): a
+    // started run, and one carried on from its wait (after a restart too), each compute it from
+    // what they run, so an OK given later for other values never reaches their calls.
+    const key = randomUUID()
+    this.#runStamps.set(key, { id, stamp: await this.#stampNow(live.spec, live.values) })
+    try {
+      await this.#stretch(live, run, from, now, key)
+    } finally {
+      this.#runStamps.delete(key)
+    }
+  }
+
+  async #stretch(live: Live, run: RunState, from: number, now: Date, key: string): Promise<void> {
+    const { id } = live.row
     const { cause, done } = run
     const t0 = performance.now()
     let outcome: RunOutcome = 'done'
@@ -1304,7 +1377,7 @@ export class AutomationEngine {
         break
       }
       const result = await this.#host.call(action.call, input, {
-        caller: { kind: 'automation', id },
+        caller: { kind: 'automation', id, run: key },
         cause,
         signal: this.#stop.signal,
       })
@@ -1580,8 +1653,15 @@ export class AutomationEngine {
     const { values, problems } = this.#problems(row)
     // The newest run-log row, read like the rest of the view: a failed read fails the list.
     const [run] = await this.#store.runs(row.n, 1)
-    return {
+    // The stamp itself stays in core: a door reads only where the OK stands.
+    const shown: Omit<AutomationRow, 'okStamp'> & Partial<Pick<AutomationRow, 'okStamp'>> = {
       ...row,
+    }
+    delete shown.okStamp
+    return {
+      ...shown,
+      ok: await this.#okState(row),
+      asks: await this.#asks(row.spec),
       values,
       problems,
       running: this.#running.has(row.id),
@@ -1612,6 +1692,94 @@ export class AutomationEngine {
   #refuseUnavailable(row: Placed): void {
     const { reason } = this.#availability(row)
     if (reason !== null) throw new AutomationError([reason])
+  }
+
+  /** The stamp of a spec and its values with its `ask` calls as they are now (ADR-0082). */
+  async #stampNow(spec: Spec, values: Record<string, unknown>): Promise<string> {
+    return okStamp(spec, values, await this.#asks(spec))
+  }
+
+  /** Where the owner's OK stands for a row: its stamp against one computed now (ADR-0082). */
+  async #okState(row: AutomationRow): Promise<OkState> {
+    if (row.okStamp === null) return 'none'
+    if (row.spec === null) return 'lapsed'
+    const { values } = effectiveParams(row.spec, row.params)
+    return (await this.#stampNow(row.spec, values)) === row.okStamp ? 'held' : 'lapsed'
+  }
+
+  /** The actions a spec calls whose `may` is `ask` now, once each; none without `mayFor`. */
+  async #asks(spec: Spec | null): Promise<string[]> {
+    const mayFor = this.#mayFor
+    if (spec === null || mayFor === null) return []
+    const calls = [...new Set(spec.actions.flatMap((a) => ('call' in a ? [a.call] : [])))]
+    const mays = await Promise.all(calls.map((c) => mayFor(c)))
+    return calls.filter((_, i) => mays[i] === 'ask')
+  }
+
+  /**
+   * Whether the automation's OK holds now for the run making a call (ADR-0082 decision 2): the
+   * host's guard asks it for each of the automation's own calls, with the run's key. It holds
+   * only while the stored stamp is the one computed now and the one of the spec and values that
+   * run uses, so a run that started before an OK was given (on another spec or other values)
+   * never gains it. With no key, or another automation's, it never holds.
+   */
+  async okHolds(id: string, run: string | undefined): Promise<boolean> {
+    const mine = run === undefined ? undefined : this.#runStamps.get(run)
+    if (mine?.id !== id) return false
+    const row = await this.#store.get(id)
+    if (row === undefined || row.gone || row.okStamp !== mine.stamp) return false
+    return (await this.#okState(row)) === 'held'
+  }
+
+  /**
+   * Gives the owner's OK (ADR-0082 decision 3): the stamp of the stored spec and the values that
+   * apply now. Called only for the owner's own press, the desktop list's Save of a ticked item or
+   * the hub's switch; nothing else in core calls it. Audited with the id and the door only.
+   */
+  async giveOk(id: string, from: OkDoor): Promise<AutomationView> {
+    const row = await this.#store.get(id)
+    if (row === undefined) throw new NotFound(`No automation "${id}".`)
+    if (row.spec === null) throw new AutomationError(['spec: no longer valid; send a new one'])
+    if (row.gone) throw new NotAllowed(`"${id}" is gone from its portal's code.`)
+    const { values } = effectiveParams(row.spec, row.params)
+    await this.#store.setOk(id, await this.#stampNow(row.spec, values))
+    await this.#auditOk(id, `given:${from}`)
+    this.#log.info({ automation: id, from }, 'the owner gave an automation its OK')
+    return this.#mustView(id)
+  }
+
+  /**
+   * Takes the OK away: the hub's switch, or a change of the automation saved without the tick
+   * (`replaced`), so a change never carries an OK over, even one that left its stamp the same.
+   */
+  async takeOk(id: string, from: OkDoor | 'replaced'): Promise<AutomationView> {
+    const row = await this.#store.get(id)
+    if (row === undefined) throw new NotFound(`No automation "${id}".`)
+    if (row.okStamp !== null) {
+      await this.#store.setOk(id, null)
+      await this.#auditOk(id, `taken:${from}`)
+      this.#log.info({ automation: id, from }, "an automation's OK was taken away")
+    }
+    return this.#mustView(id)
+  }
+
+  /** An audit row for the OK's giving or taking away: the automation's id and the door only. */
+  async #auditOk(id: string, outcome: string): Promise<void> {
+    if (this.#audit === null) return
+    try {
+      await this.#audit.record({
+        at: this.#now().toISOString(),
+        callerKind: 'automation',
+        callerId: id,
+        action: OK_AUDIT_ACTION,
+        outcome,
+        ms: 0,
+        causeId: 'none',
+        depth: 0,
+      })
+    } catch (err) {
+      this.#log.error({ automation: id, error: (err as Error).name }, 'the OK audit write failed')
+    }
   }
 
   #choicesFrom(spec: Spec): Record<string, string> {

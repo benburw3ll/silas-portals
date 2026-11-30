@@ -46,6 +46,12 @@ const RunBody = z.strictObject({
 const PlanBody = z.strictObject({ text: z.string().trim().min(1).max(MAX_PLAN_TEXT) })
 const KeepBody = z.strictObject({
   keep: z.array(z.int().min(1).max(MAX_PLAN_ITEMS)).min(1).max(MAX_PLAN_ITEMS),
+  /**
+   * The kept items the owner ticked "Without asking" for (ADR-0082): this route, the desktop
+   * chat's own Save, is the one press that may give an automation the OK from a list. Core
+   * gives it only to a kept item of core's own that isn't marked outside (Plans.run).
+   */
+  ok: z.array(z.int().min(1).max(MAX_PLAN_ITEMS)).max(MAX_PLAN_ITEMS).optional(),
 })
 
 /** How long a Save may run: each item ends at its own action's time limit before this. */
@@ -221,6 +227,7 @@ export function commandRoutes(deps: {
         body.data.keep,
         AbortSignal.timeout(PLAN_RUN_MS),
         DESKTOP_PLAN_CHAT,
+        body.data.ok ?? [],
       )
       return c.json({ results })
     } catch (err) {

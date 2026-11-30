@@ -56,7 +56,7 @@ interface Kind {
   /** How long a press counts; CONFIRM_TTL_MS unless the kind says. */
   ttlMs: number
   /** How the hub shows a question of this kind; set only for kinds the hub may list and press. */
-  describe: ((payload: unknown) => ConfirmDescription) | null
+  describe: ((payload: unknown) => ConfirmDescription | Promise<ConfirmDescription>) | null
   /**
    * Whether a question of this kind is this chat's to press (ADR-0050: a plan belongs to one
    * chat). Asked before the row is claimed, so a press from another chat changes nothing.
@@ -131,7 +131,7 @@ export class ConfirmService {
      */
     opts: {
       ttlMs?: number
-      hub?: (payload: unknown) => ConfirmDescription
+      hub?: (payload: unknown) => ConfirmDescription | Promise<ConfirmDescription>
       /**
        * Called after a Cancel press claimed a question of this kind (#515). A text it answers
        * replaces the question in place of CANCELLED_LINE (a plan whose first change already ran).
@@ -215,20 +215,23 @@ export class ConfirmService {
   async pendingForHub(): Promise<PendingConfirm[]> {
     const kinds = [...this.#kinds].filter(([, k]) => k.describe !== null).map(([name]) => name)
     const rows = await this.#store.pendingOf(kinds, this.#now())
-    return rows.map((r) => {
-      const describe = this.#kinds.get(r.kind)?.describe
-      let d: ConfirmDescription = { title: r.kind, change: '' }
-      try {
-        d = describe?.(JSON.parse(r.payload) as unknown) ?? d
-      } catch (err) {
-        // One bad row never hides the others.
-        this.#log.warn(
-          { id: r.id, kind: r.kind, error: (err as Error).name },
-          'a question could not be described',
-        )
-      }
-      return { id: r.id, kind: r.kind, created: r.created, expires: r.expires, ...d }
-    })
+    // Each described at once: a kind that reads the engine (an automation's change) waits alone.
+    return await Promise.all(
+      rows.map(async (r) => {
+        const describe = this.#kinds.get(r.kind)?.describe
+        let d: ConfirmDescription = { title: r.kind, change: '' }
+        try {
+          d = (await describe?.(JSON.parse(r.payload) as unknown)) ?? d
+        } catch (err) {
+          // One bad row never hides the others.
+          this.#log.warn(
+            { id: r.id, kind: r.kind, error: (err as Error).name },
+            'a question could not be described',
+          )
+        }
+        return { id: r.id, kind: r.kind, created: r.created, expires: r.expires, ...d }
+      }),
+    )
   }
 
   /**

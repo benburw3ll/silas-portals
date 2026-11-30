@@ -21,9 +21,12 @@ import { AssistantActions } from '../src/assistant/actions.ts'
 import { desktopPlanHooks, desktopTools } from '../src/assistant/desktop.ts'
 import {
   automationPlanHooks,
+  isChoicesAction,
+  readChoices,
   registerAutomationChange,
   type AutomationChanges,
 } from '../src/assistant/automation-change.ts'
+import { listKept, portalLists, type PortalLists } from '../src/assistant/catalog-read.ts'
 import { ASSISTANT_PLUGIN, AUTOMATIONS_ACTION, RULES_ACTION } from '../src/assistant/prompt.ts'
 import { CatalogService, type Catalog } from '../src/catalog/service.ts'
 import { ownOf, Plans } from '../src/confirm/plan.ts'
@@ -250,6 +253,8 @@ export interface TestApp {
   confirms: ConfirmService
   /** The desktop prompt's plans (#975), on the test's clock. */
   plans: Plans
+  /** What an automation asked for in a chat reads and is checked with (#293, #1351). */
+  automationChanges: AutomationChanges
   /** The owner's findings (#505), their captures under `blobsDir` (a fresh temp path otherwise). */
   findings: FindingsStore
   /** The proposals inbox (#148) on the test's clock: rules always, automations with the engine. */
@@ -353,6 +358,8 @@ export async function testApp(
     mayFor: (name): Promise<May> => host.mayFor(name),
     clock: (at) => clockTime(at, timeZone(), (opts.now ?? (() => new Date()))()),
     log,
+    choices: (action) => readChoices(host, action),
+    portalName: (id) => registry.plugins.find((p) => p.manifest.id === id)?.manifest.name ?? id,
   }
   registerAutomationChange(confirms, automationChanges)
   let nudges: NudgeEngine | undefined
@@ -416,6 +423,8 @@ export async function testApp(
     },
     log,
   })
+  // Portals' and automations' calls audited as in core (#157), and the owner's OK (ADR-0082).
+  const audit = new CallAudit(db)
   const host = new PluginHost(registry, {
     bus,
     log,
@@ -425,6 +434,10 @@ export async function testApp(
     secrets,
     alerts,
     proposals,
+    audit,
+    // An automation's OK (ADR-0082), read from the engine at each call, as core wires it.
+    automationOk: async (id, run) =>
+      automations === undefined ? false : await automations.okHolds(id, run),
     // ctx.memory (#151): a portal's own facts while its memory is on, read afresh as core does.
     memory: (portal) =>
       portalMemory(
@@ -469,6 +482,18 @@ export async function testApp(
               engine: automations,
             }).catalog()
           },
+          // A portal's lists (#1352), as core wires them.
+          lists: (catalog: Catalog, portal: string): Promise<PortalLists> =>
+            portalLists(catalog, portal, {
+              isList: (name) =>
+                automations !== undefined && isChoicesAction(automations.targets, name),
+              choices: (name): Promise<{ id: string; label: string }[]> => readChoices(host, name),
+              kept: (name, id) => {
+                const refusal = consent.forList(name, id, consent.model())
+                return refusal === null ? null : listKept(refusal.to)
+              },
+              log,
+            }),
           changes: { confirms, deps: automationChanges },
         },
       }),
@@ -568,6 +593,8 @@ export async function testApp(
       profile: () => profile.get(),
       log,
       ...(opts.now === undefined ? {} : { now: opts.now }),
+      mayFor: (name) => host.mayFor(name),
+      audit,
     })
     await automations.start(delivery)
   }
@@ -645,7 +672,7 @@ export async function testApp(
         }),
     daily,
     // Mounted as in core, so the route walk reaches /v1/audit too (#312).
-    audit: new CallAudit(db),
+    audit,
     ...(automations === undefined ? {} : { automations }),
     proposals,
     quiet: new QuietSwitch(db),
@@ -699,6 +726,7 @@ export async function testApp(
     consent,
     confirms,
     plans,
+    automationChanges,
     findings,
     fakeTelegram,
     admin,

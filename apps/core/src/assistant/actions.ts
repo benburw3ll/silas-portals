@@ -57,13 +57,13 @@ import {
   askAutomationChange,
   ChangeInput,
   MAX_SPEC_CHARS,
-  mayStep,
+  needStep,
   previewOf,
   readSpec,
   type AutomationChanges,
   type ChangeEngine,
 } from './automation-change.ts'
-import { catalogRead } from './catalog-read.ts'
+import { catalogRead, type PortalLists } from './catalog-read.ts'
 import type { Catalog } from '../catalog/service.ts'
 import { askRuleChange, TurnConfirm } from './rule-change.ts'
 import { askHeldInHub } from '../confirm/held.ts'
@@ -320,13 +320,21 @@ export const automationsAction = defineAction({
     'switch one on or off. "Turn off <an automation>" is this tool, never a rule. For show, on ' +
     'and off pass its number n from the list. Switching on one that cannot run is refused with ' +
     'the reason. When one calls an action set to ask or never, the answer names the step, which ' +
-    'only the owner takes. To make one the owner asks for: catalog first (the kinds a spec is ' +
-    'made of and the portals; then catalog with portal for that portal’s event topics, alerts ' +
-    'and actions), then draft with the spec as JSON ({ trigger, conditions, actions, params }) ' +
-    'for the engine’s summary, dry run and problems, then save with a short title and the same ' +
-    'spec. Pass replaces with the number of one of the owner’s own to change it, and remove ' +
-    'with n to delete one. Save and remove change nothing by themselves: the owner presses ' +
-    'Save or Confirm first. A portal’s default is never replaced or removed: switch it off.',
+    'only the owner takes. To make one the owner asks for, two calls: catalog with portal for ' +
+    'the portal the ask names (in one read: the kinds a spec is made of, its event topics, ' +
+    'alerts and actions, and its lists, the choices a choice param may name, each with its id), ' +
+    'then save with a short title and the spec as JSON ({ trigger, conditions, actions, params ' +
+    '}). Catalog with no portal only when the ask names none. A room, light or other thing the ' +
+    'owner names goes in as a choice param whose from is its list and whose default is its id ' +
+    'from lists, never as a setting left empty. An event that carries which thing it is about ' +
+    '(a room’s id) comes for every such thing: for one thing, compare that field with its ' +
+    'choice param in conditions, and again in a wait’s until.payload. Every param a spec ' +
+    'declares must be used. Save answers the lines the owner sees and what ' +
+    'it needs, or refuses with the problems by field: fix them and save again. draft is only ' +
+    'for "would this work?" with no ask to save. Pass replaces with the number of one of the ' +
+    'owner’s own to change it, and remove with n to delete one. Save and remove change nothing ' +
+    'by themselves: the owner presses Save or Confirm first. A portal’s default is never ' +
+    'replaced or removed: switch it off.',
   input: z.object({
     action: z
       .enum(['list', 'show', 'on', 'off', 'catalog', 'draft', 'save', 'remove'])
@@ -342,7 +350,7 @@ export const automationsAction = defineAction({
     replaces: z.int().min(1).optional().describe('For save: the number of the one it replaces'),
   }),
   output: z.object({
-    /** `catalog`: the kinds and the portals, or one portal's names (catalog-read.ts). */
+    /** `catalog`: the kinds and the portals, or the kinds and one portal's names and lists. */
     catalog: z.unknown().optional(),
     draft: DraftOut.optional(),
     /** `save` and `remove` with no plan to hold them: nothing changed yet; the owner confirms. */
@@ -377,6 +385,8 @@ export interface AutomationTools {
   mayFor: (action: string) => Promise<May>
   /** What an automation may name (#291); with it, Silas has `catalog`. */
   catalog?: () => Promise<Catalog>
+  /** A running portal's lists for `catalog` with that portal (#1352); none without it. */
+  lists?: (catalog: Catalog, portal: string) => Promise<PortalLists>
   /** Core's questions and what a change needs (#293); with them, Silas has `save` and `remove`. */
   changes?: { confirms: ConfirmService; deps: AutomationChanges }
 }
@@ -402,7 +412,14 @@ function automationsTool(deps: AutomationTools): ActionImpl {
     }
     if (action === 'catalog') {
       if (deps.catalog === undefined) throw cannot('read')
-      return { catalog: catalogRead(await deps.catalog(), input.portal) }
+      const catalog = await deps.catalog()
+      const { portal } = input
+      // One portal's read carries its lists too (#1352), so a spec names a room by its id.
+      const lists =
+        portal === undefined || deps.lists === undefined
+          ? undefined
+          : await deps.lists(catalog, portal)
+      return { catalog: catalogRead(catalog, portal, lists) }
     }
     if (action === 'draft' || action === 'save' || action === 'remove') {
       const changes = deps.changes
@@ -456,8 +473,9 @@ function automationsTool(deps: AutomationTools): ActionImpl {
       for (const step of after.spec?.actions ?? []) {
         if (!('call' in step)) continue
         const may = await deps.mayFor(step.call)
-        if (may === 'auto') continue
-        needsOk.push({ action: step.call, may, step: mayStep(step.call) })
+        // An `ask` call runs under the owner's OK while it holds (ADR-0082): nothing to take.
+        if (may === 'auto' || (may === 'ask' && after.ok === 'held')) continue
+        needsOk.push({ action: step.call, may, step: needStep(step.call, may) })
       }
     }
     return { automation: line(after), ...(needsOk.length === 0 ? {} : { needsOk }) }

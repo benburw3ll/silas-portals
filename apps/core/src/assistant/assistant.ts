@@ -8,7 +8,7 @@
 // channel (ADR-0049): its turn plans, so every change is held for the owner's Save.
 import type { AiImageType, AiModel, May, OwnerProfile, PluginDef, PortalStatus } from '@silas/sdk'
 import type { AiService } from '../ai/service.ts'
-import type { Plan, PlanChat, PlanEdit } from '../confirm/plan.ts'
+import type { Plan, PlanChat, PlanEdit, Plans } from '../confirm/plan.ts'
 import type { Consent } from '../consent/consent.ts'
 import type { ConsentDestination } from '../consent/grid.ts'
 import type { DailySummary } from '../daily/summary.ts'
@@ -193,6 +193,8 @@ export interface PlanBook {
     opts?: { ran?: readonly HeldCall[] },
   ) => Promise<{ plan: Plan | null; skipped: number }>
   edit: (chat: PlanChat, input: PlanEdit) => Promise<unknown>
+  /** What a call comes to as a turn holds it (#1352): refused, or what Silas is told of it. */
+  held?: Plans['held']
 }
 
 /** What a plan turn's answer ends with when its list was full (100 items). */
@@ -358,6 +360,8 @@ export class Assistant {
   readonly #toolSearch: boolean
   readonly #facts: Pick<MemoryStore, 'list'> | undefined
   readonly #consent: AssistantDeps['consent']
+  /** What a call comes to as a turn holds it (#1352); none without plans. */
+  readonly #heldWords: NonNullable<PlanBook['held']> | null
   /** The last `<memory>` block sent (#153), for the hub; kept in memory only. */
   #lastRecall: LastRecall | null = null
 
@@ -366,6 +370,12 @@ export class Assistant {
     this.#toolSearch = deps.toolSearch ?? TOOL_SEARCH_ON
     this.#facts = deps.facts
     this.#plans = deps.plans
+    const plans = deps.plans
+    const held = plans?.held
+    this.#heldWords =
+      plans === undefined || held === undefined
+        ? null
+        : (action, input) => held.call(plans, action, input)
     this.store = deps.store
     this.#memory = deps.memory
     this.#turns = deps.turns
@@ -1097,6 +1107,9 @@ export class Assistant {
         : second
           ? { left: 1, reason: secondReason(), text, ran: new Set<string>() }
           : null,
+      // A held call of core's own that can't be saved is refused at the call, and one held is
+      // told in core's words (#1352).
+      holding: this.#heldWords,
       // Silas's change to the waiting list is answered here, for this chat only.
       inTurn:
         planning && book !== undefined

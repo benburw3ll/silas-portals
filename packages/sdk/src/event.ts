@@ -6,6 +6,12 @@ export interface EventContract<P extends z.ZodType = z.ZodType> {
   /** "<plugin>.<name>", like "usage.updated". */
   readonly topic: string
   readonly description: string
+  /**
+   * What happened, as a short clause that reads after "When" ("a room's or zone's lights go on or
+   * off", #1351): how an automation waiting for Save names it. At most EVENT_LABEL_CHARS
+   * characters and no full stop at its end (`pnpm check`); without one, the description is read.
+   */
+  readonly label?: string
   readonly payload: P
   /**
    * Keep the latest payload and send it to widgets that subscribe later. True for state
@@ -19,9 +25,13 @@ export interface EventContract<P extends z.ZodType = z.ZodType> {
   readonly aliases?: readonly string[]
 }
 
+/** The longest an event's `label` may be. */
+export const EVENT_LABEL_CHARS = 80
+
 export function defineEvent<P extends z.ZodType>(def: {
   topic: string
   description: string
+  label?: string
   payload: P
   retain?: boolean
   aliases?: readonly string[]

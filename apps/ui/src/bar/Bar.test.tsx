@@ -15,10 +15,12 @@ import {
   matching,
   MAX_LINES,
   NEW_CHAT_ASK,
+  NEW_CHAT_LINE,
   NO_MATCH,
   OFFLINE,
   PLACEHOLDER,
   ROW_H,
+  WORKING,
   type BarRoom,
   type BarShell,
   type Command,
@@ -46,8 +48,8 @@ interface Mock {
   chat?: { turns: { who: string; at: string; text: string }[]; plan: unknown }
   /** What a plan's run answers. */
   run?: () => Response
-  /** What a command's run answers, instead of the glowing reply. */
-  command?: () => Response
+  /** What a command's run answers, instead of the glowing reply; one that waits, too. */
+  command?: () => Response | Promise<Response>
 }
 
 const json = (body: unknown, status = 200) =>
@@ -72,8 +74,8 @@ function mockCore(mock: Mock = {}) {
       return Promise.resolve(json({ cleared: true, cancelled: true }))
     }
     if (path === '/v1/commands/run') {
-      const failed = mock.command?.()
-      if (failed !== undefined) return Promise.resolve(failed)
+      const answered = mock.command?.()
+      if (answered !== undefined) return Promise.resolve(answered)
       const { arg } = body as { arg: string }
       return Promise.resolve(
         json({
@@ -115,6 +117,10 @@ function show(mock: Mock = {}) {
 const type = (field: HTMLElement, value: string) => {
   fireEvent.change(field, { target: { value } })
 }
+
+/** The row's own status beside the field: the thread has one of its own while Silas works. */
+const rowStatus = (field: HTMLElement) =>
+  within(field.parentElement ?? document.body).getByRole('status')
 
 // jsdom lays nothing out: a text area's content is as tall as its lines, and a result as its
 // text's lines, so the heights the page asks for can be told apart.
@@ -290,7 +296,7 @@ describe('the prompt', () => {
     expect(t.calls).toEqual([])
     expect(fireEvent.keyDown(t.field, { key: 'Enter' })).toBe(false)
     // While Silas works the row says so and the field can't be changed.
-    expect(screen.getByRole('status').textContent).toBe('Silas is working…')
+    expect(rowStatus(t.field).textContent).toBe('Silas is working…')
     expect(t.field.readOnly).toBe(true)
     expect(await screen.findByText('Purple, mostly.')).toBeTruthy()
     expect(screen.getByText('Silas · $0.0021')).toBeTruthy()
@@ -322,9 +328,9 @@ describe('the prompt', () => {
     })
     type(t.field, 'how bright was it')
     fireEvent.keyDown(t.field, { key: 'Enter' })
-    expect(screen.getByRole('status').textContent).toBe('Silas is working…')
+    expect(rowStatus(t.field).textContent).toBe('Silas is working…')
     await waitFor(() => {
-      expect(screen.getByRole('status').textContent).toBe(
+      expect(rowStatus(t.field).textContent).toBe(
         'Silas is working: Example Portal and Example Lab…',
       )
     })
@@ -416,18 +422,54 @@ describe('the prompt', () => {
     expect(t.field.style.height).toBe(`${String(LINE_H + 12)}px`)
   })
 
-  it('keeps the line after a failure, so nothing typed is lost', async () => {
-    const t = show({
-      plan: () => json({ error: 'ai_cap_reached', message: 'The daily AI cap is reached.' }, 429),
-    })
+  it('empties the field as the line joins the thread, while the turn still runs (#1350)', async () => {
+    let answer: (r: Response) => void = () => undefined
+    const t = show({ plan: () => new Promise<Response>((done) => (answer = done)) })
+    type(t.field, 'add milk to the list')
+    fireEvent.keyDown(t.field, { key: 'Enter' })
+    // The line went up into the thread: the field is empty, and held until the answer.
+    const said = () => within(screen.getByRole('log')).getAllByRole('article')
+    expect(said().map((e) => e.textContent)).toEqual(['add milk to the list'])
+    expect(t.field.value).toBe('')
+    expect(t.field.readOnly).toBe(true)
+    answer(json({ text: 'Milk is on the list.', usd: 0.001, plan: null }))
+    expect(await screen.findByText('Milk is on the list.')).toBeTruthy()
+    expect(t.field.value).toBe('')
+    expect(t.field.readOnly).toBe(false)
+    expect(said()).toHaveLength(2)
+  })
+
+  it('puts the line back in the field after a failure and takes it out of the thread (#1350)', async () => {
+    let answer: (r: Response) => void = () => undefined
+    const t = show({ plan: () => new Promise<Response>((done) => (answer = done)) })
     type(t.field, 'a long day, typed once')
     fireEvent.keyDown(t.field, { key: 'Enter' })
+    expect(t.field.value).toBe('')
+    expect(within(screen.getByRole('log')).getAllByRole('article')).toHaveLength(1)
+    answer(json({ error: 'ai_cap_reached', message: 'The daily AI cap is reached.' }, 429))
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toBe('The daily AI cap is reached.')
+    // The same line is back in the field, so nothing typed is lost, and the field is free again.
     expect(t.field.value).toBe('a long day, typed once')
     expect(t.field.readOnly).toBe(false)
-    // The line is back in the field only: the thread never keeps a turn that did not happen.
+    // The thread never keeps a turn that did not happen.
     expect(within(screen.getByRole('log')).queryAllByRole('article')).toEqual([])
+  })
+
+  it("keeps a slash command's line in the field until the command worked (#1350)", async () => {
+    let answer: (r: Response) => void = () => undefined
+    const t = show({ command: () => new Promise<Response>((done) => (answer = done)) })
+    type(t.field, '/glow 3')
+    await screen.findByRole('list', { name: 'Matching commands' })
+    fireEvent.keyDown(t.field, { key: 'Enter' })
+    // While the command runs its line stays, held, and nothing joins a thread.
+    expect(t.field.value).toBe('/glow 3')
+    expect(t.field.readOnly).toBe(true)
+    expect(screen.queryByRole('log')).toBeNull()
+    answer(json({ text: 'Glowing at three.', buttons: [], photo: null }))
+    expect(await screen.findByText('Glowing at three.')).toBeTruthy()
+    expect(t.field.value).toBe('')
+    expect(t.field.readOnly).toBe(false)
   })
 
   it('says Offline with no core, and sends nothing', async () => {
@@ -659,6 +701,9 @@ describe("Silas's plan in the chat (#976, #1001)", () => {
     // The plan stays while the owner types on.
     expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy()
     fireEvent.keyDown(t.field, { key: 'Enter', ctrlKey: true })
+    // The field is empty while Silas answers (#1350): a second Ctrl+Enter meanwhile saves nothing.
+    expect(t.field.value).toBe('')
+    fireEvent.keyDown(t.field, { key: 'Enter', ctrlKey: true })
     await waitFor(() => {
       expect(t.calls.at(-1)).toEqual({
         path: '/v1/commands/plan',
@@ -766,6 +811,58 @@ describe("Silas's plan in the chat (#976, #1001)", () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => {
       expect(t.calls.at(-1)).toEqual({ path: '/v1/commands/plan/7/run', body: { keep: [1] } })
+    })
+  })
+
+  it('sends a ticked "Without asking" box in the Save’s ok, and only then (#1353)', async () => {
+    const need =
+      'Saved switched off: "Set the glow" is set to ask. Set it to Auto on the Example Portal page in the hub.'
+    const t = await planned({
+      plan: () =>
+        json({
+          text: 'It is on the list.',
+          usd: 0.004,
+          plan: {
+            id: 7,
+            expires: '2030-01-01T10:10:00.000Z',
+            items: [
+              {
+                n: 1,
+                portal: 'assistant',
+                portalName: 'Silas',
+                action: 'assistant.automations',
+                label: 'See, switch and make automations',
+                input: { action: 'save', title: 'Glow by itself', spec: '{}' },
+                show: {
+                  title: 'New automation: Glow by itself',
+                  whole: true,
+                  lines: [
+                    'When: a synthetic room’s glow goes on or off',
+                    'Then: set the glow',
+                    need,
+                  ],
+                  okBox: {
+                    text: 'Without asking: this automation may set the glow by itself.',
+                    hides: [need],
+                  },
+                },
+              },
+            ],
+          },
+        }),
+    })
+    const box = within(t.plan).getByRole('checkbox', { name: /Without asking/ })
+    // Never ticked for the owner; ticking it hides the line it makes untrue.
+    expect((box as HTMLInputElement).checked).toBe(false)
+    expect(within(t.plan).getByText(need)).toBeTruthy()
+    fireEvent.click(box)
+    expect(within(t.plan).queryByText(need)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => {
+      expect(t.calls.at(-1)).toEqual({
+        path: '/v1/commands/plan/7/run',
+        body: { keep: [1], ok: [1] },
+      })
     })
   })
 
@@ -960,7 +1057,26 @@ describe('the chat above the prompt (#1001)', () => {
     expect(t.calls).toEqual([])
   })
 
-  it('empties the thread on "New chat", after one confirm when a plan is open', async () => {
+  it('shows "Silas is working…" at the thread’s foot while a turn runs, until the answer (#1069)', async () => {
+    let answer: (r: Response) => void = () => undefined
+    const t = show({ plan: () => new Promise<Response>((done) => (answer = done)) })
+    type(t.field, 'add milk to the list')
+    fireEvent.keyDown(t.field, { key: 'Enter' })
+    // Under the owner's line, the thread's last; the row keeps its own status.
+    const log = screen.getByRole('log')
+    const working = within(log).getByRole('status')
+    expect(working.textContent).toBe(WORKING)
+    expect(log.lastElementChild).toBe(working)
+    expect(working.previousElementSibling?.textContent).toBe('add milk to the list')
+    expect(rowStatus(t.field).textContent).toBe(WORKING)
+    // The answer takes its place.
+    answer(json({ text: 'Milk is on the list.', usd: 0.001, plan: null }))
+    expect(await within(log).findByText('Milk is on the list.')).toBeTruthy()
+    expect(within(log).queryByRole('status')).toBeNull()
+    expect(log.lastElementChild?.getAttribute('aria-label')).toBe('Silas')
+  })
+
+  it('keeps the chat open and empty on "New chat", after one confirm when a plan is open (#1069)', async () => {
     const t = await planned()
     fireEvent.click(screen.getByRole('button', { name: 'New chat' }))
     // A list waits: nothing is forgotten until the owner says so.
@@ -970,19 +1086,35 @@ describe('the chat above the prompt (#1001)', () => {
     expect(screen.queryByText(NEW_CHAT_ASK)).toBeNull()
     expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'New chat' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Yes, new chat' }))
-    // Core forgets the chat and cancels the plan in one call; the page shows the row alone.
+    const yes = screen.getByRole('button', { name: 'Yes, new chat' })
+    yes.focus()
+    fireEvent.click(yes)
+    // Core forgets the chat and cancels the plan in one call.
     await waitFor(() => {
       expect(t.calls.at(-1)).toEqual({ path: '/v1/commands/chat/reset', body: {} })
     })
-    await waitFor(() => {
-      expect(screen.queryByRole('log')).toBeNull()
-    })
+    // The chat is still shown, empty but for one quiet line, and the keyboard is in the field.
+    const log = await within(screen.getByRole('region', { name: 'Chat with Silas' })).findByRole(
+      'log',
+    )
+    await within(log).findByText(NEW_CHAT_LINE)
+    expect(within(log).queryAllByRole('article')).toEqual([])
     expect(screen.queryByRole('region', { name: 'Silas’s plan' })).toBeNull()
-    expect(screen.queryByRole('button', { name: /^Chat/ })).toBeNull()
-    // With no plan waiting it asks nothing first.
+    expect(document.activeElement).toBe(t.field)
+    // The empty chat still asks its window for room above the row, and has nothing to forget.
+    expect(t.asked.at(-1)).toEqual({ row: ROW_H, above: 100 + ABOVE_EDGE })
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'New chat' }).disabled).toBe(true)
+    // The next line lands in that same thread, in place of the quiet line.
     type(t.field, 'a new day')
     fireEvent.keyDown(t.field, { key: 'Enter' })
+    expect(screen.getByRole('log')).toBe(log)
+    expect(
+      within(log)
+        .getAllByRole('article')
+        .map((e) => e.textContent),
+    ).toEqual(['a new day'])
+    expect(within(log).queryByText(NEW_CHAT_LINE)).toBeNull()
+    // With no plan waiting it asks nothing first.
     await screen.findByRole('region', { name: 'Silas’s plan' })
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     fireEvent.click(screen.getByRole('button', { name: 'New chat' }))
@@ -990,5 +1122,10 @@ describe('the chat above the prompt (#1001)', () => {
     await waitFor(() => {
       expect(t.calls.filter((c) => c.path === '/v1/commands/chat/reset')).toHaveLength(2)
     })
+    await within(log).findByText(NEW_CHAT_LINE)
+    // Closing an empty chat leaves the row alone, with no Chat control.
+    fireEvent.keyDown(t.field, { key: 'Escape' })
+    expect(screen.queryByRole('log')).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Chat/ })).toBeNull()
   })
 })

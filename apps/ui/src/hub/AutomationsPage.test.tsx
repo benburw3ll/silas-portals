@@ -4,6 +4,7 @@ import { CoreProvider } from '@silas/sdk/react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { AutomationView } from './api.ts'
+import { LAPSED_LINE } from './AutomationDetails.tsx'
 import { AutomationsPage } from './AutomationsPage.tsx'
 
 /** A synthetic automation, as GET /v1/automations answers once core adds #159's fields. */
@@ -29,6 +30,8 @@ const auto = (over: Partial<AutomationView>): AutomationView => ({
   reason: null,
   lastRun: null,
   choicesFrom: {},
+  ok: 'none',
+  asks: [],
   ...over,
 })
 
@@ -184,6 +187,11 @@ function fakeCore(
       a.values = { ...a.values, ...patch.params }
       return Promise.resolve(json(a))
     }
+    // The owner's OK (ADR-0082): the switch gives it and takes it away.
+    if (a !== undefined && m?.[2] === '/ok' && method === 'POST') {
+      a.ok = (body as { ok: boolean }).ok ? 'held' : 'none'
+      return Promise.resolve(json(a))
+    }
     if (a !== undefined && m?.[2] === undefined && method === 'DELETE') {
       list.splice(list.indexOf(a), 1)
       return Promise.resolve(json({ deleted: true }))
@@ -252,6 +260,39 @@ describe('the Automations page', () => {
         { method: 'PATCH', path: '/v1/automations/zorbulon.glow', body: { on: true } },
       ])
     })
+  })
+
+  it('gives and takes the OK with "Runs without asking", and says when it lapsed (#1353)', async () => {
+    const core = show([
+      auto({ asks: ['zorbulon.glow'], ok: 'lapsed' }),
+      auto({ n: 2, id: 'zorbulon.quiet', title: 'Zorbulon quiet' }),
+    ])
+    await open('Zorbulon glow')
+    // Lapsed: its spec or a value changed since, so it is off and says it asks again.
+    expect(screen.getByText(LAPSED_LINE)).toBeTruthy()
+    const toggle = screen.getByRole('switch', { name: 'Runs without asking' })
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(toggle)
+    await waitFor(() => {
+      expect(core.sent('POST')).toContainEqual({
+        method: 'POST',
+        path: '/v1/automations/zorbulon.glow/ok',
+        body: { ok: true },
+      })
+    })
+    await waitFor(() => {
+      expect(
+        screen.getByRole('switch', { name: 'Runs without asking' }).getAttribute('aria-checked'),
+      ).toBe('true')
+    })
+    fireEvent.click(screen.getByRole('switch', { name: 'Runs without asking' }))
+    await waitFor(() => {
+      expect(core.sent('POST').at(-1)).toMatchObject({ body: { ok: false } })
+    })
+    // One whose calls never ask has no such switch.
+    await open('Zorbulon glow')
+    await open('Zorbulon quiet')
+    expect(screen.queryByRole('switch', { name: 'Runs without asking' })).toBeNull()
   })
 
   it('fills a choice param from its `from` action and saves the pick', async () => {

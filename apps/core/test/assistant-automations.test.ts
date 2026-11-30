@@ -22,7 +22,11 @@ import type { FakeReply } from '../src/ai/fake-client.ts'
 import { automationsAction } from '../src/assistant/actions.ts'
 import { AUTOMATIONS_ACTION, MAKE_AUTOMATION } from '../src/assistant/prompt.ts'
 import { toolName } from '../src/plugins/tools.ts'
-import { CATALOG_RESULT_CHARS, catalogRead } from '../src/assistant/catalog-read.ts'
+import {
+  CATALOG_PORTAL_CHARS,
+  CATALOG_RESULT_CHARS,
+  catalogRead,
+} from '../src/assistant/catalog-read.ts'
 import type { Catalog } from '../src/catalog/service.ts'
 import { aiUsage } from '../src/db/schema/core.ts'
 import { testApp } from './helpers.ts'
@@ -103,8 +107,9 @@ describe('assistant.automations (#292)', () => {
           {
             action: 'zorbulon.paint',
             may: 'ask',
+            // One way (#1352): this automation's own switch, never the portal's Auto.
             step: expect.stringContaining(
-              'masters set zorbulon may.zorbulon.paint=auto',
+              'switch on "Runs without asking" for this automation',
             ) as unknown,
           },
         ],
@@ -165,8 +170,13 @@ describe('assistant.automations: catalog, draft, save and remove (#293)', () => 
         ok: true,
         output: { pending: true, confirm: { kind: 'automation-change' } },
       })
-      return (asked as { output: { confirm: { id: number; title: string; detail: string } } })
-        .output.confirm
+      interface Asked {
+        id: number
+        title: string
+        change: string
+        detail: string
+      }
+      return (asked as { output: { confirm: Asked } }).output.confirm
     }
     const press = (id: number, button: string) =>
       t.confirms.pressFromHub(id, button, AbortSignal.timeout(5000))
@@ -234,10 +244,14 @@ describe('assistant.automations: catalog, draft, save and remove (#293)', () => 
     const { t, run, list, ask, press, later } = await app()
     // Cancel, and a press after its ten minutes, save nothing.
     const first = await ask({ action: 'save', title: 'Bell paints twice', spec: bellSpec(2) })
-    expect(first.title).toBe('Make an automation: Bell paints twice')
-    // The summary names no value, so the question shows the call's input as it would run.
-    expect(first.detail).toContain('Do: zorbulon.paint {"coats":2}')
-    expect(first.detail).toContain('When: {"event":"zorbulon.ding"}')
+    expect(first.title).toBe('New automation: Bell paints twice')
+    // The question reads in words with every value in them, the call's input as it would run.
+    expect(first.change.split('\n')).toEqual([
+      'When: the synthetic bell rings',
+      'Then: paint a wall: coats 2',
+      // Its own limit, set other than the default.
+      'Limits: no least time between runs',
+    ])
     await press(first.id, 'cancel')
     const late = await ask({ action: 'save', title: 'Bell paints twice', spec: bellSpec(2) })
     later(11 * 60_000)
@@ -247,8 +261,12 @@ describe('assistant.automations: catalog, draft, save and remove (#293)', () => 
     // Confirm saves it as the owner's own, switched off: its call is still `ask`.
     const asked = await ask({ action: 'save', title: 'Bell paints twice', spec: bellSpec(2) })
     const said = await press(asked.id, 'confirm')
-    expect(said).toContain('Saved, off: "zorbulon.paint" is set to ask.')
-    expect(said).toContain('masters set zorbulon may.zorbulon.paint=auto')
+    expect(said).toContain(
+      'Saved, switched off: Bell paints twice. Switch on "Runs without asking"',
+    )
+    expect(said).not.toContain('zorbulon.paint')
+    expect(said).toContain('Switch on "Runs without asking" for it on the hub')
+    expect(said).not.toContain('masters set')
     const mine = (await list()).find((a) => a.title === 'Bell paints twice')
     expect(mine).toMatchObject({ id: 'core.chat1', on: false })
     expect(await t.automations?.get('core.chat1')).toMatchObject({ source: 'owner' })
@@ -351,8 +369,10 @@ describe('catalogRead (#293)', () => {
     expect(JSON.stringify(all).length).toBeLessThanOrEqual(CATALOG_RESULT_CHARS)
     expect(() => catalogRead(catalog, 'dark')).toThrow('No running portal')
 
-    const big = catalogRead(catalog, 'big') as { actions: unknown[]; note?: string }
-    expect(JSON.stringify(big).length).toBeLessThanOrEqual(CATALOG_RESULT_CHARS)
+    // One portal's read carries the kinds too (#1352), never cut, within its own limit.
+    const big = catalogRead(catalog, 'big') as { kinds: unknown; actions: unknown[]; note?: string }
+    expect(JSON.stringify(big).length).toBeLessThanOrEqual(CATALOG_PORTAL_CHARS)
+    expect(big.kinds).toEqual(AUTOMATION_KINDS)
     expect(big.actions).toHaveLength(80)
     expect(big.note).toContain('Cut to fit')
     // A small portal keeps each action's whole input.
@@ -396,21 +416,34 @@ describe('an automation asked for in a chat (#293)', () => {
     ])
     at = clock
     const token = (await t.tokens.create('bar', ['commands'])).token
+    interface Show {
+      title?: string
+      whole?: true
+      lines: string[]
+    }
     const post = async (path: string, body: unknown) =>
       (await (await t.call('POST', `/v1/commands/${path}`, { token, body })).json()) as {
-        plan: { id: number; items: { n: number; show: { lines: string[] } }[] }
+        plan: { id: number; items: { n: number; show: Show }[] }
         results: { n: number; ok: boolean; message: string }[]
         error?: string
       }
     const { plan } = await post('plan', { text: 'When the bell rings, paint the wall twice.' })
-    // Core's words for it, from the stored spec: the summary, the dry run and what it needs.
+    // Core's words for it, from the stored spec (#1351): headed by its title, its parts in words
+    // with every value (two specs that differ only in a value read apart), no dry run for an
+    // event trigger, and what it needs in the owner's words, with no command line.
     expect(plan.items).toMatchObject([{ n: 1, action: 'assistant.automations' }])
-    const lines = plan.items[0]?.show.lines ?? []
-    expect(lines[0]).toContain('paint a wall')
-    expect(lines[1]).toMatch(/^Dry run: /)
-    expect(lines[2]).toContain('Needs: Set "zorbulon.paint" to Auto')
-    // And the spec's parts with their values: two specs that differ only there read apart.
-    expect(lines).toContain('Do: zorbulon.paint {"coats":2}')
+    const show = plan.items[0]?.show
+    expect(show?.title).toBe('New automation: Bell paints twice')
+    expect(show?.whole).toBe(true)
+    const lines = show?.lines ?? []
+    expect(lines.slice(0, 2)).toEqual([
+      'When: the synthetic bell rings',
+      'Then: paint a wall: coats 2',
+    ])
+    expect(lines.at(-1)).toBe(
+      `Saved switched off until you switch on "Runs without asking" for it on the hub's Automations page.`,
+    )
+    expect(lines.join('\n')).not.toMatch(/Dry run|Next run|masters set|Needs:/)
     // Nothing is saved or asked before the Save.
     expect(await t.automations?.get('core.chat1')).toBeUndefined()
     expect(await t.confirms.pendingForHub()).toEqual([])
@@ -436,7 +469,8 @@ describe('an automation asked for in a chat (#293)', () => {
     const again = await post('plan', { text: 'When the bell rings, paint the wall twice.' })
     const { results } = await post(`plan/${String(again.plan.id)}/run`, { keep: [1] })
     expect(results).toMatchObject([{ n: 1, ok: true }])
-    expect(results[0]?.message).toContain('Saved, off: "zorbulon.paint" is set to ask.')
+    expect(results[0]?.message).toContain('Saved, switched off: ')
+    expect(results[0]?.message).not.toContain('zorbulon.paint')
     expect(await t.automations?.get('core.chat1')).toMatchObject({ source: 'owner', on: false })
     expect(await t.confirms.pendingForHub()).toEqual([])
   })

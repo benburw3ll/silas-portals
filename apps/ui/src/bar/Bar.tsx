@@ -40,6 +40,7 @@ import { LightMarkdown } from './markdown.tsx'
 import {
   cost,
   nextPlan,
+  okOf,
   OpenPlan,
   PlanAnswer,
   PlanRun,
@@ -81,10 +82,15 @@ export const OFFLINE = 'Offline'
 /** How often the row asks which portals a running turn is in. */
 export const PROGRESS_MS = 800
 
+/** While Silas works: the row's status with no portal named, and the thread's foot (#1069). */
+export const WORKING = 'Silas is working…'
+/** The one quiet line of the empty thread "New chat" leaves (#1069). */
+export const NEW_CHAT_LINE = 'New chat. Nothing is remembered from the last one.'
+
 /** The row's status while Silas works, from the portals' names only: "Silas is working: Meals…". */
 export function workingOn(portals: readonly string[]): string {
   const last = portals.at(-1)
-  if (last === undefined) return 'Silas is working…'
+  if (last === undefined) return WORKING
   const rest = portals.slice(0, -1)
   return `Silas is working: ${rest.length === 0 ? last : `${rest.join(', ')} and ${last}`}…`
 }
@@ -244,6 +250,8 @@ export function Bar({ shell }: { shell: BarShell }) {
   const [chatError, setChatError] = useState<string | null>(null)
   /** "New chat" with a plan open asks once before it forgets. */
   const [confirmNew, setConfirmNew] = useState(false)
+  /** "New chat" emptied the thread here: while it is empty it says so (#1069). */
+  const [restarted, setRestarted] = useState(false)
   /**
    * The window has the keyboard, as its focus and blur say (#991). Without it a draft of more
    * than one line folds to one, so a prompt the owner left covers as little as it can.
@@ -425,17 +433,20 @@ export function Bar({ shell }: { shell: BarShell }) {
   }
 
   /**
-   * One turn of Silas (#975, #1001): the line joins the thread at once, the answer after it, and
-   * the open plan is whatever core says it is now. A failure takes the line back out of the
-   * thread and leaves it in the field.
+   * One turn of Silas (#975, #1001): the line leaves the field as it joins the thread (#1350),
+   * the answer comes after it, and the open plan is whatever core says it is now. A failure takes
+   * the line back out of the thread and puts it back in the field as it was typed, so nothing is
+   * lost; the field is read-only meanwhile, so nothing typed can be overwritten by it.
    */
-  const ask = async (text: string) => {
+  const ask = async (typed: string) => {
+    const text = typed.trim()
     const mine = nextKey()
     setChatOpen(true)
     setShown(null)
     setChatError(null)
     setConfirmNew(false)
     setEntries((now) => [...now, { key: mine, kind: 'owner', text }])
+    setLine('')
     setTurn(mine)
     setBusy('silas')
     try {
@@ -444,9 +455,9 @@ export function Bar({ shell }: { shell: BarShell }) {
       setPlan((before) =>
         a.plan === null ? null : nextPlan(a.plan, a.usd, canSave(before) ? before : null),
       )
-      setLine('')
     } catch (err) {
       setEntries((now) => now.filter((e) => e.key !== mine))
+      setLine(typed)
       setChatError(err instanceof CoreError ? err.message : String(err))
     } finally {
       setBusy(null)
@@ -459,10 +470,13 @@ export function Bar({ shell }: { shell: BarShell }) {
   const save = async (p: PlanState) => {
     if (p.saving || p.ticked.length === 0) return
     const keep = [...p.ticked].sort((a, b) => a - b)
+    // The kept items the owner ticked "Without asking" for (ADR-0082): their tick, sent as is.
+    const ok = okOf(p)
     patchPlan(p.id, (now) => ({ ...now, saving: true, error: null }))
     try {
       const path = `/v1/commands/plan/${String(p.id)}/run`
-      const { results } = await client.request('POST', path, PlanRun, { body: { keep } })
+      const body = ok.length === 0 ? { keep } : { keep, ok }
+      const { results } = await client.request('POST', path, PlanRun, { body })
       // Its results show in the thread, and the panel goes.
       const saved: PlanState = {
         ...p,
@@ -502,7 +516,11 @@ export function Bar({ shell }: { shell: BarShell }) {
     setHidden(true)
   }
 
-  /** "New chat": core forgets the thread and cancels the plan that waits; the page follows. */
+  /**
+   * "New chat": core forgets the thread and cancels the plan that waits; the page follows. The
+   * chat stays open and empty, with one quiet line that says so, and the keyboard stays in the
+   * field, so the next line starts the new thread in the same place (#1069).
+   */
   const newChat = async () => {
     setConfirmNew(false)
     try {
@@ -510,7 +528,7 @@ export function Bar({ shell }: { shell: BarShell }) {
       setEntries([])
       setPlan(null)
       setChatError(null)
-      setChatOpen(false)
+      setRestarted(true)
     } catch (err) {
       setChatError(err instanceof CoreError ? err.message : String(err))
     }
@@ -518,11 +536,14 @@ export function Bar({ shell }: { shell: BarShell }) {
   }
 
   // Wherever the focus is, the field, a box or a button: Ctrl+Enter saves the open plan while
-  // the field is empty (savesPlan), and Escape closes what is above the row and gives the
-  // keyboard back. The line, the thread and the plan stay.
+  // the field is empty (savesPlan) and nothing is answering, and Escape closes what is above the
+  // row and gives the keyboard back. The line, the thread and the plan stay. The field is empty
+  // while Silas works (#1350), so the Ctrl+Enter that sent a correction never also saves the plan
+  // it corrects.
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Enter' && e.ctrlKey && pending !== null && chatShown && savesPlan(line)) {
+      const saving = e.key === 'Enter' && e.ctrlKey && pending !== null && chatShown
+      if (saving && busy === null && savesPlan(line)) {
         e.preventDefault()
         void save(pending)
         return
@@ -559,7 +580,7 @@ export function Bar({ shell }: { shell: BarShell }) {
     // With no core nothing is sent, and the line stays.
     if (offline) return
     if (!slash) {
-      void ask(text)
+      void ask(line)
       return
     }
     const chosen = matches[Math.min(picked, matches.length - 1)]
@@ -670,9 +691,21 @@ export function Bar({ shell }: { shell: BarShell }) {
           )}
         </div>
         <div className={styles.thread} role="log" aria-label="The conversation" ref={log}>
+          {restarted && entries.length === 0 && (
+            // In a core note's style, and no entry of the conversation: the next line replaces it.
+            <p className={styles.entry} data-who="core">
+              {NEW_CHAT_LINE}
+            </p>
+          )}
           {entries.map((e) => (
             <ThreadEntry key={e.key} entry={e} />
           ))}
+          {busy === 'silas' && (
+            // Under the owner's line until the answer takes its place; the row keeps its own.
+            <p className={styles.working} role="status">
+              {WORKING}
+            </p>
+          )}
           {chatError !== null && (
             <p className={styles.error} role="alert">
               {chatError}
@@ -689,6 +722,14 @@ export function Bar({ shell }: { shell: BarShell }) {
                   ticked: ticked
                     ? [...p.ticked.filter((t) => t !== n), n]
                     : p.ticked.filter((t) => t !== n),
+                }))
+              }}
+              onOk={(n, on) => {
+                patchPlan(plan.id, (p) => ({
+                  ...p,
+                  ok: on
+                    ? [...(p.ok ?? []).filter((t) => t !== n), n]
+                    : (p.ok ?? []).filter((t) => t !== n),
                 }))
               }}
               onSave={() => void save(plan)}

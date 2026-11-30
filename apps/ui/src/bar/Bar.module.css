@@ -307,6 +307,14 @@
   font-size: 12px;
 }
 
+/* While Silas works (#1069): one quiet line at the thread's foot, where his answer will be. */
+.working {
+  margin: 0;
+  align-self: flex-start;
+  color: var(--wb-text-muted);
+  font-size: 12px;
+}
+
 /* The open plan, under the thread and above the field: it keeps its place while the thread
    scrolls. Taller than its share of the window, its list scrolls and its two buttons stay in
    view under it: a Save is never cut off. */

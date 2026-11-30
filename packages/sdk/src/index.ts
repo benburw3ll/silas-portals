@@ -193,6 +193,7 @@ export type {
 export {
   checkPayload,
   defineEvent,
+  EVENT_LABEL_CHARS,
   EventId,
   isNamedEvent,
   namedEventProblems,

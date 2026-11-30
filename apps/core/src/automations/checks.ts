@@ -272,5 +272,22 @@ export function specProblems(
       problems.push(`${at}: "${p.from}" needs an input`)
     }
   }
+  // A setting nothing reads does nothing (#1352): a room picked for a spec that never compares
+  // it would fire for every room. Named so the spec's author fixes it, not the owner.
+  const used = paramsNamed([spec.trigger, spec.conditions, spec.actions])
+  for (const name of Object.keys(spec.params)) {
+    if (!used.has(name)) problems.push(`params.${name}: nothing uses it`)
+  }
   return problems
+}
+
+/** Every `{ param }` a part of a spec names, at any depth. */
+function paramsNamed(v: unknown, out = new Set<string>()): Set<string> {
+  if (typeof v !== 'object' || v === null) return out
+  if (isParamRef(v)) {
+    out.add(v.param)
+    return out
+  }
+  for (const x of Array.isArray(v) ? v : Object.values(v)) paramsNamed(x, out)
+  return out
 }

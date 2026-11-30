@@ -401,6 +401,14 @@ export const automations = sqliteTable(
     skipsRunning: integer('skips_running').notNull().default(0),
     lastSkipAt: text('last_skip_at'),
     lastSkipReason: text('last_skip_reason'),
+    /**
+     * The owner's OK (ADR-0082): a hash of the spec and the param values that applied when the
+     * owner gave it, null with none. It holds only while a hash of them now is the same. Written
+     * only by the engine's giveOk() and takeOk(), on the owner's own press; never shipped with a
+     * default, and a portal's code reaches it no way short of the shared db (as for masters,
+     * ADR-0025).
+     */
+    okStamp: text('ok_stamp'),
   },
   (t) => [uniqueIndex('automations_key').on(t.key)],
 )

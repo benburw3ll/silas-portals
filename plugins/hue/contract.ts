@@ -581,6 +581,7 @@ export const stopEffect = defineAction({
 
 export const updated = defineEvent({
   topic: 'hue.updated',
+  label: 'the lights change',
   description:
     'Sent when the lights change, with what the widget shows, and at least once a minute while the bridge answers, so its age says how fresh it is.',
   payload: Dashboard,
@@ -588,6 +589,7 @@ export const updated = defineEvent({
 
 export const roomSwitched = defineEvent({
   topic: 'hue.roomSwitched',
+  label: "a room's or zone's lights go on or off",
   description:
     'Sent when the poll sees a room or zone go from all off to on, or back to all off. Carries its bridge id, never its name.',
   payload: z.object({
@@ -603,6 +605,7 @@ export const roomSwitched = defineEvent({
 
 export const motion = defineEvent({
   topic: 'hue.motion',
+  label: 'a motion sensor sees motion',
   description:
     'Sent when the poll sees a motion sensor report motion since the last poll. Carries its bridge id, never its name.',
   payload: z.object({
@@ -616,6 +619,7 @@ export const motion = defineEvent({
 
 export const buttonPressed = defineEvent({
   topic: 'hue.buttonPressed',
+  label: "a button or dimmer switch's button is pressed",
   description:
     "Sent once per press of a button or dimmer switch's button, seen by the poll within about 10 seconds. Carries its bridge id and the button's number, never its name.",
   payload: z.object({
@@ -631,6 +635,7 @@ export const buttonPressed = defineEvent({
 
 export const lockChanged = defineEvent({
   topic: 'hue.lockChanged',
+  label: "a room's or a light set's lock starts or ends",
   description:
     "Sent when a room's, a zone's or a lock's own set of lights' first lock starts, and when its last lock has ended and its lights are put back. Carries the room's bridge id, or the set's own id (set- and a hash, never the key), never a name or a lock's key.",
   payload: z.object({

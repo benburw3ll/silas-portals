@@ -35,6 +35,9 @@ const DryRunSpec = z.strictObject({
 })
 const DryRunSaved = z.strictObject({ payload: z.unknown().optional() })
 
+/** The hub's "Runs without asking" switch (ADR-0082): on gives the owner's OK, off takes it. */
+const OkSwitch = z.strictObject({ ok: z.boolean() })
+
 /**
  * /v1/automations (admins only, #109): list and get every automation; create and edit the
  * owner's own (`core.<slug>`); switch any on or off and set its params; delete the owner's own
@@ -154,6 +157,30 @@ export function automationRoutes(engine: AutomationEngine): Hono<{ Variables: Au
           ...(on === undefined ? {} : { on }),
         }),
       )
+    } catch (err) {
+      return failed(c, err)
+    }
+  })
+
+  // The owner's OK (ADR-0082 decision 3): the hub's "Runs without asking" switch, on this
+  // router's admin scope like every other change here. It gives the OK for the spec and the
+  // values as they are now (core's own stamp, never the request's) and takes it away; nothing
+  // in the body but the switch is read.
+  r.post('/:id/ok', async (c) => {
+    const parsed = OkSwitch.safeParse(await body(c))
+    if (!parsed.success) return c.json({ error: 'invalid_input', issues: parsed.error.issues }, 400)
+    const id = c.req.param('id')
+    try {
+      if (!parsed.data.ok) return c.json(await engine.takeOk(id, 'hub'))
+      const view = await engine.get(id)
+      if (view === undefined) return c.json({ error: 'unknown_automation' }, 404)
+      if (view.asks.length === 0) {
+        return c.json(
+          { error: 'not_allowed', message: 'None of its calls asks: there is nothing to allow.' },
+          409,
+        )
+      }
+      return c.json(await engine.giveOk(id, 'hub'))
     } catch (err) {
       return failed(c, err)
     }

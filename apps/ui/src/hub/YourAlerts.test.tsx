@@ -37,6 +37,8 @@ const alert = (over: Partial<AutomationView>): AutomationView => ({
   reason: null,
   lastRun: null,
   choicesFrom: {},
+  ok: 'none',
+  asks: [],
   ...over,
 })
 

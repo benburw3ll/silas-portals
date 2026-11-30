@@ -4,6 +4,7 @@
 - Date: 2026-11-06
 - Deciders: Benny, drafted by Claude
 - Records: #142, the first decision of the milestone N3, "Every portal is born connected"
+- Amended in part by: [0082](0082-a-ticked-save-is-the-ok.md), for an automation's own call under `ask`
 
 ## Context
 

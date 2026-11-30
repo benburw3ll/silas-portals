@@ -2,8 +2,12 @@
 // from its spec, its params' labels, the actions' labels and the events' descriptions, and
 // whether it can run here, with the one reason it can't. Core computes both in one place; the
 // doors only show them. Neither ever holds a payload's or a param's value. Where a contract has
-// no label or description, an id reads as words (#812): no dotted id reaches the owner.
+// no label or description, an id reads as words (#812): no dotted id reaches the owner. An
+// automation waiting for the owner's Save reads otherwise (#1351, `partLines`): a line per part
+// with every value shown, since those values are what the press saves.
 import {
+  COOLDOWN_SECONDS,
+  MAX_RUNS_PER_HOUR,
   ownerOf,
   specNames,
   type AutomationCondition,
@@ -200,6 +204,268 @@ function waitWords(
   )
   const event = `${lower(whenEvent(w.until.event, targets))}${matches.join('')}`
   return w.onEvent === 'stop' ? `${after} (or stop ${event})` : `${event}, or ${after}`
+}
+
+/** The spec's parts as they would run, every value whole, a line per part (#293). */
+export function exactLines(spec: AutomationSpec): string[] {
+  return [
+    exactTrigger(spec.trigger),
+    ...spec.conditions.map(exactCondition),
+    ...spec.actions.map(exactAction),
+    ...(Object.keys(spec.params).length === 0 ? [] : [exactParams(spec)]),
+  ]
+}
+
+const json = (v: unknown): string => JSON.stringify(v)
+const exactTrigger = (t: AutomationSpec['trigger']): string => `When: ${json(t)}`
+const exactCondition = (c: AutomationCondition): string => `If: ${json(c)}`
+const exactAction = (a: Action): string =>
+  'call' in a ? `Do: ${a.call} ${json(a.input)}` : `Do: ${json(a)}`
+const exactParams = (spec: AutomationSpec): string => `Params: ${json(spec.params)}`
+
+/** What a `{ param }` with no value reads as on an automation waiting for Save (#1351). */
+export const NOT_SET = 'not set yet'
+
+/** What an automation's words read its params as (#1351). */
+export interface PartValues {
+  /** Each param's value as it applies now: the owner's that fits, else its default. */
+  values: Readonly<Record<string, unknown>>
+  /** A choice param's value by its choice's label, by the param's name; one left out is its id. */
+  choices?: ReadonlyMap<string, string>
+}
+
+/** A count of minutes in hours and minutes: "2 hours", "45 minutes", "1 hour 30 minutes". */
+export function duration(minutes: number): string {
+  const unit = (n: number, one: string) => `${String(n)} ${one}${n === 1 ? '' : 's'}`
+  if (minutes < 60) return unit(minutes, 'minute')
+  const h = Math.floor(minutes / 60)
+  const m = minutes % 60
+  return m === 0 ? unit(h, 'hour') : `${unit(h, 'hour')} ${unit(m, 'minute')}`
+}
+
+const DAY_WORDS = (days: readonly string[]): string =>
+  days.map((d) => d.charAt(0).toUpperCase() + d.slice(1)).join(', ')
+
+/**
+ * The words of one part and the values a door must see for it (#1351): `held` is each text and
+ * number of the part as its words write them (a switch as yes or no, a choice by its label), so
+ * the part reads whole only when the words hold every one.
+ */
+interface Part {
+  words: string
+  held: string[]
+  exact: string
+}
+
+/**
+ * The lines an automation waiting for Save reads as (#1351): one `When:` line, one `Only if:`
+ * line when it has conditions, and a `Then:` line per action, every value shown: a `{ param }`
+ * as the value that applies (a choice by its label), a switch as yes or no, a wait in hours and
+ * minutes. Nothing hidden: a part whose values the words don't hold (a call's nested input, a
+ * param no part names) keeps its exact JSON line after the words. Built from the spec and the
+ * contracts alone, the same every time; no AI.
+ */
+export function partLines(spec: AutomationSpec, targets: Targets, known: PartValues): string[] {
+  /** The params whose value the words say: one only inside a nested input is not one of them. */
+  const rendered = new Set<string>()
+  const param = (name: string): { text: string; held: string[] } => {
+    rendered.add(name)
+    const label = known.choices?.get(name)
+    // A choice shown by its label counts as held: the owner reads which one, not its id.
+    if (label !== undefined) return { text: label, held: [] }
+    const v = known.values[name]
+    if (v === undefined || v === null) {
+      return { text: `(${lower(paramName(name, spec))}: ${NOT_SET})`, held: [] }
+    }
+    const text = said(v)
+    return { text, held: [text] }
+  }
+  /**
+   * A value as words, and the texts and numbers in it a door must see. A nested object (or a
+   * list of them) has no words of its own: it holds its JSON, which no words ever say, so its
+   * part keeps its JSON line.
+   */
+  const value = (v: unknown): { text: string; held: string[] } => {
+    if (isParam(v)) return param(String(v.param))
+    const nested = (x: unknown) => typeof x === 'object' && x !== null && !isParam(x)
+    if (Array.isArray(v) ? v.some(nested) : nested(v)) return { text: '', held: [json(v)] }
+    // An empty list is said, so it never drops out of the words.
+    if (Array.isArray(v) && v.length === 0) return { text: 'none', held: ['none'] }
+    if (Array.isArray(v)) {
+      const each = v.map(value)
+      return { text: each.map((e) => e.text).join(', '), held: each.flatMap((e) => e.held) }
+    }
+    const text = said(v)
+    return { text, held: [text] }
+  }
+  const compare = (path: string, op: ConditionOp, v: unknown) => {
+    const shownValue = value(v)
+    return { words: `${fieldWords(path)} ${OPS[op]} ${shownValue.text}`, held: shownValue.held }
+  }
+
+  const trigger = ((): Part => {
+    const t = spec.trigger
+    const exact = exactTrigger(t)
+    if ('event' in t) return { words: eventClause(t.event, targets), held: [], exact }
+    if ('schedule' in t) {
+      return { words: `on the schedule "${t.schedule}"`, held: [t.schedule], exact }
+    }
+    if ('at' in t) {
+      const at = value(t.at)
+      const days = t.days === undefined ? '' : ` on ${DAY_WORDS(t.days)}`
+      return { words: `at ${at.text}${days}`, held: [...at.held, ...(t.days ?? [])], exact }
+    }
+    if ('sun' in t) {
+      // A param offset is said below as its minutes, or as not set yet.
+      if (isParam(t.offsetMinutes)) rendered.add(t.offsetMinutes.param)
+      const o = isParam(t.offsetMinutes)
+        ? known.values[t.offsetMinutes.param]
+        : (t.offsetMinutes ?? 0)
+      if (typeof o !== 'number') {
+        return { words: `some minutes from ${t.sun} (${NOT_SET})`, held: [], exact }
+      }
+      if (o === 0) return { words: `at ${t.sun}`, held: [], exact }
+      const by = duration(Math.abs(o))
+      return { words: `${by} ${o < 0 ? 'before' : 'after'} ${t.sun}`, held: [by], exact }
+    }
+    const alert = targets.alert(t.answer.alert)?.title ?? nameWords(t.answer.alert)
+    const button = t.answer.button === undefined ? '' : ` with "${t.answer.button}"`
+    return {
+      words: `"${alert}" is answered${button}`,
+      held: t.answer.button === undefined ? [] : [t.answer.button],
+      exact,
+    }
+  })()
+
+  const conditions = spec.conditions.map((c): Part => {
+    const exact = exactCondition(c)
+    if ('payload' in c) return { ...compare(c.payload, c.op, c.value), exact }
+    if ('latest' in c) {
+      const cmp = compare(c.path, c.op, c.value)
+      const age = c.maxAgeMinutes === undefined ? '' : duration(c.maxAgeMinutes)
+      return {
+        words: `${cmp.words} in the latest "${nameWords(c.latest)}"${age === '' ? '' : `, at most ${age} old`}`,
+        held: [...cmp.held, ...(age === '' ? [] : [age])],
+        exact,
+      }
+    }
+    if ('between' in c) {
+      const [from, to] = c.between.map(value)
+      return {
+        words: `between ${from?.text ?? ''} and ${to?.text ?? ''}`,
+        held: [...(from?.held ?? []), ...(to?.held ?? [])],
+        exact,
+      }
+    }
+    if ('days' in c) return { words: `on ${DAY_WORDS(c.days)}`, held: [...c.days], exact }
+    return { words: `the sun is ${c.sun}`, held: [c.sun], exact }
+  })
+
+  const actions = spec.actions.map((a): Part => {
+    const exact = exactAction(a)
+    if ('wait' in a) {
+      const w = a.wait
+      const time = duration(w.minutes)
+      if (w.until === undefined) return { words: `wait ${time}`, held: [time], exact }
+      const matches = (w.until.payload ?? []).map((m) => compare(m.path, m.op, m.value))
+      const event = `${eventClause(w.until.event, targets)}${
+        matches.length === 0 ? '' : ` (${matches.map((m) => m.words).join(' · ')})`
+      }`
+      return {
+        words:
+          w.onEvent === 'stop'
+            ? `wait ${time}, unless ${event} first`
+            : `wait until ${event}, or ${time} at most`,
+        held: [time, ...matches.flatMap((m) => m.held)],
+        exact,
+      }
+    }
+    if ('alert' in a) {
+      return { words: `send an alert: "${a.alert.text}"`, held: [a.alert.text], exact }
+    }
+    if ('nudge' in a) {
+      const title = targets.nudge(a.nudge.name)?.title
+      const key = a.nudge.key === undefined ? '' : ` (key ${a.nudge.key})`
+      return {
+        words: `start the nudge "${title ?? nameWords(a.nudge.name)}"${key}`,
+        held: a.nudge.key === undefined ? [] : [a.nudge.key],
+        exact,
+      }
+    }
+    const name = actionName(a.call, targets.action(a.call)?.contract.label)
+    const fields: string[] = []
+    const held: string[] = []
+    for (const [field, v] of Object.entries(a.input)) {
+      const shownValue = value(v)
+      held.push(...shownValue.held)
+      // A nested value has no words: what it holds isn't said, so the JSON line shows it.
+      if (shownValue.text !== '') fields.push(`${fieldWords(field)} ${shownValue.text}`)
+    }
+    return { words: fields.length === 0 ? name : `${name}: ${fields.join(' · ')}`, held, exact }
+  })
+
+  /** A part's words, then its JSON line when the words don't hold its values. */
+  const whole = (p: Part, words: string): boolean => {
+    const text = words.toLowerCase()
+    return p.held.every((v) => text.includes(v.trim().toLowerCase()))
+  }
+  const lines: string[] = []
+  const add = (line: string, parts: readonly Part[]) => {
+    lines.push(line)
+    for (const p of parts) if (!whole(p, line)) lines.push(p.exact)
+  }
+  add(`When: ${trigger.words}`, [trigger])
+  if (conditions.length > 0) {
+    add(`Only if: ${conditions.map((c) => c.words).join(' · ')}`, conditions)
+  }
+  for (const a of actions) add(`Then: ${a.words}`, [a])
+  // Its own limits, when the spec sets them other than the defaults (#158).
+  const limits: string[] = []
+  const cooldown = spec.cooldownSeconds
+  if (cooldown !== COOLDOWN_SECONDS.default) {
+    const gap = cooldown % 60 === 0 ? duration(cooldown / 60) : `${String(cooldown)} seconds`
+    limits.push(cooldown === 0 ? 'no least time between runs' : `at least ${gap} between runs`)
+  }
+  if (spec.maxRunsPerHour !== MAX_RUNS_PER_HOUR.default) {
+    limits.push(`at most ${String(spec.maxRunsPerHour)} runs an hour`)
+  }
+  if (limits.length > 0) lines.push(`Limits: ${limits.join(' · ')}`)
+  // A param whose value no words said (one no part names, or one only inside a nested input,
+  // whose JSON line holds just its name) is shown in the params' JSON, with the values that
+  // apply where they aren't its default.
+  const unsaid = Object.keys(spec.params).filter(
+    (p) => !rendered.has(p) && known.values[p] !== undefined,
+  )
+  if (unsaid.length > 0) {
+    lines.push(exactParams(spec))
+    const set = unsaid.filter((p) => known.values[p] !== spec.params[p]?.default)
+    if (set.length > 0) {
+      lines.push(`Values: ${json(Object.fromEntries(set.map((p) => [p, known.values[p]])))}`)
+    }
+  }
+  return lines
+}
+
+/**
+ * A plain value as the owner reads it: a switch as yes or no, nothing as "none", an empty text as
+ * `""`, so no value ever reads as nothing at all.
+ */
+const said = (v: unknown): string => {
+  if (v === true) return 'yes'
+  if (v === false) return 'no'
+  if (v === null || v === undefined) return 'none'
+  if (v === '') return '""'
+  return typeof v === 'string' ? v : typeof v === 'number' ? String(v) : JSON.stringify(v)
+}
+
+/**
+ * What happened, as a clause after "When" (#1351): the event's own label, else its description's
+ * "When …" clause with the "When" left out, as `whenEvent()` reads it.
+ */
+export function eventClause(topic: string, targets: Targets): string {
+  const label = targets.event(topic)?.label?.trim()
+  if (label !== undefined && label !== '') return label
+  return lower(whenEvent(topic, targets).replace(/^When /, ''))
 }
 
 /** Whether a spec needs the owner's location: a sun trigger or a sun condition. */

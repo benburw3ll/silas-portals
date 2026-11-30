@@ -8,7 +8,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import type { FakeReply, FakeResponder } from '../src/ai/fake-client.ts'
 import { DESKTOP_PLAN_CHAT } from '../src/assistant/actions.ts'
-import { registerAutomationChange } from '../src/assistant/automation-change.ts'
+import {
+  automationPlanHooks,
+  registerAutomationChange,
+} from '../src/assistant/automation-change.ts'
 import { PLAN_EDIT_ACTION } from '../src/assistant/prompt.ts'
 import { HELD_KIND, heldHandler } from '../src/confirm/held.ts'
 import { ConfirmService, REPLACED_LINE } from '../src/confirm/service.ts'
@@ -662,7 +665,8 @@ describe('an automation asked for in Telegram (#293)', () => {
     actions: [{ call: 'zorb.set', input: { level: 3 } }],
     params: {},
   })
-  const saveIt = () => use('assistant.automations', { action: 'save', title: 'Glow at dawn', spec })
+  const saving = { action: 'save', title: 'Glow at dawn', spec }
+  const saveIt = () => use('assistant.automations', saving)
 
   it('asks with Confirm and Cancel for a one-change message, and saves only on Confirm', async () => {
     const d = await door(
@@ -685,10 +689,20 @@ describe('an automation asked for in Telegram (#293)', () => {
     expect(await d.t.automations?.get('core.chat1')).toBeUndefined()
     expect(await d.t.plans.open(PHONE)).toBeNull()
     const asked = d.client.delivered.at(-1)
-    expect(asked?.text).toContain('<b>Make an automation: Glow at dawn</b>')
-    expect(asked?.text).toContain('Dry run: ')
-    // The call's input as it would run, since the summary names no value.
-    expect(asked?.text).toContain('Do: zorb.set {"level":3}')
+    // The same heading and lines as the list's item would show (#1351): the parts in words with
+    // every value, its next run, and what it needs in the owner's words.
+    const item = await automationPlanHooks('assistant.automations', d.t.automationChanges).show(
+      'assistant.automations',
+      saving,
+      undefined,
+    )
+    expect(item?.title).toBe('New automation: Glow at dawn')
+    expect(asked?.text).toContain(`<b>${item?.title ?? ''}</b>`)
+    expect(item?.lines).toContain('When: at 07:30')
+    expect(item?.lines).toContain('Then: set the glow: level 3')
+    expect(item?.lines.some((l) => l.startsWith('Next run: '))).toBe(true)
+    for (const l of item?.lines ?? []) expect(asked?.text).toContain(l)
+    expect(asked?.text).not.toContain('masters set')
     const [confirm, cancel] = asked?.reply_markup?.inline_keyboard[0] ?? []
     expect(confirm?.callback_data).toMatch(/^wc:\d+:confirm$/)
     expect(cancel?.callback_data).toMatch(/^wc:\d+:cancel$/)
@@ -718,14 +732,14 @@ describe('an automation asked for in Telegram (#293)', () => {
     await d.send(message('And every day at 07:30 set the glow to three.'))
     expect(await d.t.confirms.pendingForHub()).toEqual([])
     const plan = await d.plan()
-    // The automation's line is core's summary of the spec and its parts, not the spec's JSON.
+    // The automation's line is core's heading and its parts in words (#1351), not the spec's JSON.
     const shown = planListText(plan).text
     expect((d.edits().at(-1) as { text: string }).text).toBe(shown)
     expect(shown).toContain(line(1, 1))
-    expect(shown).toMatch(/\n2\. \S+ · See, switch and make automations: .*set the glow/i)
-    expect(shown).toContain('Dry run: ')
-    expect(shown).toContain('When: {"at":"07:30"}')
-    expect(shown).toContain('Do: zorb.set {"level":3}')
+    expect(shown).toMatch(
+      /\n2\. \S+ · New automation: Glow at dawn: When: at 07:30 · Then: set the glow: level 3 · Next run: /,
+    )
+    expect(shown).not.toContain('{"at"')
     expect(await d.t.automations?.get('core.chat1')).toBeUndefined()
     await d.send(press(`wc:${String(plan.id)}:save`, plan.msg))
     expect(set).toEqual([{ level: 1 }])

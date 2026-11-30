@@ -193,12 +193,17 @@ async function wireAll(base: CoreBase, compiled: readonly PluginDef[]) {
     memory: brain.portalMemory,
     // ctx.nudges (#525): the one engine, read when a portal starts a nudge.
     nudges: () => late.nudges,
+    // An automation's OK (ADR-0082), read from the engine at each of its calls; none before it.
+    automationOk: async (id, run) =>
+      (late.automations as AutomationEngine | undefined) === undefined
+        ? false
+        : await late.automations.okHolds(id, run),
     // The actions that are no portal's: Silas's own, then the owner's lock rules and light rules.
     extraActions: [brain.actions, auto.ownerActions, auto.ownActions],
   })
   late.host = host
   late.daily = daily
-  const engines = auto.engines({ host, alerts, proposals })
+  const engines = auto.engines({ host, alerts, proposals, audit })
   late.automations = engines.automations
   late.nudges = engines.nudges
   const silas = await brain.finish({ host, daily, automations: engines.automations })

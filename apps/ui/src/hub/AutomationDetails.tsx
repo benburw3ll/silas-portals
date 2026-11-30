@@ -5,7 +5,7 @@ import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { CoreError } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
-import { Button } from '@silas/ui'
+import { Button, Toggle } from '@silas/ui'
 import { z } from 'zod'
 import {
   AutomationDryRun,
@@ -60,6 +60,7 @@ export function AutomationDetails({ a }: { a: AutomationView }) {
           dry.reset()
         }}
       />
+      <WithoutAsking a={a} />
       {skips.length > 0 && (
         <p className={own.meta}>
           Skipped: {skips.map(([r, n]) => `${skipText(r)} ${String(n)}`).join(' · ')}
@@ -126,6 +127,43 @@ export function AutomationDetails({ a }: { a: AutomationView }) {
       {dry.error !== null && <p className={styles.error}>Dry run failed: {dry.error.message}</p>}
       {dry.data !== undefined && <DryRunResult result={dry.data} />}
       {showRuns && <RunHistory id={a.id} />}
+    </div>
+  )
+}
+
+/** What the switch says once the OK no longer holds (ADR-0082): the spec or a value changed. */
+export const LAPSED_LINE = 'Changed since: asks again'
+
+/**
+ * The owner's OK for this one automation (ADR-0082): "Runs without asking", only for one whose
+ * calls ask. On gives the OK for it as it is now; off takes it away. Once its spec or a value
+ * that applies changed, the OK no longer holds: the switch is off and says so.
+ */
+function WithoutAsking({ a }: { a: AutomationView }) {
+  const client = useCore()
+  const queryClient = useQueryClient()
+  const flip = useMutation<unknown, CoreError, boolean>({
+    mutationFn: (ok) => client.request('POST', `${at(a.id)}/ok`, Ok, { body: { ok } }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: coreKey(AUTOMATIONS) }),
+  })
+  if (a.asks.length === 0 && a.ok === 'none') return null
+  return (
+    <div className={styles.actions}>
+      <Toggle
+        checked={a.ok === 'held'}
+        label="Runs without asking"
+        disabled={flip.isPending || (a.ok !== 'held' && a.asks.length === 0)}
+        onChange={(ok) => {
+          flip.mutate(ok)
+        }}
+      />
+      <span>Runs without asking</span>
+      {a.ok === 'lapsed' && <span className={own.meta}>{LAPSED_LINE}</span>}
+      {flip.error !== null && (
+        <p className={styles.error} role="alert">
+          Not saved: {flip.error.message}
+        </p>
+      )}
     </div>
   )
 }

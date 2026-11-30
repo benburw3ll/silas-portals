@@ -11,9 +11,16 @@
 // the step only the owner takes. A portal's default is never replaced or removed.
 //
 // Logs hold ids, the operation and outcomes: never a spec, a title or a param's value.
-import { ActionError, AutomationSpec, ownerOf, type May } from '@silas/sdk'
+import { ActionError, AutomationChoices, AutomationSpec, ownerOf, type May } from '@silas/sdk'
 import { z } from 'zod'
-import { AutomationError } from '../automations/checks.ts'
+import {
+  AutomationError,
+  effectiveParams,
+  keptParams,
+  loopWarnings,
+  refusedAction,
+  type Targets,
+} from '../automations/checks.ts'
 import {
   NotAllowed,
   NotFound,
@@ -21,10 +28,11 @@ import {
   type AutomationView,
   type DryRun,
 } from '../automations/engine.ts'
-import { summarize } from '../automations/summary.ts'
+import { actionName, exactLines, partLines, summarize } from '../automations/summary.ts'
 import type { PlanApplied, PlanOwn, PlanText } from '../confirm/plan.ts'
 import type { ConfirmService } from '../confirm/service.ts'
 import type { Logger } from '../log.ts'
+import type { PluginHost } from '../plugins/host.ts'
 import { AUTOMATIONS_ACTION } from './prompt.ts'
 import { RULE_CHANGE_BUTTONS, RULE_CHANGE_TTL_MS, type TurnConfirm } from './rule-change.ts'
 
@@ -48,7 +56,7 @@ export const AUTOMATION_STALE = 'That automation changed since, so nothing was d
 /** The engine as this path uses it; undefined while this core runs no automations. */
 export type ChangeEngine = Pick<
   AutomationEngine,
-  'list' | 'get' | 'dryRun' | 'create' | 'edit' | 'remove' | 'targets'
+  'list' | 'get' | 'dryRun' | 'create' | 'edit' | 'remove' | 'targets' | 'giveOk' | 'takeOk'
 >
 
 export interface AutomationChanges {
@@ -58,6 +66,13 @@ export interface AutomationChanges {
   /** A time as the owner reads it. */
   clock: (at: Date) => string
   log: Logger
+  /**
+   * A choice param's choices (#1351), read from its read-only action as the hub's Automations
+   * page reads them; without it, or when a read fails, a choice shows its id.
+   */
+  choices?: (action: string) => Promise<readonly { id: string; label: string }[]>
+  /** The name the owner knows a portal by (#1351); its id without it. */
+  portalName?: (portal: string) => string
 }
 
 /** An action a spec calls that won't write until the owner sets it to auto. */
@@ -68,10 +83,18 @@ export interface Need {
 }
 
 /** The step only the owner takes for a call that isn't `auto`. */
-export const mayStep = (call: string): string => {
-  const portal = ownerOf(call)
-  return `Set "${call}" to Auto on the ${portal} portal's master in the hub, or run: masters set ${portal} may.${call}=auto`
-}
+export const mayStep = (call: string): string =>
+  // One way, in one sentence (#1352): this one automation's OK (ADR-0082), never the portal's
+  // Auto, which the model read as a second step. A call set to Never has no such way.
+  `"${call}" asks first: switch on "Runs without asking" for this automation on the hub's Automations page, or tick "Without asking" on the desktop card before Save.`
+
+/** The step for a call set to Never: only the owner's own portal settings lift it. */
+const neverStep = (call: string): string =>
+  `"${call}" is set to Never, so it can't run until the owner changes that.`
+
+/** The one step a call that isn't `auto` needs, by its `may`. */
+export const needStep = (call: string, may: 'ask' | 'never'): string =>
+  may === 'never' ? neverStep(call) : mayStep(call)
 
 /** What core says of a spec before anything is saved. */
 export interface Preview {
@@ -82,24 +105,146 @@ export interface Preview {
   /** Why it can't be saved, each naming its field; empty when it can. */
   problems: string[]
   /**
-   * The spec itself, a line per part, every value whole: the summary names no value (two specs
-   * that differ only in a call's input read the same), so these are what the owner approves.
+   * The spec in words, a line per part with every value shown (#1351, `partLines`): what the
+   * owner approves, since the summary names no value. A part the words don't hold keeps its
+   * JSON line. Empty when the spec can't be read.
    */
-  exact: string[]
+  parts: string[]
+  /** The lines under the parts: its next run for a time trigger, the engine's notes, its needs. */
+  notes: string[]
+  /**
+   * The card's "Without asking" box (ADR-0082 decision 5): drawn only when a call is `ask` and
+   * none is `never`, with the need lines a tick makes untrue; null otherwise.
+   */
+  okBox: { text: string; hides: string[] } | null
 }
 
 /** A question whose text would pass this can't be shown whole in one message, so it isn't asked. */
 export const MAX_QUESTION_CHARS = 3000
 
-/** The spec's parts as they would run: the trigger, each condition, each action, the params. */
-export function exactLines(spec: AutomationSpec): string[] {
-  const json = (v: unknown): string => JSON.stringify(v)
-  return [
-    `When: ${json(spec.trigger)}`,
-    ...spec.conditions.map((c) => `If: ${json(c)}`),
-    ...spec.actions.map((a) => ('call' in a ? `Do: ${a.call} ${json(a.input)}` : `Do: ${json(a)}`)),
-    ...(Object.keys(spec.params).length === 0 ? [] : [`Params: ${json(spec.params)}`]),
-  ]
+/**
+ * A call's need in the owner's words (#1351): what is set to ask and where to change it. The
+ * command line stays in `Need.step`, which only Silas is told.
+ */
+function needLine(need: Need, targets: Targets, made: boolean): string {
+  const label = targets.action(need.action)?.contract.label ?? actionName(need.action, undefined)
+  // One way (#1352): the automation's own switch, never the portal's Auto.
+  if (need.may === 'never') {
+    return `${made ? 'Saved switched off' : 'Won’t write'}: "${label}" is set to Never, so it can’t run.`
+  }
+  return `${made ? 'Saved switched off' : 'Won’t write'} until you switch on "Runs without asking" for it on the hub's Automations page.`
+}
+
+/**
+ * The self-trigger note in the owner's words (#1352): the engine's warning names a field path,
+ * which stays in what Silas reads; the card says what it means.
+ */
+function loopNotes(spec: AutomationSpec, portalName: (portal: string) => string): string[] {
+  const t = spec.trigger
+  if (!('event' in t) || loopWarnings(spec).length === 0) return []
+  const name = portalName(ownerOf(t.event))
+  return [`Note: it reacts to ${name} and also changes ${name}, so it could set itself off.`]
+}
+
+/**
+ * The dry run's lines for the card (#1351): a time trigger's next run (an event trigger has
+ * none to say: it waits for its event), then each warning as a note, but the self-trigger one,
+ * which `loopNotes()` says in words.
+ */
+function dryNotes(dry: DryRun, clock: (at: Date) => string, loops: readonly string[]): string[] {
+  const { trigger, verdict } = dry
+  const out: string[] = []
+  // Why it wouldn't run, unless a problem the item shows already says it.
+  const why = verdict.fires || dry.problems.length > 0 ? null : (verdict.reason ?? null)
+  if (trigger.next === null) out.push(`Next run: none, ${why ?? 'it has no next time'}`)
+  else if (trigger.next !== undefined) {
+    const when = clock(new Date(trigger.next))
+    out.push(`Next run: ${when}${why === null ? '' : `; it would not run then: ${why}`}`)
+  }
+  for (const w of verdict.warnings) {
+    if (!loops.includes(w)) out.push(`Note: ${w}${/[.!?]$/.test(w) ? '' : '.'}`)
+  }
+  return out
+}
+
+/**
+ * A choice param's choices from its read-only action, as the hub's Automations page reads them
+ * (the action with no input, ADR-0036's read of a portal's own list): a refusal throws.
+ */
+export async function readChoices(
+  host: Pick<PluginHost, 'call'>,
+  action: string,
+): Promise<{ id: string; label: string }[]> {
+  const out = await host.call(
+    action,
+    {},
+    {
+      via: 'assistant',
+      caller: { kind: 'assistant', id: 'automations' },
+    },
+  )
+  if (!out.ok) throw new ActionError(out.error, out.message ?? 'The list could not be read.')
+  return AutomationChoices.parse(out.output).choices
+}
+
+/** Whether a choice param's action may be asked for its choices: as the engine checks it. */
+function readsChoices(targets: Targets, from: string): boolean {
+  const action = targets.action(from)
+  if (action === undefined || refusedAction(action, from) !== null) return false
+  return !action.contract.mutates && action.contract.input.safeParse({}).success
+}
+
+/**
+ * Whether an action is a list a choice param may name (#1352): read as the engine reads a
+ * param's `from`, and answering `{ choices }` (its output needs that field and takes an empty one).
+ */
+export function isChoicesAction(targets: Targets, name: string): boolean {
+  const output = targets.action(name)?.contract.output
+  return (
+    readsChoices(targets, name) &&
+    output !== undefined &&
+    output.safeParse({ choices: [] }).success &&
+    !output.safeParse({}).success
+  )
+}
+
+/**
+ * Each choice param's value by its label (#1351), read from its action as the hub reads it,
+ * once per action. A read that fails, or a value its list doesn't have, shows the id.
+ */
+async function choiceLabels(
+  deps: AutomationChanges,
+  targets: Targets,
+  spec: AutomationSpec,
+  values: Readonly<Record<string, unknown>>,
+): Promise<Map<string, string>> {
+  const read = deps.choices
+  const out = new Map<string, string>()
+  if (read === undefined) return out
+  const asked = Object.entries(spec.params).flatMap(([name, p]) => {
+    const id = values[name]
+    return p.type === 'choice' && typeof id === 'string' && readsChoices(targets, p.from)
+      ? [{ name, from: p.from, id }]
+      : []
+  })
+  const froms = [...new Set(asked.map((a) => a.from))]
+  const lists = await Promise.all(
+    froms.map(async (from) => {
+      try {
+        return await read(from)
+      } catch (err) {
+        // The action and the error's name only: a message could quote the list.
+        deps.log.info({ action: from, error: (err as Error).name }, 'a choice list was not read')
+        return []
+      }
+    }),
+  )
+  const by = new Map(froms.map((from, i) => [from, lists[i] ?? []]))
+  for (const a of asked) {
+    const label = by.get(a.from)?.find((c) => c.id === a.id)?.label
+    if (label !== undefined) out.set(a.name, label)
+  }
+  return out
 }
 
 const engineOf = (deps: AutomationChanges): ChangeEngine => {
@@ -125,15 +270,41 @@ function dryLine(dry: DryRun, clock: (at: Date) => string): string {
     : `it would not run now: ${verdict.reason ?? 'unknown'}.${notes}`
 }
 
-/** The engine's check and dry run of an unsaved spec, and what its calls still need. No AI. */
-export async function previewOf(deps: AutomationChanges, spec: unknown): Promise<Preview> {
+/**
+ * The params a change would run with (#1351): the owner's saved values of the automation it
+ * replaces that still fit the new spec, as `engine.edit()` keeps them; none for a new one, whose
+ * values are its defaults.
+ */
+async function keptOf(
+  engine: ChangeEngine,
+  spec: unknown,
+  replaces: string | undefined,
+): Promise<Record<string, unknown>> {
+  if (replaces === undefined) return {}
+  const parsed = AutomationSpec.safeParse(spec)
+  if (!parsed.success) return {}
+  return keptParams(parsed.data, (await engine.get(replaces))?.params ?? {})
+}
+
+/**
+ * The engine's check and dry run of an unsaved spec, its words (#1351) and what its calls still
+ * need. `replaces`: the id of the owner's own it changes, which keeps its switch and the owner's
+ * values that still fit, so the words and the dry run read the values its Save runs with. No AI.
+ */
+export async function previewOf(
+  deps: AutomationChanges,
+  spec: unknown,
+  opts: { replaces?: string } = {},
+): Promise<Preview> {
   const engine = engineOf(deps)
+  const kept = await keptOf(engine, spec, opts.replaces)
   let dry: DryRun
   try {
-    dry = await engine.dryRun({ spec })
+    dry = await engine.dryRun({ spec, params: kept })
   } catch (err) {
     if (!(err instanceof AutomationError)) throw err
-    return { summary: null, dryRun: null, needs: [], problems: [...err.problems], exact: [] }
+    const problems = [...err.problems]
+    return { summary: null, dryRun: null, needs: [], problems, parts: [], notes: [], okBox: null }
   }
   // The dry run read it, so it parses.
   const parsed = AutomationSpec.parse(spec)
@@ -142,17 +313,56 @@ export async function previewOf(deps: AutomationChanges, spec: unknown): Promise
     for (const a of parsed.actions) {
       if (!('call' in a) || needs.some((n) => n.action === a.call)) continue
       const may = await deps.mayFor(a.call)
-      if (may !== 'auto') needs.push({ action: a.call, may, step: mayStep(a.call) })
+      if (may !== 'auto') needs.push({ action: a.call, may, step: needStep(a.call, may) })
     }
   }
+  const { targets } = engine
+  // The values a Save would run with: a new one's defaults, a change's kept values over them.
+  const { values } = effectiveParams(parsed, kept)
+  const choices = await choiceLabels(deps, targets, parsed, values)
+  const portalName = deps.portalName ?? ((id: string) => id)
+  const needLines = needs.map((n) => needLine(n, targets, opts.replaces === undefined))
   return {
-    summary: summarize(parsed, engine.targets),
+    summary: summarize(parsed, targets),
     dryRun: dryLine(dry, deps.clock),
     needs,
     problems: [...dry.problems],
-    exact: exactLines(parsed),
+    parts: partLines(parsed, targets, { values, choices }),
+    notes: [
+      ...dryNotes(dry, deps.clock, loopWarnings(parsed)),
+      ...loopNotes(parsed, portalName),
+      ...needLines,
+    ],
+    okBox: okBoxOf(needs, needLines, targets, dry.problems.length > 0),
   }
 }
+
+/**
+ * The "Without asking" box (ADR-0082 decision 5), or null: only for calls that are `ask`, none
+ * `never` (the OK never lifts a Never), and a spec with no problems. Its words name each such
+ * action by its label, in lower case.
+ */
+function okBoxOf(
+  needs: readonly Need[],
+  needLines: readonly string[],
+  targets: Targets,
+  problems: boolean,
+): Preview['okBox'] {
+  if (problems || needs.length === 0 || needs.some((n) => n.may !== 'ask')) return null
+  const labels = needs.map((n) => actionName(n.action, targets.action(n.action)?.contract.label))
+  return {
+    text: `Without asking: this automation may ${labels.join(' and ')} by itself.`,
+    hides: [...needLines],
+  }
+}
+
+/** Whether a Save may give the OK (ADR-0082): every call that isn't `auto` is `ask`. */
+const okLifts = (needs: readonly Need[]): boolean =>
+  needs.length > 0 && needs.every((n) => n.may === 'ask')
+
+/** `previewOf`'s option for a change of the automation `target` names; none for a new one. */
+const replacing = (target: { id: string } | undefined): { replaces?: string } =>
+  target === undefined ? {} : { replaces: target.id }
 
 /** An owner-made automation a change names, as it was when the change was asked. */
 const Target = z.object({
@@ -175,7 +385,12 @@ const Change = z.discriminatedUnion('op', [
 ])
 type Change = z.output<typeof Change>
 
-const stampOf = (v: AutomationView): string => JSON.stringify([v.title, v.spec])
+/**
+ * What a waiting change rests on: the title, the spec and the owner's own values as the card
+ * read them, so a value changed in the hub before the press reads as stale (ADR-0082: the OK is
+ * for the values the card showed).
+ */
+const stampOf = (v: AutomationView): string => JSON.stringify([v.title, v.spec, v.params])
 
 /** The owner-made automation with this number; a portal's default is never one. */
 async function targetOf(engine: ChangeEngine, n: number): Promise<Target> {
@@ -248,14 +463,45 @@ async function freeSlug(engine: ChangeEngine): Promise<string> {
   }
 }
 
-const savedLine = (summary: string, on: boolean, why: string | null, needs: readonly Need[]) => {
-  const step = needs[0]?.step
+/** Where a saved automation lives (#1352): the last words of every saved line. */
+export const WHERE_SAVED = "Find it on the hub's Automations page."
+
+/** The one step the owner takes after a Save for an `ask` call (#1352): its own switch. */
+const SWITCH_STEP = `Switch on "Runs without asking" for it on the hub's Automations page.`
+
+const savedLine = (title: string, on: boolean, why: string | null, needs: readonly Need[]) => {
+  // One way (#1352): the automation's own switch; a Never call has none, and `why` says so.
+  const step = needs.some((n) => n.may === 'ask') ? SWITCH_STEP : undefined
   if (on) {
     return step === undefined
-      ? `Saved: ${summary}. It is on.`
-      : `Saved: ${summary}. It is on, but it won't write until you: ${step}`
+      ? `Saved: ${title}. It is on. ${WHERE_SAVED}`
+      : `Saved: ${title}. It is on, but it won't write until you switch on "Runs without asking" for it on the hub's Automations page.`
   }
-  return `Saved, off: ${why ?? 'it is switched off'}.${step === undefined ? '' : ` ${step}`}`
+  // The step names the page, and says why it is off: no dotted id reaches the owner (#812).
+  if (step !== undefined) return `Saved, switched off: ${title}. ${step}`
+  return `Saved, switched off: ${title}. ${why ?? 'It is switched off'}. ${WHERE_SAVED}`
+}
+
+/** The saved line of one the owner's OK switched on (ADR-0082). */
+const okLine = (title: string): string =>
+  `Saved: ${title}. It is on and runs without asking. ${WHERE_SAVED}`
+
+/**
+ * Switches on one the owner's OK was just given, unless something else stops it: answers the
+ * view and why it is still off, or null.
+ */
+async function switchOn(
+  engine: ChangeEngine,
+  view: AutomationView,
+): Promise<{ view: AutomationView; why: string | null }> {
+  if (view.on) return { view, why: null }
+  try {
+    return { view: await engine.edit(view.id, { on: true }), why: null }
+  } catch (err) {
+    const why = refusal(err)
+    if (why === null) throw err
+    return { view, why }
+  }
 }
 
 /**
@@ -263,8 +509,18 @@ const savedLine = (summary: string, on: boolean, why: string | null, needs: read
  * owner's own (`source: 'owner'`), on when it can run and every call is `auto`, else off with the
  * reason. A changed one keeps its switch unless the new spec can't run. Never throws for what the
  * engine refuses: the refusal is the answer.
+ *
+ * `ok` (ADR-0082): the owner ticked "Without asking" on the item and pressed the desktop list's
+ * Save. Only `automationPlanHooks().apply` passes it, from `Plans.run()`'s `ok`, and never for an
+ * item marked outside; Telegram's Confirm, the hub's question and a proposal never do. With it,
+ * and every call that isn't `auto` set to `ask`, the automation is saved, given the OK and then
+ * switched on. A change saved without it has its OK taken away first, so none is carried over.
  */
-export async function applyChange(deps: AutomationChanges, raw: unknown): Promise<PlanApplied> {
+export async function applyChange(
+  deps: AutomationChanges,
+  raw: unknown,
+  opts: { ok?: boolean } = {},
+): Promise<PlanApplied> {
   const change = Change.parse(raw)
   const engine = engineOf(deps)
   const target = change.op === 'remove' ? change.target : change.replaces
@@ -282,13 +538,18 @@ export async function applyChange(deps: AutomationChanges, raw: unknown): Promis
       return { ok: true, message: `Removed: ${change.target.title}.`, note: 'removed' }
     }
     const { spec, title } = change
-    const preview = await previewOf(deps, spec)
+    const preview = await previewOf(deps, spec, replacing(change.replaces))
     if (preview.problems.length > 0 || preview.summary === null) {
       return { ok: false, message: `Can't be saved: ${preview.problems.join('; ')}` }
     }
     const need = preview.needs[0]
+    // The OK lifts `ask` only: a call set to Never still can't run, so nothing is given for it.
+    const ok = opts.ok === true && okLifts(preview.needs)
     if (change.replaces !== undefined) {
       const { id } = change.replaces
+      // A change never carries the OK over (ADR-0082), even one that left the stamp the same:
+      // taken away before the edit, and given again only for a ticked Save.
+      await engine.takeOk(id, 'replaced')
       let view: AutomationView
       let why: string | null = null
       try {
@@ -299,16 +560,41 @@ export async function applyChange(deps: AutomationChanges, raw: unknown): Promis
         if (why === null) throw err
         view = await engine.edit(id, { title, spec, on: false })
       }
-      deps.log.info({ automation: id, op: 'replace', on: view.on }, 'automation changed on a press')
+      if (ok && why === null) {
+        ;({ view, why } = await switchOn(engine, await engine.giveOk(id, 'desktop')))
+      }
+      deps.log.info(
+        { automation: id, op: 'replace', on: view.on, ok },
+        'automation changed on a press',
+      )
       return {
         ok: true,
-        message: savedLine(preview.summary, view.on, why ?? view.reason, preview.needs),
+        message:
+          ok && view.on
+            ? okLine(title)
+            : savedLine(title, view.on, why ?? view.reason, preview.needs),
         note: view.on ? 'changed, it is on' : 'changed, it is off',
       }
     }
     const slug = await freeSlug(engine)
     let why = need === undefined ? null : `"${need.action}" is set to ${need.may}`
     let view: AutomationView
+    if (ok) {
+      // Made off, given the OK, then switched on: it never runs a moment asking or unasked.
+      const made = await engine.create({ slug, title, spec, on: false, source: 'owner' })
+      ;({ view, why } = await switchOn(engine, await engine.giveOk(made.id, 'desktop')))
+      deps.log.info(
+        { automation: view.id, op: 'save', on: view.on, ok: true },
+        'automation saved on a press',
+      )
+      return {
+        ok: true,
+        message: view.on
+          ? okLine(title)
+          : `Saved, switched off: ${title}. ${why ?? 'It is switched off'}. ${WHERE_SAVED}`,
+        note: view.on ? 'saved, it is on and runs without asking' : 'saved, it is off',
+      }
+    }
     try {
       view = await engine.create({ slug, title, spec, on: why === null, source: 'owner' })
     } catch (err) {
@@ -321,7 +607,7 @@ export async function applyChange(deps: AutomationChanges, raw: unknown): Promis
     deps.log.info({ automation: view.id, op: 'save', on: view.on }, 'automation saved on a press')
     return {
       ok: true,
-      message: savedLine(preview.summary, view.on, why, preview.needs),
+      message: savedLine(title, view.on, why, preview.needs),
       note: view.on ? 'saved, it is on' : 'saved, it is off',
     }
   } catch (err) {
@@ -331,7 +617,20 @@ export async function applyChange(deps: AutomationChanges, raw: unknown): Promis
   }
 }
 
-/** A change in the words a question and a list show: its title, the change and the muted line. */
+const REMOVE_DETAIL = 'It stops running and its run history goes. This can’t be undone.'
+
+/** The heading of a change (#1351): what it does, and to which automation by its title. */
+const headingOf = (change: Change): string =>
+  change.op === 'remove'
+    ? `Remove automation ${String(change.target.n)}: ${change.target.title}`
+    : change.replaces === undefined
+      ? `New automation: ${change.title}`
+      : `Change automation ${String(change.replaces.n)}: ${change.title}`
+
+/**
+ * A change in the words a question shows (#1351): its heading, the spec's parts in words (the
+ * lines a list's item shows, every value in them) and, muted, the lines under them.
+ */
 function describe(
   change: Change,
   preview: Preview | null,
@@ -340,24 +639,23 @@ function describe(
     return {
       title: `Remove automation ${String(change.target.n)}`,
       change: change.target.title,
-      detail: 'It stops running and its run history goes. This can’t be undone.',
+      detail: REMOVE_DETAIL,
     }
   }
-  const needs = (preview?.needs ?? []).map((n) => `Needs: ${n.step}`)
+  const replaced =
+    change.replaces === undefined
+      ? []
+      : [`Replaces automation ${String(change.replaces.n)}: ${change.replaces.title}`]
+  const parts = preview?.parts ?? []
   return {
-    title:
-      change.replaces === undefined
-        ? `Make an automation: ${change.title}`
-        : `Change automation ${String(change.replaces.n)}: ${change.title}`,
-    change: preview?.summary ?? change.title,
-    // The exact parts last, a line each: they are what the press saves.
-    detail: [
-      `Dry run: ${preview?.dryRun ?? 'not tried'}`,
-      ...needs,
-      ...(preview?.exact ?? []),
-    ].join('\n'),
+    title: headingOf(change),
+    change: [...replaced, ...(parts.length === 0 ? [change.title] : parts)].join('\n'),
+    // Never empty: a door draws the muted line whatever it holds.
+    detail: (preview?.notes.length ? preview.notes : [UNSAVED_LINE]).join('\n'),
   }
 }
+
+const UNSAVED_LINE = 'Nothing is saved until Confirm.'
 
 /** Registers the `automation-change` question: Confirm applies it, Cancel and expiry leave it. */
 export function registerAutomationChange(confirms: ConfirmService, deps: AutomationChanges): void {
@@ -370,17 +668,20 @@ export function registerAutomationChange(confirms: ConfirmService, deps: Automat
     RULE_CHANGE_BUTTONS,
     {
       ttlMs: RULE_CHANGE_TTL_MS,
-      hub: (payload) => {
+      hub: async (payload) => {
         const change = Change.parse(payload)
         const d = describe(change, null)
         if (change.op === 'remove') return { title: d.title, change: d.change }
-        // The summary again, from the spec and the contracts alone (no AI), then the spec's
-        // parts with their values, so the hub's press is made on what would run.
+        // The parts in words again, from the spec and the contracts alone (no AI), with the
+        // values its Confirm runs with (a change's kept ones), so the hub's press is made on
+        // what would run.
         const spec = AutomationSpec.safeParse(change.spec)
-        const engine = deps.engine()
-        if (!spec.success || engine === undefined) return { title: d.title, change: d.change }
-        const parts = exactLines(spec.data).join(' · ')
-        return { title: d.title, change: `${summarize(spec.data, engine.targets)} · ${parts}` }
+        if (!spec.success || deps.engine() === undefined) {
+          const exact = spec.success ? ` · ${exactLines(spec.data).join(' · ')}` : ''
+          return { title: d.title, change: `${d.change}${exact}` }
+        }
+        const preview = await previewOf(deps, change.spec, replacing(change.replaces))
+        return { title: d.title, change: preview.parts.join(' · ') }
       },
     },
   )
@@ -398,7 +699,7 @@ export async function askAutomationChange(
   const change = await changeOf(deps, input)
   let preview: Preview | null = null
   if (change.op === 'save') {
-    preview = await previewOf(deps, change.spec)
+    preview = await previewOf(deps, change.spec, replacing(change.replaces))
     if (preview.problems.length > 0) {
       throw new ActionError('refused', `Can't be saved: ${preview.problems.join('; ')}`, 409)
     }
@@ -421,8 +722,10 @@ export async function askAutomationChange(
     change.op === 'save' && change.replaces === undefined && (preview?.needs.length ?? 0) > 0
       ? ' Once confirmed it is saved switched off, and it does not run until the owner takes that step and switches it on.'
       : ''
+  // The step itself is for Silas alone (#1351): the card says where, in the owner's words.
+  const steps = (preview?.needs ?? []).map((n) => ` It needs: ${n.step}`).join('')
   return {
-    preview: `${d.title}. ${d.change}. ${d.detail}${off} Nothing is saved yet: only when the owner presses Confirm within 10 minutes.`,
+    preview: `${d.title}.\n${d.change}\n${d.detail}${steps}${off} Nothing is saved yet: only when the owner presses Confirm within 10 minutes.`,
     confirm: { id, kind: AUTOMATION_CHANGE_KIND, ...d, buttons },
   }
 }
@@ -444,18 +747,76 @@ export function automationPlanHooks(action: string, deps: AutomationChanges): Pl
     if (p === undefined) return {}
     return 'problem' in p ? { problem: p.problem } : { target: p }
   }
+  /** What a call rests on as it joins the list: the automation it names, as it is now. */
+  const pinOf = async (h: ChangeInput): Promise<Target | { problem: string } | undefined> => {
+    const n = h.action === 'remove' ? h.n : h.replaces
+    if (n === undefined) return undefined
+    try {
+      return await targetOf(engineOf(deps), n)
+    } catch (err) {
+      if (!(err instanceof ActionError)) throw err
+      return { problem: err.message }
+    }
+  }
+  /** The call's picture and what its calls need, from the stored input and what was pinned. */
+  const picture = async (
+    h: ChangeInput,
+    target: Target | undefined,
+  ): Promise<{ text: PlanText; needs: Need[] }> => {
+    if (h.action === 'remove') {
+      if (target === undefined) return { text: { lines: [], problem: AUTOMATION_STALE }, needs: [] }
+      const title = headingOf({ op: 'remove', target })
+      return { text: { title, whole: true, lines: [REMOVE_DETAIL] }, needs: [] }
+    }
+    if (h.replaces !== undefined && target === undefined) {
+      return { text: { lines: [], problem: AUTOMATION_STALE }, needs: [] }
+    }
+    const preview = await previewOf(deps, readSpec(h.spec), replacing(target))
+    const title = headingOf({
+      op: 'save',
+      title: h.title,
+      spec: null,
+      ...(target === undefined ? {} : { replaces: target }),
+    })
+    const lines = [
+      ...(target === undefined ? [] : [`Replaces automation ${String(target.n)}: ${target.title}`]),
+      ...preview.parts,
+      ...preview.notes,
+    ]
+    // The lines hold every value a Save runs (a part the words don't hold keeps its JSON), and
+    // the heading its title: the input's rows would say it all again.
+    // The "Without asking" box, never ticked here (ADR-0082 decision 5): the desktop draws it
+    // unticked, and only the owner's tick puts the item in the Save's `ok`.
+    const okBox = preview.okBox === null ? {} : { okBox: preview.okBox }
+    const text: PlanText =
+      preview.problems.length === 0
+        ? { title, whole: true, lines, ...okBox }
+        : { title, lines, problem: `Can't be saved: ${preview.problems.join('; ')}` }
+    return { text, needs: preview.needs }
+  }
   return {
     owns: (name, input) => held(name, input) !== null,
-    pin: async (name, input) => {
+    // A save whose spec has problems, or a change or removal that names no automation of the
+    // owner's own, never joins a list (#1352): Silas is told why at the call.
+    refuse: async (name, input) => {
       const h = held(name, input)
-      const n = h === null ? undefined : h.action === 'remove' ? h.n : h.replaces
-      if (n === undefined) return undefined
+      if (h === null) return null
       try {
-        return await targetOf(engineOf(deps), n)
+        const pin = await pinOf(h)
+        if (pin !== undefined && 'problem' in pin) return pin.problem
+        if (h.action === 'remove') return null
+        const preview = await previewOf(deps, readSpec(h.spec), replacing(pin))
+        return preview.problems.length === 0
+          ? null
+          : `Can't be saved: ${preview.problems.join('; ')}`
       } catch (err) {
         if (!(err instanceof ActionError)) throw err
-        return { problem: err.message }
+        return `Can't be saved: ${err.message}`
       }
+    },
+    pin: async (name, input) => {
+      const h = held(name, input)
+      return h === null ? undefined : await pinOf(h)
     },
     show: async (name, input, pin): Promise<PlanText | null> => {
       const h = held(name, input)
@@ -463,40 +824,43 @@ export function automationPlanHooks(action: string, deps: AutomationChanges): Pl
       const { target, problem } = pinned(pin)
       if (problem !== undefined) return { lines: [], problem }
       try {
-        if (h.action === 'remove') {
-          if (target === undefined) return { lines: [], problem: AUTOMATION_STALE }
-          const d = describe({ op: 'remove', target }, null)
-          return { lines: [`${d.title}: ${d.change}`, d.detail] }
-        }
-        if (h.replaces !== undefined && target === undefined) {
-          return { lines: [], problem: AUTOMATION_STALE }
-        }
-        const preview = await previewOf(deps, readSpec(h.spec))
-        const lines = [
-          ...(target === undefined
-            ? []
-            : [`Replaces automation ${String(target.n)}: ${target.title}`]),
-          ...(preview.summary === null ? [] : [preview.summary]),
-          ...(preview.dryRun === null ? [] : [`Dry run: ${preview.dryRun}`]),
-          ...preview.needs.map((n) => `Needs: ${n.step}`),
-          ...preview.exact,
-        ]
-        return preview.problems.length === 0
-          ? { lines }
-          : { lines, problem: `Can't be saved: ${preview.problems.join('; ')}` }
+        return (await picture(h, target)).text
       } catch (err) {
         if (!(err instanceof ActionError)) throw err
         return { lines: [], problem: `Can't be saved: ${err.message}` }
       }
     },
-    apply: async (name, input, pin) => {
+    // What Silas is told of the held call (#1352): the card's heading and lines, and each step
+    // only the owner takes, so the answer needs no draft and no second read.
+    told: async (name, input) => {
+      const h = held(name, input)
+      if (h === null) return null
+      const { target, problem } = pinned(await pinOf(h))
+      if (problem !== undefined) return null
+      try {
+        const { text, needs } = await picture(h, target)
+        return {
+          ...(text.title === undefined ? {} : { title: text.title }),
+          lines: text.lines,
+          ...(text.problem === undefined ? {} : { problem: text.problem }),
+          ...(needs.length === 0 ? {} : { needs }),
+        }
+      } catch (err) {
+        if (!(err instanceof ActionError)) throw err
+        return null
+      }
+    },
+    // `ok` is the plan's own word (Plans.#execute): the item was ticked "Without asking" on the
+    // desktop's Save and isn't marked outside. A remove has nothing to give it to.
+    apply: async (name, input, pin, _signal, how) => {
       const h = held(name, input)
       if (h === null) return undefined
       const { target, problem } = pinned(pin)
       if (problem !== undefined) return { ok: false, message: problem }
       const names = h.action === 'remove' || h.replaces !== undefined
       if (names && target === undefined) return { ok: false, message: AUTOMATION_STALE }
-      return await applyChange(deps, await changeOf(deps, h, target))
+      const ok = h.action === 'save' && how?.ok === true
+      return await applyChange(deps, await changeOf(deps, h, target), { ok })
     },
   }
 }
