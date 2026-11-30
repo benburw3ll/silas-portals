@@ -266,7 +266,10 @@ interface Part {
  * contracts alone, the same every time; no AI.
  */
 export function partLines(spec: AutomationSpec, targets: Targets, known: PartValues): string[] {
+  /** The params whose value the words say: one only inside a nested input is not one of them. */
+  const rendered = new Set<string>()
   const param = (name: string): { text: string; held: string[] } => {
+    rendered.add(name)
     const label = known.choices?.get(name)
     // A choice shown by its label counts as held: the owner reads which one, not its id.
     if (label !== undefined) return { text: label, held: [] }
@@ -286,6 +289,8 @@ export function partLines(spec: AutomationSpec, targets: Targets, known: PartVal
     if (isParam(v)) return param(String(v.param))
     const nested = (x: unknown) => typeof x === 'object' && x !== null && !isParam(x)
     if (Array.isArray(v) ? v.some(nested) : nested(v)) return { text: '', held: [json(v)] }
+    // An empty list is said, so it never drops out of the words.
+    if (Array.isArray(v) && v.length === 0) return { text: 'none', held: ['none'] }
     if (Array.isArray(v)) {
       const each = v.map(value)
       return { text: each.map((e) => e.text).join(', '), held: each.flatMap((e) => e.held) }
@@ -311,6 +316,8 @@ export function partLines(spec: AutomationSpec, targets: Targets, known: PartVal
       return { words: `at ${at.text}${days}`, held: [...at.held, ...(t.days ?? [])], exact }
     }
     if ('sun' in t) {
+      // A param offset is said below as its minutes, or as not set yet.
+      if (isParam(t.offsetMinutes)) rendered.add(t.offsetMinutes.param)
       const o = isParam(t.offsetMinutes)
         ? known.values[t.offsetMinutes.param]
         : (t.offsetMinutes ?? 0)
@@ -423,35 +430,31 @@ export function partLines(spec: AutomationSpec, targets: Targets, known: PartVal
     limits.push(`at most ${String(spec.maxRunsPerHour)} runs an hour`)
   }
   if (limits.length > 0) lines.push(`Limits: ${limits.join(' · ')}`)
-  // A param no part names never shows its value in the words: its JSON shows the params.
-  const named = new Set(specParams(spec))
-  const unnamed = Object.keys(spec.params).some(
-    (p) => !named.has(p) && known.values[p] !== undefined,
+  // A param whose value no words said (one no part names, or one only inside a nested input,
+  // whose JSON line holds just its name) is shown in the params' JSON, with the values that
+  // apply where they aren't its default.
+  const unsaid = Object.keys(spec.params).filter(
+    (p) => !rendered.has(p) && known.values[p] !== undefined,
   )
-  if (unnamed) lines.push(exactParams(spec))
+  if (unsaid.length > 0) {
+    lines.push(exactParams(spec))
+    const set = unsaid.filter((p) => known.values[p] !== spec.params[p]?.default)
+    if (set.length > 0) {
+      lines.push(`Values: ${json(Object.fromEntries(set.map((p) => [p, known.values[p]])))}`)
+    }
+  }
   return lines
 }
 
-/** The params a spec's parts name, once each. */
-function specParams(spec: AutomationSpec): string[] {
-  const out = new Set<string>()
-  const walk = (v: unknown) => {
-    if (isParam(v)) {
-      out.add(String(v.param))
-      return
-    }
-    if (typeof v !== 'object' || v === null) return
-    for (const x of Array.isArray(v) ? v : Object.values(v)) walk(x)
-  }
-  walk([spec.trigger, spec.conditions, spec.actions])
-  return [...out]
-}
-
-/** A plain value as the owner reads it: a switch as yes or no, nothing as "none". */
+/**
+ * A plain value as the owner reads it: a switch as yes or no, nothing as "none", an empty text as
+ * `""`, so no value ever reads as nothing at all.
+ */
 const said = (v: unknown): string => {
   if (v === true) return 'yes'
   if (v === false) return 'no'
   if (v === null || v === undefined) return 'none'
+  if (v === '') return '""'
   return typeof v === 'string' ? v : typeof v === 'number' ? String(v) : JSON.stringify(v)
 }
 

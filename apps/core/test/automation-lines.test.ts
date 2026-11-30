@@ -169,6 +169,57 @@ describe('partLines (#1351)', () => {
     expect(params.at(-1)).toBe(`Params: ${JSON.stringify(spare.params)}`)
   })
 
+  it('shows a param only a nested input names, and an empty text or list, in the lines', async () => {
+    const { t } = await app()
+    const targets = t.automations?.targets
+    if (targets === undefined) throw new Error('no engine')
+    // The param sits only in nested JSON, whose line holds just its name: its value comes back
+    // in the params' line, and the owner's own value beside it when it isn't the default.
+    const nested = AutomationSpec.parse({
+      ...offAfter({ target: 'Example Room', power: 'on', shade: { hue: { param: 'tone' } } }),
+      params: { ...offAfter().params, tone: { type: 'number', label: 'Tone', default: 9 } },
+    })
+    const shipped = partLines(nested, targets, { values: { room: 'r7', tone: 9 } })
+    expect(shipped).toContain(`Params: ${JSON.stringify(nested.params)}`)
+    expect(shipped.some((l) => l.startsWith('Values: '))).toBe(false)
+    const owned = partLines(nested, targets, { values: { room: 'r7', tone: 5 } })
+    expect(owned.at(-1)).toBe('Values: {"tone":5}')
+
+    // An empty text and an empty list are said, so the part still holds every value.
+    const empty = AutomationSpec.parse(offAfter({ target: '', power: 'on', lights: [] }))
+    const lines = partLines(empty, targets, { values: { room: 'r7' } })
+    expect(lines).toContain('Then: set the glow: target "" · power on · lights none')
+    expect(lines.filter((l) => l.startsWith('Do: '))).toEqual([])
+  })
+
+  it('reads a change with the values its Save runs with: the owner’s kept ones', async () => {
+    const { t, deps } = await app()
+    // The owner's own, with a room of their own picked over the default.
+    const mine = await t.automations?.create({
+      slug: 'mine',
+      title: 'Room off',
+      spec: offAfter(),
+      params: { room: 'r8' },
+      source: 'owner',
+    })
+    const fresh = await previewOf(deps, offAfter())
+    expect(fresh.parts[1]).toBe('Only if: room id is Example Room · on is yes')
+    const change = await previewOf(deps, offAfter(), { replaces: 'core.mine' })
+    expect(change.parts[1]).toBe('Only if: room id is r8 · on is yes')
+
+    // The hub's question for the same change reads the same kept value.
+    const asked = await t.host.call('assistant.automations', {
+      action: 'save',
+      title: 'Room off later',
+      spec: JSON.stringify(offAfter()),
+      replaces: mine?.n,
+    })
+    expect(asked.ok).toBe(true)
+    const [question] = await t.confirms.pendingForHub()
+    expect(question?.change).toContain('room id is r8')
+    expect(question?.change).not.toContain('room id is Example Room')
+  })
+
   it('reads minutes as hours and minutes', () => {
     expect([45, 60, 90, 120, 150].map(duration)).toEqual([
       '45 minutes',

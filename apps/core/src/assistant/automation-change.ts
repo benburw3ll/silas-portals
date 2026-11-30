@@ -16,6 +16,7 @@ import { z } from 'zod'
 import {
   AutomationError,
   effectiveParams,
+  keptParams,
   refusedAction,
   type Targets,
 } from '../automations/checks.ts'
@@ -244,18 +245,36 @@ function dryLine(dry: DryRun, clock: (at: Date) => string): string {
 }
 
 /**
+ * The params a change would run with (#1351): the owner's saved values of the automation it
+ * replaces that still fit the new spec, as `engine.edit()` keeps them; none for a new one, whose
+ * values are its defaults.
+ */
+async function keptOf(
+  engine: ChangeEngine,
+  spec: unknown,
+  replaces: string | undefined,
+): Promise<Record<string, unknown>> {
+  if (replaces === undefined) return {}
+  const parsed = AutomationSpec.safeParse(spec)
+  if (!parsed.success) return {}
+  return keptParams(parsed.data, (await engine.get(replaces))?.params ?? {})
+}
+
+/**
  * The engine's check and dry run of an unsaved spec, its words (#1351) and what its calls still
- * need. `replaces`: it changes one of the owner's own, which keeps its switch. No AI.
+ * need. `replaces`: the id of the owner's own it changes, which keeps its switch and the owner's
+ * values that still fit, so the words and the dry run read the values its Save runs with. No AI.
  */
 export async function previewOf(
   deps: AutomationChanges,
   spec: unknown,
-  opts: { replaces?: boolean } = {},
+  opts: { replaces?: string } = {},
 ): Promise<Preview> {
   const engine = engineOf(deps)
+  const kept = await keptOf(engine, spec, opts.replaces)
   let dry: DryRun
   try {
-    dry = await engine.dryRun({ spec })
+    dry = await engine.dryRun({ spec, params: kept })
   } catch (err) {
     if (!(err instanceof AutomationError)) throw err
     const problems = [...err.problems]
@@ -272,8 +291,8 @@ export async function previewOf(
     }
   }
   const { targets } = engine
-  // The values a Save would run with: an unsaved spec's are its params' defaults.
-  const { values } = effectiveParams(parsed, {})
+  // The values a Save would run with: a new one's defaults, a change's kept values over them.
+  const { values } = effectiveParams(parsed, kept)
   const choices = await choiceLabels(deps, targets, parsed, values)
   const portalName = deps.portalName ?? ((id: string) => id)
   return {
@@ -284,10 +303,14 @@ export async function previewOf(
     parts: partLines(parsed, targets, { values, choices }),
     notes: [
       ...dryNotes(dry, deps.clock),
-      ...needs.map((n) => needLine(n, targets, portalName, opts.replaces !== true)),
+      ...needs.map((n) => needLine(n, targets, portalName, opts.replaces === undefined)),
     ],
   }
 }
+
+/** `previewOf`'s option for a change of the automation `target` names; none for a new one. */
+const replacing = (target: { id: string } | undefined): { replaces?: string } =>
+  target === undefined ? {} : { replaces: target.id }
 
 /** An owner-made automation a change names, as it was when the change was asked. */
 const Target = z.object({
@@ -420,7 +443,7 @@ export async function applyChange(deps: AutomationChanges, raw: unknown): Promis
       return { ok: true, message: `Removed: ${change.target.title}.`, note: 'removed' }
     }
     const { spec, title } = change
-    const preview = await previewOf(deps, spec)
+    const preview = await previewOf(deps, spec, replacing(change.replaces))
     if (preview.problems.length > 0 || preview.summary === null) {
       return { ok: false, message: `Can't be saved: ${preview.problems.join('; ')}` }
     }
@@ -520,23 +543,20 @@ export function registerAutomationChange(confirms: ConfirmService, deps: Automat
     RULE_CHANGE_BUTTONS,
     {
       ttlMs: RULE_CHANGE_TTL_MS,
-      hub: (payload) => {
+      hub: async (payload) => {
         const change = Change.parse(payload)
         const d = describe(change, null)
         if (change.op === 'remove') return { title: d.title, change: d.change }
-        // The parts in words again, from the spec and the contracts alone (no AI), so the hub's
-        // press is made on what would run: a choice by its id here, since this read can't wait.
+        // The parts in words again, from the spec and the contracts alone (no AI), with the
+        // values its Confirm runs with (a change's kept ones), so the hub's press is made on
+        // what would run.
         const spec = AutomationSpec.safeParse(change.spec)
-        const engine = deps.engine()
-        if (!spec.success || engine === undefined) {
+        if (!spec.success || deps.engine() === undefined) {
           const exact = spec.success ? ` · ${exactLines(spec.data).join(' · ')}` : ''
           return { title: d.title, change: `${d.change}${exact}` }
         }
-        const { values } = effectiveParams(spec.data, {})
-        return {
-          title: d.title,
-          change: partLines(spec.data, engine.targets, { values }).join(' · '),
-        }
+        const preview = await previewOf(deps, change.spec, replacing(change.replaces))
+        return { title: d.title, change: preview.parts.join(' · ') }
       },
     },
   )
@@ -554,7 +574,7 @@ export async function askAutomationChange(
   const change = await changeOf(deps, input)
   let preview: Preview | null = null
   if (change.op === 'save') {
-    preview = await previewOf(deps, change.spec, { replaces: change.replaces !== undefined })
+    preview = await previewOf(deps, change.spec, replacing(change.replaces))
     if (preview.problems.length > 0) {
       throw new ActionError('refused', `Can't be saved: ${preview.problems.join('; ')}`, 409)
     }
@@ -626,7 +646,7 @@ export function automationPlanHooks(action: string, deps: AutomationChanges): Pl
     if (h.replaces !== undefined && target === undefined) {
       return { text: { lines: [], problem: AUTOMATION_STALE }, needs: [] }
     }
-    const preview = await previewOf(deps, readSpec(h.spec), { replaces: target !== undefined })
+    const preview = await previewOf(deps, readSpec(h.spec), replacing(target))
     const title = headingOf({
       op: 'save',
       title: h.title,
@@ -657,7 +677,7 @@ export function automationPlanHooks(action: string, deps: AutomationChanges): Pl
         const pin = await pinOf(h)
         if (pin !== undefined && 'problem' in pin) return pin.problem
         if (h.action === 'remove') return null
-        const preview = await previewOf(deps, readSpec(h.spec), { replaces: pin !== undefined })
+        const preview = await previewOf(deps, readSpec(h.spec), replacing(pin))
         return preview.problems.length === 0
           ? null
           : `Can't be saved: ${preview.problems.join('; ')}`
