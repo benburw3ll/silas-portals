@@ -46,8 +46,8 @@ interface Mock {
   chat?: { turns: { who: string; at: string; text: string }[]; plan: unknown }
   /** What a plan's run answers. */
   run?: () => Response
-  /** What a command's run answers, instead of the glowing reply. */
-  command?: () => Response
+  /** What a command's run answers, instead of the glowing reply; one that waits, too. */
+  command?: () => Response | Promise<Response>
 }
 
 const json = (body: unknown, status = 200) =>
@@ -72,8 +72,8 @@ function mockCore(mock: Mock = {}) {
       return Promise.resolve(json({ cleared: true, cancelled: true }))
     }
     if (path === '/v1/commands/run') {
-      const failed = mock.command?.()
-      if (failed !== undefined) return Promise.resolve(failed)
+      const answered = mock.command?.()
+      if (answered !== undefined) return Promise.resolve(answered)
       const { arg } = body as { arg: string }
       return Promise.resolve(
         json({
@@ -416,18 +416,54 @@ describe('the prompt', () => {
     expect(t.field.style.height).toBe(`${String(LINE_H + 12)}px`)
   })
 
-  it('keeps the line after a failure, so nothing typed is lost', async () => {
-    const t = show({
-      plan: () => json({ error: 'ai_cap_reached', message: 'The daily AI cap is reached.' }, 429),
-    })
+  it('empties the field as the line joins the thread, while the turn still runs (#1350)', async () => {
+    let answer: (r: Response) => void = () => undefined
+    const t = show({ plan: () => new Promise<Response>((done) => (answer = done)) })
+    type(t.field, 'add milk to the list')
+    fireEvent.keyDown(t.field, { key: 'Enter' })
+    // The line went up into the thread: the field is empty, and held until the answer.
+    const said = () => within(screen.getByRole('log')).getAllByRole('article')
+    expect(said().map((e) => e.textContent)).toEqual(['add milk to the list'])
+    expect(t.field.value).toBe('')
+    expect(t.field.readOnly).toBe(true)
+    answer(json({ text: 'Milk is on the list.', usd: 0.001, plan: null }))
+    expect(await screen.findByText('Milk is on the list.')).toBeTruthy()
+    expect(t.field.value).toBe('')
+    expect(t.field.readOnly).toBe(false)
+    expect(said()).toHaveLength(2)
+  })
+
+  it('puts the line back in the field after a failure and takes it out of the thread (#1350)', async () => {
+    let answer: (r: Response) => void = () => undefined
+    const t = show({ plan: () => new Promise<Response>((done) => (answer = done)) })
     type(t.field, 'a long day, typed once')
     fireEvent.keyDown(t.field, { key: 'Enter' })
+    expect(t.field.value).toBe('')
+    expect(within(screen.getByRole('log')).getAllByRole('article')).toHaveLength(1)
+    answer(json({ error: 'ai_cap_reached', message: 'The daily AI cap is reached.' }, 429))
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toBe('The daily AI cap is reached.')
+    // The same line is back in the field, so nothing typed is lost, and the field is free again.
     expect(t.field.value).toBe('a long day, typed once')
     expect(t.field.readOnly).toBe(false)
-    // The line is back in the field only: the thread never keeps a turn that did not happen.
+    // The thread never keeps a turn that did not happen.
     expect(within(screen.getByRole('log')).queryAllByRole('article')).toEqual([])
+  })
+
+  it("keeps a slash command's line in the field until the command worked (#1350)", async () => {
+    let answer: (r: Response) => void = () => undefined
+    const t = show({ command: () => new Promise<Response>((done) => (answer = done)) })
+    type(t.field, '/glow 3')
+    await screen.findByRole('list', { name: 'Matching commands' })
+    fireEvent.keyDown(t.field, { key: 'Enter' })
+    // While the command runs its line stays, held, and nothing joins a thread.
+    expect(t.field.value).toBe('/glow 3')
+    expect(t.field.readOnly).toBe(true)
+    expect(screen.queryByRole('log')).toBeNull()
+    answer(json({ text: 'Glowing at three.', buttons: [], photo: null }))
+    expect(await screen.findByText('Glowing at three.')).toBeTruthy()
+    expect(t.field.value).toBe('')
+    expect(t.field.readOnly).toBe(false)
   })
 
   it('says Offline with no core, and sends nothing', async () => {
@@ -658,6 +694,9 @@ describe("Silas's plan in the chat (#976, #1001)", () => {
     type(t.field, 'Make the glow five, not three.')
     // The plan stays while the owner types on.
     expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy()
+    fireEvent.keyDown(t.field, { key: 'Enter', ctrlKey: true })
+    // The field is empty while Silas answers (#1350): a second Ctrl+Enter meanwhile saves nothing.
+    expect(t.field.value).toBe('')
     fireEvent.keyDown(t.field, { key: 'Enter', ctrlKey: true })
     await waitFor(() => {
       expect(t.calls.at(-1)).toEqual({

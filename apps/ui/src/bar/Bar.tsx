@@ -425,17 +425,20 @@ export function Bar({ shell }: { shell: BarShell }) {
   }
 
   /**
-   * One turn of Silas (#975, #1001): the line joins the thread at once, the answer after it, and
-   * the open plan is whatever core says it is now. A failure takes the line back out of the
-   * thread and leaves it in the field.
+   * One turn of Silas (#975, #1001): the line leaves the field as it joins the thread (#1350),
+   * the answer comes after it, and the open plan is whatever core says it is now. A failure takes
+   * the line back out of the thread and puts it back in the field as it was typed, so nothing is
+   * lost; the field is read-only meanwhile, so nothing typed can be overwritten by it.
    */
-  const ask = async (text: string) => {
+  const ask = async (typed: string) => {
+    const text = typed.trim()
     const mine = nextKey()
     setChatOpen(true)
     setShown(null)
     setChatError(null)
     setConfirmNew(false)
     setEntries((now) => [...now, { key: mine, kind: 'owner', text }])
+    setLine('')
     setTurn(mine)
     setBusy('silas')
     try {
@@ -444,9 +447,9 @@ export function Bar({ shell }: { shell: BarShell }) {
       setPlan((before) =>
         a.plan === null ? null : nextPlan(a.plan, a.usd, canSave(before) ? before : null),
       )
-      setLine('')
     } catch (err) {
       setEntries((now) => now.filter((e) => e.key !== mine))
+      setLine(typed)
       setChatError(err instanceof CoreError ? err.message : String(err))
     } finally {
       setBusy(null)
@@ -518,11 +521,14 @@ export function Bar({ shell }: { shell: BarShell }) {
   }
 
   // Wherever the focus is, the field, a box or a button: Ctrl+Enter saves the open plan while
-  // the field is empty (savesPlan), and Escape closes what is above the row and gives the
-  // keyboard back. The line, the thread and the plan stay.
+  // the field is empty (savesPlan) and nothing is answering, and Escape closes what is above the
+  // row and gives the keyboard back. The line, the thread and the plan stay. The field is empty
+  // while Silas works (#1350), so the Ctrl+Enter that sent a correction never also saves the plan
+  // it corrects.
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Enter' && e.ctrlKey && pending !== null && chatShown && savesPlan(line)) {
+      const saving = e.key === 'Enter' && e.ctrlKey && pending !== null && chatShown
+      if (saving && busy === null && savesPlan(line)) {
         e.preventDefault()
         void save(pending)
         return
@@ -559,7 +565,7 @@ export function Bar({ shell }: { shell: BarShell }) {
     // With no core nothing is sent, and the line stays.
     if (offline) return
     if (!slash) {
-      void ask(text)
+      void ask(line)
       return
     }
     const chosen = matches[Math.min(picked, matches.length - 1)]
