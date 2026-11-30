@@ -423,6 +423,8 @@ export async function testApp(
     },
     log,
   })
+  // Portals' and automations' calls audited as in core (#157), and the owner's OK (ADR-0082).
+  const audit = new CallAudit(db)
   const host = new PluginHost(registry, {
     bus,
     log,
@@ -432,6 +434,9 @@ export async function testApp(
     secrets,
     alerts,
     proposals,
+    audit,
+    // An automation's OK (ADR-0082), read from the engine at each call, as core wires it.
+    automationOk: async (id) => (automations === undefined ? false : await automations.okHolds(id)),
     // ctx.memory (#151): a portal's own facts while its memory is on, read afresh as core does.
     memory: (portal) =>
       portalMemory(
@@ -587,6 +592,8 @@ export async function testApp(
       profile: () => profile.get(),
       log,
       ...(opts.now === undefined ? {} : { now: opts.now }),
+      mayFor: (name) => host.mayFor(name),
+      audit,
     })
     await automations.start(delivery)
   }
@@ -664,7 +671,7 @@ export async function testApp(
         }),
     daily,
     // Mounted as in core, so the route walk reaches /v1/audit too (#312).
-    audit: new CallAudit(db),
+    audit,
     ...(automations === undefined ? {} : { automations }),
     proposals,
     quiet: new QuietSwitch(db),

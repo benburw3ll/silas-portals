@@ -56,6 +56,8 @@ export interface AutomationRow {
   skips: Skips
   lastSkipAt: string | null
   lastSkipReason: SkipReason | null
+  /** The owner's OK as given (ADR-0082): the stamp it covers, or null with none. */
+  okStamp: string | null
 }
 
 export type TriggerKind = 'event' | 'schedule' | 'at' | 'sun' | 'answer'
@@ -213,6 +215,7 @@ function fromRaw(r: Raw): AutomationRow {
     },
     lastSkipAt: r.lastSkipAt,
     lastSkipReason: isReason(r.lastSkipReason) ? r.lastSkipReason : null,
+    okStamp: r.okStamp,
   }
 }
 
@@ -278,6 +281,19 @@ export class AutomationStore {
       .update(automations)
       .set({ ...fields, updatedAt: at.toISOString() })
       .where(eq(automations.key, id))
+  }
+
+  /**
+   * Writes or clears the owner's OK (ADR-0082), in one statement: only the engine's giveOk() and
+   * takeOk() call it. `update()` never touches it, so no other write gives or carries it.
+   */
+  async setOk(id: string, stamp: string | null): Promise<boolean> {
+    const done = await this.#db.orm
+      .update(automations)
+      .set({ okStamp: stamp })
+      .where(eq(automations.key, id))
+      .returning({ id: automations.id })
+    return done.length > 0
   }
 
   /**

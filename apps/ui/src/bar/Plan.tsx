@@ -41,6 +41,14 @@ const TextShow = z.object({
   whole: z.literal(true).optional().catch(undefined),
   lines: z.array(z.string()),
   problem: z.string().optional(),
+  /**
+   * The "Without asking" box (ADR-0082): core's words for it and the lines a tick makes untrue.
+   * Drawn unticked; never for an item marked outside, and core gives no OK to one anyway.
+   */
+  okBox: z
+    .object({ text: z.string(), hides: z.array(z.string()) })
+    .optional()
+    .catch(undefined),
 })
 type TextShow = z.infer<typeof TextShow>
 
@@ -101,6 +109,8 @@ export interface PlanState {
   expires: string
   items: PlanItem[]
   ticked: readonly number[]
+  /** The items whose "Without asking" box the owner ticked (ADR-0082); none by default. */
+  ok?: readonly number[]
   saving: boolean
   /** Each kept item's result after a Save; null before one. */
   results: ReadonlyMap<number, { ok: boolean; message: string }> | null
@@ -139,6 +149,25 @@ export const headingOf = (item: Pick<PlanItem, 'show' | 'line' | 'label'>): stri
   item.line ??
   item.label
 
+/**
+ * An item's "Without asking" box (ADR-0082), or null: never for one marked outside or one that
+ * already ran.
+ */
+export const okBoxOf = (
+  item: Pick<PlanItem, 'show' | 'outside' | 'done'>,
+): { text: string; hides: string[] } | null =>
+  item.show !== undefined && 'lines' in item.show && item.outside !== true && item.done !== true
+    ? (item.show.okBox ?? null)
+    : null
+
+/** The ticked boxes a Save sends as `ok` (ADR-0082): only of items it keeps, in order. */
+export const okOf = (plan: Pick<PlanState, 'ok' | 'ticked' | 'items'>): number[] =>
+  (plan.ok ?? [])
+    .filter(
+      (n) => plan.ticked.includes(n) && plan.items.some((i) => i.n === n && okBoxOf(i) !== null),
+    )
+    .sort((a, b) => a - b)
+
 /** Whether core's words hold all the item's input runs (#1351), so its rows aren't drawn. */
 const wholeWords = (item: Pick<PlanItem, 'show'>): boolean =>
   item.show !== undefined && 'lines' in item.show && item.show.whole === true
@@ -162,6 +191,8 @@ export function nextPlan(plan: OpenPlan, usd: number, before: PlanState | null):
     ticked: waiting(plan.items)
       .filter((i) => !known.has(i.n) || kept.has(i.n))
       .map((i) => i.n),
+    // A "Without asking" box keeps its tick while its item is still there; a new one starts off.
+    ok: (before?.ok ?? []).filter((n) => plan.items.some((i) => i.n === n && okBoxOf(i) !== null)),
     saving: false,
     results: null,
     gone: false,
@@ -241,12 +272,15 @@ export function byPortal(items: readonly PlanItem[]): { name: string; items: Pla
 export function PlanView({
   plan,
   onTick,
+  onOk,
   onSave,
   onCancel,
   onDismiss,
 }: {
   plan: PlanState
   onTick?: (n: number, ticked: boolean) => void
+  /** An item's "Without asking" box ticked or unticked (ADR-0082). */
+  onOk?: (n: number, ticked: boolean) => void
   onSave?: () => void
   onCancel?: () => void
   /** For a plan that is gone: takes it off the page. */
@@ -317,7 +351,21 @@ export function PlanView({
                       )
                     )}
                   </label>
-                  <ItemInput item={item} />
+                  <ItemInput
+                    item={item}
+                    // Only while it can still be saved: a tick is the owner's, and only theirs.
+                    {...(results === null && !plan.gone && okBoxOf(item) !== null
+                      ? {
+                          ok: {
+                            ticked: (plan.ok ?? []).includes(item.n),
+                            disabled: !ticked || plan.saving,
+                            onChange: (on: boolean) => {
+                              onOk?.(item.n, on)
+                            },
+                          },
+                        }
+                      : {})}
+                  />
                 </div>
               )
             })}
@@ -401,7 +449,14 @@ function Words({ show }: { show: TextShow }) {
  * What an item would change, then its input, every field shown: a long value wraps and is never
  * cut. The words above the rows are core's or the portal's; the rows are what runs.
  */
-function ItemInput({ item }: { item: PlanItem }) {
+function ItemInput({
+  item,
+  ok,
+}: {
+  item: PlanItem
+  /** Its "Without asking" box, while the plan can still be saved (ADR-0082). */
+  ok?: { ticked: boolean; disabled: boolean; onChange: (on: boolean) => void }
+}) {
   // The tiles read better as tiles than as rows of ids; they are the same list.
   if (item.show !== undefined && 'tiles' in item.show) return <Tiles show={item.show} />
   // The line is the item's heading; the rows stay unless it, or core's words below it, say all
@@ -410,16 +465,32 @@ function ItemInput({ item }: { item: PlanItem }) {
   const said = item.covers === true || wholeWords(item)
   const rows = said && item.outside !== true ? [] : inputRows(item.input)
   const shown = shownOf(item)
+  const box = ok === undefined ? null : okBoxOf(item)
+  // Ticked, the need's "Saved switched off" line is no longer what the Save does.
+  const hidden = new Set(box !== null && ok?.ticked === true ? box.hides : [])
   const words =
     item.show === undefined
       ? undefined
       : {
-          lines: item.show.lines.map(shown),
+          lines: item.show.lines.filter((l) => !hidden.has(l)).map(shown),
           ...(item.show.problem === undefined ? {} : { problem: shown(item.show.problem) }),
         }
   return (
     <>
       {words !== undefined && <Words show={words} />}
+      {box !== null && ok !== undefined && (
+        <label className={styles.words}>
+          <input
+            type="checkbox"
+            checked={ok.ticked}
+            disabled={ok.disabled}
+            onChange={(e) => {
+              ok.onChange(e.currentTarget.checked)
+            }}
+          />{' '}
+          {box.text}
+        </label>
+      )}
       {rows.length > 0 && (
         <dl className={styles.input}>
           {rows.map((row, i) => (

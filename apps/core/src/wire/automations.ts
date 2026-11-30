@@ -15,6 +15,7 @@ import { NudgeEngine, nudgeAlerts } from '../nudges/engine.ts'
 import type { LockState } from '../nudges/light-rule.ts'
 import { NudgeOwnerActions } from '../nudges/owner-actions.ts'
 import { lockReadiness, NudgeSettingsStore } from '../nudges/settings.ts'
+import type { CallAudit } from '../plugins/audit.ts'
 import type { PluginHost } from '../plugins/host.ts'
 import type { PluginRegistry } from '../plugins/registry.ts'
 import type { ProposalService } from '../proposals/service.ts'
@@ -55,6 +56,8 @@ export interface AutomationsWiring {
     host: PluginHost
     alerts: AlertService
     proposals: Pick<ProposalService, 'propose'>
+    /** Where the owner's OK is audited as it is given and taken away (ADR-0082). */
+    audit: Pick<CallAudit, 'record'>
   }) => Engines
 }
 
@@ -159,12 +162,15 @@ export function wireAutomations(
     nudgeDefs,
     ownerActions,
     ownActions,
-    engines: ({ host, alerts, proposals }) => {
+    engines: ({ host, alerts, proposals, audit }) => {
       // Automations (#109): defaults upserted and events followed once delivery starts.
       const automations = new AutomationEngine({
         db,
         registry,
         host,
+        // A view's `ask` calls, and the OK's audit rows (ADR-0082).
+        mayFor: (name) => host.mayFor(name),
+        audit,
         // A `nudge` action (#525) goes to the one nudge engine, made next.
         nudges: deps.nudges,
         alerts,

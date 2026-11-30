@@ -648,6 +648,13 @@ export const AutomationView = z.object({
   lastRun: z.object({ at: z.string(), outcome: z.enum(RUN_OUTCOMES) }).nullable(),
   /** Each choice param's read-only `from` action, as core checked it. */
   choicesFrom: z.record(z.string(), z.string()),
+  /**
+   * The owner's OK for its own calls (ADR-0082): held, lapsed once its spec or a value that
+   * applies changed, or none.
+   */
+  ok: z.enum(['held', 'lapsed', 'none']).catch('none'),
+  /** Its calls whose action is set to ask: what the OK lets it do by itself. */
+  asks: z.array(z.string()).catch([]),
 })
 export type AutomationView = z.output<typeof AutomationView>
 export const AutomationsView = z.object({ automations: z.array(AutomationView) })

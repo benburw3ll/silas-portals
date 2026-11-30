@@ -160,6 +160,12 @@ export const PlanText = z.object({
   whole: z.literal(true).optional(),
   lines: z.array(z.string()),
   problem: z.string().optional(),
+  /**
+   * The "Without asking" box (ADR-0082 decision 5): its words, and the lines a tick makes untrue
+   * (a need's "Saved switched off"). Drawn unticked; never for an item marked outside, which a
+   * Save never gives the OK to whatever its request says.
+   */
+  okBox: z.object({ text: z.string(), hides: z.array(z.string()) }).optional(),
 })
 export type PlanText = z.output<typeof PlanText>
 
@@ -200,12 +206,15 @@ export interface PlanOwn {
   /**
    * Applies the call as the owner's Save, after checking that what was pinned still holds;
    * undefined when the call is none of these, and it runs through the plugin host as ever.
+   * `how.ok` (ADR-0082): the owner ticked its "Without asking" box on the desktop's Save, and
+   * the item isn't marked outside; false for every other press.
    */
   apply: (
     action: string,
     input: unknown,
     pin: unknown,
     signal: AbortSignal,
+    how?: { ok: boolean },
   ) => Promise<PlanApplied | undefined>
 }
 
@@ -327,14 +336,21 @@ export function ownOf(...parts: readonly PlanOwn[]): PlanOwn {
       }
       return null
     },
-    apply: async (action, input, pin, signal) => {
+    apply: async (action, input, pin, signal, how) => {
       for (const p of parts) {
-        const applied = await p.apply(action, input, pin, signal)
+        const applied = await p.apply(action, input, pin, signal, how)
         if (applied !== undefined) return applied
       }
       return undefined
     },
   }
+}
+
+/** Core's picture with no "Without asking" box (ADR-0082): for an item marked outside. */
+function withoutOkBox(text: PlanText): PlanText {
+  const rest = { ...text }
+  delete rest.okBox
+  return rest
 }
 
 /** One line of at most PLAN_LINE_CHARS, with no angle brackets; '' for none. */
@@ -458,7 +474,10 @@ export class Plans {
           waits ? (own?.show(c.action, c.input, c.pin).catch(none) ?? null) : null,
           describe?.(c.action, c.input).catch(none) ?? null,
         ])
-        const show = mine ?? (waits ? await other?.(c.action, c.input).catch(none) : null)
+        const picture = mine ?? (waits ? await other?.(c.action, c.input).catch(none) : null)
+        // An item that may come from text the owner didn't type gets no "Without asking" box
+        // (ADR-0082 decision 5); its Save never gives the OK either (#execute).
+        const show = c.outside === true && mine !== null ? withoutOkBox(mine) : picture
         const said = lineOf(line)
         return {
           n: c.n,
@@ -668,6 +687,12 @@ export class Plans {
     keep: readonly number[],
     signal: AbortSignal,
     only?: PlanChat,
+    /**
+     * The kept items whose "Without asking" box the owner ticked (ADR-0082): the desktop's Save
+     * alone passes it (`POST /v1/commands/plan/:id/run`). A number not kept runs nothing, so it
+     * gives nothing; an item marked outside never gets it (#execute).
+     */
+    ok: readonly number[] = [],
   ): Promise<PlanResult[]> {
     const found = await this.#found(id, only)
     if (found === undefined) throw new PlanError('unknown_plan')
@@ -680,7 +705,7 @@ export class Plans {
     // A row's calls never change, so the claimed row holds what was read above; what runs is
     // the row this press claimed all the same.
     const claimed = this.#payload(await this.#claim(id, 'done')) ?? found.payload
-    return await this.#execute(id, claimed, kept, signal)
+    return await this.#execute(id, claimed, kept, signal, new Set(ok.filter((n) => kept.has(n))))
   }
 
   /**
@@ -708,6 +733,8 @@ export class Plans {
     payload: Payload,
     kept: ReadonlySet<number>,
     signal: AbortSignal,
+    /** The kept items the owner ticked "Without asking" for (ADR-0082); none from Telegram. */
+    ok: ReadonlySet<number> = new Set(),
   ): Promise<PlanResult[]> {
     const t0 = performance.now()
     // The press is the owner's answer, whatever the items come to: kept first (#1200).
@@ -737,13 +764,16 @@ export class Plans {
       // as a call through the host is (#202), so a Save cut off halfway is told to the owner.
       const own = this.#deps.own
       if (own?.owns(call.action, call.input) === true) {
+        // The owner's tick gives the OK (ADR-0082), decided here from the stored call: an item
+        // that may come from text the owner didn't type never gets it, whatever the press said.
+        const how = { ok: ok.has(n) && call.outside !== true }
         let mine: PlanApplied
         try {
           mine = await this.#deps.host.watched(
             { action: call.action, label: call.label, writes: true },
             signal,
             async () =>
-              (await own.apply(call.action, call.input, call.pin, signal)) ?? {
+              (await own.apply(call.action, call.input, call.pin, signal, how)) ?? {
                 ok: false,
                 message: 'Not saved: ask me again.',
               },
@@ -792,6 +822,7 @@ export class Plans {
         actions: waiting.filter((c) => kept.has(c.n)).map((c) => c.action),
         kept: kept.size,
         left: waiting.length - kept.size,
+        withoutAsking: waiting.filter((c) => ok.has(c.n) && c.outside !== true).length,
         failed: results.filter((r) => !r.ok).length,
         ms: Math.round(performance.now() - t0),
       },

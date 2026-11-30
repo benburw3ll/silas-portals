@@ -191,6 +191,12 @@ export const callerOf = (ctx: PluginContext): Caller | undefined => SERVED.get(c
  */
 const UNATTENDED_CALLERS: ReadonlySet<CallerKind> = new Set(['automation', 'nudge', 'core'])
 
+/** The guard's answer for an automation's own `ask` call that its OK lets through (ADR-0082). */
+const UNDER_OK = Symbol('under the owner’s OK')
+
+/** The audit row's outcome for a call that ran under its automation's OK (ADR-0082 decision 8). */
+export const RAN_UNDER_OK = 'ok:under-ok'
+
 /** Chains whose contexts get no AI (ADR-0026): Silas or an automation does the thinking. */
 const NO_AI_CHAINS: ReadonlySet<CauseKind> = new Set(['assistant', 'mcp', 'automation'])
 
@@ -472,6 +478,7 @@ export class PluginHost {
   readonly #nudges: (() => Pick<NudgeEngine, 'startRun' | 'switchedOn'> | undefined) | null
   readonly #extra: readonly ActionSource[]
   readonly #audit: CallAudit | null
+  readonly #automationOk: (id: string) => Promise<boolean>
   readonly #ownerMay: (action: string, portal?: string) => Promise<May | undefined>
   readonly #ownerWants: (portal: string) => Promise<Record<string, unknown>>
   readonly #memoryOn: (portal: string) => Promise<boolean>
@@ -522,6 +529,11 @@ export class PluginHost {
       /** Where portals' and automations' calls are audited (#157); nowhere when not given. */
       audit?: CallAudit
       /**
+       * Whether an automation's OK holds now (ADR-0082), from the engine made after the host and
+       * read at each call; no automation holds one when not given.
+       */
+      automationOk?: (id: string) => Promise<boolean>
+      /**
        * The owner's `may` for an action (ADR-0025), read afresh; the shipped one when unset. With
        * `portal`, the value that portal's master holds for core's action it names (ADR-0037).
        */
@@ -557,6 +569,7 @@ export class PluginHost {
     this.#nudges = deps.nudges ?? null
     this.#extra = deps.extraActions ?? []
     this.#audit = deps.audit ?? null
+    this.#automationOk = deps.automationOk ?? (() => Promise.resolve(false))
     this.#ownerMay = deps.ownerMay ?? (() => Promise.resolve(undefined))
     this.#ownerWants =
       deps.ownerWants ??
@@ -761,17 +774,24 @@ export class PluginHost {
       : caller?.kind === 'core'
         ? { ...(opts.cause ?? freshCause('job')), kind: 'job' as const }
         : opts.cause
-    const outcome = await this.#call(name, input, cause === undefined ? opts : { ...opts, cause })
+    const seen = { underOk: false }
+    const outcome = await this.#call(
+      name,
+      input,
+      cause === undefined ? opts : { ...opts, cause },
+      seen,
+    )
     if (portal || ownersOnly) {
       const writes = this.action(name)?.contract.mutates ?? false
       if (writes || !outcome.ok) {
         // Metadata only, never the input (ADR-0026, ADR-0037 condition 9, ADR-0068 condition 9).
+        // A call that ran under its automation's OK says so (ADR-0082 decision 8).
         await this.#record({
           at: this.#now().toISOString(),
           callerKind: caller?.kind ?? 'none',
           callerId: caller?.id ?? 'none',
           action: this.registry.resolveAction(name),
-          outcome: outcome.ok ? 'ok' : outcome.error,
+          outcome: outcome.ok ? (seen.underOk ? RAN_UNDER_OK : 'ok') : outcome.error,
           ms: Math.round(performance.now() - t0),
           causeId: cause?.origin ?? 'none',
           depth: cause?.depth ?? 0,
@@ -781,7 +801,13 @@ export class PluginHost {
     return outcome
   }
 
-  async #call(name: string, input: unknown, opts: CallOptions): Promise<ActionOutcome> {
+  async #call(
+    name: string,
+    input: unknown,
+    opts: CallOptions,
+    /** Set when the guard let the call through under its automation's OK (ADR-0082). */
+    seen: { underOk: boolean },
+  ): Promise<ActionOutcome> {
     const { caller, cause } = opts
     const found = this.#find(name)
     // An internal action answers anyone but core's own code (no caller is no one's) exactly as
@@ -821,7 +847,8 @@ export class PluginHost {
     const { contract } = action
     if (caller !== undefined && cause !== undefined && PORTAL_CALLERS.has(caller.kind)) {
       const refused = await this.#guard(action, caller, cause)
-      if (refused !== null) return refused
+      if (refused === UNDER_OK) seen.underOk = true
+      else if (refused !== null) return refused
     }
     const parsed = contract.input.safeParse(input)
     if (!parsed.success) {
@@ -842,9 +869,14 @@ export class PluginHost {
    * What refuses a portal's, an automation's or a nudge's call before it runs (ADR-0026), or
    * null: past the depth limit, `loop`; a portal's write in a chain a job or a listener began,
    * `needs_ok`; otherwise the target's `may`: `never` refuses, `ask` runs only in a chain the
-   * owner started, and never for an automation or a nudge.
+   * owner started, and never for a nudge, nor for an automation but its own call while the
+   * owner's OK for it holds (UNDER_OK, ADR-0082).
    */
-  async #guard(action: ActionImpl, caller: Caller, cause: Cause): Promise<ActionOutcome | null> {
+  async #guard(
+    action: ActionImpl,
+    caller: Caller,
+    cause: Cause,
+  ): Promise<ActionOutcome | null | typeof UNDER_OK> {
     const { name, mutates } = action.contract
     if (cause.depth > MAX_DEPTH) {
       this.#log.warn({ action: name, caller: caller.id, depth: cause.depth }, 'call refused: loop')
@@ -877,7 +909,22 @@ export class PluginHost {
     // An automation's or a nudge's call is never the owner's own click, even when the event it
     // runs on came from one (#109, #145): an `ask` write waits for the OK flow (#143).
     const owners = !UNATTENDED_CALLERS.has(caller.kind) && OWNER_CHAINS.has(cause.kind)
-    return may === 'ask' && !owners ? needsOk : null
+    if (may !== 'ask' || owners) return null
+    // The one exemption (ADR-0082 decision 6), after every check above as before: the call is
+    // an automation's own, on an `ask` action, and the engine says its OK holds now, against a
+    // stamp computed at this call. Anything it starts further down is another caller's call.
+    if (caller.kind === 'automation' && (await this.#okHolds(caller.id))) return UNDER_OK
+    return needsOk
+  }
+
+  /** Whether an automation's OK holds now; a read that fails is no OK. */
+  async #okHolds(id: string): Promise<boolean> {
+    try {
+      return await this.#automationOk(id)
+    } catch (err) {
+      this.#log.warn({ automation: id, error: (err as Error).name }, "couldn't read an OK; asking")
+      return false
+    }
   }
 
   /**

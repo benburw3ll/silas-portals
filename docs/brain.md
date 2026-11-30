@@ -65,7 +65,7 @@ The last few turns of chat memory go before it as plain text (step 7).
 
 A tool is a portal's action, run through `PluginHost.call()` in `plugins/host.ts` as an assistant call: its input is checked against the contract, and any AI call inside it is refused. Silas thinks; tools only return data.
 
-A tool's `may` comes from the portal master (`mayOf()` in `masters/masters.ts`). `never` isn't offered. `ask` runs in a turn the owner started, and the master's text tells Silas to wait for an OK unless the message asked for it. `auto` runs. A change a portal ships as `auto` reads as `ask` until the owner makes it `auto`.
+A tool's `may` comes from the portal master (`mayOf()` in `masters/masters.ts`). `never` isn't offered. `ask` runs in a turn the owner started, and the master's text tells Silas to wait for an OK unless the message asked for it. `auto` runs. A change a portal ships as `auto` reads as `ask` until the owner makes it `auto`. One automation may hold the owner's OK (ADR-0082): its own calls on an `ask` action then run with nobody watching, while a hash of its spec and the values that apply still matches (`okStamp()`, `okHolds()` in `automations/engine.ts`, asked by the host's `#guard()`). Only the desktop list's Save with its "Without asking" box ticked and the hub's "Runs without asking" switch give it; Silas, a proposal, a portal and Telegram never do, and `never` still refuses.
 
 Some changes are held: Claude gets "held" and why.
 

@@ -40,6 +40,7 @@ import { LightMarkdown } from './markdown.tsx'
 import {
   cost,
   nextPlan,
+  okOf,
   OpenPlan,
   PlanAnswer,
   PlanRun,
@@ -469,10 +470,13 @@ export function Bar({ shell }: { shell: BarShell }) {
   const save = async (p: PlanState) => {
     if (p.saving || p.ticked.length === 0) return
     const keep = [...p.ticked].sort((a, b) => a - b)
+    // The kept items the owner ticked "Without asking" for (ADR-0082): their tick, sent as is.
+    const ok = okOf(p)
     patchPlan(p.id, (now) => ({ ...now, saving: true, error: null }))
     try {
       const path = `/v1/commands/plan/${String(p.id)}/run`
-      const { results } = await client.request('POST', path, PlanRun, { body: { keep } })
+      const body = ok.length === 0 ? { keep } : { keep, ok }
+      const { results } = await client.request('POST', path, PlanRun, { body })
       // Its results show in the thread, and the panel goes.
       const saved: PlanState = {
         ...p,
@@ -718,6 +722,14 @@ export function Bar({ shell }: { shell: BarShell }) {
                   ticked: ticked
                     ? [...p.ticked.filter((t) => t !== n), n]
                     : p.ticked.filter((t) => t !== n),
+                }))
+              }}
+              onOk={(n, on) => {
+                patchPlan(plan.id, (p) => ({
+                  ...p,
+                  ok: on
+                    ? [...(p.ok ?? []).filter((t) => t !== n), n]
+                    : (p.ok ?? []).filter((t) => t !== n),
                 }))
               }}
               onSave={() => void save(plan)}

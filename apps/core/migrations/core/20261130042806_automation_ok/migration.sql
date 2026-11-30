@@ -1,0 +1,1 @@
+ALTER TABLE `automations` ADD `ok_stamp` text;

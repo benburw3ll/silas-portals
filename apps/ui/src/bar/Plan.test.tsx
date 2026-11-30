@@ -51,3 +51,26 @@ describe('a plan item core says whole (#1351)', () => {
     expect(screen.getByText('See, switch and make automations')).toBeTruthy()
   })
 })
+
+describe('the "Without asking" box (#1353, ADR-0082)', () => {
+  const box = { text: 'Without asking: this automation may set the glow by itself.', hides: [] }
+  const asking = (more: Partial<PlanItem> = {}) =>
+    automation({
+      show: { whole: true, lines: ['Then: set the glow'], okBox: box },
+      ...more,
+    })
+
+  it('shows unticked for an item with an ask call', () => {
+    draw(asking())
+    const check = screen.getByRole('checkbox', { name: /Without asking/ })
+    expect((check as HTMLInputElement).checked).toBe(false)
+  })
+
+  it('is not drawn for an item marked outside, nor for one core gives no box (a Never call)', () => {
+    draw(asking({ outside: true }))
+    expect(screen.queryByRole('checkbox', { name: /Without asking/ })).toBeNull()
+    cleanup()
+    draw(automation({ show: { whole: true, lines: ['Then: hum a tune'] } }))
+    expect(screen.queryByRole('checkbox', { name: /Without asking/ })).toBeNull()
+  })
+})

@@ -814,6 +814,58 @@ describe("Silas's plan in the chat (#976, #1001)", () => {
     })
   })
 
+  it('sends a ticked "Without asking" box in the Save’s ok, and only then (#1353)', async () => {
+    const need =
+      'Saved switched off: "Set the glow" is set to ask. Set it to Auto on the Example Portal page in the hub.'
+    const t = await planned({
+      plan: () =>
+        json({
+          text: 'It is on the list.',
+          usd: 0.004,
+          plan: {
+            id: 7,
+            expires: '2030-01-01T10:10:00.000Z',
+            items: [
+              {
+                n: 1,
+                portal: 'assistant',
+                portalName: 'Silas',
+                action: 'assistant.automations',
+                label: 'See, switch and make automations',
+                input: { action: 'save', title: 'Glow by itself', spec: '{}' },
+                show: {
+                  title: 'New automation: Glow by itself',
+                  whole: true,
+                  lines: [
+                    'When: a synthetic room’s glow goes on or off',
+                    'Then: set the glow',
+                    need,
+                  ],
+                  okBox: {
+                    text: 'Without asking: this automation may set the glow by itself.',
+                    hides: [need],
+                  },
+                },
+              },
+            ],
+          },
+        }),
+    })
+    const box = within(t.plan).getByRole('checkbox', { name: /Without asking/ })
+    // Never ticked for the owner; ticking it hides the line it makes untrue.
+    expect((box as HTMLInputElement).checked).toBe(false)
+    expect(within(t.plan).getByText(need)).toBeTruthy()
+    fireEvent.click(box)
+    expect(within(t.plan).queryByText(need)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => {
+      expect(t.calls.at(-1)).toEqual({
+        path: '/v1/commands/plan/7/run',
+        body: { keep: [1], ok: [1] },
+      })
+    })
+  })
+
   it('says in words what an item changes, above the input that runs (#992, #293, #1054)', async () => {
     const item = (n: number, more: object) => ({
       n,

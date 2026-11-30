@@ -41,6 +41,8 @@ export interface HostDeps {
   memory: (portal: string) => PluginMemory
   /** ctx.nudges (#525): the one engine, made after the host, read when a portal starts a nudge. */
   nudges: () => Pick<NudgeEngine, 'startRun' | 'switchedOn'> | undefined
+  /** Whether an automation's OK holds now (ADR-0082), from the engine made after the host. */
+  automationOk: (id: string) => Promise<boolean>
   /** The actions that are no portal's, in this order: Silas's own, then the owner's lock rules. */
   extraActions: readonly ActionSource[]
 }
@@ -169,6 +171,7 @@ function wireHost(
     nudges: deps.nudges,
     extraActions: deps.extraActions,
     audit,
+    automationOk: deps.automationOk,
     // Read afresh for each call, like the assistant does per message (ADR-0025).
     // Core's action a portal names (ADR-0037) reads it from that portal's master.
     ownerMay: async (action, portal) => {
