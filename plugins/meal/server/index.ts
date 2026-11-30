@@ -823,7 +823,7 @@ export function mealPlugin() {
    * a day nobody logged gets its record here, and its meal_training row moves into it. A day of
    * the week in progress keeps the week's tick in step, so the week's export says the same.
    */
-  async function tickDay(ctx: PluginContext, date: string, id: string, done: boolean) {
+  async function tickDayNow(ctx: PluginContext, date: string, id: string, done: boolean) {
     const s = await readState(ctx)
     const today = dayDate(s.week, s.cur)
     reachable(date, today, s.cur)
@@ -865,6 +865,17 @@ export function mealPlugin() {
           ]),
     ])
     ctx.log.info({ done, late: ended === undefined }, 'past day ticked')
+  }
+
+  // Per core process: a day's ticks one at a time. A past day's tick is worked out from the
+  // record it reads, so two at once (two circles tapped quickly, or the widget and Silas) would
+  // build on the same record and the later write would undo the earlier tick, or a day nobody
+  // logged would get two records.
+  let ticking: Promise<unknown> = Promise.resolve()
+  const tickDay = (ctx: PluginContext, date: string, id: string, done: boolean): Promise<void> => {
+    const run = ticking.then(() => tickDayNow(ctx, date, id, done))
+    ticking = run.catch(() => undefined)
+    return run
   }
 
   /** /check's words on a day already ended (meal.check with a date). */

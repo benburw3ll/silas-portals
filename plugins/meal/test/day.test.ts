@@ -185,6 +185,23 @@ describe('meal.tick on a day already ended', () => {
   })
 })
 
+describe('two ticks at once', () => {
+  it('both land on a day nobody logged, in one record', async () => {
+    const s = await setup()
+    const TUE = '2026-03-03'
+    const tue = await s.day(TUE)
+    await Promise.all([
+      s.tick(TUE, idOf(tue, 'Oats (1 cup)'), true),
+      s.tick(TUE, idOf(tue, 'Eggs (3)'), true),
+    ])
+    expect(await s.records(TUE)).toHaveLength(1)
+    expect((await s.records(TUE))[0]).toMatchObject({ doneCount: 2, dueCount: 5 })
+    // A tick that fails doesn't hold up the next one.
+    await expect(s.tick(TUE, 'r99', true)).rejects.toThrow('No such item')
+    expect(await s.tick(TUE, idOf(tue, 'Chicken (6 oz)'), true)).toMatchObject({ done: 3 })
+  })
+})
+
 describe('meal.check with a date', () => {
   it('ticks a food by words on a day already ended', async () => {
     const s = await setup()

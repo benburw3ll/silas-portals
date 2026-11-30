@@ -295,7 +295,7 @@ const tab = (name: 'Day' | 'Calendar' | 'Plan') => {
 }
 /** The day the day bar shows, as its words. */
 const shown = () => screen.getByTestId('day-shown').textContent
-/** The day bar's week, and the calendar's grid: a day has a button in each, with the same words. */
+/** The day bar's week ("Show Wed 4 Mar: …"), and the calendar's grid ("Wed 4 Mar: …"). */
 const strip = () => within(screen.getByRole('group', { name: 'The week' }))
 const grid = () => within(screen.getByRole('region', { name: 'History' }))
 
@@ -683,11 +683,11 @@ describe('the meal widget', () => {
     const mock = show()
     await screen.findByRole('region', { name: 'Lunch box' })
     // The week under the bar: today marked, how each day went in its words, days to come off.
-    const wed = strip().getByRole('button', { name: 'Wed 4 Mar: today, 1 of 4' })
+    const wed = strip().getByRole('button', { name: 'Show Wed 4 Mar: today, 1 of 4' })
     expect(wed.getAttribute('aria-pressed')).toBe('true')
     expect(
       strip()
-        .getByRole('button', { name: /^Thu 5 Mar: / })
+        .getByRole('button', { name: /^Show Thu 5 Mar: / })
         .hasAttribute('disabled'),
     ).toBe(true)
     expect(screen.getByRole('button', { name: 'Next day' }).hasAttribute('disabled')).toBe(true)
@@ -701,7 +701,7 @@ describe('the meal widget', () => {
     expect(inputs(mock, 'meal.day')).toEqual([{ date: '2026-03-03' }])
     expect(
       strip()
-        .getByRole('button', { name: /^Tue 3 Mar: / })
+        .getByRole('button', { name: /^Show Tue 3 Mar: / })
         .getAttribute('aria-pressed'),
     ).toBe('true')
     // Its folder and its pins, as the day in progress has them.
@@ -728,7 +728,7 @@ describe('the meal widget', () => {
     expect(screen.getByRole('switch', { name: 'Fail day' })).toBeTruthy()
 
     // A day of the week by its button, then Today comes back to the day in progress.
-    fireEvent.click(strip().getByRole('button', { name: /^Mon 2 Mar: / }))
+    fireEvent.click(strip().getByRole('button', { name: /^Show Mon 2 Mar: / }))
     expect(shown()).toBe('Mon · Mar 2')
     fireEvent.click(screen.getByRole('button', { name: 'Today' }))
     expect(shown()).toBe('Wed · Mar 4')
@@ -1345,7 +1345,7 @@ describe('the meal widget on the portal’s page (#470)', () => {
       if (t !== null) tab(t)
       present(buttons, fields)
       // The day bar's week and, on its tab, the calendar's grid.
-      expect(strip().getByRole('button', { name: /^Wed 4 Mar: / })).toBeTruthy()
+      expect(strip().getByRole('button', { name: /^Show Wed 4 Mar: / })).toBeTruthy()
       if (t === 'Calendar')
         expect(grid().getByRole('button', { name: /^Wed 4 Mar: / })).toBeTruthy()
       if (t === null) expect(screen.getByRole('switch', { name: 'Fail day' })).toBeTruthy()

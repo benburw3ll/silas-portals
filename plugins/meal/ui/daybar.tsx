@@ -1,7 +1,8 @@
 // The day bar (#1348, the owner's ask of 2026-11-29): which day the body shows, and the way to
 // another one. An arrow steps back a day or forward, the Left and Right keys do the same while
 // the bar has the focus, "Today" comes back to the day in progress, and under them the seven days
-// of the shown day's week, each with how it went, press one to open it. It reaches back to the
+// of the shown day's week, each with how it went, press one to open it (its name starts "Show",
+// so it never reads the same as that day's button on the calendar). It reaches back to the
 // calendar's first day and never past the day in progress. Inline styles and the family's tokens
 // only (#358).
 import { Num } from '@silas/ui'
@@ -112,9 +113,7 @@ export function DayBar(props: {
             <button
               key={d}
               type="button"
-              aria-label={
-                info === undefined ? `${d} ${String(n)} ${m}` : dayWords(info, props.unit)
-              }
+              aria-label={`Show ${info === undefined ? `${d} ${String(n)} ${m}` : dayWords(info, props.unit)}`}
               aria-pressed={on}
               disabled={off}
               onClick={() => {
