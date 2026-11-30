@@ -1,27 +1,15 @@
-// Meal's calendar (the owner's ask, 2026-11-26): the last four weeks from meal.recent as days to
-// press, Monday first. Each day shows its body figure (what was trained lit, a sleeper on a rest
-// day, the heavy figure on a fail day) over a thin bar for the food; under the grid, the pressed
-// day's panel (today's until one is pressed), then the training over the four weeks, the stats
-// and the items missed most. A day already ended is put right in its panel: its training chips
-// and its Fail day switch. Inline styles and the family's tokens only (#358).
-import { useAction, useQuery } from '@silas/sdk/react'
-import { Num, ProgressBar, type Tone } from '@silas/ui'
+// Meal's calendar (the owner's asks, 2026-11-26 and 2026-11-29): the last four weeks from
+// meal.recent as days to press, Monday first. Each day shows its body figure (what was trained
+// lit, a sleeper on a rest day, the heavy figure on a fail day) over a thin bar for the food;
+// under the grid, the training over the four weeks, the stats and the items missed most. A press
+// on a day opens it on the body's Day tab (#1348), which is where a day is read and put right;
+// this file also holds what that tab borrows: the training chips, a day's facts on one line, its
+// figure, and the dates' maths. Inline styles and the family's tokens only (#358).
+import { useQuery } from '@silas/sdk/react'
+import { Num } from '@silas/ui'
 import { useState, type CSSProperties, type ReactNode } from 'react'
-import {
-  dashboard,
-  DAYS,
-  failDay,
-  failDaysRead,
-  recent,
-  train,
-  trainingChoices,
-  updated,
-  type Day,
-  type Recent,
-} from '../contract.ts'
-import { splitItem } from '../glance.ts'
+import { DAYS, recent, trainingChoices, updated, type Day, type Recent } from '../contract.ts'
 import { isRestName, MUSCLES, musclesOf, type Muscle } from '../muscles.ts'
-import { ExtraList } from './extras.tsx'
 import { BodyPair, RestFigure, SoftFigure } from './figure.tsx'
 import {
   BAD,
@@ -37,32 +25,33 @@ import {
   pill,
   plain,
   PRIMARY,
-  Quiet,
   TRACK,
   WARN,
-  WEEKDAY,
 } from './styles.tsx'
 
-type RecentDay = Recent['days'][number]
+export type RecentDay = Recent['days'][number]
 type State = RecentDay['state']
-type Unit = Recent['weightUnit']
+export type Unit = Recent['weightUnit']
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const DAY_MS = 86_400_000
 
 /** A date's day of the month and its month's short name, read from the text (no time zone). */
-const partsOf = (date: string) => ({
+export const partsOf = (date: string) => ({
   dom: Number(date.slice(8, 10)),
   month: MONTHS[Number(date.slice(5, 7)) - 1] ?? '',
 })
 
 /** A date's weekday, read in UTC so no time zone moves it. */
-const weekdayOf = (date: string): Day =>
+export const weekdayOf = (date: string): Day =>
   DAYS[(new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7] ?? 'Mon'
 
-/** The date of `day` in the week starting on Monday `week`. */
-const dateIn = (week: string, day: Day): string =>
-  new Date(Date.parse(`${week}T00:00:00Z`) + DAYS.indexOf(day) * DAY_MS).toISOString().slice(0, 10)
+/** The date `n` days after `date` (before it, for a negative `n`). */
+export const shiftDate = (date: string, n: number): string =>
+  new Date(Date.parse(`${date}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10)
+
+/** The Monday of a date's week. */
+export const mondayOf = (date: string): string => shiftDate(date, -DAYS.indexOf(weekdayOf(date)))
 
 /** A weigh-in as it reads: one decimal at most. */
 const weightText = (w: number) => String(Math.round(w * 10) / 10)
@@ -137,8 +126,8 @@ function lookOf(d: RecentDay): Look | null {
 const isRestChoice = (name: string) => name.trim().toLowerCase() === 'rest'
 
 /**
- * The split's days and Rest as chips, those in `trained` lit: under the checklist for the day in
- * progress, and in the day panel for a day already ended. A tap adds a day or takes it off; Rest
+ * The split's days and Rest as chips, those in `trained` lit, under the checklist of the day
+ * shown: the day in progress, or one already ended. A tap adds a day or takes it off; Rest
  * replaces the rest, and a split day replaces Rest; `onLog` gets the day's training after it. A
  * day the plan's split no longer has stays logged until a tap, which drops it. Nothing with no
  * split.
@@ -194,74 +183,19 @@ export function TrainingChips(props: {
   )
 }
 
-/**
- * A day already ended, put right (the owner's ask, 2026-11-26): its training on the same chips as
- * today's and its Fail day switch, each saved at once (meal.train and meal.fail_day with the day's
- * date) and the calendar drawn again. Its food ticks stay as they were.
- */
-function PastDay({ d, split }: { d: RecentDay; split: readonly string[] }) {
-  const log = useAction(train, { invalidates: [recent, dashboard] })
-  const fail = useAction(failDay, { invalidates: [recent, dashboard, failDaysRead] })
-  const failed = d.state === 'failed'
-  const error = log.error ?? fail.error
-  return (
-    <div style={{ display: 'grid', gap: 8 }}>
-      <TrainingChips
-        split={split}
-        trained={d.trained}
-        name={`Trained on ${WEEKDAY[d.day]}`}
-        words={{ logged: 'Trained', none: 'Trained?' }}
-        busy={log.isPending}
-        onLog={(next) => {
-          log.mutate({ split: next, date: d.date })
-        }}
-      />
-      <div>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={failed}
-          title={
-            failed
-              ? `Take back the fail day on ${WEEKDAY[d.day]}`
-              : `Count ${WEEKDAY[d.day]} as a fail day: it won't be a perfect day`
-          }
-          disabled={fail.isPending}
-          onClick={() => {
-            fail.mutate({ failed: !failed, date: d.date })
-          }}
-          style={{
-            ...pill(undefined, failed ? BAD : 'var(--wb-text)'),
-            borderColor: failed ? BAD : 'var(--wb-control-border)',
-          }}
-        >
-          <span
-            aria-hidden="true"
-            style={{
-              width: 7,
-              height: 7,
-              borderRadius: '50%',
-              boxSizing: 'border-box',
-              border: `1px solid ${failed ? BAD : FAINT}`,
-              background: failed ? BAD : 'transparent',
-            }}
-          />
-          Fail day
-        </button>
-      </div>
-      {error !== null && (
-        <p role="alert" style={{ ...label, color: WARN, margin: 0 }}>
-          {error.message}
-        </p>
-      )}
-    </div>
-  )
-}
-
 function Figure({ look, height, rest }: { look: Look; height: number; rest: number }) {
   if (look.kind === 'fail') return <SoftFigure height={height} />
   if (look.kind === 'rest') return <RestFigure width={rest} />
   return <BodyPair lit={look.lit} height={height} dim={look.dim} />
+}
+
+/**
+ * A day's figure beside its training chips on the Day tab: the heavy figure on a fail day, a
+ * sleeper on a rest day, else the body with what was trained lit (unlit with nothing logged).
+ */
+export function DayFigure(props: { trained: readonly string[]; failed: boolean; height: number }) {
+  const look: Look = props.failed ? { kind: 'fail' } : (trainedLook(props.trained) ?? NONE)
+  return <Figure look={look} height={props.height} rest={Math.round(props.height * 1.3)} />
 }
 
 const STATE_WORDS: Record<State, string> = {
@@ -304,7 +238,7 @@ const shareOf = (d: RecentDay): number | null =>
  * ticked and a fail day run the whole width, so their tone shows with nothing done. None on a
  * day not tracked or to come.
  */
-function barOf(d: RecentDay): { share: number; color: string; opacity: number } | null {
+export function barOf(d: RecentDay): { share: number; color: string; opacity: number } | null {
   switch (d.state) {
     case 'perfect':
       return { share: 1, color: GOOD, opacity: 1 }
@@ -322,16 +256,6 @@ function barOf(d: RecentDay): { share: number; color: string; opacity: number } 
   }
 }
 
-const TONE: Record<State, Tone> = {
-  perfect: 'good',
-  partial: 'warn',
-  missed: 'bad',
-  failed: 'bad',
-  untracked: 'neutral',
-  today: 'info',
-  future: 'neutral',
-}
-
 /**
  * The sizes the grid's days and figures take on the page and in the pane. The sleeper is as wide
  * as its day's cell lets it be, up to `rest`: drawn flat, it needs the width to read.
@@ -341,7 +265,7 @@ const SIZE = {
   pane: { cell: 72, figure: 40, rest: 76 },
 }
 
-/** One day on the grid: a button that picks it for the panel. */
+/** One day on the grid: a button that opens it. */
 function DayCell(props: {
   d: RecentDay
   unit: Unit
@@ -443,7 +367,7 @@ function DayCell(props: {
   )
 }
 
-/** The panel's state words at the right of its head line. */
+/** How a day went, in the words its facts line starts with. */
 function stateText(d: RecentDay): string {
   const counts = d.done === null || d.due === null ? null : `${String(d.done)} of ${String(d.due)}`
   switch (d.state) {
@@ -463,19 +387,32 @@ function stateText(d: RecentDay): string {
   }
 }
 
-/** The head line's state in its tone: perfect, a fail day and today; the rest muted. */
+/** The state in its tone: perfect, a fail day and today; the rest muted. */
 const STATE_COLOUR: Partial<Record<State, string>> = { perfect: GOOD, failed: BAD, today: PRIMARY }
 
-/** How many missed items the panel names before "and N more". */
-const MISSED_SHOWN = 6
-
 /**
- * The day's recovery, sleep and strain from WHOOP, numbers in the number face and the recovery in
- * WHOOP's zones: "Recovery 62% · Sleep 7 h 10 min · Strain 11.4", the parts WHOOP lacks left out.
- * Nothing for a day with none, and when WHOOP is off. Only the numbers: no advice or judgement.
+ * A day's facts on one line, for the Day tab (#1348): how it went (not said for the day in
+ * progress, whose bar says it), its weigh-in from the Weight portal, and WHOOP's recovery (in
+ * WHOOP's zones), sleep and strain, numbers in the number face: "Fail day · 81.4 kg · Recovery
+ * 62% · Sleep 7 h 10 min · Strain 11.4". The parts a portal lacks are left out, and so is the
+ * line with none. Only the numbers: no advice or judgement.
  */
-function WhoopLine({ d, style }: { d: RecentDay; style: CSSProperties }) {
+export function DayFacts({ d, unit }: { d: RecentDay; unit: Unit }) {
   const parts: ReactNode[] = []
+  if (d.state !== 'today' && d.state !== 'future') {
+    parts.push(
+      <span key="state" style={{ color: STATE_COLOUR[d.state] ?? muted.color }}>
+        {stateText(d)}
+      </span>,
+    )
+  }
+  if (unit !== null && d.weight !== null) {
+    parts.push(
+      <span key="weight">
+        <Num>{weightText(d.weight)}</Num> {unit}
+      </span>,
+    )
+  }
   if (d.recovery !== null) {
     parts.push(
       <span key="recovery">
@@ -520,7 +457,7 @@ function WhoopLine({ d, style }: { d: RecentDay; style: CSSProperties }) {
   }
   if (parts.length === 0) return null
   return (
-    <p style={style}>
+    <p data-testid="day-facts" style={{ margin: '10px 2px 0', fontSize: 12 }}>
       {parts.flatMap((p, i) =>
         i === 0
           ? [p]
@@ -532,167 +469,6 @@ function WhoopLine({ d, style }: { d: RecentDay; style: CSSProperties }) {
             ],
       )}
     </p>
-  )
-}
-
-/** The pressed day: its figure large with what was trained, and its food, misses and weigh-in. */
-function DayPanel(props: {
-  d: RecentDay
-  unit: Unit
-  week: string
-  /** The day the checklist shows now: it needs no button to show it. */
-  listDay: Day
-  onDay: (d: Day) => void
-  /** The plan's split, for an ended day's training chips. */
-  split: readonly string[]
-}) {
-  const { d, unit } = props
-  const { dom, month } = partsOf(d.date)
-  const look = d.state === 'future' ? NONE : (lookOf(d) ?? NONE)
-  const trained = isRestDay(d.trained)
-    ? 'Rest day'
-    : d.trained.length > 0
-      ? d.trained.join(' · ')
-      : 'No training logged'
-  const ended = d.state !== 'today' && d.state !== 'future'
-  const share = shareOf(d)
-  const logged = share !== null
-  const pct = share === null || d.due === 0 ? null : Math.round(share * 100)
-  const thisWeek =
-    d.state !== 'future' && d.day !== props.listDay && dateIn(props.week, d.day) === d.date
-  const missed = d.missed.map((x) => splitItem(x.replace(/^[^:]*:\s*/, '')).name)
-  const line: CSSProperties = { margin: 0, fontSize: 12 }
-  return (
-    <section aria-label="The day" style={{ ...card, marginTop: 10, padding: '12px 14px' }}>
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-        <span style={{ ...ellipsis, fontWeight: 600 }}>
-          {WEEKDAY[d.day]} · {month} {dom}
-        </span>
-        <span style={{ fontSize: 12, flex: 'none', color: STATE_COLOUR[d.state] ?? muted.color }}>
-          {stateText(d)}
-        </span>
-      </div>
-      <div
-        style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          gap: '12px 20px',
-          marginTop: 10,
-        }}
-      >
-        <figure
-          style={{
-            margin: 0,
-            flex: '0 0 auto',
-            width: 150,
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            gap: 8,
-          }}
-        >
-          <div style={{ height: 132, display: 'flex', alignItems: 'center' }}>
-            <Figure look={look} height={132} rest={150} />
-          </div>
-          <figcaption
-            style={{ ...muted, fontSize: 12, textAlign: 'center', overflowWrap: 'anywhere' }}
-          >
-            {trained}
-          </figcaption>
-        </figure>
-        <div
-          style={{
-            flex: '1 1 180px',
-            minWidth: 0,
-            display: 'grid',
-            gap: 12,
-            alignContent: 'start',
-          }}
-        >
-          {logged ? (
-            <ProgressBar
-              value={pct}
-              label={`Food on ${d.day} ${String(dom)} ${month}`}
-              caption={
-                <>
-                  <Num>{d.done ?? 0}</Num> of <Num>{d.due ?? 0}</Num> foods
-                </>
-              }
-              valueText={pct === null ? '--' : `${String(pct)}%`}
-              tone={TONE[d.state]}
-            />
-          ) : (
-            ended && <p style={{ ...line, ...muted }}>This day&apos;s food wasn&apos;t logged.</p>
-          )}
-          {ended &&
-            logged &&
-            (missed.length === 0 ? (
-              <p style={{ ...line, ...muted }}>Nothing missed</p>
-            ) : (
-              <div>
-                <div style={{ ...label, marginBottom: 4 }}>Missed</div>
-                <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 3 }}>
-                  {missed.slice(0, MISSED_SHOWN).map((name, i) => (
-                    <li
-                      key={`${String(i)}:${name}`}
-                      style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}
-                    >
-                      <span
-                        aria-hidden="true"
-                        style={{
-                          width: 5,
-                          height: 5,
-                          borderRadius: '50%',
-                          flex: 'none',
-                          background: BAD,
-                          opacity: 0.6,
-                        }}
-                      />
-                      <span style={ellipsis}>{name}</span>
-                    </li>
-                  ))}
-                  {missed.length > MISSED_SHOWN && (
-                    <li style={{ ...label, paddingLeft: 13 }}>
-                      and {missed.length - MISSED_SHOWN} more
-                    </li>
-                  )}
-                </ul>
-              </div>
-            ))}
-          {d.extras.length > 0 && (
-            <div>
-              <div style={{ ...label, marginBottom: 4 }}>Extra food</div>
-              <ExtraList extras={d.extras} />
-            </div>
-          )}
-          {unit !== null &&
-            d.state !== 'future' &&
-            (d.weight === null ? (
-              <p style={{ ...line, ...muted }}>No weigh-in</p>
-            ) : (
-              <p style={line}>
-                <span style={muted}>Weight</span> <Num>{weightText(d.weight)}</Num> {unit}
-              </p>
-            ))}
-          <WhoopLine d={d} style={line} />
-          {ended && <PastDay key={d.date} d={d} split={props.split} />}
-          {thisWeek && (
-            <div>
-              <Quiet
-                hot={PRIMARY}
-                size={12}
-                onClick={() => {
-                  props.onDay(d.day)
-                }}
-              >
-                Show this day&apos;s list
-              </Quiet>
-            </div>
-          )}
-        </div>
-      </div>
-    </section>
   )
 }
 
@@ -775,28 +551,16 @@ function Tile({ name, value }: { name: string; value: string }) {
 }
 
 /**
- * The last four weeks from meal.recent. `week` is the week in progress's Monday, `day` the day
- * the checklist shows and `onDay` shows another day of the week there; on the page the days are
- * taller and the figures larger.
+ * The last four weeks from meal.recent. `date` is the day the body shows, marked on the grid, and
+ * `onDate` opens another one; on the page the days are taller and the figures larger.
  */
-export function History(props: {
-  page?: boolean
-  week: string
-  day: Day
-  onDay: (d: Day) => void
-  /** The plan's split, for an ended day's training chips; none without one. */
-  split?: readonly string[]
-}) {
+export function History(props: { page?: boolean; date: string; onDate: (date: string) => void }) {
   const page = props.page === true
   const query = useQuery(recent, {}, { refreshOn: [updated] })
-  const [picked, setPicked] = useState<string | null>(null)
   const r = query.data
   if (query.error !== null) return <p role="alert">{query.error.message}</p>
   if (r === undefined) return <p style={{ ...muted, marginTop: 12 }}>Loading…</p>
   const logged = r.days.some((d) => d.done !== null && d.state !== 'today')
-  const shown =
-    r.days.find((d) => d.date === picked && d.state !== 'future') ??
-    r.days.find((d) => d.date === r.today)
   return (
     <section aria-label="History" style={{ marginTop: 12 }}>
       <div
@@ -836,24 +600,14 @@ export function History(props: {
             key={d.date}
             d={d}
             unit={r.weightUnit}
-            selected={d.date === shown?.date}
+            selected={d.date === props.date}
             page={page}
             onPick={() => {
-              setPicked(d.date)
+              props.onDate(d.date)
             }}
           />
         ))}
       </div>
-      {shown !== undefined && (
-        <DayPanel
-          d={shown}
-          unit={r.weightUnit}
-          week={props.week}
-          listDay={props.day}
-          onDay={props.onDay}
-          split={props.split ?? []}
-        />
-      )}
       <TrainingRows training={r.training} />
       {!logged ? (
         <p style={{ ...muted, fontSize: 12, margin: '12px 2px 0' }}>

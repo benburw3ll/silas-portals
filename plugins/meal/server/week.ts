@@ -280,6 +280,69 @@ export function recordWithFail(record: unknown, failed: boolean): Record<string,
   return out
 }
 
+/** One item of a day's record, read leniently. */
+export interface RecordItem {
+  group: string
+  item: string
+  due: boolean
+  checked: boolean
+  checkedAt: string | null
+  optional: boolean
+}
+
+/** A record's items in their order, read leniently; none for a v0.1 line with only its counts. */
+export function itemsIn(record: unknown): RecordItem[] {
+  const raw =
+    typeof record === 'object' && record !== null ? (record as { items?: unknown }).items : null
+  if (!Array.isArray(raw)) return []
+  return raw.map((x) => {
+    const i = (typeof x === 'object' && x !== null ? x : {}) as Record<string, unknown>
+    const item = typeof i.item === 'string' ? i.item : ''
+    return {
+      group: typeof i.group === 'string' ? i.group : '',
+      item,
+      due: i.due === true,
+      checked: i.checked === true,
+      checkedAt: typeof i.checkedAt === 'string' ? i.checkedAt : null,
+      optional: typeof i.optional === 'boolean' ? i.optional : optionalItem(item),
+    }
+  })
+}
+
+/**
+ * An ended day's record with one item ticked or unticked after the day ended (meal.tick, or
+ * meal.check with a date): the item at `index` of its items, with the counts, what it missed and
+ * whether it was perfect worked out again as endOfDay does; a fail day is never perfect. Null when
+ * no item due that day sits there.
+ */
+export function recordWithTick(
+  record: unknown,
+  index: number,
+  done: boolean,
+  checkedAt: string,
+): Record<string, unknown> | null {
+  const r = (typeof record === 'object' && record !== null ? record : {}) as Record<string, unknown>
+  if (itemsIn(r)[index]?.due !== true || !Array.isArray(r.items)) return null
+  const items = (r.items as unknown[]).map((x, i) =>
+    i === index ? { ...(x as object), checked: done, checkedAt: done ? checkedAt : null } : x,
+  )
+  const due = itemsIn({ items }).filter((i) => i.due)
+  const counted = due.filter((i) => !i.optional)
+  const need = due.filter((i) => !/optional/i.test(`${i.group}|${i.item}`))
+  const next: Record<string, unknown> = {
+    perfect: r.failed !== true && need.length > 0 && need.every((i) => i.checked),
+    dueCount: counted.length,
+    doneCount: counted.filter((i) => i.checked).length,
+    missed: counted.filter((i) => !i.checked).map((i) => keyOf(i.group, i.item)),
+    items,
+  }
+  // Each where it sits in the record; one a v0.1 line lacks goes last.
+  return {
+    ...Object.fromEntries(Object.keys(r).map((k) => [k, k in next ? next[k] : r[k]])),
+    ...next,
+  }
+}
+
 /** An ended day's record's training, read leniently: its split day names, or none. */
 export function trainedIn(record: unknown): string[] {
   const t =
