@@ -381,7 +381,7 @@ export const addExtra = defineAction({
       .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
       .optional()
       .describe(
-        'When it was eaten, HH:MM on a 24-hour clock, only when the owner says a time ("at 3pm" is 15:00). Leave it out for food eaten just now',
+        'When it was eaten, HH:MM on a 24-hour clock, only when the owner says a time ("at 3pm" is 15:00). Leave it out for food eaten just now. A time before 04:00 is the night that ends a meal day: said the morning after with no date, it goes on the meal day before',
       ),
     date: z.iso
       .date()

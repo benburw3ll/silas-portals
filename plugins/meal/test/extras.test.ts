@@ -188,6 +188,50 @@ describe('extra food on a day already ended', () => {
   })
 })
 
+describe('a time said with no date', () => {
+  it('from before End day goes on the day that was ended, a fail day at once', async () => {
+    const s = await setup()
+    for (const item of ['oats', 'eggs', 'chicken']) await s.run('meal.check', { item })
+    // Wednesday ended perfect at 18:00; Thursday is in progress, a day ahead of the clock.
+    await s.run('meal.end_day')
+    const input = { food: 'Wibble cake', time: '15:00' }
+    expect(await s.action('meal.add_extra').describe?.(input, s.f.ctx)).toBe(
+      'Log "Wibble cake" as extra food on Wed 2026-03-04 (at 15:00)',
+    )
+    expect(await s.add(input, at('18:30'))).toMatchObject({
+      result:
+        'Logged Wibble cake as extra food for Wed 2026-03-04. Wed 2026-03-04 is a fail day now.',
+      date: '2026-03-04',
+      failed: true,
+    })
+    expect((await s.db.select().from(history)).at(-1)?.record).toMatchObject({
+      date: '2026-03-04',
+      perfect: false,
+      failed: true,
+      extras: [{ food: 'Wibble cake', at: '2026-03-04T15:00:00' }],
+    })
+    // One eaten after the day was ended counts on the day in progress.
+    expect(await s.add({ food: 'Frobnut bar', time: '18:15' }, at('18:30'))).toMatchObject({
+      date: '2026-03-05',
+      failed: false,
+    })
+  })
+
+  it('before 04:00, said the day after, goes on the meal day before', async () => {
+    const s = await setup()
+    // 18:00 on Wednesday: 01:30 was last night, which Tuesday's meal day ran through.
+    expect(await s.add({ food: 'Glimmer chips', time: '01:30' })).toMatchObject({
+      result:
+        'Logged Glimmer chips as extra food for Tue 2026-03-03. Tue 2026-03-03 is a fail day now.',
+      date: '2026-03-03',
+    })
+    const [row] = await s.db.select().from(extras)
+    expect(row).toMatchObject({ day: '2026-03-03', eatenAt: '2026-03-04T01:30:00.000Z' })
+    // Tuesday was a perfect day: it left the streak with the fail day.
+    expect(await s.run('meal.dashboard')).toMatchObject({ streak: 0, failDays: 1 })
+  })
+})
+
 describe('meal.extras', () => {
   it('lists the extras newest first, with counts by reason, weekday and hour', async () => {
     const s = await setup()

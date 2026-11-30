@@ -88,6 +88,7 @@ import {
   extraView,
   recordExtras,
   recordWithExtras,
+  utcOfLocal,
 } from './extras.ts'
 import { met, nudgeText } from './remind.ts'
 import { checks, extras, failDays, history, perfect, state, training } from './schema.ts'
@@ -778,22 +779,49 @@ export function mealPlugin() {
     return ended
   }
 
-  /** Puts an ended day's record in step with its extras, after one was added or removed. */
-  const syncRecordExtras = async (ctx: PluginContext, date: string) => {
-    const ended = await lastRecord(ctx, date)
-    if (ended === undefined) return
-    const list = recordExtras(await extrasOn(ctx, date), ctx.owner().timeZone)
-    await ctx.db
-      .update(history)
-      .set({ record: recordWithExtras(ended.record, list) })
-      .where(eq(history.id, ended.id))
+  /**
+   * The meal day an extra lands on, and when it was eaten: `date` when given, else `today` (the
+   * meal day in progress). With no `time`, a food on the day in progress was eaten now, and one
+   * put on a past day has no time. A time said without a date can name a day already ended:
+   * before DAY_TURNS_AT_HOUR and still to come tonight, it was last night, on the meal day
+   * before; and after End day (the day in progress then runs a day ahead of the clock), a time
+   * from before the day was ended is on that ended day.
+   */
+  const placeExtra = async (
+    ctx: PluginContext,
+    today: string,
+    input: { time?: string | undefined; date?: string | undefined },
+  ): Promise<{ day: string; eaten: Date | null }> => {
+    const now = ctx.now()
+    const zone = ctx.owner().timeZone
+    const calendar = calendarDay(ctx)
+    const date = input.date ?? today
+    if (input.time === undefined) return { day: date, eaten: date === today ? now : null }
+    const clockDay = date > calendar ? calendar : date
+    const eaten = eatenAtOn(clockDay, input.time, zone)
+    if (input.date !== undefined) return { day: date, eaten }
+    if (eaten.getTime() > now.getTime()) {
+      const night = eatenAtOn(addDays(clockDay, -1), input.time, zone)
+      const early = Number(input.time.slice(0, 2)) < DAY_TURNS_AT_HOUR
+      return early && night.getTime() <= now.getTime()
+        ? { day: addDays(clockDay, -1), eaten: night }
+        : { day: date, eaten }
+    }
+    if (date > calendar) {
+      const record = (await lastRecord(ctx, calendar))?.record as { endedAt?: unknown } | undefined
+      const endedAt = record?.endedAt
+      if (typeof endedAt === 'string' && eaten.getTime() < utcOfLocal(endedAt, zone).getTime()) {
+        return { day: calendar, eaten }
+      }
+    }
+    return { day: date, eaten }
   }
 
   /**
-   * Logs an extra food (meal.add_extra, /extra): on the meal day in progress, or on `date`, a day
-   * before it. The day in progress ends as a fail day while it has any; a day already ended is
-   * made a fail day at once, with its record. With no `time`, a food on the day in progress was
-   * eaten now, and one put on a past day has no time.
+   * Logs an extra food (meal.add_extra, /extra): on the meal day in progress, or on a day before
+   * it (placeExtra says which). The day in progress ends as a fail day while it has any; a day
+   * already ended is made a fail day at once, its record and the perfect days with it, in one
+   * batch with the extra.
    */
   async function logExtra(
     ctx: PluginContext,
@@ -806,29 +834,25 @@ export function mealPlugin() {
   ): Promise<{ result: string; id: string; date: string; extras: number; failed: boolean }> {
     const s = await readState(ctx)
     const today = dayDate(s.week, s.cur)
-    const date = input.date ?? today
-    const named = `${weekdayOf(date)} ${date}`
-    if (date > today) {
+    const asked = input.date ?? today
+    if (asked > today) {
       throw new ActionError(
         'day_not_here_yet',
-        `${named} hasn't come yet: the meal day in progress is ${s.cur} ${today}.`,
+        `${weekdayOf(asked)} ${asked} hasn't come yet: the meal day in progress is ${s.cur} ${today}.`,
       )
     }
-    if (date < addDays(today, -FAIL_MAX_DAYS)) {
+    if (asked < addDays(today, -FAIL_MAX_DAYS)) {
       throw new ActionError(
         'day_too_old',
-        `${named} is more than ${String(FAIL_MAX_DAYS)} days back: too old to log on.`,
+        `${weekdayOf(asked)} ${asked} is more than ${String(FAIL_MAX_DAYS)} days back: too old to log on.`,
       )
     }
     const food = squash(input.food)
     if (food === '') throw new ActionError('no_food', 'Say what was eaten.', 400)
     const now = ctx.now()
     const zone = ctx.owner().timeZone
-    // After End day the day in progress runs a day ahead of the clock: a time said then is one
-    // on the calendar's meal day.
-    const clockDay = date > calendarDay(ctx) ? calendarDay(ctx) : date
-    const eaten =
-      input.time !== undefined ? eatenAtOn(clockDay, input.time, zone) : date === today ? now : null
+    const { day: date, eaten } = await placeExtra(ctx, today, input)
+    const named = `${weekdayOf(date)} ${date}`
     if (eaten !== null && eaten.getTime() > now.getTime()) {
       throw new ActionError(
         'time_not_here_yet',
@@ -838,7 +862,7 @@ export function mealPlugin() {
     }
     const id = randomUUIDv7()
     const at = now.toISOString()
-    await ctx.db.insert(extras).values({
+    const row = {
       id,
       day: date,
       food,
@@ -846,35 +870,56 @@ export function mealPlugin() {
       eatenAt: eaten?.toISOString() ?? null,
       createdAt: at,
       updatedAt: at,
-    })
+    }
+    const insert = ctx.db.insert(extras).values(row)
+    const was = await isFailed(ctx, date)
+    const past = date < today
+    if (past) {
+      // The day has ended: the extra, the fail day, its record and the perfect days land
+      // together, or not at all.
+      const ended = await lastRecord(ctx, date)
+      const list = recordExtras([...(await extrasOn(ctx, date)), row], zone)
+      await ctx.db.batch([
+        insert,
+        failWrite(ctx, date),
+        ctx.db.delete(perfect).where(eq(perfect.date, date)),
+        ...(ended === undefined
+          ? []
+          : [
+              ctx.db
+                .update(history)
+                .set({ record: recordWithFail(recordWithExtras(ended.record, list), true) })
+                .where(eq(history.id, ended.id)),
+            ]),
+      ])
+    } else {
+      await insert
+    }
     ctx.emit(extraLogged, { extraId: id, date, day: weekdayOf(date), logged: true, at })
+    if (past && !was) ctx.emit(dayFailed, { date, day: weekdayOf(date), failed: true, at })
     ctx.log.info(
-      { past: date < today, timed: input.time !== undefined, reasoned: input.reason !== undefined },
+      {
+        past,
+        failed: past && !was,
+        timed: input.time !== undefined,
+        reasoned: input.reason !== undefined,
+      },
       'extra food logged',
     )
-    const was = await isFailed(ctx, date)
-    if (date < today) {
-      await syncRecordExtras(ctx, date)
-      // markFail fixes the day's record and the perfect days, and sends the change.
-      if (was) await changed(ctx)
-      else await markFail(ctx, true, date)
-    } else {
-      await changed(ctx)
-    }
-    const tail =
-      date < today
-        ? was
-          ? `${named} was already a fail day.`
-          : `${named} is a fail day now.`
-        : was
-          ? `${named} is already a fail day.`
-          : `${named} counts as a fail day when it ends.`
+    await changed(ctx)
+    const tail = past
+      ? was
+        ? `${named} was already a fail day.`
+        : `${named} is a fail day now.`
+      : was
+        ? `${named} is already a fail day.`
+        : `${named} counts as a fail day when it ends.`
     return {
       result: `Logged ${food} as extra food for ${named}. ${tail}`,
       id,
       date,
       extras: (await extrasOn(ctx, date)).length,
-      failed: was || date < today,
+      failed: was || past,
     }
   }
 
@@ -887,9 +932,24 @@ export function mealPlugin() {
     const today = dayDate(s.week, s.cur)
     const [row] = await ctx.db.select().from(extras).where(eq(extras.id, id))
     if (row === undefined) throw new ActionError('not_found', 'No extra food with that id.', 404)
-    await ctx.db.delete(extras).where(eq(extras.id, id))
     const date = row.day
     const named = `${weekdayOf(date)} ${date}`
+    const rest = (await extrasOn(ctx, date)).filter((r) => r.id !== id)
+    const ended = date < today ? await lastRecord(ctx, date) : undefined
+    const remove = ctx.db.delete(extras).where(eq(extras.id, id))
+    if (ended === undefined) {
+      await remove
+    } else {
+      // An ended day's record loses the extra with its row, or neither does.
+      const list = recordExtras(rest, ctx.owner().timeZone)
+      await ctx.db.batch([
+        remove,
+        ctx.db
+          .update(history)
+          .set({ record: recordWithExtras(ended.record, list) })
+          .where(eq(history.id, ended.id)),
+      ])
+    }
     ctx.emit(extraLogged, {
       extraId: id,
       date,
@@ -898,9 +958,8 @@ export function mealPlugin() {
       at: ctx.now().toISOString(),
     })
     ctx.log.info({ past: date < today }, 'extra food removed')
-    if (date < today) await syncRecordExtras(ctx, date)
     await changed(ctx)
-    const left = (await extrasOn(ctx, date)).length
+    const left = rest.length
     const failed = await isFailed(ctx, date)
     const tail =
       date < today
@@ -1157,7 +1216,10 @@ export function mealPlugin() {
             const s = await loadState(ctx)
             const stored = dayDate(s.week, s.cur)
             const calendar = calendarDay(ctx)
-            const date = asked ?? (stored >= calendar ? stored : calendar)
+            const { day: date } = await placeExtra(ctx, stored >= calendar ? stored : calendar, {
+              time,
+              date: asked,
+            })
             const more = [time === undefined ? null : `at ${time}`, reason ?? null].filter(
               (m) => m !== null,
             )
