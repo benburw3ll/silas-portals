@@ -95,6 +95,70 @@ export const today = defineAction({
   }),
 })
 
+/** How a day stands for the day view: in progress, ended with a record, or never logged. */
+export const DAY_VIEW_STATES = ['today', 'ended', 'untracked'] as const
+
+/** One meal day as the body's Day tab shows it: the day in progress, or a day before it. */
+export const DayView = z.object({
+  /** The meal day in progress. */
+  today: z.iso.date(),
+  /** The first day that can be opened: the calendar's first day. */
+  from: z.iso.date(),
+  date: z.iso.date(),
+  day: Day,
+  /** In progress; ended, with a record; or a past day nobody logged. */
+  state: z.enum(DAY_VIEW_STATES),
+  /** The day's foods in list order; an id is for meal.tick with this date only. */
+  foods: z.array(
+    z.object({
+      id: z.string(),
+      item: z.string(),
+      folder: z.string().nullable(),
+      optional: z.boolean(),
+      done: z.boolean(),
+    }),
+  ),
+  /** The pins due that day. */
+  pins: z.array(z.object({ id: z.string(), item: z.string(), done: z.boolean() })),
+  trained: z.array(z.string()),
+  failed: z.boolean(),
+  extras: z.array(Extra),
+  /** The items that aren't optional: done, and due. */
+  done: z.number(),
+  due: z.number(),
+})
+export type DayView = z.output<typeof DayView>
+
+export const day = defineAction({
+  name: 'meal.day',
+  label: 'Show one meal day',
+  description:
+    "One meal day for the widget's Day tab: the day in progress, or with date a day before it within the calendar's four weeks, with its foods, pins, training, fail day and extra food.",
+  input: z.object({
+    date: z.iso
+      .date()
+      .optional()
+      .describe('The meal day, YYYY-MM-DD; the day in progress if left out'),
+  }),
+  output: DayView,
+  tool: false,
+})
+
+export const tick = defineAction({
+  name: 'meal.tick',
+  label: 'Tick or untick an item on a day',
+  description:
+    "Ticks or unticks one item on a meal day, from the widget: the day in progress, or a day already ended within the calendar's four weeks, whose record, perfect day and streak change with it.",
+  input: z.object({
+    date: z.iso.date().describe('The meal day, YYYY-MM-DD'),
+    id: z.string().min(1).max(200).describe("The item's id, as meal.day gives it for that date"),
+    done: z.boolean().describe('Ticked or not'),
+  }),
+  output: DayView,
+  mutates: true,
+  tool: false,
+})
+
 export const plan = defineAction({
   name: 'meal.plan',
   label: 'Show the meal plan',
@@ -118,8 +182,16 @@ export const check = defineAction({
   name: 'meal.check',
   label: 'Tick a food',
   description:
-    'Meal plan: tick off a food or pin on the meal day in progress ("ate my rice", "had the chicken"). Pass a distinctive part of its text as meal_today shows it, or "Folder: text" for a food in a folder. When the result has `ask`, do what it says at the end of your reply.',
-  input: z.object({ item: z.string().min(1).max(200).describe("Part of the food's text") }),
+    'Meal plan: tick off a food or pin on the meal day in progress ("ate my rice", "had the chicken"), or with date on a day already ended, within the calendar\'s four weeks ("I did take my vitamin yesterday", "I had the rice on Monday"): that day\'s record, the perfect days and the streak change with it. Pass a distinctive part of its text as meal_today shows it, or "Folder: text" for a food in a folder. When the result has `ask`, do what it says at the end of your reply.',
+  input: z.object({
+    item: z.string().min(1).max(200).describe("Part of the food's text"),
+    date: z.iso
+      .date()
+      .optional()
+      .describe(
+        'The meal day to tick it on, YYYY-MM-DD, when the owner names a day already ended ("yesterday", "on Monday"): work it out from the date of the message. Leave it out for today: that ticks the meal day in progress, which runs until 04:00. Never a day after the meal day in progress.',
+      ),
+  }),
   output: Result.extend({
     ask: z
       .string()

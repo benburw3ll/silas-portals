@@ -5,7 +5,7 @@
 // when it is next read, ids untouched, and saved once as a 'migrate' version.
 import { randomBytes } from 'node:crypto'
 import { ActionError, type PluginContext } from '@silas/sdk'
-import { desc } from 'drizzle-orm'
+import { asc, desc, lte } from 'drizzle-orm'
 import type { LegacyPlan } from '../contract.ts'
 import { sectionsFrom, type Section } from '../glance.ts'
 import { planVersions } from './schema.ts'
@@ -225,6 +225,25 @@ export async function readPlan(ctx: PluginContext): Promise<Plan> {
   })
   migrating.set(ctx.db, upgrading)
   return await upgrading
+}
+
+/**
+ * The plan in force at `at` (UTC): the newest version saved by then, else the oldest one there
+ * is (a day from before the first plan was stored), else EMPTY_PLAN. Only reads: an old shape is
+ * upgraded in memory.
+ */
+export async function planAt(ctx: PluginContext, at: string): Promise<Plan> {
+  const [then] = await ctx.db
+    .select()
+    .from(planVersions)
+    .where(lte(planVersions.savedAt, at))
+    .orderBy(desc(planVersions.id))
+    .limit(1)
+  const [row] =
+    then === undefined
+      ? await ctx.db.select().from(planVersions).orderBy(asc(planVersions.id)).limit(1)
+      : [then]
+  return row === undefined ? EMPTY_PLAN : upgrade(row.plan).plan
 }
 
 /** A new version of the plan, newest last. */

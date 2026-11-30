@@ -24,6 +24,7 @@ import {
   checked,
   clearWeek,
   dashboard,
+  day as dayAction,
   DAYS,
   dayEnded,
   dayFailed,
@@ -44,6 +45,7 @@ import {
   recent,
   removeExtra,
   split as splitAction,
+  tick as tickAction,
   today,
   toggle,
   TRAIN_MAX_DAYS,
@@ -52,11 +54,13 @@ import {
   updated,
   type Dashboard,
   type Day,
+  type DayView,
   type ExtraReason,
 } from '../contract.ts'
 import { failDaysWords, MEAL_NEXT_VIEW, nextFood } from '../glance.ts'
 import { manifest } from '../manifest.ts'
 import { active, dailyLine } from './daily.ts'
+import { findInDay, listOfRecord, recordIndex } from './day.ts'
 import { applyChanges, changesLine } from './change.ts'
 import {
   HISTORY_FILE,
@@ -73,6 +77,7 @@ import {
   idsOf,
   newId,
   normalise,
+  planAt,
   readPlan,
   savePlan,
   sectionsOf,
@@ -113,6 +118,7 @@ import {
   dueOn,
   endOfDay,
   findDue,
+  itemsIn,
   localSeconds,
   mealDayAt,
   mondayOf,
@@ -120,6 +126,7 @@ import {
   optionalItem,
   pinDue,
   recordWithFail,
+  recordWithTick,
   recordWithTraining,
   streak,
   trainedIn,
@@ -723,6 +730,157 @@ export function mealPlugin() {
     return `Ticked ${hit.text} for ${on}.`
   }
 
+  /** Refuses a day the day view can't open: one to come, or one before the calendar's first. */
+  const reachable = (date: string, today: string, cur: Day): void => {
+    const named = `${weekdayOf(date)} ${date}`
+    if (date > today) {
+      throw new ActionError(
+        'day_not_here_yet',
+        `${named} hasn't come yet: the meal day in progress is ${cur} ${today}.`,
+      )
+    }
+    if (date < recentFrom(today)) {
+      throw new ActionError(
+        'day_too_old',
+        `${named} is before ${recentFrom(today)}, the first day the calendar holds.`,
+      )
+    }
+  }
+
+  /**
+   * A day already ended, as its record: the last one it has, or with none the record it would
+   * get now, from the plan that was in force that day, with any tick the week in progress still
+   * holds for it, its training put right (`kept`, its meal_training row), its fail day and its
+   * extras. A record written this way is marked `late`.
+   */
+  const pastRecord = async (ctx: PluginContext, s: StateRow, date: string) => {
+    const ended = await lastRecord(ctx, date)
+    if (ended !== undefined) return { ended, record: ended.record, kept: undefined }
+    const zone = ctx.owner().timeZone
+    // The plan as that meal day ended: the next morning, when the day turned.
+    const turned = utcOfLocal(
+      `${addDays(date, 1)}T${String(DAY_TURNS_AT_HOUR).padStart(2, '0')}:00:00`,
+      zone,
+    )
+    const cur = weekdayOf(date)
+    const [kept] = await ctx.db.select().from(training).where(eq(training.date, date))
+    const { record } = endOfDay({
+      plan: await planAt(ctx, turned.toISOString()),
+      week: mondayOf(date),
+      cur,
+      ticks: mondayOf(date) === s.week ? tickMap(await readTicks(ctx), cur) : new Map(),
+      trained: kept?.trained ?? [],
+      endedAt: localSeconds(ctx.now(), zone),
+      failed: await isFailed(ctx, date),
+      extras: recordExtras(await extrasOn(ctx, date), zone),
+    })
+    return { ended: undefined, record: { ...record, late: true } as unknown, kept }
+  }
+
+  /** One meal day for the Day tab (meal.day): the day in progress, or one before it. */
+  async function dayView(ctx: PluginContext, asked?: string): Promise<DayView> {
+    const s = await readState(ctx)
+    const today = dayDate(s.week, s.cur)
+    const date = asked ?? today
+    reachable(date, today, s.cur)
+    const from = recentFrom(today)
+    if (date === today) {
+      const m = await mealDay(ctx)
+      const counted = [...m.foods, ...m.pins].filter((i) => !optionalItem(i.item))
+      return {
+        today,
+        from,
+        date,
+        day: m.day,
+        state: 'today',
+        foods: m.foods,
+        pins: m.pins,
+        trained: m.trained,
+        failed: m.failed,
+        extras: m.extras,
+        done: counted.filter((i) => i.done).length,
+        due: counted.length,
+      }
+    }
+    const { ended, record } = await pastRecord(ctx, s, date)
+    return {
+      today,
+      from,
+      date,
+      day: weekdayOf(date),
+      state: ended === undefined ? 'untracked' : 'ended',
+      ...listOfRecord(record),
+      trained: trainedIn(record),
+      failed: await isFailed(ctx, date),
+      extras: (await extrasOn(ctx, date)).map((e) => extraView(e, ctx.owner().timeZone)),
+    }
+  }
+
+  /**
+   * Ticks or unticks one item on a meal day (meal.tick, meal.check with a date). The day in
+   * progress: the week's tick, as the list's circle sets it. A day already ended: its record, with
+   * the counts and the perfect day worked out again, and the perfect days with it, in one batch;
+   * a day nobody logged gets its record here, and its meal_training row moves into it. A day of
+   * the week in progress keeps the week's tick in step, so the week's export says the same.
+   */
+  async function tickDay(ctx: PluginContext, date: string, id: string, done: boolean) {
+    const s = await readState(ctx)
+    const today = dayDate(s.week, s.cur)
+    reachable(date, today, s.cur)
+    if (date === today) {
+      await setTick(ctx, s.cur, id, done)
+      await saveState(ctx, s)
+      return
+    }
+    const { ended, record, kept } = await pastRecord(ctx, s, date)
+    const index = recordIndex(id)
+    const at = localSeconds(ctx.now(), ctx.owner().timeZone)
+    const next = index === null ? null : recordWithTick(record, index, done, at)
+    const item = index === null ? undefined : itemsIn(record)[index]
+    if (next === null || item === undefined) {
+      throw new ActionError('not_found', `No such item on ${weekdayOf(date)} ${date}.`, 404)
+    }
+    // The same food on the plan now, for the week's own tick.
+    const plan = mondayOf(date) === s.week ? await readPlan(ctx) : EMPTY_PLAN
+    const now =
+      item.group === PINS
+        ? plan.pins.find((p) => p.name === item.item)?.id
+        : plan.foods.find((x) => (x.folder ?? '') === item.group && x.text === item.item)?.id
+    const checkedAt = done ? at : null
+    await ctx.db.batch([
+      ended === undefined
+        ? ctx.db.insert(history).values({ date, record: next })
+        : ctx.db.update(history).set({ record: next }).where(eq(history.id, ended.id)),
+      next.perfect === true
+        ? ctx.db.insert(perfect).values({ date }).onConflictDoNothing()
+        : ctx.db.delete(perfect).where(eq(perfect.date, date)),
+      ...(kept === undefined ? [] : [ctx.db.delete(training).where(eq(training.date, date))]),
+      ...(now === undefined
+        ? []
+        : [
+            ctx.db
+              .insert(checks)
+              .values({ day: weekdayOf(date), item: now, done, checkedAt })
+              .onConflictDoUpdate({ target: [checks.day, checks.item], set: { done, checkedAt } }),
+          ]),
+    ])
+    ctx.log.info({ done, late: ended === undefined }, 'past day ticked')
+  }
+
+  /** /check's words on a day already ended (meal.check with a date). */
+  async function checkOn(ctx: PluginContext, date: string, words: string): Promise<string> {
+    const view = await dayView(ctx, date)
+    if (view.state === 'today') return await checkText(ctx, words)
+    const on = `${view.day} ${date}`
+    const hit = findInDay(view, words)
+    if (hit === undefined) {
+      throw new ActionError('no_match', `No item matching '${words}' due on ${on}.`, 404)
+    }
+    if (hit.done) return `${hit.text} was already ticked for ${on}; nothing changed.`
+    await tickDay(ctx, date, hit.id, true)
+    return `Ticked ${hit.text} for ${on}.`
+  }
+
   async function endTheDay(ctx: PluginContext): Promise<string> {
     const plan = await readPlan(ctx)
     const s = await readState(ctx)
@@ -1058,14 +1216,22 @@ export function mealPlugin() {
 
       implement(
         check,
-        async ({ item }, ctx) => {
-          const result = await checkText(ctx, item)
+        async ({ item, date }, ctx) => {
+          const result =
+            date === undefined ? await checkText(ctx, item) : await checkOn(ctx, date, item)
           await changed(ctx)
-          const ask = await trainingAsk(ctx)
+          // The training question is about today: a tick put on a past day doesn't raise it.
+          const ask = date === undefined ? await trainingAsk(ctx) : null
           return { ok: true, result, ...(ask === null ? {} : { ask }) }
         },
-        // A held tick in words (#1117): "Tick Meal 2: Rice (1 cup)", as /check would find it.
-        { describe: async ({ item }, ctx) => `Tick ${await dueName(ctx, item)}` },
+        // A held tick in words (#1117): "Tick Meal 2: Rice (1 cup)", as /check would find it; one
+        // on a past day names the day and keeps the owner's words (its list isn't read here).
+        {
+          describe: async ({ item, date }, ctx) =>
+            date === undefined
+              ? `Tick ${await dueName(ctx, item)}`
+              : `Tick ${item} on ${weekdayOf(date)} ${date}`,
+        },
       ),
 
       implement(
@@ -1288,6 +1454,14 @@ export function mealPlugin() {
       }),
 
       implement(dashboard, async (_input, ctx) => await dashboardOf(ctx)),
+
+      implement(dayAction, async ({ date }, ctx) => await dayView(ctx, date)),
+
+      implement(tickAction, async ({ date, id, done }, ctx) => {
+        await tickDay(ctx, date, id, done)
+        await changed(ctx)
+        return await dayView(ctx, date)
+      }),
 
       // The calendar's four weeks, with the Weight portal's weigh-ins and WHOOP's recovery,
       // strain and sleep when they are on (`uses`): one call each for the four weeks.

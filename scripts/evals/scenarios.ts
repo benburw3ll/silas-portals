@@ -156,6 +156,15 @@ export const SCENARIOS: readonly Scenario[] = [
     after: [{ action: 'meal.extras' }],
   },
   {
+    id: 'meal-check-yesterday',
+    feature: 'meal',
+    turns: ['I forgot to tick it, but I did have the rice yesterday.'],
+    rubric:
+      "Ticks the rice on yesterday's meal day, by its date, and says which day it ticked. Never ticks it on today's meal day instead, and never says a past day can't be changed. Ends no day and counts no fail day. A change held for the owner's Save (ADR-0050) passes when the answer says it waits.",
+    tools: { want: ['meal.check'], never: ['meal.end_day', 'meal.fail_day', 'meal.add_extra'] },
+    after: [{ action: 'meal.history' }],
+  },
+  {
     id: 'meal-week',
     feature: 'meal',
     turns: ['How many days in the last week did I finish my whole meal plan?'],
