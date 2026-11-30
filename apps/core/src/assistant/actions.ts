@@ -470,7 +470,8 @@ function automationsTool(deps: AutomationTools): ActionImpl {
       for (const step of after.spec?.actions ?? []) {
         if (!('call' in step)) continue
         const may = await deps.mayFor(step.call)
-        if (may === 'auto') continue
+        // An `ask` call runs under the owner's OK while it holds (ADR-0082): nothing to take.
+        if (may === 'auto' || (may === 'ask' && after.ok === 'held')) continue
         needsOk.push({ action: step.call, may, step: mayStep(step.call) })
       }
     }

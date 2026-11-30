@@ -66,6 +66,28 @@ describe('the "Without asking" box (#1353, ADR-0082)', () => {
     expect((check as HTMLInputElement).checked).toBe(false)
   })
 
+  it('keeps a tick only on the same call: never on a new item that took its number', () => {
+    const before = {
+      ...nextPlan({ id: 1, expires: '2030-01-01T10:00:00.000Z', items: [asking()] }, 0, null),
+      ok: [1],
+    }
+    // The same call on a changed list keeps the owner's tick.
+    const same = nextPlan(
+      { id: 2, expires: '2030-01-01T10:00:00.000Z', items: [asking()] },
+      0,
+      before,
+    )
+    expect(same.ok).toEqual([1])
+    // A fresh list numbered from 1 again, with another call at 1: the tick does not land on it.
+    const other = asking({ input: { action: 'save', title: 'Another', spec: '{"trigger":{}}' } })
+    const fresh = nextPlan(
+      { id: 3, expires: '2030-01-01T10:00:00.000Z', items: [other] },
+      0,
+      before,
+    )
+    expect(fresh.ok).toEqual([])
+  })
+
   it('is not drawn for an item marked outside, nor for one core gives no box (a Never call)', () => {
     draw(asking({ outside: true }))
     expect(screen.queryByRole('checkbox', { name: /Without asking/ })).toBeNull()

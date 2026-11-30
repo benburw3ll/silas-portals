@@ -93,6 +93,11 @@ export interface Caller {
   readonly kind: CallerKind
   /** The plugin's, automation's or nudge's id, or the door's name for the call. */
   readonly id: string
+  /**
+   * For an automation's own call: the key of the run making it (ADR-0082), which the engine's
+   * `okHolds()` reads its run's stamp by. Never audited; no other caller has one.
+   */
+  readonly run?: string
 }
 
 export interface CallOptions {
@@ -478,7 +483,7 @@ export class PluginHost {
   readonly #nudges: (() => Pick<NudgeEngine, 'startRun' | 'switchedOn'> | undefined) | null
   readonly #extra: readonly ActionSource[]
   readonly #audit: CallAudit | null
-  readonly #automationOk: (id: string) => Promise<boolean>
+  readonly #automationOk: (id: string, run: string | undefined) => Promise<boolean>
   readonly #ownerMay: (action: string, portal?: string) => Promise<May | undefined>
   readonly #ownerWants: (portal: string) => Promise<Record<string, unknown>>
   readonly #memoryOn: (portal: string) => Promise<boolean>
@@ -532,7 +537,7 @@ export class PluginHost {
        * Whether an automation's OK holds now (ADR-0082), from the engine made after the host and
        * read at each call; no automation holds one when not given.
        */
-      automationOk?: (id: string) => Promise<boolean>
+      automationOk?: (id: string, run: string | undefined) => Promise<boolean>
       /**
        * The owner's `may` for an action (ADR-0025), read afresh; the shipped one when unset. With
        * `portal`, the value that portal's master holds for core's action it names (ADR-0037).
@@ -912,17 +917,19 @@ export class PluginHost {
     if (may !== 'ask' || owners) return null
     // The one exemption (ADR-0082 decision 6), after every check above as before: the call is
     // an automation's own, on an `ask` action, and the engine says its OK holds now, against a
-    // stamp computed at this call. Anything it starts further down is another caller's call.
-    if (caller.kind === 'automation' && (await this.#okHolds(caller.id))) return UNDER_OK
+    // stamp computed at this call and the stamp of the run making it (`caller.run`). Anything it
+    // starts further down is another caller's call.
+    if (caller.kind === 'automation' && (await this.#okHolds(caller))) return UNDER_OK
     return needsOk
   }
 
-  /** Whether an automation's OK holds now; a read that fails is no OK. */
-  async #okHolds(id: string): Promise<boolean> {
+  /** Whether an automation's OK holds now for this run's call; a read that fails is no OK. */
+  async #okHolds(caller: Caller): Promise<boolean> {
     try {
-      return await this.#automationOk(id)
+      return await this.#automationOk(caller.id, caller.run)
     } catch (err) {
-      this.#log.warn({ automation: id, error: (err as Error).name }, "couldn't read an OK; asking")
+      const error = (err as Error).name
+      this.#log.warn({ automation: caller.id, error }, "couldn't read an OK; asking")
       return false
     }
   }

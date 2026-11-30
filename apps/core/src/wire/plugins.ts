@@ -42,7 +42,7 @@ export interface HostDeps {
   /** ctx.nudges (#525): the one engine, made after the host, read when a portal starts a nudge. */
   nudges: () => Pick<NudgeEngine, 'startRun' | 'switchedOn'> | undefined
   /** Whether an automation's OK holds now (ADR-0082), from the engine made after the host. */
-  automationOk: (id: string) => Promise<boolean>
+  automationOk: (id: string, run: string | undefined) => Promise<boolean>
   /** The actions that are no portal's, in this order: Silas's own, then the owner's lock rules. */
   extraActions: readonly ActionSource[]
 }

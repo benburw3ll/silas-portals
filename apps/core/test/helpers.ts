@@ -436,7 +436,8 @@ export async function testApp(
     proposals,
     audit,
     // An automation's OK (ADR-0082), read from the engine at each call, as core wires it.
-    automationOk: async (id) => (automations === undefined ? false : await automations.okHolds(id)),
+    automationOk: async (id, run) =>
+      automations === undefined ? false : await automations.okHolds(id, run),
     // ctx.memory (#151): a portal's own facts while its memory is on, read afresh as core does.
     memory: (portal) =>
       portalMemory(

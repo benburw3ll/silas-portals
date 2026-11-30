@@ -361,7 +361,12 @@ const Change = z.discriminatedUnion('op', [
 ])
 type Change = z.output<typeof Change>
 
-const stampOf = (v: AutomationView): string => JSON.stringify([v.title, v.spec])
+/**
+ * What a waiting change rests on: the title, the spec and the owner's own values as the card
+ * read them, so a value changed in the hub before the press reads as stale (ADR-0082: the OK is
+ * for the values the card showed).
+ */
+const stampOf = (v: AutomationView): string => JSON.stringify([v.title, v.spec, v.params])
 
 /** The owner-made automation with this number; a portal's default is never one. */
 async function targetOf(engine: ChangeEngine, n: number): Promise<Target> {

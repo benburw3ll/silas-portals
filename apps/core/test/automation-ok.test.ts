@@ -27,6 +27,8 @@ import { testApp, type TestApp } from './helpers.ts'
 
 /** What the synthetic portal was asked to do. */
 let glowed: unknown[] = []
+/** What `zorbulon.settle` waits for. */
+let gate: Promise<void> = Promise.resolve()
 
 const zorbulon = definePlugin({
   manifest: defineManifest({
@@ -59,6 +61,20 @@ const zorbulon = definePlugin({
       }),
       (input) => {
         glowed.push(input)
+        return { ok: true }
+      },
+    ),
+    // A read that waits until the test lets it go: a run that is going, mid-way.
+    implement(
+      defineAction({
+        name: 'zorbulon.settle',
+        label: 'Settle the glow',
+        description: 'Waits for the synthetic room to settle.',
+        input: z.object({}),
+        output: z.object({ ok: z.boolean() }),
+      }),
+      async () => {
+        await gate
         return { ok: true }
       },
     ),
@@ -313,6 +329,101 @@ describe('a ticked Save (#1353)', () => {
         outcome: 'taken:replaced',
       }),
     )
+  })
+})
+
+describe('what the OK never reaches (#1353, review)', () => {
+  /** A spec of calls in order, on the level setting where a call names it. */
+  const specOf = (...calls: { call: string; input: Record<string, unknown> }[]) => ({
+    trigger: { event: 'zorbulon.switched' },
+    conditions: [],
+    actions: calls,
+    params: { level: { type: 'number', label: 'Level', min: 0, max: 9, default: 3 } },
+    cooldownSeconds: 0,
+  })
+  const glow = { call: 'zorbulon.glow', input: { level: { param: 'level' } } }
+
+  it('lets no run that started before the OK gain it, though its automation now holds one', async () => {
+    const { t } = await app()
+    const engine = t.automations
+    if (engine === undefined) throw new Error('no engine')
+    const made = await engine.create({
+      slug: 'settle',
+      title: 'Settle then glow',
+      spec: specOf({ call: 'zorbulon.settle', input: {} }, glow),
+      on: true,
+    })
+    let release = (): void => undefined
+    gate = new Promise((r) => {
+      release = r
+    })
+    // A run starts on level 3 with no OK, and waits mid-way.
+    t.bus.publish('zorbulon.switched', { roomId: 'r7', on: true }, { retain: false })
+    await t.delivery?.idle()
+    // Meanwhile the owner changes the value and gives the OK to the automation as it is now.
+    await engine.edit(made.id, { params: { level: 5 } })
+    await engine.giveOk(made.id, 'hub')
+    release()
+    await engine.idle()
+    // The run that was going asks as it did when it started: its call is refused.
+    expect(glowed).toEqual([])
+    expect(await audited(t)).toContainEqual(
+      expect.objectContaining({ callerId: made.id, action: 'zorbulon.glow', outcome: 'needs_ok' }),
+    )
+    // A run that starts now, on what the OK covers, runs.
+    gate = Promise.resolve()
+    await switched(t)
+    expect(glowed).toEqual([{ level: 5 }])
+  })
+
+  it('lapses when the owner later sets one of its calls that was Auto to ask', async () => {
+    const { t } = await app()
+    const engine = t.automations
+    if (engine === undefined) throw new Error('no engine')
+    await t.masters.update(zorbulon, { may: { 'zorbulon.hum': 'auto' } })
+    const made = await engine.create({
+      slug: 'both',
+      title: 'Glow and hum',
+      spec: specOf(glow, { call: 'zorbulon.hum', input: {} }),
+    })
+    expect(await engine.giveOk(made.id, 'hub')).toMatchObject({
+      ok: 'held',
+      asks: ['zorbulon.glow'],
+    })
+    // The owner tightens the hum: the OK given while it was Auto no longer holds.
+    await t.masters.update(zorbulon, { may: { 'zorbulon.hum': 'ask' } })
+    expect(await engine.get(made.id)).toMatchObject({ ok: 'lapsed' })
+    await engine.edit(made.id, { on: true })
+    await switched(t)
+    expect(glowed).toEqual([])
+  })
+
+  it('reads a waiting change as stale once a value was changed in the hub before the press', async () => {
+    const { t } = await app()
+    const engine = t.automations
+    if (engine === undefined) throw new Error('no engine')
+    const made = await engine.create({ slug: 'glow', title: 'Glow', spec: JSON.parse(glowSpec()) })
+    const asked = await t.host.call(AUTOMATIONS_ACTION, { ...saving('Glow'), replaces: made.n })
+    const id = (asked as { output: { confirm: { id: number } } }).output.confirm.id
+    // A value the card never showed, set in the hub while the question waits.
+    await engine.edit(made.id, { params: { level: 8 } })
+    expect(await t.confirms.pressFromHub(id, 'confirm', AbortSignal.timeout(5000))).toContain(
+      'changed since',
+    )
+  })
+
+  it('tells Silas no step for an ask call its OK covers when it switches one on', async () => {
+    const { t } = await app()
+    const engine = t.automations
+    if (engine === undefined) throw new Error('no engine')
+    const made = await engine.create({ slug: 'glow', title: 'Glow', spec: JSON.parse(glowSpec()) })
+    const on = () => t.host.call(AUTOMATIONS_ACTION, { action: 'on', n: made.n })
+    expect(await on()).toMatchObject({ ok: true, output: { needsOk: [{ may: 'ask' }] } })
+    await engine.edit(made.id, { on: false })
+    await engine.giveOk(made.id, 'hub')
+    const held = await on()
+    expect(held).toMatchObject({ ok: true, output: { automation: { on: true } } })
+    expect((held as { output: { needsOk?: unknown } }).output.needsOk).toBeUndefined()
   })
 })
 

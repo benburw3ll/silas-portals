@@ -160,6 +160,10 @@ export const okBoxOf = (
     ? (item.show.okBox ?? null)
     : null
 
+/** Whether two items are the same stored call: its action and its exact input. */
+const sameCall = (a: Pick<PlanItem, 'action' | 'input'>, b: Pick<PlanItem, 'action' | 'input'>) =>
+  a.action === b.action && JSON.stringify(a.input) === JSON.stringify(b.input)
+
 /** The ticked boxes a Save sends as `ok` (ADR-0082): only of items it keeps, in order. */
 export const okOf = (plan: Pick<PlanState, 'ok' | 'ticked' | 'items'>): number[] =>
   (plan.ok ?? [])
@@ -191,8 +195,13 @@ export function nextPlan(plan: OpenPlan, usd: number, before: PlanState | null):
     ticked: waiting(plan.items)
       .filter((i) => !known.has(i.n) || kept.has(i.n))
       .map((i) => i.n),
-    // A "Without asking" box keeps its tick while its item is still there; a new one starts off.
-    ok: (before?.ok ?? []).filter((n) => plan.items.some((i) => i.n === n && okBoxOf(i) !== null)),
+    // A "Without asking" box keeps its tick only while the same call is there (ADR-0082): core
+    // numbers a fresh list from 1 again, so a number alone could land a tick on another item.
+    ok: (before?.ok ?? []).filter((n) => {
+      const was = before?.items.find((i) => i.n === n)
+      const now = plan.items.find((i) => i.n === n)
+      return was !== undefined && now !== undefined && okBoxOf(now) !== null && sameCall(was, now)
+    }),
     saving: false,
     results: null,
     gone: false,

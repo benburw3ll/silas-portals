@@ -194,10 +194,10 @@ async function wireAll(base: CoreBase, compiled: readonly PluginDef[]) {
     // ctx.nudges (#525): the one engine, read when a portal starts a nudge.
     nudges: () => late.nudges,
     // An automation's OK (ADR-0082), read from the engine at each of its calls; none before it.
-    automationOk: async (id) =>
+    automationOk: async (id, run) =>
       (late.automations as AutomationEngine | undefined) === undefined
         ? false
-        : await late.automations.okHolds(id),
+        : await late.automations.okHolds(id, run),
     // The actions that are no portal's: Silas's own, then the owner's lock rules and light rules.
     extraActions: [brain.actions, auto.ownerActions, auto.ownActions],
   })
