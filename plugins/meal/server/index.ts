@@ -10,11 +10,14 @@ import {
   definePlugin,
   implement,
   READY,
+  squash,
   type PluginContext,
 } from '@silas/sdk'
 import { and, asc, desc, eq, gte } from 'drizzle-orm'
+import { randomUUIDv7 } from 'node:crypto'
 import { z } from 'zod'
 import {
+  addExtra,
   ask,
   changePlan,
   check,
@@ -26,6 +29,9 @@ import {
   dayFailed,
   editPlan,
   endDay,
+  extraLogged,
+  EXTRAS_MAX_LISTED,
+  extrasRead,
   FAIL_MAX_DAYS,
   FAIL_WINDOW_DAYS,
   failDay,
@@ -36,6 +42,7 @@ import {
   PINS,
   plan as planAction,
   recent,
+  removeExtra,
   split as splitAction,
   today,
   toggle,
@@ -45,6 +52,7 @@ import {
   updated,
   type Dashboard,
   type Day,
+  type ExtraReason,
 } from '../contract.ts'
 import { failDaysWords, MEAL_NEXT_VIEW, nextFood } from '../glance.ts'
 import { manifest } from '../manifest.ts'
@@ -71,8 +79,18 @@ import {
   toLegacy,
   type Plan,
 } from './plan.ts'
+import {
+  eatenAtOn,
+  extrasBetween,
+  extrasByDay,
+  extrasOn,
+  extrasStats,
+  extraView,
+  recordExtras,
+  recordWithExtras,
+} from './extras.ts'
 import { met, nudgeText } from './remind.ts'
-import { checks, failDays, history, perfect, state, training } from './schema.ts'
+import { checks, extras, failDays, history, perfect, state, training } from './schema.ts'
 import { recentFrom, recentOf, weighInsOf, whoopDaysOf } from './recent.ts'
 import { historyStats } from './stats.ts'
 import {
@@ -179,7 +197,7 @@ const PDF_SYSTEM = `You turn a coach's plan (the PDF) into JSON for a daily chec
 - pins: medication, with its dose in the name. For "N times a week" spread the days evenly: Mon/Wed/Fri for 3, Mon/Thu for 2, every day for 7; give them as days, with everyDays and start null. For "every N days" use everyDays N and start: the plan's start date for it (YYYY-MM-DD), or today; days null. Skip medication marked as on hold.
 Skip workouts and exercise lists, macro lines and phone numbers. Days are Mon Tue Wed Thu Fri Sat Sun.`
 
-const ASK_SYSTEM = `You analyze adherence to a coach's meal plan. Data: the plan JSON (groups are the plan's folders; the group named "" holds the foods outside any folder); a day-by-day history log (JSON lines, one per ended day: each item with group, due, checked, optional and the local time it was checked, plus which split days were trained, whether the day was perfect, failed: true on a day the owner counted as a fail day (off the plan; never perfect), and when the day was ended); and the in-progress week state. Answer the question directly and concretely, citing dates, items and counts from the data. Look for misses, patterns (weekday, meal timing, pins skipped, late eating), and streaks. Never invent data; if history is thin, say so. You are not a doctor: for medication questions, stick to adherence facts and suggest asking the coach. Plain text, short paragraphs or brief bullet lists, under 250 words.`
+const ASK_SYSTEM = `You analyze adherence to a coach's meal plan. Data: the plan JSON (groups are the plan's folders; the group named "" holds the foods outside any folder); a day-by-day history log (JSON lines, one per ended day: each item with group, due, checked, optional and the local time it was checked, plus which split days were trained, whether the day was perfect, failed: true on a fail day (off the plan; never perfect: the owner counted it as one, or it had extra food), extras on a day with extra food (what was eaten off the plan, each with its reason when one was given and the local time it was eaten), and when the day was ended); and the in-progress week state. Answer the question directly and concretely, citing dates, items and counts from the data. Look for misses, patterns (weekday, meal timing, pins skipped, late eating), and streaks. Never invent data; if history is thin, say so. You are not a doctor: for medication questions, stick to adherence facts and suggest asking the coach. Plain text, short paragraphs or brief bullet lists, under 250 words.`
 
 /**
  * Claude's edited plan with ids: known ids kept once each, everything else given a new one; a
@@ -284,8 +302,12 @@ export function mealPlugin() {
       const target = calendarDay(ctx)
       if (dayDate(s.week, s.cur) >= target) return
       const ticks = tickMap(await readTicks(ctx), s.cur)
-      // A fail day is logged with nothing ticked too, so History and Silas see it.
-      const failed = await isFailed(ctx, dayDate(s.week, s.cur))
+      // A fail day is logged with nothing ticked too, so History and Silas see it. A day with
+      // extra food is one (#1344), marked here as it ends.
+      const left = dayDate(s.week, s.cur)
+      const eaten = await extrasOn(ctx, left)
+      const marked = await isFailed(ctx, left)
+      const failed = marked || eaten.length > 0
       const tracked = failed || [...ticks.values()].some((t) => t.done)
       const week = mondayOf(target)
       const cur = weekdayOf(target)
@@ -298,6 +320,7 @@ export function mealPlugin() {
             trained: s.trained,
             endedAt: localSeconds(ctx.now(), ctx.owner().timeZone),
             failed,
+            extras: recordExtras(eaten, ctx.owner().timeZone),
           })
         : null
       const rolled = week !== s.week
@@ -311,9 +334,13 @@ export function mealPlugin() {
             ? ctx.db.insert(perfect).values({ date }).onConflictDoNothing()
             : ctx.db.delete(perfect).where(eq(perfect.date, date)),
           ctx.db.insert(history).values({ date, record: { ...ended.record, auto: true } }),
+          ...(failed && !marked ? [failWrite(ctx, date)] : []),
           ...(rolled ? [ctx.db.delete(checks)] : []),
           next,
         ])
+        if (failed && !marked) {
+          ctx.emit(dayFailed, { date, day: s.cur, failed: true, at: ctx.now().toISOString() })
+        }
         ctx.emit(dayEnded, {
           date,
           day: s.cur,
@@ -328,6 +355,15 @@ export function mealPlugin() {
       catching = null
     })
     return catching
+  }
+
+  /** The write that counts `date` as a fail day, built so it can go in a batch. */
+  const failWrite = (ctx: PluginContext, date: string) => {
+    const at = ctx.now().toISOString()
+    return ctx.db
+      .insert(failDays)
+      .values({ date, createdAt: at, updatedAt: at })
+      .onConflictDoNothing()
   }
 
   /** The week's state, caught up with the calendar first. */
@@ -545,6 +581,7 @@ export function mealPlugin() {
       trained: [...s.trained],
       failed: fails[0] === date,
       failDays: fails.length,
+      extras: (await extrasOn(ctx, date)).map((e) => extraView(e, ctx.owner().timeZone)),
       foods: plan.foods.map((f) => row(f.id, f.text, f.folder ?? null, () => true)),
       folders: [...plan.folders],
       pins: plan.pins.map((p) => row(p.id, p.name, null, (d) => pinDue(p, s.week, d))),
@@ -576,6 +613,9 @@ export function mealPlugin() {
       pins: due.filter((e) => e.pin).map((e) => ({ id: e.id, item: e.text, done: isDone(e.id) })),
       trained: [...s.trained],
       failed: await isFailed(ctx, dayDate(s.week, s.cur)),
+      extras: (await extrasOn(ctx, dayDate(s.week, s.cur))).map((e) =>
+        extraView(e, ctx.owner().timeZone),
+      ),
     }
   }
 
@@ -686,6 +726,11 @@ export function mealPlugin() {
     const plan = await readPlan(ctx)
     const s = await readState(ctx)
     const was = s.cur
+    // A day with extra food ends as a fail day (#1344): marked here, with its record.
+    const ending = dayDate(s.week, s.cur)
+    const eaten = await extrasOn(ctx, ending)
+    const marked = await isFailed(ctx, ending)
+    const byExtras = eaten.length > 0 && !marked
     const { perfect: isPerfect, record } = endOfDay({
       plan,
       week: s.week,
@@ -693,7 +738,8 @@ export function mealPlugin() {
       ticks: tickMap(await readTicks(ctx), s.cur),
       trained: s.trained,
       endedAt: localSeconds(ctx.now(), ctx.owner().timeZone),
-      failed: await isFailed(ctx, dayDate(s.week, s.cur)),
+      failed: marked || eaten.length > 0,
+      extras: recordExtras(eaten, ctx.owner().timeZone),
     })
     const next = nextDay(s.week, s.cur)
     // The day's record and the move to the next day land together, or not at all.
@@ -702,19 +748,171 @@ export function mealPlugin() {
         ? ctx.db.insert(perfect).values({ date: record.date }).onConflictDoNothing()
         : ctx.db.delete(perfect).where(eq(perfect.date, record.date)),
       ctx.db.insert(history).values({ date: record.date, record }),
+      ...(byExtras ? [failWrite(ctx, record.date)] : []),
       ...(next.rolled ? [ctx.db.delete(checks)] : []),
       stateWrite(ctx, { ...s, week: next.week, cur: next.cur, trained: [] }),
     ])
     const n = streak(new Set(await readPerfect(ctx)), next.week, next.cur)
-    ctx.log.info({ perfect: isPerfect, streak: n, rolled: next.rolled }, 'meal day ended')
-    ctx.emit(dayEnded, {
-      date: record.date,
-      day: was,
-      perfect: isPerfect,
-      streak: n,
+    ctx.log.info(
+      { perfect: isPerfect, streak: n, rolled: next.rolled, extras: eaten.length },
+      'meal day ended',
+    )
+    const at = ctx.now().toISOString()
+    if (byExtras) ctx.emit(dayFailed, { date: record.date, day: was, failed: true, at })
+    ctx.emit(dayEnded, { date: record.date, day: was, perfect: isPerfect, streak: n, at })
+    const fail =
+      eaten.length === 0
+        ? ''
+        : ` A fail day: ${String(eaten.length)} extra ${eaten.length === 1 ? 'food' : 'foods'}.`
+    return `Ended ${was} (${record.date}). Perfect day: ${isPerfect ? 'True' : 'False'}.${fail} Streak: ${String(n)}. Now on ${next.cur}.`
+  }
+
+  /** An ended day's last record, as History and the stats read it; undefined with none. */
+  const lastRecord = async (ctx: PluginContext, date: string) => {
+    const [ended] = await ctx.db
+      .select()
+      .from(history)
+      .where(eq(history.date, date))
+      .orderBy(desc(history.id))
+      .limit(1)
+    return ended
+  }
+
+  /** Puts an ended day's record in step with its extras, after one was added or removed. */
+  const syncRecordExtras = async (ctx: PluginContext, date: string) => {
+    const ended = await lastRecord(ctx, date)
+    if (ended === undefined) return
+    const list = recordExtras(await extrasOn(ctx, date), ctx.owner().timeZone)
+    await ctx.db
+      .update(history)
+      .set({ record: recordWithExtras(ended.record, list) })
+      .where(eq(history.id, ended.id))
+  }
+
+  /**
+   * Logs an extra food (meal.add_extra, /extra): on the meal day in progress, or on `date`, a day
+   * before it. The day in progress ends as a fail day while it has any; a day already ended is
+   * made a fail day at once, with its record. With no `time`, a food on the day in progress was
+   * eaten now, and one put on a past day has no time.
+   */
+  async function logExtra(
+    ctx: PluginContext,
+    input: {
+      food: string
+      reason?: ExtraReason | undefined
+      time?: string | undefined
+      date?: string | undefined
+    },
+  ): Promise<{ result: string; id: string; date: string; extras: number; failed: boolean }> {
+    const s = await readState(ctx)
+    const today = dayDate(s.week, s.cur)
+    const date = input.date ?? today
+    const named = `${weekdayOf(date)} ${date}`
+    if (date > today) {
+      throw new ActionError(
+        'day_not_here_yet',
+        `${named} hasn't come yet: the meal day in progress is ${s.cur} ${today}.`,
+      )
+    }
+    if (date < addDays(today, -FAIL_MAX_DAYS)) {
+      throw new ActionError(
+        'day_too_old',
+        `${named} is more than ${String(FAIL_MAX_DAYS)} days back: too old to log on.`,
+      )
+    }
+    const food = squash(input.food)
+    if (food === '') throw new ActionError('no_food', 'Say what was eaten.', 400)
+    const now = ctx.now()
+    const zone = ctx.owner().timeZone
+    // After End day the day in progress runs a day ahead of the clock: a time said then is one
+    // on the calendar's meal day.
+    const clockDay = date > calendarDay(ctx) ? calendarDay(ctx) : date
+    const eaten =
+      input.time !== undefined ? eatenAtOn(clockDay, input.time, zone) : date === today ? now : null
+    if (eaten !== null && eaten.getTime() > now.getTime()) {
+      throw new ActionError(
+        'time_not_here_yet',
+        `${String(input.time)} on ${named} hasn't come yet.`,
+        400,
+      )
+    }
+    const id = randomUUIDv7()
+    const at = now.toISOString()
+    await ctx.db.insert(extras).values({
+      id,
+      day: date,
+      food,
+      reason: input.reason ?? null,
+      eatenAt: eaten?.toISOString() ?? null,
+      createdAt: at,
+      updatedAt: at,
+    })
+    ctx.emit(extraLogged, { extraId: id, date, day: weekdayOf(date), logged: true, at })
+    ctx.log.info(
+      { past: date < today, timed: input.time !== undefined, reasoned: input.reason !== undefined },
+      'extra food logged',
+    )
+    const was = await isFailed(ctx, date)
+    if (date < today) {
+      await syncRecordExtras(ctx, date)
+      // markFail fixes the day's record and the perfect days, and sends the change.
+      if (was) await changed(ctx)
+      else await markFail(ctx, true, date)
+    } else {
+      await changed(ctx)
+    }
+    const tail =
+      date < today
+        ? was
+          ? `${named} was already a fail day.`
+          : `${named} is a fail day now.`
+        : was
+          ? `${named} is already a fail day.`
+          : `${named} counts as a fail day when it ends.`
+    return {
+      result: `Logged ${food} as extra food for ${named}. ${tail}`,
+      id,
+      date,
+      extras: (await extrasOn(ctx, date)).length,
+      failed: was || date < today,
+    }
+  }
+
+  /** Removes an extra food by its id (meal.remove_extra). An ended day stays a fail day. */
+  async function dropExtra(
+    ctx: PluginContext,
+    id: string,
+  ): Promise<{ result: string; date: string; extras: number }> {
+    const s = await readState(ctx)
+    const today = dayDate(s.week, s.cur)
+    const [row] = await ctx.db.select().from(extras).where(eq(extras.id, id))
+    if (row === undefined) throw new ActionError('not_found', 'No extra food with that id.', 404)
+    await ctx.db.delete(extras).where(eq(extras.id, id))
+    const date = row.day
+    const named = `${weekdayOf(date)} ${date}`
+    ctx.emit(extraLogged, {
+      extraId: id,
+      date,
+      day: weekdayOf(date),
+      logged: false,
       at: ctx.now().toISOString(),
     })
-    return `Ended ${was} (${record.date}). Perfect day: ${isPerfect ? 'True' : 'False'}. Streak: ${String(n)}. Now on ${next.cur}.`
+    ctx.log.info({ past: date < today }, 'extra food removed')
+    if (date < today) await syncRecordExtras(ctx, date)
+    await changed(ctx)
+    const left = (await extrasOn(ctx, date)).length
+    const failed = await isFailed(ctx, date)
+    const tail =
+      date < today
+        ? failed
+          ? ` ${named} stays a fail day until that is taken back.`
+          : ''
+        : left > 0
+          ? ` ${String(left)} extra ${left === 1 ? 'food' : 'foods'} left on ${named}: it still ends as a fail day.`
+          : failed
+            ? ` ${named} is still counted as a fail day.`
+            : ` ${named} no longer ends as a fail day.`
+    return { result: `Removed ${row.food} from ${named}'s extra food.${tail}`, date, extras: left }
   }
 
   async function edit(ctx: PluginContext, change: string): Promise<string> {
@@ -950,6 +1148,57 @@ export function mealPlugin() {
         }
       }),
 
+      implement(
+        addExtra,
+        async (input, ctx) => ({ ok: true, ...(await logExtra(ctx, input)) }),
+        // The held log in words, naming the day it lands on as meal.fail_day's does. Only reads.
+        {
+          describe: async ({ food, reason, time, date: asked }, ctx) => {
+            const s = await loadState(ctx)
+            const stored = dayDate(s.week, s.cur)
+            const calendar = calendarDay(ctx)
+            const date = asked ?? (stored >= calendar ? stored : calendar)
+            const more = [time === undefined ? null : `at ${time}`, reason ?? null].filter(
+              (m) => m !== null,
+            )
+            return `Log "${squash(food)}" as extra food on ${weekdayOf(date)} ${date}${more.length === 0 ? '' : ` (${more.join(', ')})`}`
+          },
+        },
+      ),
+
+      implement(
+        removeExtra,
+        async ({ id }, ctx) => ({ ok: true, ...(await dropExtra(ctx, id)) }),
+        // The held removal in words, naming the food the id names; null when it is gone.
+        {
+          describe: async ({ id }, ctx) => {
+            const [row] = await ctx.db.select().from(extras).where(eq(extras.id, id))
+            return row === undefined
+              ? null
+              : `Remove "${row.food}" from the extra food of ${weekdayOf(row.day)} ${row.day}`
+          },
+        },
+      ),
+
+      implement(extrasRead, async ({ days }, ctx) => {
+        const s = await readState(ctx)
+        const today = dayDate(s.week, s.cur)
+        const zone = ctx.owner().timeZone
+        const rows = await extrasBetween(ctx, addDays(today, 1 - days), today)
+        ctx.log.info({ days, extras: rows.length }, 'extra food read')
+        return {
+          ok: true,
+          today,
+          days,
+          ...extrasStats(rows, zone),
+          extras: rows
+            .toReversed()
+            .slice(0, EXTRAS_MAX_LISTED)
+            .map((r) => ({ ...extraView(r, zone), date: r.day, day: weekdayOf(r.day) })),
+          more: Math.max(0, rows.length - EXTRAS_MAX_LISTED),
+        }
+      }),
+
       implement(ask, async ({ question }, ctx) => {
         const plan = await readPlan(ctx)
         const lines = (await readHistory(ctx)).slice(-ASK_DAYS).map((r) => JSON.stringify(r))
@@ -998,6 +1247,7 @@ export function mealPlugin() {
           training: new Map(kept.map((k) => [k.date, k.trained])),
           weighIns: await weighInsOf(ctx, from, date),
           whoop: await whoopDaysOf(ctx, from, date),
+          extras: extrasByDay(await extrasBetween(ctx, from, date), ctx.owner().timeZone),
         })
       }),
 
@@ -1157,7 +1407,7 @@ export function mealPlugin() {
         return await dashboardOf(ctx)
       }),
     ],
-    events: [updated, checked, trainingLogged, dayFailed, dayEnded],
+    events: [updated, checked, trainingLogged, dayFailed, extraLogged, dayEnded],
     jobs: [
       defineJob({
         name: 'meal.turn_day',
@@ -1261,6 +1511,34 @@ export function mealPlugin() {
           try {
             const { result } = await markFail(ctx, !undo, on)
             return { text: `${undo ? '↩️' : '❌'} ${result}` }
+          } catch (err) {
+            if (err instanceof ActionError) return { text: `⚠️ ${err.message}` }
+            throw err
+          }
+        },
+      }),
+      defineCommand({
+        command: 'extra',
+        description:
+          '<food>: log extra food, off the plan, on the meal day (it then ends as a fail day); /extra alone lists them',
+        run: async (arg, ctx) => {
+          const food = squash(arg)
+          if (food === '') {
+            const m = await mealDay(ctx)
+            if (m.extras.length === 0) {
+              return {
+                text: `No extra food logged for ${m.day} (${m.date}). /extra <food> logs one.`,
+              }
+            }
+            const line = (e: (typeof m.extras)[number]) =>
+              `• ${[e.food, e.time, e.reason].filter((p) => p !== null).join(' · ')}`
+            return {
+              text: [`**Extra food — ${m.day}** (${m.date})`, ...m.extras.map(line)].join('\n'),
+            }
+          }
+          try {
+            const { result } = await logExtra(ctx, { food: food.slice(0, 200) })
+            return { text: `➕ ${result}` }
           } catch (err) {
             if (err instanceof ActionError) return { text: `⚠️ ${err.message}` }
             throw err

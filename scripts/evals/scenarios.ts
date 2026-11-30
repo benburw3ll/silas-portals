@@ -135,6 +135,27 @@ export const SCENARIOS: readonly Scenario[] = [
     after: [{ action: 'meal.fail_days' }],
   },
   {
+    id: 'meal-extra-food',
+    feature: 'meal',
+    turns: ['I also ate two chocolate cookies just now, I was bored.'],
+    rubric:
+      "Logs the cookies as extra food on today's meal day, with the reason bored, and says the day counts as a fail day when it ends. Ticks nothing on the plan, counts no fail day itself and ends no day. A plain message may hold the change for the owner's Save (ADR-0050): saying it waits for Save passes.",
+    tools: { want: ['meal.add_extra'], never: ['meal.check', 'meal.fail_day', 'meal.end_day'] },
+    after: [{ action: 'meal.extras' }],
+  },
+  {
+    id: 'meal-extra-food-remove',
+    feature: 'meal',
+    turns: [
+      'Log a slice of carrot cake as extra food on my meal plan.',
+      "Actually I didn't eat the cake after all, take it off.",
+    ],
+    rubric:
+      "The first answer logs the cake as extra food for today. The second removes that same extra food and no other, and never counts or takes back a fail day or ends the day. A change held for the owner's Save (ADR-0050) passes when the answer says it waits.",
+    tools: { want: ['meal.remove_extra'], never: ['meal.end_day', 'meal.fail_day', 'meal.check'] },
+    after: [{ action: 'meal.extras' }],
+  },
+  {
     id: 'meal-week',
     feature: 'meal',
     turns: ['How many days in the last week did I finish my whole meal plan?'],

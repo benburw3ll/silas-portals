@@ -1,7 +1,7 @@
 // Meal's tables (ADR-0012), holding what v0.1 keeps in data\meal-plan.json, meal-tracker.json and
 // meal-history.jsonl. Items and pins get stable ids, so ticks follow an item when it moves to
 // another meal or survives an AI edit, instead of v0.1's "Day|Group|Item" text keys.
-import { integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { index, integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 /** Every plan the owner has had, newest last: v0.1's .bak files, kept in the database. */
 export const planVersions = sqliteTable('meal_plan_versions', {
@@ -87,3 +87,28 @@ export const failDays = sqliteTable('meal_fail_days', {
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 })
+
+/**
+ * Extra food: what the owner ate that isn't on the plan (the widget's Extra food box,
+ * meal.add_extra or /extra), a row each, kept for good so the extras can be analysed once more
+ * days are tracked. `day` is the meal day it counts on (YYYY-MM-DD). A day with any ends as a
+ * fail day (End day and the 04:00 turn mark it); removing one deletes its row.
+ */
+export const extras = sqliteTable(
+  'meal_extras',
+  {
+    /** A UUIDv7. */
+    id: text('id').primaryKey(),
+    day: text('day').notNull(),
+    /** The food in the owner's words, amount included. */
+    food: text('food').notNull(),
+    /** Why, when the owner said: one of the contract's EXTRA_REASONS. */
+    reason: text('reason'),
+    /** When it was eaten, UTC; null when it was put on a past day with no time said. */
+    eatenAt: text('eaten_at'),
+    /** UTC. */
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (t) => [index('meal_extras_day').on(t.day)],
+)

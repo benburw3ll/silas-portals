@@ -44,6 +44,11 @@ export const manifest = defineManifest({
     'fail day',
     'cheat day',
     'off plan',
+    'extra food',
+    'extras',
+    'snacked',
+    'cheat meal',
+    'junk food',
   ],
   // Weight's history and WHOOP's days, for each day's weigh-in and its recovery, strain and sleep
   // on the calendar (the owner's asks, 2026-11-26), through core only; when either portal is off
@@ -106,6 +111,20 @@ export const manifest = defineManifest({
           granularity: 'day',
           class: 'health',
           readBy: ['meal.fail_day', 'meal.fail_days', 'meal.recent'],
+        },
+        {
+          name: 'meal_extras',
+          kind: 'table',
+          about: 'The extra food the owner logged, off the plan: what, when and why',
+          granularity: 'moment',
+          class: 'health',
+          readBy: [
+            'meal.extras',
+            'meal.today',
+            'meal.add_extra',
+            'meal.remove_extra',
+            'meal.recent',
+          ],
         },
         {
           name: 'meal_training',

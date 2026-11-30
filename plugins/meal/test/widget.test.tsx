@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
 import {
+  addExtra,
   ask,
   changePlan,
   clearWeek,
@@ -21,6 +22,7 @@ import {
   importPdf,
   move,
   recent,
+  removeExtra,
   split,
   toggle,
   train,
@@ -66,6 +68,7 @@ function data(): Data {
     trained: ['Push'],
     failed: false,
     failDays: 0,
+    extras: [],
     foods: [
       food('a1', 'Zorbulon flakes (1 cup)', null, ['Mon']),
       food('a2', 'Quibble eggs (3)', null, ['Wed']),
@@ -131,6 +134,7 @@ function history(): Weeks {
     strain: null,
     sleepHours: null,
     sleepPct: null,
+    extras: [],
   }
   const days = Array.from({ length: 28 }, (_, i) => {
     const date = new Date(Date.UTC(2026, 1, 9 + i)).toISOString().slice(0, 10)
@@ -225,6 +229,15 @@ function show(make: () => Data = data, page = false, weeks: () => Weeks = histor
       failed: input.failed,
       failDays: 1,
     }))
+    .handle(addExtra, () => ({
+      ok: true,
+      result: 'Logged.',
+      id: 'x9',
+      date: '2026-03-04',
+      extras: 1,
+      failed: false,
+    }))
+    .handle(removeExtra, () => ({ ok: true, result: 'Removed.', date: '2026-03-04', extras: 0 }))
     .handle(clearWeek, () => ({ ok: true, result: 'Cleared.' }))
     .handle(editPlan, () => ({ ok: true, result: 'Swapped flakes for toast.' }))
     .handle(ask, () => ({ ok: true, answer: 'You skip the rice.' }))
@@ -277,10 +290,12 @@ describe('the meal widget', () => {
       'Tick all of Pins on Wed',
       'Vitamin Q (1 cap) on Wed',
     ])
-    // The frame is a region of its own ("Meals"); under it, the folders in order.
+    // The frame is a region of its own ("Meals"); under it, the folders in order, then the
+    // Extra food box.
     expect(named(screen.getAllByRole('region')).filter((n) => n !== 'Meals')).toEqual([
       'Lunch box',
       'Pins',
+      'Extra food',
     ])
     expect(screen.queryByText('Spare folder')).toBeNull()
     // The folder's count, its numbers in the number face (#751); the words are not.
@@ -760,6 +775,44 @@ describe('the meal widget', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Undo fail Wed' }))
     await waitFor(() => {
       expect(inputs(failed, 'meal.fail_day')).toEqual([{ failed: false }])
+    })
+  })
+
+  it('logs extra food under the list with a reason, lists the day’s, and removes one', async () => {
+    const mock = show()
+    const box = await screen.findByRole('region', { name: 'Extra food' })
+    // Nothing typed: no reason is asked for, and no fail-day line shows.
+    expect(within(box).queryByRole('group', { name: 'Why' })).toBeNull()
+    expect(screen.queryByText(/counts as a fail day/)).toBeNull()
+    fireEvent.change(within(box).getByLabelText('Extra food eaten'), {
+      target: { value: ' Zorbulon cookies (2) ' },
+    })
+    fireEvent.click(within(box).getByRole('button', { name: 'Bored' }))
+    // The chip hands the focus back to the box, so Enter adds the food.
+    expect(document.activeElement).toBe(within(box).getByLabelText('Extra food eaten'))
+    fireEvent.click(within(box).getByRole('button', { name: '+ Add' }))
+    await waitFor(() => {
+      expect(inputs(mock, 'meal.add_extra')).toEqual([
+        { food: 'Zorbulon cookies (2)', reason: 'bored' },
+      ])
+    })
+    cleanup()
+
+    // A day with extras: each with its time and reason, and the line that says what it means.
+    const eaten = show(() => ({
+      ...data(),
+      extras: [
+        { id: 'x1', food: 'Zorbulon cookies (2)', reason: 'bored', time: '20:14' },
+        { id: 'x2', food: 'Frobnut bar', reason: null, time: null },
+      ],
+    }))
+    const list = await screen.findByRole('region', { name: 'Extra food' })
+    expect(within(list).getByText('Zorbulon cookies (2)')).toBeTruthy()
+    expect(within(list).getByText(reads('20:14 · Bored'))).toBeTruthy()
+    expect(within(list).getByText('Wednesday counts as a fail day when it ends')).toBeTruthy()
+    fireEvent.click(within(list).getByRole('button', { name: 'Remove Frobnut bar' }))
+    await waitFor(() => {
+      expect(inputs(eaten, 'meal.remove_extra')).toEqual([{ id: 'x2' }])
     })
   })
 

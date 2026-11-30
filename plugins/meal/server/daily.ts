@@ -4,12 +4,12 @@
 // weekday ("Mon".."Sun") for
 // the week in progress, so a date is matched through the week's state, never against them.
 // Like a finished day, the count leaves out optional items (#207). A day the owner counted as a
-// fail day says so after the count.
+// fail day says so after the count, and a day with extra food (#1344) says how many before that.
 import type { PluginContext } from '@silas/sdk'
 import { and, desc, eq, like } from 'drizzle-orm'
 import type { Day } from '../contract.ts'
 import { readPlan } from './plan.ts'
-import { checks, failDays, history, state } from './schema.ts'
+import { checks, extras, failDays, history, state } from './schema.ts'
 import { dayDate, dueOn, optionalItem } from './week.ts'
 
 const line = (done: number, due: number): string | null =>
@@ -28,12 +28,18 @@ function fromRecord(record: unknown): string | null {
 
 export async function dailyLine(day: string, ctx: PluginContext): Promise<string | null> {
   const count = await countLine(day, ctx)
+  const eaten = (await ctx.db.select({ id: extras.id }).from(extras).where(eq(extras.day, day)))
+    .length
   const [failed] = await ctx.db
     .select({ date: failDays.date })
     .from(failDays)
     .where(eq(failDays.date, day))
-  if (failed === undefined) return count
-  return count === null ? 'A fail day.' : `${count} A fail day.`
+  const parts = [
+    count,
+    eaten === 0 ? null : `${String(eaten)} extra ${eaten === 1 ? 'food' : 'foods'}.`,
+    failed === undefined ? null : 'A fail day.',
+  ].filter((p) => p !== null)
+  return parts.length === 0 ? null : parts.join(' ')
 }
 
 /** How much of the day's plan was checked off, or null when nothing was due or it isn't known. */
@@ -62,7 +68,7 @@ async function countLine(day: string, ctx: PluginContext): Promise<string | null
 
 /**
  * Whether the owner used the portal on `day` (#513): an item ticked that day (a tick keeps its
- * local time), or the day ended with something checked off.
+ * local time), an extra food logged on it, or the day ended with something checked off.
  */
 export async function active(day: string, ctx: PluginContext): Promise<boolean> {
   const [tick] = await ctx.db
@@ -71,6 +77,12 @@ export async function active(day: string, ctx: PluginContext): Promise<boolean> 
     .where(and(eq(checks.done, true), like(checks.checkedAt, `${day}T%`)))
     .limit(1)
   if (tick !== undefined) return true
+  const [extra] = await ctx.db
+    .select({ id: extras.id })
+    .from(extras)
+    .where(eq(extras.day, day))
+    .limit(1)
+  if (extra !== undefined) return true
   const ended = await ctx.db
     .select({ record: history.record })
     .from(history)
