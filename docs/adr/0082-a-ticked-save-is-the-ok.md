@@ -15,8 +15,8 @@ Permission must be decided by code from the owner's own press, never by the mode
 
 ## Decision
 
-1. **An automation can hold the owner's OK.** The `automations` row gets `ok_stamp`, null by default: a hash of the spec and of the param values that apply, as they were when the owner gave the OK.
-2. **The OK holds only while the stamp matches.** A change to the spec or to a param value that applies makes it stop holding, with no code path that has to remember to clear it. The automation then reads as it would with no OK, and the owner gives it again or not.
+1. **An automation can hold the owner's OK.** The `automations` row gets `ok_stamp`, null by default: a hash of the spec, of the param values that apply and of which of its calls were `ask`, as they were when the owner gave the OK.
+2. **The OK holds only while the stamp matches.** A change to the spec, to a param value that applies, or to which of its calls are `ask` makes it stop holding, with no code path that has to remember to clear it. The automation then reads as it would with no OK, and the owner gives it again or not. A run already under way keeps the stamp it started with: an OK given later is for the automation as it reads then, never for a run that began before it.
 3. **Two presses give it, both the owner's own:** the Save of a chat's list on the desktop with the item's "Without asking" box ticked, and a switch on the automation in the hub's Automations page. The hub's switch also takes it away.
 4. **Nothing else gives it.** Silas's automations tool has no field for it, and switching one on there never gives it. A proposal never carries it. A portal's code, a portal's default automation as shipped, an MCP call and Telegram's Confirm never give it: those leave the automation as it is today, off or asking, with the step named.
 5. **The box is never ticked for the owner,** and it is not drawn for an item that may come from text the owner didn't type (ADR-0059). It is drawn only when a call of the spec is `ask`; a call set to `never` gets no box and still says why it can't run.
