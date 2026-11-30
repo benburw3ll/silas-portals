@@ -27,6 +27,18 @@ export const card: CSSProperties = {
   boxSizing: 'border-box',
 }
 export const plain: CSSProperties = { all: 'unset', cursor: 'pointer', boxSizing: 'border-box' }
+/** A one-line text box that takes its row's room. */
+export const field: CSSProperties = {
+  flex: 1,
+  minWidth: 0,
+  padding: '7px 10px',
+  borderRadius: 10,
+  border: '1px solid var(--wb-control-border)',
+  background: TRACK,
+  color: 'var(--wb-text)',
+  font: 'inherit',
+  fontSize: 12,
+}
 /** A chip or a small button: a rounded pill on the control's background, unless given others. */
 export const pill = (bg = 'var(--wb-control-bg)', color = 'var(--wb-text)'): CSSProperties => ({
   ...plain,

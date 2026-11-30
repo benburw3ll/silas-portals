@@ -48,11 +48,27 @@ export const REST = 'Rest'
 export const trainingChoices = (split: readonly string[]): string[] =>
   split.some((s) => s.trim().toLowerCase() === REST.toLowerCase()) ? [...split] : [...split, REST]
 
+/** Why an extra food was eaten, when the owner says. */
+export const EXTRA_REASONS = ['craving', 'hungry', 'social', 'stress', 'bored'] as const
+export const ExtraReason = z.enum(EXTRA_REASONS)
+export type ExtraReason = z.output<typeof ExtraReason>
+
+/** An extra food: something eaten that isn't on the plan, as the widget and Silas see it. */
+export const Extra = z.object({
+  id: z.string(),
+  /** The food in the owner's words, amount included. */
+  food: z.string(),
+  reason: ExtraReason.nullable(),
+  /** When it was eaten, HH:MM on the owner's clock; null when no time is known. */
+  time: z.string().nullable(),
+})
+export type Extra = z.output<typeof Extra>
+
 export const today = defineAction({
   name: 'meal.today',
   label: "Show today's checklist",
   description:
-    'A coach\'s meal plan: the checklist for the meal day in progress, every food on the day\'s list (in a folder or not, a folder of supplements too) and every pin due (an item on a schedule of its own, such as a medication), each done or not done, and what was trained that day. Use for "what have I eaten", "what\'s left today", "did I take my meds", "did I log the gym".',
+    'A coach\'s meal plan: the checklist for the meal day in progress, every food on the day\'s list (in a folder or not, a folder of supplements too) and every pin due (an item on a schedule of its own, such as a medication), each done or not done, what was trained that day, and the extra food logged that day (food off the plan). Use for "what have I eaten", "what\'s left today", "did I take my meds", "did I log the gym".',
   input: z.object({}),
   output: z.object({
     ok: z.boolean(),
@@ -74,6 +90,8 @@ export const today = defineAction({
     trained: z.array(z.string()),
     /** The owner counted the day as a fail day (meal_fail_day). */
     failed: z.boolean(),
+    /** The extra food logged that day, oldest first: with any, the day ends as a fail day. */
+    extras: z.array(Extra),
   }),
 })
 
@@ -340,6 +358,105 @@ export const failDaysRead = defineAction({
   }),
 })
 
+/** How many days meal.extras looks back over by default, and how many extras it lists at most. */
+export const EXTRAS_DAYS = 30
+export const EXTRAS_MAX_LISTED = 200
+
+export const addExtra = defineAction({
+  name: 'meal.add_extra',
+  label: 'Log extra food',
+  description:
+    'Meal plan: log extra food, something the owner ate that is not on the plan, so it is kept for later analysis: the food in their words with its amount, why when they say, and when. A meal day with any extra food ends as a fail day; one put on a day already ended makes that day a fail day at once. One call per food. Never for a food of the plan (meal_check ticks those). Use for "I had two cookies", "ate a slice of cake at 3", "I snacked on chips because I was bored", "log a burger as extra food", "I also had ice cream yesterday".',
+  input: z.object({
+    food: z
+      .string()
+      .min(1)
+      .max(200)
+      .describe('What was eaten, in the owner\'s words, with the amount ("2 chocolate cookies")'),
+    reason: ExtraReason.optional().describe(
+      'Why, only when the owner says: craving, hungry, social (eating with others, an occasion), stress or bored. Leave it out otherwise; never guess',
+    ),
+    time: z
+      .string()
+      .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+      .optional()
+      .describe(
+        'When it was eaten, HH:MM on a 24-hour clock, only when the owner says a time ("at 3pm" is 15:00). Leave it out for food eaten just now. A time before 04:00 is the night that ends a meal day: said the morning after with no date, it goes on the meal day before',
+      ),
+    date: z.iso
+      .date()
+      .optional()
+      .describe(
+        'The meal day it was eaten on, YYYY-MM-DD, when the owner names a day already ended ("yesterday", "last Monday"): work it out from the date of the message. Leave it out for today: that logs it on the meal day in progress, which runs until 04:00. Never a day after the meal day in progress.',
+      ),
+  }),
+  output: Result.extend({
+    /** The new extra's id, for meal_remove_extra. */
+    id: z.string(),
+    /** The meal day it counts on. */
+    date: z.iso.date(),
+    /** Extras on that day now. */
+    extras: z.number(),
+    /** That day is a fail day already (a past day, or one the owner counted). */
+    failed: z.boolean(),
+  }),
+  mutates: true,
+})
+
+export const removeExtra = defineAction({
+  name: 'meal.remove_extra',
+  label: 'Remove an extra food',
+  risk: 'delete',
+  description:
+    'Meal plan: remove one extra food that was logged by mistake, by its id as meal_today or meal_extras gives it (call one of them first). On the meal day in progress the day then no longer ends as a fail day when no extra is left; a day already ended stays a fail day until meal_fail_day takes that back. Use for "I didn\'t have the cookies after all", "remove that extra", "that wasn\'t extra, delete it".',
+  input: z.object({
+    id: z.string().min(1).max(64).describe("The extra's id, as meal_today or meal_extras gives it"),
+  }),
+  output: Result.extend({
+    /** The meal day it was on. */
+    date: z.iso.date(),
+    /** Extras left on that day. */
+    extras: z.number(),
+  }),
+  mutates: true,
+})
+
+export const extrasRead = defineAction({
+  name: 'meal.extras',
+  label: 'Show the extra food',
+  description:
+    'Meal plan: the extra food the owner logged (food off the plan) over the last so many days up to the meal day in progress, newest first, each with its id, day, food, reason and time, plus how many days had any and the counts by reason, by weekday and by hour of the day. Defaults to the last 30 days. Use for "what extra food did I eat this week", "what do I snack on most", "when do I usually go off the plan", "why do I eat extra", and before meal_remove_extra.',
+  input: z.object({
+    days: z
+      .int()
+      .min(1)
+      .max(FAIL_MAX_DAYS)
+      .default(EXTRAS_DAYS)
+      .describe('How many days to look back over, today included'),
+  }),
+  output: z.object({
+    ok: z.boolean(),
+    /** The meal day in progress: the window's last day. */
+    today: z.iso.date(),
+    /** The window's length in days. */
+    days: z.number(),
+    /** Extras in the window. */
+    count: z.number(),
+    /** Days in the window with at least one. */
+    daysWithExtras: z.number(),
+    /** The extras, newest first, at most EXTRAS_MAX_LISTED. */
+    extras: z.array(Extra.extend({ date: z.iso.date(), day: Day })),
+    /** Extras in the window beyond those listed. */
+    more: z.number(),
+    /** How many had each reason, most first; `none` counts those with no reason said. */
+    reasons: z.array(z.object({ reason: z.enum([...EXTRA_REASONS, 'none']), count: z.number() })),
+    /** How many fell on each weekday. */
+    weekdays: z.array(z.object({ day: Day, count: z.number() })),
+    /** How many were eaten in each hour of the owner's clock (0 to 23), hours with none left out. */
+    hours: z.array(z.object({ hour: z.number(), count: z.number() })),
+  }),
+})
+
 export const ask = defineAction({
   name: 'meal.ask',
   label: 'Answer a question about the plan',
@@ -382,6 +499,8 @@ export const Dashboard = z.object({
   failed: z.boolean(),
   /** Fail days in the last FAIL_WINDOW_DAYS days, the day in progress included. */
   failDays: z.number(),
+  /** The extra food logged on the meal day in progress, oldest first. */
+  extras: z.array(Extra),
   /** The list of foods in order, each with the folder it is in (ADR-0043). */
   foods: z.array(Row),
   /** Every folder in order, empty ones too. */
@@ -456,6 +575,8 @@ export const Recent = z.object({
       strain: z.number().nullable(),
       sleepHours: z.number().nullable(),
       sleepPct: z.number().nullable(),
+      /** The extra food logged that day, oldest first; empty with none. */
+      extras: z.array(Extra),
     }),
   ),
   /** The weigh-ins' unit; null when Weight is off or can't be read. */
@@ -602,6 +723,23 @@ export const dayFailed = defineEvent({
     day: Day,
     /** It is a fail day now. */
     failed: z.boolean(),
+    at: z.iso.datetime(),
+  }),
+  retain: false,
+})
+
+export const extraLogged = defineEvent({
+  topic: 'meal.extraLogged',
+  description:
+    'Sent when an extra food (food off the plan) is logged for a meal day, or removed. Carries its id and the day, never the food.',
+  payload: z.object({
+    /** The extra's id, as meal.today and meal.extras give it. */
+    extraId: EventId,
+    /** The meal day it counts on. */
+    date: z.iso.date(),
+    day: Day,
+    /** Logged now; false when it was removed. */
+    logged: z.boolean(),
     at: z.iso.datetime(),
   }),
   retain: false,

@@ -163,6 +163,14 @@ export interface Tick {
   checkedAt: string | null
 }
 
+/** An extra food as a day's record keeps it (#1344): the food, the reason and the local time. */
+export interface RecordExtra {
+  food: string
+  reason: string | null
+  /** The owner's local time, as the record's checkedAt is written; null when not known. */
+  at: string | null
+}
+
 export interface DayRecord {
   date: string
   weekday: Day
@@ -172,8 +180,13 @@ export interface DayRecord {
   doneCount: number
   missed: string[]
   trained: string[]
-  /** The owner counted the day as a fail day; left out on any other day, as v0.1's lines are. */
+  /**
+   * The day was a fail day: the owner counted it as one, or it had extra food. Left out on any
+   * other day, as v0.1's lines are.
+   */
   failed?: true
+  /** The extra food logged that day; left out with none. */
+  extras?: RecordExtra[]
   items: {
     group: string
     item: string
@@ -196,8 +209,10 @@ export function endOfDay(input: {
   ticks: ReadonlyMap<string, Tick>
   trained: readonly string[]
   endedAt: string
-  /** The owner counted the day as a fail day. */
+  /** The day is a fail day: the owner counted it as one, or it had extra food. */
   failed?: boolean
+  /** The extra food logged that day, for the record. */
+  extras?: readonly RecordExtra[]
 }): { perfect: boolean; record: DayRecord } {
   const { plan, week, cur, ticks } = input
   const date = dayDate(week, cur)
@@ -228,6 +243,9 @@ export function endOfDay(input: {
       missed: counted.filter((i) => !i.checked).map((i) => keyOf(i.group, i.item)),
       trained: [...input.trained],
       ...(failed ? { failed: true as const } : {}),
+      ...(input.extras !== undefined && input.extras.length > 0
+        ? { extras: [...input.extras] }
+        : {}),
       items,
     },
   }

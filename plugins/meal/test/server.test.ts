@@ -1238,6 +1238,7 @@ describe('Telegram commands, as v0.1’s', () => {
       'check',
       'endday',
       'failday',
+      'extra',
       'plan',
       'mealedit',
     ])

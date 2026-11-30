@@ -21,6 +21,7 @@ import {
 } from '../contract.ts'
 import { splitItem } from '../glance.ts'
 import { isRestName, MUSCLES, musclesOf, type Muscle } from '../muscles.ts'
+import { ExtraList } from './extras.tsx'
 import { BodyPair, RestFigure, SoftFigure } from './figure.tsx'
 import {
   BAD,
@@ -659,6 +660,12 @@ function DayPanel(props: {
                 </ul>
               </div>
             ))}
+          {d.extras.length > 0 && (
+            <div>
+              <div style={{ ...label, marginBottom: 4 }}>Extra food</div>
+              <ExtraList extras={d.extras} />
+            </div>
+          )}
           {unit !== null &&
             d.state !== 'future' &&
             (d.weight === null ? (

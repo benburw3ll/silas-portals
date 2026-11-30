@@ -4,7 +4,7 @@
 // core, `uses`). No AI; no value from either portal reaches a log line.
 import type { PluginContext } from '@silas/sdk'
 import { z } from 'zod'
-import { DAYS, type Recent } from '../contract.ts'
+import { DAYS, type Extra, type Recent } from '../contract.ts'
 import { isRestName } from '../muscles.ts'
 import { historyStats } from './stats.ts'
 import { addDays, mondayOf, optionalForPerfect, weekdayOf, type Entry, type Tick } from './week.ts'
@@ -162,6 +162,8 @@ export function recentOf(input: {
   weighIns: WeighIns | null
   /** WHOOP's days over the four weeks, by date; null when WHOOP is off or can't be read. */
   whoop: ReadonlyMap<string, WhoopDay> | null
+  /** The extra food logged over the four weeks, by meal day (meal_extras). */
+  extras?: ReadonlyMap<string, readonly Extra[]>
 }): Recent {
   const { today } = input
   const first = recentFrom(today)
@@ -173,6 +175,7 @@ export function recentOf(input: {
   }
   const weightOn = (date: string) => input.weighIns?.byDate.get(date) ?? null
   const scoresOn = (date: string): WhoopDay => ({ ...(input.whoop?.get(date) ?? NO_SCORES) })
+  const extrasOn = (date: string): Extra[] => [...(input.extras?.get(date) ?? [])]
   const need = input.due.filter((e) => !optionalForPerfect(e))
   const days = Array.from({ length: WEEKS * DAYS.length }, (_, i) => {
     const date = addDays(first, i)
@@ -189,10 +192,11 @@ export function recentOf(input: {
         missed: [],
         weight: weightOn(date),
         ...scoresOn(date),
+        extras: extrasOn(date),
       }
     }
     if (date > today) {
-      const none = { done: null, due: null, trained: [], missed: [], weight: null }
+      const none = { done: null, due: null, trained: [], missed: [], weight: null, extras: [] }
       return { date, day, state: 'future' as const, ...none, ...NO_SCORES }
     }
     const r = byDate.get(date)
@@ -201,6 +205,7 @@ export function recentOf(input: {
       missed: [...(r?.missed ?? [])],
       weight: weightOn(date),
       ...scoresOn(date),
+      extras: extrasOn(date),
     }
     if (input.failed.has(date)) {
       const counts = { done: r?.doneCount ?? null, due: r?.dueCount ?? null }

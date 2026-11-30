@@ -2,7 +2,8 @@
 // as a header with its foods under it, the pins due last as "Pins", and the day's bar.
 // A food's circle ticks it; a folder's circle ticks every food in it, one cell at a time; a food
 // dragged onto a folder moves into it, and onto "Not in a folder" out of it. Under the day's bar,
-// "Trained today": the split's days and Rest as chips that log the day's training. Everything else
+// "Trained today": the split's days and Rest as chips that log the day's training, then "Extra
+// food" (./extras.tsx): a box for what was eaten off the plan. Everything else
 // waits behind four folded lines at the bottom: This week (the week strip and the calendar,
 // ./calendar.tsx), Ask or change the plan (the AI box), Edit the list (add a food, make, rename
 // or remove a folder, remove a food, with no AI) and More (End day, Fail day, a coach's PDF,
@@ -57,10 +58,12 @@ import {
   type Row,
 } from '../glance.ts'
 import { History, TrainingChips } from './calendar.tsx'
+import { Extras } from './extras.tsx'
 import {
   BAD,
   card,
   ellipsis,
+  field,
   GOOD,
   label,
   muted,
@@ -81,17 +84,7 @@ type MoveAction = ReturnType<typeof useAction<typeof move>>
 const WIDTH = 340
 // Colours come from the family's tokens only (#358, ./styles.tsx): no colour values in this file.
 
-const input: CSSProperties = {
-  flex: 1,
-  minWidth: 0,
-  padding: '7px 10px',
-  borderRadius: 10,
-  border: '1px solid var(--wb-control-border)',
-  background: TRACK,
-  color: 'var(--wb-text)',
-  font: 'inherit',
-  fontSize: 12,
-}
+const input = field
 
 /** The compact line (#295): the foods done today, the day in progress and the streak. */
 export function compactLine(
@@ -346,6 +339,7 @@ function Body({ data }: { data: Dashboard }) {
             {back}
             {alert}
             {rows}
+            {day === data.cur && <Extras data={data} />}
           </section>
           <section style={{ marginTop: 20 }}>
             <h3 style={{ ...heading, margin: '0 0 8px' }}>
@@ -387,6 +381,7 @@ function Body({ data }: { data: Dashboard }) {
       {rows}
       <div style={{ marginTop: 12 }}>{bar}</div>
       {day === data.cur && <Training data={data} />}
+      {day === data.cur && <Extras data={data} />}
       {back}
       {alert}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 12 }}>
