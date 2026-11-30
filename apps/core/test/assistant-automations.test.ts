@@ -107,8 +107,9 @@ describe('assistant.automations (#292)', () => {
           {
             action: 'zorbulon.paint',
             may: 'ask',
+            // One way (#1352): this automation's own switch, never the portal's Auto.
             step: expect.stringContaining(
-              'masters set zorbulon may.zorbulon.paint=auto',
+              'switch on "Runs without asking" for this automation',
             ) as unknown,
           },
         ],
@@ -261,7 +262,8 @@ describe('assistant.automations: catalog, draft, save and remove (#293)', () => 
     const asked = await ask({ action: 'save', title: 'Bell paints twice', spec: bellSpec(2) })
     const said = await press(asked.id, 'confirm')
     expect(said).toContain('Saved, off: "zorbulon.paint" is set to ask.')
-    expect(said).toContain('masters set zorbulon may.zorbulon.paint=auto')
+    expect(said).toContain('Switch on "Runs without asking" for it on the hub')
+    expect(said).not.toContain('masters set')
     const mine = (await list()).find((a) => a.title === 'Bell paints twice')
     expect(mine).toMatchObject({ id: 'core.chat1', on: false })
     expect(await t.automations?.get('core.chat1')).toMatchObject({ source: 'owner' })
@@ -436,7 +438,7 @@ describe('an automation asked for in a chat (#293)', () => {
       'Then: paint a wall: coats 2',
     ])
     expect(lines.at(-1)).toBe(
-      'Saved switched off: "Paint a wall" is set to ask. Set it to Auto on the Example Portal page in the hub.',
+      `Saved switched off until you switch on "Runs without asking" for it on the hub's Automations page.`,
     )
     expect(lines.join('\n')).not.toMatch(/Dry run|Next run|masters set|Needs:/)
     // Nothing is saved or asked before the Save.

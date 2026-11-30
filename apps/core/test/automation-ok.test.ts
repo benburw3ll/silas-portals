@@ -103,7 +103,10 @@ const glowSpec = (
     trigger: { event: 'zorbulon.switched' },
     conditions: [],
     actions: [{ call, input }],
-    params: { level: { type: 'number', label: 'Level', min: 0, max: 9, default: 3 } },
+    // Only when the call reads it: a setting nothing reads is a problem (#1352).
+    params: JSON.stringify(input).includes('"param":"level"')
+      ? { level: { type: 'number', label: 'Level', min: 0, max: 9, default: 3 } }
+      : {},
     cooldownSeconds: 0,
   })
 

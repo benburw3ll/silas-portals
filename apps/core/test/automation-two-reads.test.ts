@@ -23,7 +23,8 @@ import {
   LIST_UNREAD,
   MAX_LIST_CHOICES,
 } from '../src/assistant/catalog-read.ts'
-import { AUTOMATIONS_ACTION } from '../src/assistant/prompt.ts'
+import { automationsAction } from '../src/assistant/actions.ts'
+import { AUTOMATIONS_ACTION, MAKE_AUTOMATION } from '../src/assistant/prompt.ts'
 import { toolName } from '../src/plugins/tools.ts'
 import { testApp } from './helpers.ts'
 
@@ -118,6 +119,28 @@ const save = (spec: string): Anthropic.ToolUseBlock => ({
   caller: { type: 'direct' },
 })
 
+describe('a spec about one thing (#1352, a real-model run)', () => {
+  it('refuses a setting nothing reads, and says how a spec names one thing', async () => {
+    const t = await testApp({ plugins: [zorbulon], now: () => clock, automations: true })
+    // The room is declared but no condition compares it: it would fire for every room.
+    const loose = JSON.parse(offAfter()) as { conditions: unknown[] }
+    loose.conditions = [{ payload: 'on', op: 'eq', value: true }]
+    const refused = await t.host.call(AUTOMATIONS_ACTION, {
+      action: 'save',
+      title: 'Any room off',
+      spec: JSON.stringify(loose),
+    })
+    expect(refused).toMatchObject({ ok: false, error: 'refused' })
+    expect((refused as { message?: string }).message).toContain('params.room: nothing uses it')
+    // How Silas reads to write one: the event's id compared with the choice, in the wait too.
+    expect(automationsAction.description).toContain(
+      'compare that field with its choice param in conditions, and again in a wait’s until.payload',
+    )
+    // And the answer's shape: never an explanation of may or a setting.
+    expect(MAKE_AUTOMATION).toContain('never explain may or any setting')
+  })
+})
+
 describe('catalog with a portal (#1352)', () => {
   it('answers the kinds, the portal’s names and its lists in one read, inside its limit', async () => {
     const t = await testApp({ plugins: [zorbulon], now: () => clock, automations: true })
@@ -189,7 +212,7 @@ describe('a save asked for in a chat (#1352)', () => {
       needs: [{ action: 'zorbulon.glow', may: 'ask' }],
     })
     expect(second.lines).toContain('Only if: room id is Example Room 7 · on is yes')
-    expect(JSON.stringify(second.needs)).toContain('masters set zorbulon may.zorbulon.glow=auto')
+    expect(JSON.stringify(second.needs)).toContain('Runs without asking')
     expect(await t.automations?.list()).toHaveLength(0)
 
     // The Save makes it, and its line ends with where it lives.

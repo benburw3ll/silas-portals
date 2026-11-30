@@ -17,6 +17,7 @@ import {
   AutomationError,
   effectiveParams,
   keptParams,
+  loopWarnings,
   refusedAction,
   type Targets,
 } from '../automations/checks.ts'
@@ -82,11 +83,18 @@ export interface Need {
 }
 
 /** The step only the owner takes for a call that isn't `auto`. */
-export const mayStep = (call: string): string => {
-  const portal = ownerOf(call)
-  // The narrow way first (ADR-0082): this one automation only, then the whole portal's.
-  return `For this automation only: tick "Without asking" on the list before Save, or turn on "Runs without asking" for it on the hub's Automations page. For every caller: set "${call}" to Auto on the ${portal} portal's master in the hub, or run: masters set ${portal} may.${call}=auto`
-}
+export const mayStep = (call: string): string =>
+  // One way, in one sentence (#1352): this one automation's OK (ADR-0082), never the portal's
+  // Auto, which the model read as a second step. A call set to Never has no such way.
+  `"${call}" asks first: switch on "Runs without asking" for this automation on the hub's Automations page, or tick "Without asking" on the desktop card before Save.`
+
+/** The step for a call set to Never: only the owner's own portal settings lift it. */
+const neverStep = (call: string): string =>
+  `"${call}" is set to Never, so it can't run until the owner changes that.`
+
+/** The one step a call that isn't `auto` needs, by its `may`. */
+export const needStep = (call: string, may: 'ask' | 'never'): string =>
+  may === 'never' ? neverStep(call) : mayStep(call)
 
 /** What core says of a spec before anything is saved. */
 export interface Preview {
@@ -118,22 +126,32 @@ export const MAX_QUESTION_CHARS = 3000
  * A call's need in the owner's words (#1351): what is set to ask and where to change it. The
  * command line stays in `Need.step`, which only Silas is told.
  */
-function needLine(
-  need: Need,
-  targets: Targets,
-  portalName: (portal: string) => string,
-  made: boolean,
-): string {
+function needLine(need: Need, targets: Targets, made: boolean): string {
   const label = targets.action(need.action)?.contract.label ?? actionName(need.action, undefined)
-  const where = `Set it to Auto on the ${portalName(ownerOf(need.action))} page in the hub.`
-  return `${made ? 'Saved switched off' : 'Won’t write yet'}: "${label}" is set to ${need.may}. ${where}`
+  // One way (#1352): the automation's own switch, never the portal's Auto.
+  if (need.may === 'never') {
+    return `${made ? 'Saved switched off' : 'Won’t write'}: "${label}" is set to Never, so it can’t run.`
+  }
+  return `${made ? 'Saved switched off' : 'Won’t write'} until you switch on "Runs without asking" for it on the hub's Automations page.`
+}
+
+/**
+ * The self-trigger note in the owner's words (#1352): the engine's warning names a field path,
+ * which stays in what Silas reads; the card says what it means.
+ */
+function loopNotes(spec: AutomationSpec, portalName: (portal: string) => string): string[] {
+  const t = spec.trigger
+  if (!('event' in t) || loopWarnings(spec).length === 0) return []
+  const name = portalName(ownerOf(t.event))
+  return [`Note: it reacts to ${name} and also changes ${name}, so it could set itself off.`]
 }
 
 /**
  * The dry run's lines for the card (#1351): a time trigger's next run (an event trigger has
- * none to say: it waits for its event), then each warning as a note.
+ * none to say: it waits for its event), then each warning as a note, but the self-trigger one,
+ * which `loopNotes()` says in words.
  */
-function dryNotes(dry: DryRun, clock: (at: Date) => string): string[] {
+function dryNotes(dry: DryRun, clock: (at: Date) => string, loops: readonly string[]): string[] {
   const { trigger, verdict } = dry
   const out: string[] = []
   // Why it wouldn't run, unless a problem the item shows already says it.
@@ -143,7 +161,9 @@ function dryNotes(dry: DryRun, clock: (at: Date) => string): string[] {
     const when = clock(new Date(trigger.next))
     out.push(`Next run: ${when}${why === null ? '' : `; it would not run then: ${why}`}`)
   }
-  for (const w of verdict.warnings) out.push(`Note: ${w}${/[.!?]$/.test(w) ? '' : '.'}`)
+  for (const w of verdict.warnings) {
+    if (!loops.includes(w)) out.push(`Note: ${w}${/[.!?]$/.test(w) ? '' : '.'}`)
+  }
   return out
 }
 
@@ -293,7 +313,7 @@ export async function previewOf(
     for (const a of parsed.actions) {
       if (!('call' in a) || needs.some((n) => n.action === a.call)) continue
       const may = await deps.mayFor(a.call)
-      if (may !== 'auto') needs.push({ action: a.call, may, step: mayStep(a.call) })
+      if (may !== 'auto') needs.push({ action: a.call, may, step: needStep(a.call, may) })
     }
   }
   const { targets } = engine
@@ -301,14 +321,18 @@ export async function previewOf(
   const { values } = effectiveParams(parsed, kept)
   const choices = await choiceLabels(deps, targets, parsed, values)
   const portalName = deps.portalName ?? ((id: string) => id)
-  const needLines = needs.map((n) => needLine(n, targets, portalName, opts.replaces === undefined))
+  const needLines = needs.map((n) => needLine(n, targets, opts.replaces === undefined))
   return {
     summary: summarize(parsed, targets),
     dryRun: dryLine(dry, deps.clock),
     needs,
     problems: [...dry.problems],
     parts: partLines(parsed, targets, { values, choices }),
-    notes: [...dryNotes(dry, deps.clock), ...needLines],
+    notes: [
+      ...dryNotes(dry, deps.clock, loopWarnings(parsed)),
+      ...loopNotes(parsed, portalName),
+      ...needLines,
+    ],
     okBox: okBoxOf(needs, needLines, targets, dry.problems.length > 0),
   }
 }
@@ -442,12 +466,16 @@ async function freeSlug(engine: ChangeEngine): Promise<string> {
 /** Where a saved automation lives (#1352): the last words of every saved line. */
 export const WHERE_SAVED = "It is on the hub's Automations page."
 
+/** The one step the owner takes after a Save for an `ask` call (#1352): its own switch. */
+const SWITCH_STEP = `Switch on "Runs without asking" for it on the hub's Automations page.`
+
 const savedLine = (summary: string, on: boolean, why: string | null, needs: readonly Need[]) => {
-  const step = needs[0]?.step
+  // One way (#1352): the automation's own switch; a Never call has none, and `why` says so.
+  const step = needs.some((n) => n.may === 'ask') ? SWITCH_STEP : undefined
   if (on) {
     return step === undefined
       ? `Saved: ${summary}. It is on. ${WHERE_SAVED}`
-      : `Saved: ${summary}. It is on, but it won't write until you: ${step} ${WHERE_SAVED}`
+      : `Saved: ${summary}. It is on, but it won't write until you switch on "Runs without asking" for it on the hub's Automations page.`
   }
   return `Saved, off: ${why ?? 'it is switched off'}.${step === undefined ? '' : ` ${step}`} ${WHERE_SAVED}`
 }

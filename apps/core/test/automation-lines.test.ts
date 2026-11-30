@@ -122,11 +122,19 @@ describe('partLines (#1351)', () => {
     // An event trigger has no next run to name; the need reads in words, with no command line.
     expect(preview.notes.some((n) => n.startsWith('Next run'))).toBe(false)
     expect(preview.notes.at(-1)).toBe(
-      'Saved switched off: "Set the glow" is set to ask. Set it to Auto on the Example Glow page in the hub.',
+      `Saved switched off until you switch on "Runs without asking" for it on the hub's Automations page.`,
     )
     expect(preview.notes.join(' ')).not.toContain('masters set')
     // Silas is still told the step itself.
-    expect(preview.needs[0]?.step).toContain('masters set zorbulon may.zorbulon.glow=auto')
+    expect(preview.needs[0]?.step).toContain('switch on "Runs without asking" for this automation')
+    // One way only (#1352): never the portal's Auto, on the card or in the step.
+    expect([...preview.notes, preview.needs[0]?.step].join(' ')).not.toMatch(/to Auto|masters/)
+    // The self-trigger note in the owner's words; Silas's dry run keeps the field path.
+    expect(preview.notes).toContain(
+      'Note: it reacts to Example Glow and also changes Example Glow, so it could set itself off.',
+    )
+    expect(preview.notes.join(' ')).not.toContain('actions.1.call')
+    expect(preview.dryRun).toContain('actions.1.call')
 
     // A time trigger keeps its next run, read on the fake clock.
     const timed = await previewOf(deps, {

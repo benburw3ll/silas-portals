@@ -57,7 +57,7 @@ import {
   askAutomationChange,
   ChangeInput,
   MAX_SPEC_CHARS,
-  mayStep,
+  needStep,
   previewOf,
   readSpec,
   type AutomationChanges,
@@ -326,7 +326,10 @@ export const automationsAction = defineAction({
     'then save with a short title and the spec as JSON ({ trigger, conditions, actions, params ' +
     '}). Catalog with no portal only when the ask names none. A room, light or other thing the ' +
     'owner names goes in as a choice param whose from is its list and whose default is its id ' +
-    'from lists, never as a setting left empty. Save answers the lines the owner sees and what ' +
+    'from lists, never as a setting left empty. An event that carries which thing it is about ' +
+    '(a room’s id) comes for every such thing: for one thing, compare that field with its ' +
+    'choice param in conditions, and again in a wait’s until.payload. Every param a spec ' +
+    'declares must be used. Save answers the lines the owner sees and what ' +
     'it needs, or refuses with the problems by field: fix them and save again. draft is only ' +
     'for "would this work?" with no ask to save. Pass replaces with the number of one of the ' +
     'owner’s own to change it, and remove with n to delete one. Save and remove change nothing ' +
@@ -472,7 +475,7 @@ function automationsTool(deps: AutomationTools): ActionImpl {
         const may = await deps.mayFor(step.call)
         // An `ask` call runs under the owner's OK while it holds (ADR-0082): nothing to take.
         if (may === 'auto' || (may === 'ask' && after.ok === 'held')) continue
-        needsOk.push({ action: step.call, may, step: mayStep(step.call) })
+        needsOk.push({ action: step.call, may, step: needStep(step.call, may) })
       }
     }
     return { automation: line(after), ...(needsOk.length === 0 ? {} : { needsOk }) }
