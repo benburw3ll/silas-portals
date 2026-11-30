@@ -218,7 +218,9 @@ describe('a save asked for in a chat (#1352)', () => {
     // The Save makes it, and its line ends with where it lives.
     const { results } = await post(`plan/${String(plan?.id)}/run`, { keep: [1] })
     expect(results[0]?.ok).toBe(true)
-    expect(results[0]?.message.endsWith(WHERE_SAVED)).toBe(true)
+    // Where it lives: the page itself, or the one step there that switches it on.
+    expect(WHERE_SAVED).toMatch(/hub's Automations page\.$/)
+    expect(results[0]?.message).toMatch(/hub's Automations page\.$/)
     expect(await t.automations?.list()).toMatchObject([
       { title: 'Example Room 7 off after 2 hours', source: 'owner' },
     ])

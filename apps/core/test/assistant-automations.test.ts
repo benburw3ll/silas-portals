@@ -261,7 +261,10 @@ describe('assistant.automations: catalog, draft, save and remove (#293)', () => 
     // Confirm saves it as the owner's own, switched off: its call is still `ask`.
     const asked = await ask({ action: 'save', title: 'Bell paints twice', spec: bellSpec(2) })
     const said = await press(asked.id, 'confirm')
-    expect(said).toContain('Saved, off: "zorbulon.paint" is set to ask.')
+    expect(said).toContain(
+      'Saved, switched off: Bell paints twice. Switch on "Runs without asking"',
+    )
+    expect(said).not.toContain('zorbulon.paint')
     expect(said).toContain('Switch on "Runs without asking" for it on the hub')
     expect(said).not.toContain('masters set')
     const mine = (await list()).find((a) => a.title === 'Bell paints twice')
@@ -466,7 +469,8 @@ describe('an automation asked for in a chat (#293)', () => {
     const again = await post('plan', { text: 'When the bell rings, paint the wall twice.' })
     const { results } = await post(`plan/${String(again.plan.id)}/run`, { keep: [1] })
     expect(results).toMatchObject([{ n: 1, ok: true }])
-    expect(results[0]?.message).toContain('Saved, off: "zorbulon.paint" is set to ask.')
+    expect(results[0]?.message).toContain('Saved, switched off: ')
+    expect(results[0]?.message).not.toContain('zorbulon.paint')
     expect(await t.automations?.get('core.chat1')).toMatchObject({ source: 'owner', on: false })
     expect(await t.confirms.pendingForHub()).toEqual([])
   })

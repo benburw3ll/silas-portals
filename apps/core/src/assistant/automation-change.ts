@@ -464,25 +464,27 @@ async function freeSlug(engine: ChangeEngine): Promise<string> {
 }
 
 /** Where a saved automation lives (#1352): the last words of every saved line. */
-export const WHERE_SAVED = "It is on the hub's Automations page."
+export const WHERE_SAVED = "Find it on the hub's Automations page."
 
 /** The one step the owner takes after a Save for an `ask` call (#1352): its own switch. */
 const SWITCH_STEP = `Switch on "Runs without asking" for it on the hub's Automations page.`
 
-const savedLine = (summary: string, on: boolean, why: string | null, needs: readonly Need[]) => {
+const savedLine = (title: string, on: boolean, why: string | null, needs: readonly Need[]) => {
   // One way (#1352): the automation's own switch; a Never call has none, and `why` says so.
   const step = needs.some((n) => n.may === 'ask') ? SWITCH_STEP : undefined
   if (on) {
     return step === undefined
-      ? `Saved: ${summary}. It is on. ${WHERE_SAVED}`
-      : `Saved: ${summary}. It is on, but it won't write until you switch on "Runs without asking" for it on the hub's Automations page.`
+      ? `Saved: ${title}. It is on. ${WHERE_SAVED}`
+      : `Saved: ${title}. It is on, but it won't write until you switch on "Runs without asking" for it on the hub's Automations page.`
   }
-  return `Saved, off: ${why ?? 'it is switched off'}.${step === undefined ? '' : ` ${step}`} ${WHERE_SAVED}`
+  // The step names the page, and says why it is off: no dotted id reaches the owner (#812).
+  if (step !== undefined) return `Saved, switched off: ${title}. ${step}`
+  return `Saved, switched off: ${title}. ${why ?? 'It is switched off'}. ${WHERE_SAVED}`
 }
 
 /** The saved line of one the owner's OK switched on (ADR-0082). */
-const okLine = (summary: string): string =>
-  `Saved: ${summary}. It is on and runs without asking. ${WHERE_SAVED}`
+const okLine = (title: string): string =>
+  `Saved: ${title}. It is on and runs without asking. ${WHERE_SAVED}`
 
 /**
  * Switches on one the owner's OK was just given, unless something else stops it: answers the
@@ -569,8 +571,8 @@ export async function applyChange(
         ok: true,
         message:
           ok && view.on
-            ? okLine(preview.summary)
-            : savedLine(preview.summary, view.on, why ?? view.reason, preview.needs),
+            ? okLine(title)
+            : savedLine(title, view.on, why ?? view.reason, preview.needs),
         note: view.on ? 'changed, it is on' : 'changed, it is off',
       }
     }
@@ -588,8 +590,8 @@ export async function applyChange(
       return {
         ok: true,
         message: view.on
-          ? okLine(preview.summary)
-          : `Saved, off: ${why ?? 'it is switched off'}. ${WHERE_SAVED}`,
+          ? okLine(title)
+          : `Saved, switched off: ${title}. ${why ?? 'It is switched off'}. ${WHERE_SAVED}`,
         note: view.on ? 'saved, it is on and runs without asking' : 'saved, it is off',
       }
     }
@@ -605,7 +607,7 @@ export async function applyChange(
     deps.log.info({ automation: view.id, op: 'save', on: view.on }, 'automation saved on a press')
     return {
       ok: true,
-      message: savedLine(preview.summary, view.on, why, preview.needs),
+      message: savedLine(title, view.on, why, preview.needs),
       note: view.on ? 'saved, it is on' : 'saved, it is off',
     }
   } catch (err) {

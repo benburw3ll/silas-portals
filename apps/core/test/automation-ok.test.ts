@@ -163,9 +163,10 @@ describe('a ticked Save (#1353)', () => {
       'Without asking: this automation may set the glow by itself.',
     )
     const saved = await post(`plan/${String(first.plan?.id)}/run`, { keep: [1], ok: [1] })
-    expect(saved.results[0]?.message).toBe(
-      "Saved: When a synthetic room goes from dark to lit or back: set the glow (Level). It is on and runs without asking. It is on the hub's Automations page.",
+    expect(saved.results[0]?.message).toMatch(
+      /^Saved: .+\. It is on and runs without asking\. Find it on the hub's Automations page\.$/,
     )
+    expect(saved.results[0]?.message).not.toContain('When a synthetic room')
     const mine = await viewOf(t, 'Glow by itself')
     expect(mine).toMatchObject({ on: true, ok: 'held', asks: ['zorbulon.glow'] })
     // `may` itself is untouched.
@@ -195,7 +196,8 @@ describe('a ticked Save (#1353)', () => {
     // Unticked, it is saved off as before, with no OK.
     const second = await post('plan', { text: 'And one that asks.' })
     const off = await post(`plan/${String(second.plan?.id)}/run`, { keep: [1] })
-    expect(off.results[0]?.message).toContain('Saved, off: "zorbulon.glow" is set to ask.')
+    expect(off.results[0]?.message).toContain('Saved, switched off: ')
+    expect(off.results[0]?.message).toContain('Switch on "Runs without asking"')
     expect(await viewOf(t, 'Glow when asked')).toMatchObject({ on: false, ok: 'none' })
   })
 
