@@ -1,15 +1,15 @@
-// Meal's widget (#358, ADR-0043): the day's list in one card, a loose food as a row and a folder
-// as a header with its foods under it, the pins due last as "Pins", and the day's bar.
-// A food's circle ticks it; a folder's circle ticks every food in it, one cell at a time; a food
-// dragged onto a folder moves into it, and onto "Not in a folder" out of it. Under the day's bar,
-// "Trained today": the split's days and Rest as chips that log the day's training, then "Extra
-// food" (./extras.tsx): a box for what was eaten off the plan. Everything else
-// waits behind four folded lines at the bottom: This week (the week strip and the calendar,
-// ./calendar.tsx), Ask or change the plan (the AI box), Edit the list (add a food, make, rename
-// or remove a folder, remove a food, with no AI) and More (End day, Fail day, a coach's PDF,
-// Clear this week). On the portal's page on the hub screen (#470) the same pieces lie open side
-// by side: the day's list on the left with the edit section folded under it (it lists the plan a
-// second time), the week, the plan box and More on the right.
+// Meal's widget (#358, ADR-0043) with its day bar (#1348). On top, the day bar (./daybar.tsx): which day shows,
+// arrows and the week's seven days to another one, back to the calendar's first day. Under it,
+// three tabs. Day is the shown day: its facts on one line, its list in one card (a loose food as
+// a row, a folder as a header with its foods under it, the pins due last as "Pins"), the day's
+// bar, its figure beside the training chips, its extra food (./extras.tsx), and End day and the
+// Fail day switch. The day in progress is read from meal.dashboard and a day already ended from
+// meal.day; a tick on one is saved through meal.tick, which puts its record right. Calendar is
+// the last four weeks (./calendar.tsx): a press on a day opens it on Day. Plan is what changes
+// the plan: the AI box, the edit section (add a food, make, rename or remove a folder, remove a
+// food, with no AI), a coach's PDF and Clear this week. On the portal's page on the hub screen
+// (#470) the same pieces lie open side by side: the day on the left with the edit section folded
+// under it (it lists the plan a second time), the calendar and the plan's parts on the right.
 // The Fail days tile (`cards`, at the end) is the slot card with the last 7 days' fail days.
 import { useAction, useConnection, useQuery } from '@silas/sdk/react'
 import {
@@ -31,7 +31,7 @@ import {
   changePlan,
   clearWeek,
   dashboard,
-  DAYS,
+  day as dayAction,
   editPlan,
   endDay,
   FAIL_WINDOW_DAYS,
@@ -40,38 +40,46 @@ import {
   importPdf,
   move,
   recent,
+  tick as tickAction,
   toggle,
   train,
   updated,
   type Dashboard,
   type Day,
+  type Extra,
+  type Recent,
 } from '../contract.ts'
 import {
   countOn,
   failDaysWords,
   MEAL_FAILS_VIEW,
   sectionsFrom,
+  sectionsOfDay,
   sectionsOn,
   splitItem,
+  type DaySection,
   type Folder,
   type Item,
   type Row,
 } from '../glance.ts'
-import { History, TrainingChips } from './calendar.tsx'
+import { DayFacts, DayFigure, History, partsOf, TrainingChips, weekdayOf } from './calendar.tsx'
+import { DayBar } from './daybar.tsx'
 import { Extras } from './extras.tsx'
 import {
   BAD,
   card,
   ellipsis,
+  FAINT,
   field,
   GOOD,
   label,
+  MUTED,
   muted,
   pill,
   plain,
   PRIMARY,
   Quiet,
-  TRACK,
+  TEXT,
   WARN,
   WEEKDAY,
   days,
@@ -111,22 +119,37 @@ export function compactLine(
 
 export default function Widget() {
   const query = useQuery(dashboard, {}, { refreshOn: [updated] })
-  // The calendar's four weeks, kept warm while the body shows, This week folded or not: the
-  // grown page (ADR-0069) mounts the calendar at once, and with the weeks already read it paints
-  // them in its first frame instead of "Loading…" (the lead's finding on the console,
-  // 2026-11-26). The calendar's own query reads this same cache.
-  useQuery(recent, {}, { refreshOn: [updated] })
+  // The calendar's four weeks, read with the body: the day bar's week, a day's facts and the
+  // Calendar tab all come from them, and with the weeks already read the calendar paints in its
+  // first frame instead of "Loading…" (the lead's finding on the console, 2026-11-26).
+  const weeks = useQuery(recent, {}, { refreshOn: [updated] }).data
   const offline = useConnection() === 'offline'
   // On the hub screen's page (#470) the frame takes the page's full width.
   const { page } = useWidgetPage()
   const data = query.data
-  const today = data === undefined ? null : countOn(data, data.cur)
-  const subtitle =
+  // The day shown (#1348): a day already ended the owner went back to, else the day in progress.
+  const [picked, setPicked] = useState<string | null>(null)
+  const from = weeks?.days[0]?.date
+  const date =
     data === undefined
       ? undefined
-      : today !== null && today.due > 0 && today.done === today.due
-        ? `${WEEKDAY[data.cur]} · everything checked`
-        : WEEKDAY[data.cur]
+      : picked !== null && from !== undefined && picked >= from && picked < data.date
+        ? picked
+        : data.date
+  const past = data !== undefined && date !== undefined && date !== data.date
+  const today = data === undefined ? null : countOn(data, data.cur)
+  const day = date === undefined ? undefined : weekdayOf(date)
+  const subtitle =
+    data === undefined || date === undefined || day === undefined
+      ? undefined
+      : past
+        ? `${WEEKDAY[day]} · ${partsOf(date).month} ${String(partsOf(date).dom)}`
+        : today !== null && today.due > 0 && today.done === today.due
+          ? `${WEEKDAY[data.cur]} · everything checked`
+          : WEEKDAY[data.cur]
+  const failed = past
+    ? weeks?.days.find((d) => d.date === date)?.state === 'failed'
+    : data?.failed === true
   return (
     <WidgetFrame
       family="glass"
@@ -138,8 +161,8 @@ export default function Widget() {
       actions={
         <>
           {/* No streak, no chip: "0 days" says nothing (#1076). */}
-          {data?.failed === true && (
-            <span title={`You counted ${WEEKDAY[data.cur]} as a fail day (More takes it back)`}>
+          {failed && day !== undefined && (
+            <span title={`${WEEKDAY[day]} is a fail day (its Fail day switch takes it back)`}>
               <Chip tone="bad">Fail day</Chip>
             </span>
           )}
@@ -159,23 +182,31 @@ export default function Widget() {
       }
     >
       {query.error !== null && <p role="alert">{query.error.message}</p>}
-      {/* Keyed by the day in progress, so a new day starts on itself. */}
-      {data !== undefined && <Body key={data.cur} data={data} />}
+      {data !== undefined && date !== undefined && (
+        <Body
+          data={data}
+          weeks={weeks}
+          date={date}
+          onDate={(d) => {
+            // The day in progress is followed, not pinned: the next morning it is the new day.
+            setPicked(d >= data.date ? null : d)
+          }}
+        />
+      )}
     </WidgetFrame>
   )
 }
 
-type Fold = 'week' | 'ai' | 'edit' | 'more'
-const FOLDS: { id: Fold; text: string }[] = [
-  { id: 'week', text: 'This week' },
-  { id: 'ai', text: 'Ask or change the plan' },
-  { id: 'edit', text: 'Edit the list' },
-  { id: 'more', text: 'More' },
+type Tab = 'day' | 'calendar' | 'plan'
+const TABS: { id: Tab; text: string }[] = [
+  { id: 'day', text: 'Day' },
+  { id: 'calendar', text: 'Calendar' },
+  { id: 'plan', text: 'Plan' },
 ]
 
-// The grown console's section headings, and its two columns (5 to 7) side by side, the list on
+// The grown console's section headings, and its two columns (5 to 7) side by side, the day on
 // the left. Inline styles, since core's content security policy refuses a <style> element: each
-// column is at least COLUMN wide, so a console grown less than two of them wraps to one, the list
+// column is at least COLUMN wide, so a console grown less than two of them wraps to one, the day
 // first.
 const heading: CSSProperties = { ...label, fontSize: 12, fontWeight: 600, margin: '0 2px 8px' }
 const COLUMN = 320
@@ -184,40 +215,288 @@ const column = (share: number): CSSProperties => ({
   flex: `${String(share)} 1 0`,
   minWidth: COLUMN,
 })
+/** A section's name inside a tab. */
+const section: CSSProperties = { ...label, margin: '14px 2px 0' }
 
-function Body({ data }: { data: Dashboard }) {
-  const [day, setDay] = useState<Day>(data.cur)
-  const [fold, setFold] = useState<Fold | null>(null)
+/**
+ * The body (#1348): the day bar on top, then three tabs. Day is the shown day, read and put
+ * right; Calendar is the four weeks, where a press opens that day on Day; Plan is what changes
+ * the plan. On the hub's page the same pieces lie open side by side, with no tabs.
+ */
+function Body(props: {
+  data: Dashboard
+  weeks: Recent | undefined
+  date: string
+  onDate: (date: string) => void
+}) {
+  const { data, weeks, date } = props
+  const [tab, setTab] = useState<Tab>('day')
+  const [editing, setEditing] = useState(false)
   const { page } = useWidgetPage()
-  // Every folder starts open; its name folds it away for the session.
-  const [shut, setShut] = useState<ReadonlySet<string>>(() => new Set())
-  const [dragging, setDragging] = useState<string | null>(null)
-  const tick = useAction(toggle, { invalidates: [dashboard] })
   // The moves and the edit section's changes, held here for the list and the edit section both,
   // so neither takes a drop or a change while one is pending or an AI edit runs (the server's
   // edit guard would refuse it as busy). A move's error shows in the list's alert.
   const moving = useAction(move, { invalidates: [dashboard] })
   const change = useAction(changePlan, { invalidates: [dashboard] })
   const busy = change.isPending || moving.isPending || data.editing
-  const [folderError, setFolderError] = useState<Error | null>(null)
-  const error = folderError ?? tick.error ?? moving.error
+  const today = data.date
+  const unit = weeks?.weightUnit ?? null
+  const facts = weeks?.days.find((d) => d.date === date)
+  const bar = (
+    <DayBar
+      date={date}
+      today={today}
+      from={weeks?.days[0]?.date ?? today}
+      days={weeks?.days}
+      unit={unit}
+      onDate={props.onDate}
+    />
+  )
+  const split = data.split.map((s) => s.name)
+  const dayPane = (
+    <>
+      {facts !== undefined && <DayFacts d={facts} unit={unit} />}
+      {date === today ? (
+        <Today data={data} moving={moving} busy={busy} />
+      ) : (
+        // Keyed by the day, so each day starts with its own folders open and no stale error.
+        <Past key={date} date={date} split={split} failDays={data.failDays} />
+      )}
+    </>
+  )
+
+  if (page) {
+    // The grown console (ADR-0069): the day on the left with the edit section under it, the rest
+    // open on the right; one column when the console has no room for two, the day first. The
+    // edit section lists the whole plan again, so it waits behind its heading here too.
+    return (
+      <div data-testid="meal-page" style={columns}>
+        <div style={column(5)}>
+          <section aria-label="Checklist">
+            <h3 style={heading}>Checklist · {WEEKDAY[weekdayOf(date)]}</h3>
+            {bar}
+            {dayPane}
+          </section>
+          <section style={{ marginTop: 20 }}>
+            <h3 style={{ ...heading, margin: '0 0 8px' }}>
+              <button
+                type="button"
+                aria-expanded={editing}
+                onClick={() => {
+                  setEditing(!editing)
+                }}
+                style={{ ...plain, padding: '0 2px', borderRadius: 6 }}
+              >
+                Edit the list <span aria-hidden="true">{editing ? '▴' : '▾'}</span>
+              </button>
+            </h3>
+            {editing && <EditList data={data} change={change} moving={moving} busy={busy} />}
+          </section>
+        </div>
+        <div style={column(7)}>
+          <section>
+            <h3 style={heading}>Calendar</h3>
+            <History page date={date} onDate={props.onDate} />
+          </section>
+          <section style={{ marginTop: 20 }}>
+            <h3 style={heading}>Ask or change the plan</h3>
+            <AiBox data={data} />
+          </section>
+          <section style={{ marginTop: 20 }}>
+            <h3 style={heading}>Plan file</h3>
+            <PlanFile />
+          </section>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <>
+      {bar}
+      <div
+        role="tablist"
+        aria-label="Meals"
+        style={{
+          display: 'flex',
+          gap: 18,
+          margin: '12px 2px 0',
+          borderBottom: '1px solid var(--wb-card-border)',
+        }}
+      >
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={tab === t.id}
+            onClick={() => {
+              setTab(t.id)
+            }}
+            style={{
+              ...plain,
+              fontSize: 12,
+              padding: '4px 0 6px',
+              marginBottom: -1,
+              color: tab === t.id ? TEXT : MUTED,
+              fontWeight: tab === t.id ? 600 : 400,
+              borderBottom: `2px solid ${tab === t.id ? TEXT : 'transparent'}`,
+            }}
+          >
+            {t.text}
+          </button>
+        ))}
+      </div>
+      {tab === 'day' && dayPane}
+      {tab === 'calendar' && (
+        <History
+          date={date}
+          onDate={(d) => {
+            // A pressed day opens on the Day tab, ready to read and put right.
+            props.onDate(d)
+            setTab('day')
+          }}
+        />
+      )}
+      {tab === 'plan' && (
+        <>
+          <div style={section}>Ask or change the plan</div>
+          <AiBox data={data} />
+          <div style={section}>Edit the list</div>
+          <EditList data={data} change={change} moving={moving} busy={busy} />
+          <div style={section}>Plan file</div>
+          <PlanFile />
+        </>
+      )}
+    </>
+  )
+}
+
+/** The day in progress: its list from the week's ticks, with folders to drag a food into. */
+function Today(props: { data: Dashboard; moving: MoveAction; busy: boolean }) {
+  const { data } = props
+  const tick = useAction(toggle, { invalidates: [dashboard] })
   // The day's list: empty folders show only in the edit section.
-  const sections = sectionsOn(data, day).filter((s) => s.kind === 'food' || s.items.length > 0)
-  const { due, done } = countOn(data, day)
+  const sections = sectionsOn(data, data.cur).filter((s) => s.kind === 'food' || s.items.length > 0)
+  return (
+    <DayPane
+      view={{
+        date: data.date,
+        day: data.cur,
+        today: true,
+        sections,
+        ...countOn(data, data.cur),
+        trained: data.trained,
+        failed: data.failed,
+        extras: data.extras,
+      }}
+      split={data.split.map((s) => s.name)}
+      failDays={data.failDays}
+      onTick={(id, done) => tick.mutateAsync({ day: data.cur, id, done })}
+      error={tick.error ?? props.moving.error}
+      onMove={
+        props.busy
+          ? undefined
+          : (id, to) => {
+              props.moving.mutate({ id, to })
+            }
+      }
+    />
+  )
+}
+
+/**
+ * A day already ended (#1348): its list as meal.day reads it (its record's foods, or the plan it
+ * had with no record), each tick saved at once through meal.tick, which puts the day's record,
+ * the perfect days and the streak right.
+ */
+function Past(props: { date: string; split: readonly string[]; failDays: number }) {
+  const { date } = props
+  const query = useQuery(dayAction, { date }, { refreshOn: [updated] })
+  const tick = useAction(tickAction, { invalidates: [dayAction, recent, dashboard] })
+  const view = query.data
+  if (query.error !== null) {
+    return (
+      <p role="alert" style={{ ...label, color: WARN, margin: '10px 2px 0' }}>
+        {query.error.message}
+      </p>
+    )
+  }
+  if (view === undefined) return <p style={{ ...muted, fontSize: 12, marginTop: 12 }}>Loading…</p>
+  return (
+    <DayPane
+      view={{
+        date,
+        day: view.day,
+        today: false,
+        sections: sectionsOfDay(view),
+        due: view.due,
+        done: view.done,
+        trained: view.trained,
+        failed: view.failed,
+        extras: view.extras,
+      }}
+      split={props.split}
+      failDays={props.failDays}
+      onTick={(id, done) => tick.mutateAsync({ date, id, done })}
+      error={tick.error}
+      onMove={undefined}
+    />
+  )
+}
+
+/** A day as the Day tab draws it, whichever day it is. */
+interface DayShown {
+  date: string
+  day: Day
+  /** The meal day in progress. */
+  today: boolean
+  sections: DaySection[]
+  due: number
+  done: number
+  trained: readonly string[]
+  failed: boolean
+  extras: readonly Extra[]
+}
+
+/**
+ * The Day tab's content for the shown day: its list in one card (a loose food as a row, a folder
+ * as a header with its foods under it, the pins due last as "Pins"), the day's bar, its figure
+ * beside its training chips, its extra food, and its buttons. A food's circle ticks it; a
+ * folder's circle ticks every food in it, one at a time. With `onMove` (the day in progress), a
+ * food dragged onto a folder moves into it, and onto "Not in a folder" out of it.
+ */
+function DayPane(props: {
+  view: DayShown
+  split: readonly string[]
+  failDays: number
+  onTick: (id: string, done: boolean) => Promise<unknown>
+  error: Error | null
+  onMove: ((id: string, to: string | null) => void) | undefined
+}) {
+  const { view } = props
+  const { day, sections, due, done } = view
+  // Every folder starts open; its name folds it away for the session.
+  const [shut, setShut] = useState<ReadonlySet<string>>(() => new Set())
+  const [dragging, setDragging] = useState<string | null>(null)
+  const [folderError, setFolderError] = useState<Error | null>(null)
+  const error = folderError ?? props.error
   const pct = due === 0 ? null : Math.round((done / due) * 100)
   const flip = (id: string, was: boolean) => {
-    tick.mutate({ day, id, done: !was })
+    setFolderError(null)
+    // A failure shows through `error`, from the action that made the tick.
+    props.onTick(id, !was).catch(() => undefined)
   }
   // The circle ticks every food of the folder still open; on a complete one it unticks them all.
-  // One cell at a time, so no two writes race; a failure stops there and says so, and the rows
-  // show what did land (each tick is its own saved cell, so a retry finishes the rest).
+  // One at a time, so no two writes race; a failure stops there and says so, and the rows show
+  // what did land (each tick is its own saved cell, so a retry finishes the rest).
   const tickFolder = async (f: Folder) => {
     const to = !f.complete
     setFolderError(null)
     for (const i of f.items) {
       if (i.done === to) continue
       try {
-        await tick.mutateAsync({ day, id: i.row.id, done: to })
+        await props.onTick(i.row.id, to)
       } catch (err) {
         setFolderError(err instanceof Error ? err : new Error(String(err)))
         return
@@ -229,22 +508,27 @@ function Body({ data }: { data: Dashboard }) {
     if (!next.delete(key)) next.add(key)
     setShut(next)
   }
-  const drag = {
-    onDragStart: (id: string) => {
-      setDragging(id)
-    },
-    onDragEnd: () => {
-      setDragging(null)
-    },
-  }
+  const drag =
+    props.onMove === undefined
+      ? undefined
+      : {
+          onDragStart: (id: string) => {
+            setDragging(id)
+          },
+          onDragEnd: () => {
+            setDragging(null)
+          },
+        }
+  const onMove = props.onMove
   const rows =
     sections.length === 0 ? (
-      <p style={{ ...muted, fontSize: 12, margin: '4px 2px 0' }}>
-        Nothing due {day === data.cur ? 'today' : `on ${day}`}. Add a food, or load a plan under
-        More.
+      <p style={{ ...muted, fontSize: 12, margin: '12px 2px 0' }}>
+        {view.today
+          ? 'Nothing due today. Add a food, or load a plan, on the Plan tab.'
+          : `Nothing was due on ${WEEKDAY[day]}.`}
       </p>
     ) : (
-      <div style={{ ...card, padding: '4px 12px' }}>
+      <div style={{ ...card, padding: '4px 12px', marginTop: 10 }}>
         {sections.map((s, i) =>
           s.kind === 'food' ? (
             <div
@@ -272,137 +556,57 @@ function Body({ data }: { data: Dashboard }) {
               onTick={flip}
               drag={s.pins ? undefined : drag}
               onDrop={
-                s.pins || busy
+                s.pins || onMove === undefined
                   ? undefined
                   : (id) => {
-                      moving.mutate({ id, to: s.name })
+                      onMove(id, s.name)
                     }
               }
             />
           ),
         )}
-        {dragging !== null && !busy && (
+        {dragging !== null && onMove !== undefined && (
           <DropZone
             onDrop={(id) => {
               setDragging(null)
-              moving.mutate({ id, to: null })
+              onMove(id, null)
             }}
           />
         )}
       </div>
     )
   // One sentence, read out as the meter's name and shown with its counts in the number face.
-  const onDay = day === data.cur ? '' : ` on ${day}`
-  const bar = (
-    <ProgressBar
-      value={pct}
-      label={`${String(done)} of ${String(due)} foods${onDay}`}
-      caption={
-        <>
-          <Num>{done}</Num> of <Num>{due}</Num> foods{onDay}
-        </>
-      }
-      valueText={pct === null ? '--' : `${String(pct)}%`}
-      tone="good"
-    />
-  )
-  const back = day !== data.cur && (
-    <button
-      type="button"
-      onClick={() => {
-        setDay(data.cur)
-      }}
-      style={{ ...plain, fontSize: 11, color: PRIMARY, marginTop: 6 }}
-    >
-      Back to today
-    </button>
-  )
-  const alert = error !== null && (
-    <p role="alert" style={{ ...label, color: WARN, margin: '8px 2px 0' }}>
-      {error.message}
-    </p>
-  )
-
-  if (page) {
-    // The grown console (ADR-0069): the list on the left with the edit section under it, the
-    // rest open on the right; one column when the console has no room for two, the list first.
-    // The edit section lists the whole plan again, so it waits behind its heading here too.
-    const editing = fold === 'edit'
-    return (
-      <div data-testid="meal-page" style={columns}>
-        <div style={column(5)}>
-          <section aria-label="Checklist">
-            <h3 style={heading}>Checklist · {WEEKDAY[day]}</h3>
-            <DayStrip data={data} day={day} onDay={setDay} />
-            <div style={{ marginTop: 12 }}>{bar}</div>
-            {day === data.cur && <Training data={data} />}
-            {back}
-            {alert}
-            {rows}
-            {day === data.cur && <Extras data={data} />}
-          </section>
-          <section style={{ marginTop: 20 }}>
-            <h3 style={{ ...heading, margin: '0 0 8px' }}>
-              <button
-                type="button"
-                aria-expanded={editing}
-                onClick={() => {
-                  setFold(editing ? null : 'edit')
-                }}
-                style={{ ...plain, padding: '0 2px', borderRadius: 6 }}
-              >
-                Edit the list <span aria-hidden="true">{editing ? '▴' : '▾'}</span>
-              </button>
-            </h3>
-            {editing && <EditList data={data} change={change} moving={moving} busy={busy} />}
-          </section>
-        </div>
-        <div style={column(7)}>
-          {/* Named by their headings; the strip on the left is the "This week" group. */}
-          <section>
-            <h3 style={heading}>This week</h3>
-            <Week data={data} day={day} onDay={setDay} page />
-          </section>
-          <section style={{ marginTop: 20 }}>
-            <h3 style={heading}>Ask or change the plan</h3>
-            <AiBox data={data} />
-          </section>
-          <section style={{ marginTop: 20 }}>
-            <h3 style={heading}>More</h3>
-            <Menu data={data} />
-          </section>
-        </div>
-      </div>
-    )
-  }
-
+  const onDay = view.today ? '' : ` on ${day}`
   return (
     <>
       {rows}
-      <div style={{ marginTop: 12 }}>{bar}</div>
-      {day === data.cur && <Training data={data} />}
-      {day === data.cur && <Extras data={data} />}
-      {back}
-      {alert}
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 12 }}>
-        {FOLDS.map((f) => (
-          <button
-            key={f.id}
-            type="button"
-            aria-expanded={fold === f.id}
-            onClick={() => {
-              setFold(fold === f.id ? null : f.id)
-            }}
-            style={{ ...plain, fontSize: 12, ...muted, padding: '2px 4px' }}
-          >
-            {f.text} <span aria-hidden="true">{fold === f.id ? '▴' : '▾'}</span>
-          </button>
-        ))}
+      <div style={{ marginTop: 12 }}>
+        <ProgressBar
+          value={pct}
+          label={`${String(done)} of ${String(due)} foods${onDay}`}
+          caption={
+            <>
+              <Num>{done}</Num> of <Num>{due}</Num> foods{onDay}
+            </>
+          }
+          valueText={pct === null ? '--' : `${String(pct)}%`}
+          tone="good"
+        />
       </div>
-      {fold === 'week' && <Week data={data} day={day} onDay={setDay} />}
-      {fold === 'ai' && <AiBox data={data} />}
-      {fold === 'edit' && <EditList data={data} change={change} moving={moving} busy={busy} />}
-      {fold === 'more' && <Menu data={data} />}
+      <Training view={view} split={props.split} />
+      <Extras
+        date={view.date}
+        day={day}
+        today={view.today}
+        extras={view.extras}
+        failed={view.failed}
+      />
+      {error !== null && (
+        <p role="alert" style={{ ...label, color: WARN, margin: '8px 2px 0' }}>
+          {error.message}
+        </p>
+      )}
+      <DayActions view={view} failDays={props.failDays} />
     </>
   )
 }
@@ -840,26 +1044,46 @@ function EditList(props: {
 }
 
 /**
- * "Trained today" (the owner's ask, 2026-11-22): the split's days and Rest as chips, those logged
- * for the meal day in progress lit (./calendar.tsx's TrainingChips, which the day panel uses for
- * a day already ended). Silas logs the same from chat (meal.train).
+ * What was trained on the shown day (the owner's asks, 2026-11-22 and 2026-11-29): its body
+ * figure beside the split's days and Rest as chips, those logged lit (./calendar.tsx's
+ * TrainingChips). A tap saves at once: the day in progress with no date, a day already ended with
+ * its own. Silas logs the same from chat (meal.train). Nothing with no split.
  */
-function Training({ data }: { data: Dashboard }) {
-  const log = useAction(train, { invalidates: [dashboard] })
-  if (data.split.length === 0) return null
+function Training({ view, split }: { view: DayShown; split: readonly string[] }) {
+  const log = useAction(train, { invalidates: [dashboard, recent, dayAction] })
+  if (split.length === 0) return null
   return (
     <>
-      <TrainingChips
-        split={data.split.map((s) => s.name)}
-        trained={data.trained}
-        name="Trained today"
-        words={{ logged: 'Trained today', none: 'Trained today?' }}
-        busy={log.isPending}
-        onLog={(next) => {
-          log.mutate({ split: next })
-        }}
-        style={{ marginTop: 10 }}
-      />
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 12 }}>
+        <span
+          aria-hidden="true"
+          style={{
+            flex: 'none',
+            width: 58,
+            height: 46,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <DayFigure trained={view.trained} failed={view.failed} height={44} />
+        </span>
+        <TrainingChips
+          split={split}
+          trained={view.trained}
+          name={view.today ? 'Trained today' : `Trained on ${WEEKDAY[view.day]}`}
+          words={
+            view.today
+              ? { logged: 'Trained today', none: 'Trained today?' }
+              : { logged: 'Trained', none: 'Trained?' }
+          }
+          busy={log.isPending}
+          onLog={(next) => {
+            log.mutate(view.today ? { split: next } : { split: next, date: view.date })
+          }}
+          style={{ flex: 1, minWidth: 0 }}
+        />
+      </div>
       {log.error !== null && (
         <p role="alert" style={{ ...label, color: WARN, margin: '8px 2px 0' }}>
           {log.error.message}
@@ -870,128 +1094,82 @@ function Training({ data }: { data: Dashboard }) {
 }
 
 /**
- * "This week": the strip of seven days (tap one to see or fix it) and the calendar of the last
- * four weeks (./calendar.tsx), whose day panel can show a day of this week on the list too. On
- * the page the strip sits with the list instead.
+ * The shown day's buttons, always in sight (they were behind "More"): End day on the day in
+ * progress, which logs it and moves on to the next; and the Fail day switch on any day, which
+ * counts it as a fail day (never perfect) or takes that back. The count under them is the last
+ * FAIL_WINDOW_DAYS days, the day in progress included.
  */
-function Week(props: { data: Dashboard; day: Day; onDay: (d: Day) => void; page?: boolean }) {
-  return (
-    <div style={{ marginTop: 8 }}>
-      {props.page !== true && <DayStrip data={props.data} day={props.day} onDay={props.onDay} />}
-      <History
-        page={props.page === true}
-        week={props.data.week}
-        day={props.day}
-        onDay={props.onDay}
-        split={props.data.split.map((s) => s.name)}
-      />
-    </div>
-  )
-}
-
-/** The strip of seven days: which day the list shows, and how far each one got. */
-function DayStrip({ data, day, onDay }: { data: Dashboard; day: Day; onDay: (d: Day) => void }) {
-  const curAt = DAYS.indexOf(data.cur)
-  return (
-    <div
-      role="group"
-      aria-label="This week"
-      style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 4 }}
-    >
-      {DAYS.map((d, i) => {
-        const n = countOn(data, d)
-        const fill =
-          n.due > 0 && n.done === n.due
-            ? GOOD
-            : n.done > 0
-              ? WARN
-              : i > curAt
-                ? 'transparent'
-                : TRACK
-        return (
-          <button
-            key={d}
-            type="button"
-            aria-label={`${d}: ${String(n.done)} of ${String(n.due)}`}
-            aria-pressed={d === day}
-            onClick={() => {
-              onDay(d)
-            }}
-            style={{ ...plain, textAlign: 'center', padding: '2px 0' }}
-          >
-            <div
-              style={{
-                fontSize: 11,
-                color: d === day ? PRIMARY : 'var(--wb-text-muted)',
-                fontWeight: d === day ? 600 : 400,
-              }}
-            >
-              {d.slice(0, 1)}
-            </div>
-            <div
-              style={{
-                height: 4,
-                borderRadius: 2,
-                marginTop: 4,
-                background: TRACK,
-                overflow: 'hidden',
-              }}
-            >
-              <div
-                style={{
-                  height: '100%',
-                  width: n.due === 0 ? 0 : `${String(Math.round((n.done / n.due) * 100))}%`,
-                  background: d === data.cur && n.done < n.due ? PRIMARY : fill,
-                }}
-              />
-            </div>
-          </button>
-        )
-      })}
-    </div>
-  )
-}
-
-/**
- * End day, Fail day, a coach's PDF and Clear this week, behind "More". Fail counts the day in
- * progress as a fail day (never perfect) and, pressed again, takes it back; the count under the
- * buttons is the last FAIL_WINDOW_DAYS days, today included.
- */
-function Menu({ data }: { data: Dashboard }) {
+function DayActions({ view, failDays }: { view: DayShown; failDays: number }) {
   const end = useAction(endDay, { invalidates: [dashboard, recent] })
-  const fail = useAction(failDay, { invalidates: [dashboard, recent, failDaysRead] })
-  const clear = useAction(clearWeek, { invalidates: [dashboard, recent] })
-  const [armed, setArmed] = useState(false)
-  const error = end.error ?? fail.error ?? clear.error
+  const fail = useAction(failDay, {
+    invalidates: [dashboard, recent, failDaysRead, dayAction],
+  })
+  const { failed } = view
+  const error = end.error ?? fail.error
   return (
-    <div style={{ ...card, display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+    <div style={{ ...card, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+      {view.today && (
+        <button
+          type="button"
+          title="Log today now and move on to tomorrow"
+          disabled={end.isPending}
+          onClick={() => {
+            end.mutate({})
+          }}
+          style={pill()}
+        >
+          End {view.day}
+        </button>
+      )}
       <button
         type="button"
-        title="Log today now and move on to tomorrow"
-        disabled={end.isPending}
-        onClick={() => {
-          end.mutate({})
-        }}
-        style={pill()}
-      >
-        End {data.cur}
-      </button>
-      <button
-        type="button"
-        aria-pressed={data.failed}
+        role="switch"
+        aria-checked={failed}
         title={
-          data.failed
-            ? `Take back the fail day on ${WEEKDAY[data.cur]}`
-            : `Count ${WEEKDAY[data.cur]} as a fail day: it won't be a perfect day`
+          failed
+            ? `Take back the fail day on ${WEEKDAY[view.day]}`
+            : `Count ${WEEKDAY[view.day]} as a fail day: it won't be a perfect day`
         }
         disabled={fail.isPending}
         onClick={() => {
-          fail.mutate({ failed: !data.failed })
+          fail.mutate(view.today ? { failed: !failed } : { failed: !failed, date: view.date })
         }}
-        style={pill(undefined, BAD)}
+        style={{
+          ...pill(failed ? 'transparent' : undefined, failed ? BAD : 'var(--wb-text)'),
+          border: `1px solid ${failed ? BAD : 'var(--wb-control-border)'}`,
+        }}
       >
-        {data.failed ? `Undo fail ${data.cur}` : `Fail ${data.cur}`}
+        <span
+          aria-hidden="true"
+          style={{
+            width: 7,
+            height: 7,
+            borderRadius: '50%',
+            boxSizing: 'border-box',
+            border: `1px solid ${failed ? BAD : FAINT}`,
+            background: failed ? BAD : 'transparent',
+          }}
+        />
+        Fail day
       </button>
+      <p style={{ ...label, margin: '4px 2px 0', width: '100%' }}>
+        {failDaysWords(failDays)} in the last {FAIL_WINDOW_DAYS} days
+      </p>
+      {error !== null && (
+        <p role="alert" style={{ ...label, color: WARN, margin: '4px 2px 0', width: '100%' }}>
+          {error.message}
+        </p>
+      )}
+    </div>
+  )
+}
+
+/** The plan as a file, on the Plan tab: a coach's PDF read into a new plan, and Clear this week. */
+function PlanFile() {
+  const clear = useAction(clearWeek, { invalidates: [dashboard, recent] })
+  const [armed, setArmed] = useState(false)
+  return (
+    <div style={{ ...card, display: 'flex', flexWrap: 'wrap', gap: 6 }}>
       <ImportPdf />
       <button
         type="button"
@@ -1011,12 +1189,9 @@ function Menu({ data }: { data: Dashboard }) {
       >
         {armed ? 'Tap again to clear' : 'Clear this week'}
       </button>
-      <p style={{ ...label, margin: '4px 2px 0', width: '100%' }}>
-        {failDaysWords(data.failDays)} in the last {FAIL_WINDOW_DAYS} days
-      </p>
-      {error !== null && (
+      {clear.error !== null && (
         <p role="alert" style={{ ...label, color: WARN, margin: '4px 2px 0', width: '100%' }}>
-          {error.message}
+          {clear.error.message}
         </p>
       )}
     </div>

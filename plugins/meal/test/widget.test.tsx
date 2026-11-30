@@ -14,6 +14,7 @@ import {
   changePlan,
   clearWeek,
   dashboard,
+  day,
   DAYS,
   editPlan,
   endDay,
@@ -24,6 +25,7 @@ import {
   recent,
   removeExtra,
   split,
+  tick,
   toggle,
   train,
 } from '../contract.ts'
@@ -199,6 +201,31 @@ function trainedWeeks(): Weeks {
   return w
 }
 
+type View = z.input<typeof day.output>
+
+/** A day already ended as meal.day answers it: a loose food, a folder of two and a pin due. */
+function pastDay(date: string, change: Partial<View> = {}): View {
+  return {
+    today: '2026-03-04',
+    from: '2026-02-09',
+    date,
+    day: DAYS[(new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7] ?? 'Mon',
+    state: 'ended',
+    foods: [
+      { id: 'r0', item: 'Zorbulon flakes (1 cup)', folder: null, optional: false, done: true },
+      { id: 'r1', item: 'Frobnut rice (1 cup)', folder: 'Lunch box', optional: false, done: false },
+      { id: 'r2', item: 'Wibble soup (1 bowl)', folder: 'Lunch box', optional: false, done: true },
+    ],
+    pins: [{ id: 'r5', item: 'Vitamin Q (1 cap)', done: false }],
+    trained: [],
+    failed: false,
+    extras: [],
+    done: 2,
+    due: 4,
+    ...change,
+  }
+}
+
 let client: CoreClient | undefined
 /** Set by a test whose toggle should land in its own week (the page's progress test). */
 let tickSaved: ((input: unknown) => void) | undefined
@@ -212,6 +239,8 @@ function show(make: () => Data = data, page = false, weeks: () => Weeks = histor
   const mock = new MockCore()
     .handle(dashboard, () => make())
     .handle(recent, () => weeks())
+    .handle(day, (input) => pastDay(input.date ?? '2026-03-04'))
+    .handle(tick, (input) => pastDay(input.date))
     .handle(toggle, (input) => {
       tickSaved?.(input)
       return make()
@@ -260,9 +289,15 @@ function show(make: () => Data = data, page = false, weeks: () => Weeks = histor
 const inputs = (mock: MockCore, action: string) =>
   mock.calls.filter((c) => c.action === action).map((c) => c.input)
 
-const fold = (name: string) => {
-  fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${name}`) }))
+/** Opens one of the body's three tabs: Day, Calendar or Plan. */
+const tab = (name: 'Day' | 'Calendar' | 'Plan') => {
+  fireEvent.click(screen.getByRole('tab', { name }))
 }
+/** The day the day bar shows, as its words. */
+const shown = () => screen.getByTestId('day-shown').textContent
+/** The day bar's week, and the calendar's grid: a day has a button in each, with the same words. */
+const strip = () => within(screen.getByRole('group', { name: 'The week' }))
+const grid = () => within(screen.getByRole('region', { name: 'History' }))
 
 /** A drag's data store, as a browser carries it from dragStart to drop. */
 const transfer = () => {
@@ -317,8 +352,12 @@ describe('the meal widget', () => {
     // The status line is the day in progress; the streak is a chip in the number face.
     expect(screen.getByText('Wednesday')).toBeTruthy()
     expect(nums(screen.getByText(reads('2 days')))).toEqual(['2'])
-    // The rest is folded away.
-    expect(screen.queryByRole('group', { name: 'This week' })).toBeNull()
+    // The day bar is on top, on the day in progress, with its week under it.
+    expect(shown()).toBe('Wed · Mar 4')
+    expect(strip().getAllByRole('button')).toHaveLength(7)
+    // The Day tab is open; the calendar and the plan's tools wait on their own tabs.
+    expect(screen.getByRole('tab', { name: 'Day' }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.queryByRole('region', { name: 'History' })).toBeNull()
     expect(screen.queryByLabelText('Change the plan or ask')).toBeNull()
     expect(screen.queryByLabelText('New food')).toBeNull()
   })
@@ -432,8 +471,12 @@ describe('the meal widget', () => {
         { id: 'b1', to: null },
       ])
     })
+    // The pins take no drop, and a pin can't be dragged.
+    expect(screen.getByText('Vitamin Q').closest('[draggable]')?.getAttribute('draggable')).toBe(
+      'false',
+    )
     // In the edit section every folder takes a drop, the empty one too, once the last move landed.
-    fold('Edit the list')
+    tab('Plan')
     await waitFor(() => {
       expect(screen.getByRole('button', { name: '+ Add food' }).hasAttribute('disabled')).toBe(
         false,
@@ -447,16 +490,12 @@ describe('the meal widget', () => {
     await waitFor(() => {
       expect(inputs(mock, 'meal.move').at(-1)).toEqual({ id: 'a2', to: 'Spare folder' })
     })
-    // The pins take no drop, and a pin can't be dragged.
-    expect(screen.getByText('Vitamin Q').closest('[draggable]')?.getAttribute('draggable')).toBe(
-      'false',
-    )
   })
 
-  it('edits the list behind its fold: add a food, a folder, rename and remove on a second tap', async () => {
+  it('edits the list on the Plan tab: add a food, a folder, rename and remove on a second tap', async () => {
     const mock = show()
     await screen.findByRole('region', { name: 'Lunch box' })
-    fold('Edit the list')
+    tab('Plan')
     // Every folder is here, the empty one too, and every food.
     expect(screen.getByRole('region', { name: 'Folder Spare folder' })).toBeTruthy()
     expect(screen.getByText('Empty: drag a food here.')).toBeTruthy()
@@ -529,11 +568,11 @@ describe('the meal widget', () => {
     cleanup()
     show(() => ({ ...data(), foods: [], folders: ['Spare folder'], pins: [] }))
     expect(
-      await screen.findByText('Nothing due today. Add a food, or load a plan under More.'),
+      await screen.findByText('Nothing due today. Add a food, or load a plan, on the Plan tab.'),
     ).toBeTruthy()
   })
 
-  it('sets no width over 340 px and clips no unwrapped text, a long plan and every fold', async () => {
+  it('sets no width over 340 px and clips no unwrapped text, a long plan, every tab and a past day', async () => {
     show(eight)
     expect(await screen.findAllByRole('button', { name: /^Zorbulon item number \d/ })).toHaveLength(
       8,
@@ -551,14 +590,15 @@ describe('the meal widget', () => {
       }
     }
     fits()
-    fold('This week')
-    expect(await screen.findByRole('region', { name: 'The day' })).toBeTruthy()
+    tab('Calendar')
+    expect(await screen.findByRole('region', { name: 'History' })).toBeTruthy()
     fits()
-    fold('Ask or change the plan')
+    tab('Plan')
+    expect(screen.getByLabelText('New food')).toBeTruthy()
     fits()
-    fold('Edit the list')
-    fits()
-    fold('More')
+    tab('Day')
+    fireEvent.click(screen.getByRole('button', { name: 'Previous day' }))
+    expect(await screen.findByRole('meter', { name: '2 of 4 foods on Tue' })).toBeTruthy()
     fits()
   })
 
@@ -604,7 +644,7 @@ describe('the meal widget', () => {
     }
   })
 
-  it('logs the day’s training from the chips under the bar, without opening a fold', async () => {
+  it('logs the day’s training from the chips under the bar, and a past day’s with its date', async () => {
     const mock = show()
     const chips = within(await screen.findByRole('group', { name: 'Trained today' }))
     expect(chips.getByRole('button', { name: 'Push' }).getAttribute('aria-pressed')).toBe('true')
@@ -627,33 +667,110 @@ describe('the meal widget', () => {
       { split: ['Rest'] },
       { split: [] },
     ])
-    // Another day's list shows no chips: training is logged for the day in progress only.
-    fold('This week')
-    fireEvent.click(screen.getByRole('button', { name: 'Mon: 1 of 6' }))
+    // The day's figure sits beside the chips.
+    expect(document.querySelector('svg[data-view="front"]')).not.toBeNull()
+    // A day already ended has chips of its own: a tap saves with that day's date.
+    fireEvent.click(screen.getByRole('button', { name: 'Previous day' }))
+    const past = within(await screen.findByRole('group', { name: 'Trained on Tuesday' }))
     expect(screen.queryByRole('group', { name: 'Trained today' })).toBeNull()
-  })
-
-  it('folds the week strip and History under This week', async () => {
-    const mock = show()
-    await screen.findByRole('region', { name: 'Lunch box' })
-    fold('This week')
-    expect(screen.getByRole('button', { name: 'Wed: 2 of 6' }).getAttribute('aria-pressed')).toBe(
-      'true',
-    )
-    fireEvent.click(screen.getByRole('button', { name: 'Mon: 1 of 6' }))
-    expect(screen.getByRole('meter', { name: '1 of 6 foods on Mon' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Quibble eggs (3) on Mon' }))
-    expect(await screen.findByRole('button', { name: 'Mon 2 Mar: perfect, 4 of 4' })).toBeTruthy()
-    expect(screen.getByText('Lunch box: Frobnut rice (1 cup)')).toBeTruthy()
+    fireEvent.click(past.getByRole('button', { name: 'Pull' }))
     await waitFor(() => {
-      expect(inputs(mock, 'meal.toggle')).toEqual([{ day: 'Mon', id: 'a2', done: true }])
+      expect(inputs(mock, 'meal.train').at(-1)).toEqual({ split: ['Pull'], date: '2026-03-03' })
     })
   })
 
-  it('changes the plan or asks from the folded box', async () => {
+  it('steps through the days with the day bar: arrows, keys, the week and Today', async () => {
     const mock = show()
     await screen.findByRole('region', { name: 'Lunch box' })
-    fold('Ask or change the plan')
+    // The week under the bar: today marked, how each day went in its words, days to come off.
+    const wed = strip().getByRole('button', { name: 'Wed 4 Mar: today, 1 of 4' })
+    expect(wed.getAttribute('aria-pressed')).toBe('true')
+    expect(
+      strip()
+        .getByRole('button', { name: /^Thu 5 Mar: / })
+        .hasAttribute('disabled'),
+    ).toBe(true)
+    expect(screen.getByRole('button', { name: 'Next day' }).hasAttribute('disabled')).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Today' })).toBeNull()
+
+    // Back a day with the arrow: that day's list, read through meal.day, and the status line.
+    fireEvent.click(screen.getByRole('button', { name: 'Previous day' }))
+    expect(shown()).toBe('Tue · Mar 3')
+    expect(await screen.findByRole('meter', { name: '2 of 4 foods on Tue' })).toBeTruthy()
+    expect(screen.getByText('Tuesday · Mar 3')).toBeTruthy()
+    expect(inputs(mock, 'meal.day')).toEqual([{ date: '2026-03-03' }])
+    expect(
+      strip()
+        .getByRole('button', { name: /^Tue 3 Mar: / })
+        .getAttribute('aria-pressed'),
+    ).toBe('true')
+    // Its folder and its pins, as the day in progress has them.
+    expect(
+      within(screen.getByRole('region', { name: 'Lunch box' })).getByText(reads('1 of 2')),
+    ).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Vitamin Q (1 cap) on Tue' })).toBeTruthy()
+
+    // The Left and Right keys step a day while the bar has the focus.
+    const bar = screen.getByRole('group', { name: 'Day' })
+    fireEvent.keyDown(bar, { key: 'ArrowLeft' })
+    expect(shown()).toBe('Mon · Mar 2')
+    fireEvent.keyDown(bar, { key: 'ArrowRight' })
+    expect(shown()).toBe('Tue · Mar 3')
+
+    // A tick on a past day goes to meal.tick with that day's date, never to the week's toggle.
+    fireEvent.click(await screen.findByRole('button', { name: 'Frobnut rice (1 cup) on Tue' }))
+    await waitFor(() => {
+      expect(inputs(mock, 'meal.tick')).toEqual([{ date: '2026-03-03', id: 'r1', done: true }])
+    })
+    expect(inputs(mock, 'meal.toggle')).toEqual([])
+    // No End day on a day already ended; its Fail day switch is there.
+    expect(screen.queryByRole('button', { name: /^End / })).toBeNull()
+    expect(screen.getByRole('switch', { name: 'Fail day' })).toBeTruthy()
+
+    // A day of the week by its button, then Today comes back to the day in progress.
+    fireEvent.click(strip().getByRole('button', { name: /^Mon 2 Mar: / }))
+    expect(shown()).toBe('Mon · Mar 2')
+    fireEvent.click(screen.getByRole('button', { name: 'Today' }))
+    expect(shown()).toBe('Wed · Mar 4')
+    expect(screen.getByRole('meter', { name: '2 of 6 foods' })).toBeTruthy()
+    expect(screen.getByText('Wednesday')).toBeTruthy()
+
+    // The arrows stop at the calendar's first day.
+    for (let i = 0; i < 40; i++) fireEvent.keyDown(bar, { key: 'ArrowLeft' })
+    expect(shown()).toBe('Mon · Feb 9')
+    expect(screen.getByRole('button', { name: 'Previous day' }).hasAttribute('disabled')).toBe(true)
+  })
+
+  it('logs extra food on a past day with that day’s date', async () => {
+    const mock = show()
+    mock.handle(day, (input) =>
+      pastDay(input.date ?? '2026-03-04', {
+        failed: true,
+        extras: [{ id: 'x1', food: 'Frobnut bar', reason: null, time: null }],
+      }),
+    )
+    await screen.findByRole('region', { name: 'Lunch box' })
+    fireEvent.click(screen.getByRole('button', { name: 'Previous day' }))
+    await screen.findByRole('meter', { name: '2 of 4 foods on Tue' })
+    const box = screen.getByRole('region', { name: 'Extra food' })
+    // The day has ended with an extra: it is a fail day already, not one "when it ends".
+    expect(within(box).getByText('Frobnut bar')).toBeTruthy()
+    expect(within(box).getByText('Tuesday is a fail day')).toBeTruthy()
+    fireEvent.change(within(box).getByLabelText('Extra food eaten'), {
+      target: { value: 'Zorbulon cookies (2)' },
+    })
+    fireEvent.click(within(box).getByRole('button', { name: '+ Add' }))
+    await waitFor(() => {
+      expect(inputs(mock, 'meal.add_extra')).toEqual([
+        { food: 'Zorbulon cookies (2)', date: '2026-03-03' },
+      ])
+    })
+  })
+
+  it('changes the plan or asks from the box on the Plan tab', async () => {
+    const mock = show()
+    await screen.findByRole('region', { name: 'Lunch box' })
+    tab('Plan')
     const box = screen.getByLabelText('Change the plan or ask')
     fireEvent.change(box, { target: { value: 'toast instead of flakes' } })
     fireEvent.click(screen.getByRole('button', { name: 'Change' }))
@@ -682,7 +799,7 @@ describe('the meal widget', () => {
   it('dismisses the plan box’s reply with its ✕ (#1076)', async () => {
     show()
     await screen.findByRole('region', { name: 'Lunch box' }, { timeout: 5000 })
-    fold('Ask or change the plan')
+    tab('Plan')
     fireEvent.change(screen.getByLabelText('Change the plan or ask'), {
       target: { value: 'toast instead of flakes' },
     })
@@ -700,7 +817,7 @@ describe('the meal widget', () => {
       const mock = show()
       mock.handle(ask, () => ({ ok: true, answer: 'You skip the rice.\nAnd the soup on Fridays.' }))
       await screen.findByRole('region', { name: 'Lunch box' }, { timeout: 5000 })
-      fold('Ask or change the plan')
+      tab('Plan')
       const box = screen.getByLabelText('Change the plan or ask')
       const ask1 = () => {
         fireEvent.change(box, { target: { value: 'what do I miss?' } })
@@ -741,11 +858,11 @@ describe('the meal widget', () => {
     }
   })
 
-  it('ends the day under More, and clears the week only on a second tap', async () => {
+  it('ends the day from the Day tab with no fold, and clears the week on Plan only on a second tap', async () => {
     const mock = show()
     await screen.findByRole('region', { name: 'Lunch box' })
-    fold('More')
     fireEvent.click(screen.getByRole('button', { name: 'End Wed' }))
+    tab('Plan')
     fireEvent.click(screen.getByRole('button', { name: 'Clear this week' }))
     expect(inputs(mock, 'meal.clear_week')).toEqual([])
     fireEvent.click(screen.getByRole('button', { name: 'Tap again to clear' }))
@@ -758,21 +875,26 @@ describe('the meal widget', () => {
   it('counts the day as a fail day beside End day, says the 7 days’ count, and takes it back', async () => {
     const mock = show()
     await screen.findByRole('region', { name: 'Lunch box' })
-    fold('More')
+    // Beside End day, with no fold to open; the header has no chip yet.
     expect(screen.getByText('0 fail days in the last 7 days')).toBeTruthy()
-    expect(screen.queryByText('Fail day')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Fail Wed' }))
+    expect(screen.queryByTitle(/is a fail day/)).toBeNull()
+    const off = screen.getByRole('switch', { name: 'Fail day' })
+    expect(off.getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(off)
     await waitFor(() => {
       expect(inputs(mock, 'meal.fail_day')).toEqual([{ failed: true }])
     })
     cleanup()
 
-    // A fail day: the header says so, and the button takes it back.
+    // A fail day: the header says so, and the switch takes it back.
     const failed = show(() => ({ ...data(), failed: true, failDays: 2 }))
-    expect(await screen.findByText('Fail day')).toBeTruthy()
-    fold('More')
+    expect(
+      await screen.findByTitle('Wednesday is a fail day (its Fail day switch takes it back)'),
+    ).toBeTruthy()
     expect(screen.getByText('2 fail days in the last 7 days')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Undo fail Wed' }))
+    const on = screen.getByRole('switch', { name: 'Fail day' })
+    expect(on.getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(on)
     await waitFor(() => {
       expect(inputs(failed, 'meal.fail_day')).toEqual([{ failed: false }])
     })
@@ -848,7 +970,7 @@ describe('the meal widget', () => {
   it('sends a picked PDF to the import', async () => {
     const mock = show()
     await screen.findByRole('region', { name: 'Lunch box' })
-    fold('More')
+    tab('Plan')
     const file = new File(['%PDF-1.7 synthetic'], 'plan.pdf', { type: 'application/pdf' })
     fireEvent.change(screen.getByLabelText('Plan PDF'), { target: { files: [file] } })
     expect(await screen.findByText('New plan loaded ✓')).toBeTruthy()
@@ -856,74 +978,67 @@ describe('the meal widget', () => {
   })
 })
 
-describe('the calendar under This week', () => {
+describe('the calendar on its tab', () => {
   /** A day's button on the calendar, by the start of its words. */
   const dayButton = (start: string) =>
-    screen.getByRole('button', { name: new RegExp(`^${start}: `) })
-  const panel = () => within(screen.getByRole('region', { name: 'The day' }))
+    grid().getByRole('button', { name: new RegExp(`^${start}: `) })
+  /** The shown day's facts line on the Day tab, as its words. */
+  const facts = () => screen.getByTestId('day-facts')
   /** The plates lit in the accent under an element. */
   const lit = (el: Element) => el.querySelectorAll('path[fill="var(--wb-tone-info)"]').length
 
-  it('opens a pressed day in the panel: its state, misses, training and weigh-in', async () => {
+  it('opens a pressed day on the Day tab: its list, and its state, weigh-in and recovery on one line', async () => {
     const mock = show(data, false, trainedWeeks)
     await screen.findByRole('region', { name: 'Lunch box' })
-    fold('This week')
-    // Today until a day is pressed.
-    expect(await screen.findByText('Wednesday · Mar 4')).toBeTruthy()
-    expect(panel().getByText('Today · 1 of 4')).toBeTruthy()
-    expect(panel().getByText(reads('Weight 179.9 lb'))).toBeTruthy()
-    // Only the parts WHOOP has: today's strain so far.
-    expect(panel().getByText(reads('Strain 3.2'))).toBeTruthy()
+    // Today's facts: no state (its bar says it), the weigh-in, and only the parts WHOOP has.
+    expect(facts().textContent).toBe('179.9 lb · Strain 3.2')
+    tab('Calendar')
     expect(dayButton('Wed 4 Mar').getAttribute('aria-pressed')).toBe('true')
-    // The checklist shows today already.
-    expect(panel().queryByRole('button', { name: "Show this day's list" })).toBeNull()
-
-    fireEvent.click(dayButton('Tue 3 Mar'))
     expect(dayButton('Tue 3 Mar').getAttribute('aria-label')).toBe(
       'Tue 3 Mar: partly done, 2 of 4, trained Back & Traps',
     )
+
+    // A press lands on the Day tab, on that day, with its list.
+    fireEvent.click(dayButton('Tue 3 Mar'))
+    expect(screen.getByRole('tab', { name: 'Day' }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.queryByRole('region', { name: 'History' })).toBeNull()
+    expect(shown()).toBe('Tue · Mar 3')
+    expect(await screen.findByRole('meter', { name: '2 of 4 foods on Tue' })).toBeTruthy()
+    expect(inputs(mock, 'meal.day')).toEqual([{ date: '2026-03-03' }])
+    // No weigh-in and nothing from WHOOP that day: the line is how it went, alone.
+    expect(facts().textContent).toBe('2 of 4')
+    tab('Calendar')
     expect(dayButton('Tue 3 Mar').getAttribute('aria-pressed')).toBe('true')
     expect(dayButton('Wed 4 Mar').getAttribute('aria-pressed')).toBe('false')
-    expect(panel().getByText('Tuesday · Mar 3')).toBeTruthy()
-    expect(panel().getByText('2 of 4')).toBeTruthy()
-    // The missed items by name, without their folder or amount; the caption names the split day.
-    expect(panel().getByText('Frobnut rice')).toBeTruthy()
-    expect(panel().getByText('Wibble soup')).toBeTruthy()
-    expect(panel().getByText('Back & Traps')).toBeTruthy()
-    expect(panel().getByText('No weigh-in')).toBeTruthy()
-    // WHOOP has nothing for the day: no line.
-    expect(panel().queryByText(/Recovery|Strain/)).toBeNull()
 
     fireEvent.click(dayButton('Mon 2 Mar'))
-    expect(panel().getByText('Perfect')).toBeTruthy()
-    expect(panel().getByText('Nothing missed')).toBeTruthy()
-    expect(panel().getByText(reads('Weight 180.4 lb'))).toBeTruthy()
     // WHOOP's numbers in the number face, the recovery in its zone (62: yellow).
-    const whoop = panel().getByText(reads('Recovery 62% · Sleep 7 h 10 min · Strain 11.4'))
-    expect(nums(whoop)).toEqual(['62', '7', '10', '11.4'])
-    expect(within(whoop).getByText('62').closest('[style*="--wb-tone-warn"]')).not.toBeNull()
+    expect(facts().textContent).toBe(
+      'Perfect · 180.4 lb · Recovery 62% · Sleep 7 h 10 min · Strain 11.4',
+    )
+    expect(nums(facts())).toEqual(['180.4', '62', '7', '10', '11.4'])
+    expect(within(facts()).getByText('62').closest('[style*="--wb-tone-warn"]')).not.toBeNull()
+    expect(within(facts()).getByText('Perfect').style.color).toBe('var(--wb-tone-good)')
+    tab('Calendar')
     expect(dayButton('Mon 2 Mar').getAttribute('aria-label')).toBe(
       'Mon 2 Mar: perfect, 4 of 4, trained Pull, 180.4 lb, recovery 62%, sleep 7 h 10 min, strain 11.4',
     )
-    // A day of this week shows its list on the checklist above.
-    fireEvent.click(panel().getByRole('button', { name: "Show this day's list" }))
-    expect(screen.getByRole('meter', { name: '1 of 6 foods on Mon' })).toBeTruthy()
-    expect(panel().queryByRole('button', { name: "Show this day's list" })).toBeNull()
 
+    // A fail day of last week opens too: the line, the header's chip and the heavy figure.
     fireEvent.click(dayButton('Sat 28 Feb'))
-    // The head's state (the Fail day switch under it says the same).
-    expect(panel().getByText('Fail day', { selector: 'span' })).toBeTruthy()
-    expect(panel().getByText('No training logged')).toBeTruthy()
-    // Last week's days have no list to show.
-    expect(panel().queryByRole('button', { name: "Show this day's list" })).toBeNull()
+    expect(shown()).toBe('Sat · Feb 28')
+    expect(facts().textContent).toBe('Fail day')
+    expect(
+      screen.getByTitle('Saturday is a fail day (its Fail day switch takes it back)'),
+    ).toBeTruthy()
     expect(inputs(mock, 'meal.toggle')).toEqual([])
   })
 
   it('draws each day’s figure by what it was, and leaves a day to come disabled', async () => {
     show(data, false, trainedWeeks)
     await screen.findByRole('region', { name: 'Lunch box' })
-    fold('This week')
-    await screen.findByRole('region', { name: 'The day' })
+    tab('Calendar')
+    await screen.findByRole('region', { name: 'History' })
     // A split day lights its muscles, front and back: "Back & Traps" the traps' two plates in
     // front, and behind the traps, the mid back, the two lats and the lower back.
     const tue = dayButton('Tue 3 Mar')
@@ -945,12 +1060,21 @@ describe('the calendar under This week', () => {
     expect(thu.querySelector('svg')).toBeNull()
   })
 
-  it('puts a past day’s training and fail day right from its panel, and the grid shows it at once', async () => {
+  it('puts a past day’s training and fail day right on the Day tab, and the grid shows it at once', async () => {
     let weeks = trainedWeeks()
     const put = (date: string | undefined, change: Partial<Weeks['days'][number]>) => {
       weeks = { ...weeks, days: weeks.days.map((d) => (d.date === date ? { ...d, ...change } : d)) }
     }
     const mock = show(data, false, () => weeks)
+    // The day as meal.day answers it follows what the writes below put right.
+    mock.handle(day, (input) => {
+      const d = weeks.days.find((x) => x.date === input.date)
+      return pastDay(input.date ?? '2026-03-04', {
+        state: 'untracked',
+        trained: d?.trained ?? [],
+        failed: d?.state === 'failed',
+      })
+    })
     mock.handle(train, (input) => {
       put(input.date, { trained: input.split })
       return { ok: true, result: 'Logged.', trained: input.split }
@@ -966,41 +1090,45 @@ describe('the calendar under This week', () => {
       }
     })
     await screen.findByRole('region', { name: 'Lunch box' })
-    fold('This week')
-    await screen.findByRole('region', { name: 'The day' })
-    // Today's chips are under the checklist, not in the panel.
-    expect(panel().queryByRole('group', { name: /^Trained on/ })).toBeNull()
-    expect(panel().queryByRole('switch', { name: 'Fail day' })).toBeNull()
+    // Today's chips are named for today, and its switch is off.
+    expect(screen.queryByRole('group', { name: /^Trained on/ })).toBeNull()
+    tab('Calendar')
     // A day not tracked: a chip logs its training, and its cell shows the figure at once.
     fireEvent.click(dayButton('Tue 24 Feb'))
-    expect(panel().getByText("This day's food wasn't logged.")).toBeTruthy()
-    const chips = within(panel().getByRole('group', { name: 'Trained on Tuesday' }))
+    expect(facts().textContent).toBe('Not tracked')
+    const chips = within(await screen.findByRole('group', { name: 'Trained on Tuesday' }))
     expect(chips.getAllByRole('button').map((b) => b.textContent)).toEqual(['Push', 'Pull', 'Rest'])
     fireEvent.click(chips.getByRole('button', { name: 'Pull' }))
+    await waitFor(() => {
+      expect(inputs(mock, 'meal.train')).toEqual([{ split: ['Pull'], date: '2026-02-24' }])
+    })
+    tab('Calendar')
     await waitFor(() => {
       expect(dayButton('Tue 24 Feb').getAttribute('aria-label')).toBe(
         'Tue 24 Feb: not tracked, trained Pull',
       )
     })
     expect(lit(dayButton('Tue 24 Feb'))).toBeGreaterThan(0)
-    expect(inputs(mock, 'meal.train')).toEqual([{ split: ['Pull'], date: '2026-02-24' }])
-    // Its Fail day switch.
-    const fail = panel().getByRole('switch', { name: 'Fail day' })
+    // Its Fail day switch, back on the Day tab: the bar still shows that day.
+    tab('Day')
+    expect(shown()).toBe('Tue · Feb 24')
+    const fail = await screen.findByRole('switch', { name: 'Fail day' })
     expect(fail.getAttribute('aria-checked')).toBe('false')
     fireEvent.click(fail)
     await waitFor(() => {
-      expect(dayButton('Tue 24 Feb').querySelector('svg[data-view="fail"]')).not.toBeNull()
+      expect(screen.getByRole('switch', { name: 'Fail day' }).getAttribute('aria-checked')).toBe(
+        'true',
+      )
     })
     expect(inputs(mock, 'meal.fail_day')).toEqual([{ failed: true, date: '2026-02-24' }])
-    expect(panel().getByRole('switch', { name: 'Fail day' }).getAttribute('aria-checked')).toBe(
-      'true',
-    )
+    tab('Calendar')
+    expect(dayButton('Tue 24 Feb').querySelector('svg[data-view="fail"]')).not.toBeNull()
   })
 
   it('lists the training over the four weeks, and says how to log it when there is none', async () => {
     show(data, false, trainedWeeks)
     await screen.findByRole('region', { name: 'Lunch box' })
-    fold('This week')
+    tab('Calendar')
     const rows = within(await screen.findByRole('region', { name: 'Training, last four weeks' }))
     expect(rows.getByText('Push')).toBeTruthy()
     expect(rows.getByText(reads('2 days'))).toBeTruthy()
@@ -1014,15 +1142,14 @@ describe('the calendar under This week', () => {
     cleanup()
     show()
     await screen.findByRole('region', { name: 'Lunch box' })
-    fold('This week')
+    // Weight and WHOOP off: today has no facts line at all.
+    expect(screen.queryByTestId('day-facts')).toBeNull()
+    tab('Calendar')
     expect(
       await screen.findByText(
         'No training logged yet. Tap what you trained under the checklist, or tell Silas.',
       ),
     ).toBeTruthy()
-    // Weight and WHOOP off: no weight line and no WHOOP line at all.
-    expect(panel().queryByText(/weigh-in|Weight/)).toBeNull()
-    expect(panel().queryByText(/Recovery|Strain/)).toBeNull()
   })
 })
 
@@ -1040,7 +1167,7 @@ describe('the body growing to its page', () => {
     )
     const view = render(at(false))
     await screen.findByRole('region', { name: 'Lunch box' })
-    // In the pane with This week folded, the four weeks are read already, once.
+    // In the pane with the Calendar tab shut, the four weeks are read already, once.
     await waitFor(() => {
       expect(inputs(mock, 'meal.recent')).toEqual([{}])
     })
@@ -1051,7 +1178,7 @@ describe('the body growing to its page', () => {
     // The grown page's first frame: the calendar's days, and no loading text.
     expect(screen.getByTestId('meal-page')).toBeTruthy()
     expect(screen.queryByText('Loading…')).toBeNull()
-    expect(screen.getByRole('button', { name: /^Wed 4 Mar: / })).toBeTruthy()
+    expect(grid().getByRole('button', { name: /^Wed 4 Mar: / })).toBeTruthy()
   })
 })
 
@@ -1141,9 +1268,11 @@ describe('the meal widget on the portal’s page (#470)', () => {
     expect(grid.style.display).toBe('flex')
     expect([...grid.children].map((c) => (c as HTMLElement).style.flexGrow)).toEqual(['5', '7'])
     expect(grid.querySelector('style')).toBeNull()
-    // No other fold lines on the page: each section is open under its heading.
-    expect(screen.queryByRole('button', { name: /^This week/ })).toBeNull()
-    expect(screen.queryByRole('button', { expanded: false, name: /^More/ })).toBeNull()
+    // No tabs on the page: the calendar and the plan's parts are open under their headings.
+    expect(screen.queryByRole('tablist')).toBeNull()
+    expect(screen.getByRole('heading', { name: 'Calendar' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Plan file' })).toBeTruthy()
+    expect(screen.getByRole('region', { name: 'History' })).toBeTruthy()
   })
 
   it('ticks a food through the same action as the ring, and the progress follows', async () => {
@@ -1173,29 +1302,38 @@ describe('the meal widget on the portal’s page (#470)', () => {
   })
 
   it('has every control of the ring body on the page', async () => {
-    // The ring body's controls by their accessible names: the rows, then each fold's (the ring
-    // opens one fold at a time). Buttons by name; the fields by their labels.
-    const ring: [string | null, (string | RegExp)[], string[]][] = [
+    // The ring body's controls by their accessible names: the day bar and the Day tab's, then
+    // each other tab's. Buttons by name (a switch by its own role); the fields by their labels.
+    const ring: ['Calendar' | 'Plan' | null, (string | RegExp)[], string[]][] = [
       [
         null,
         [
+          'Previous day',
+          'Next day',
           'Tick all of Lunch box on Wed',
           /^Lunch box/,
           'Frobnut rice (1 cup) on Wed',
           'Push',
           'Pull',
           'Rest',
+          '+ Add',
+          'End Wed',
         ],
-        [],
+        ['Extra food eaten'],
       ],
-      ['This week', ['Wed: 2 of 6'], []],
-      ['Ask or change the plan', [], ['Change the plan or ask']],
+      ['Calendar', [], []],
       [
-        'Edit the list',
-        ['+ Add food', 'New folder', 'Rename Lunch box', 'Remove folder Spare folder'],
-        ['New food', 'New folder name'],
+        'Plan',
+        [
+          '+ Add food',
+          'New folder',
+          'Rename Lunch box',
+          'Remove folder Spare folder',
+          'New plan PDF',
+          'Clear this week',
+        ],
+        ['Change the plan or ask', 'New food', 'New folder name', 'Plan PDF'],
       ],
-      ['More', ['End Wed', 'Fail Wed', 'New plan PDF', 'Clear this week'], ['Plan PDF']],
     ]
     const present = (buttons: (string | RegExp)[], fields: string[]) => {
       for (const name of buttons) expect(screen.getByRole('button', { name })).toBeTruthy()
@@ -1203,23 +1341,32 @@ describe('the meal widget on the portal’s page (#470)', () => {
     }
     show()
     await screen.findByRole('region', { name: 'Lunch box' })
-    for (const [f, buttons, fields] of ring) {
-      if (f !== null) fold(f)
+    for (const [t, buttons, fields] of ring) {
+      if (t !== null) tab(t)
       present(buttons, fields)
+      // The day bar's week and, on its tab, the calendar's grid.
+      expect(strip().getByRole('button', { name: /^Wed 4 Mar: / })).toBeTruthy()
+      if (t === 'Calendar')
+        expect(grid().getByRole('button', { name: /^Wed 4 Mar: / })).toBeTruthy()
+      if (t === null) expect(screen.getByRole('switch', { name: 'Fail day' })).toBeTruthy()
     }
     cleanup()
 
     // The page: all of them at once, with only the edit section to open first.
     show(data, true)
-    await screen.findByRole('region', { name: 'The day' })
+    await screen.findByRole('region', { name: 'History' })
     fireEvent.click(screen.getByRole('button', { name: 'Edit the list' }))
     for (const [, buttons, fields] of ring) present(buttons, fields)
-    // The ones that appear on use: Ask and Change once there is text, Back to today off today.
+    expect(screen.getByRole('switch', { name: 'Fail day' })).toBeTruthy()
+    expect(grid().getByRole('button', { name: /^Wed 4 Mar: / })).toBeTruthy()
+    // The ones that appear on use: Ask and Change once there is text, Today off today.
     fireEvent.change(screen.getByLabelText('Change the plan or ask'), { target: { value: 'x' } })
     expect(screen.getByRole('button', { name: 'Ask' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Change' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Mon: 1 of 6' }))
-    expect(screen.getByRole('button', { name: 'Back to today' })).toBeTruthy()
+    // A pressed calendar day shows on the left at once: the page has no tab to switch.
+    fireEvent.click(grid().getByRole('button', { name: /^Mon 2 Mar: / }))
+    expect(screen.getByRole('button', { name: 'Today' })).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Checklist · Monday' })).toBeTruthy()
+    expect(await screen.findByRole('meter', { name: '2 of 4 foods on Mon' })).toBeTruthy()
   })
 })

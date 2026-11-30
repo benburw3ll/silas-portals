@@ -3,7 +3,7 @@
 // food, empty folders come last and the pins due last of all, as "Pins"; the widget, the
 // scene and /meal all go through here, so they can't drift. Widget-safe: no Node, no React.
 import { COMPACT_STATE_TEXT, type DueGlance } from '@silas/sdk'
-import { PINS, type Dashboard, type Day } from './contract.ts'
+import { PINS, type Dashboard, type Day, type DayView } from './contract.ts'
 
 /** One section of a list: a loose item, or a folder with its items. */
 export type Section<T> = { kind: 'food'; item: T } | { kind: 'folder'; name: string; items: T[] }
@@ -99,6 +99,32 @@ export function sectionsOn(data: Dashboard, day: Day): DaySection[] {
     const item = onDay(r, day)
     return item === null ? [] : [item]
   })
+  return pins.length === 0 ? list : [...list, folderOn(PINS, true, pins)]
+}
+
+/**
+ * A day read through meal.day (#1348) in the same sections: its foods as rows, folders in place
+ * with their count, then its pins as "Pins". A day already ended has no empty folders: its list
+ * is what its record holds.
+ */
+export function sectionsOfDay(view: Pick<DayView, 'foods' | 'pins'>): DaySection[] {
+  const row = (i: { id: string; item: string }, folder: string | null, optional: boolean): Row => ({
+    id: i.id,
+    text: i.item,
+    folder,
+    optional,
+    cells: [],
+  })
+  const foods = view.foods.map((x) => ({
+    folder: x.folder,
+    item: { row: row(x, x.folder, x.optional), done: x.done },
+  }))
+  const list = sectionsFrom(foods, []).map((s): DaySection =>
+    s.kind === 'food'
+      ? { kind: 'food', key: `food:${s.item.row.id}`, row: s.item.row, done: s.item.done }
+      : folderOn(s.name, false, s.items),
+  )
+  const pins = view.pins.map((p) => ({ row: row(p, null, /optional/i.test(p.item)), done: p.done }))
   return pins.length === 0 ? list : [...list, folderOn(PINS, true, pins)]
 }
 
