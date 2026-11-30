@@ -22,7 +22,11 @@ import type { FakeReply } from '../src/ai/fake-client.ts'
 import { automationsAction } from '../src/assistant/actions.ts'
 import { AUTOMATIONS_ACTION, MAKE_AUTOMATION } from '../src/assistant/prompt.ts'
 import { toolName } from '../src/plugins/tools.ts'
-import { CATALOG_RESULT_CHARS, catalogRead } from '../src/assistant/catalog-read.ts'
+import {
+  CATALOG_PORTAL_CHARS,
+  CATALOG_RESULT_CHARS,
+  catalogRead,
+} from '../src/assistant/catalog-read.ts'
 import type { Catalog } from '../src/catalog/service.ts'
 import { aiUsage } from '../src/db/schema/core.ts'
 import { testApp } from './helpers.ts'
@@ -360,8 +364,10 @@ describe('catalogRead (#293)', () => {
     expect(JSON.stringify(all).length).toBeLessThanOrEqual(CATALOG_RESULT_CHARS)
     expect(() => catalogRead(catalog, 'dark')).toThrow('No running portal')
 
-    const big = catalogRead(catalog, 'big') as { actions: unknown[]; note?: string }
-    expect(JSON.stringify(big).length).toBeLessThanOrEqual(CATALOG_RESULT_CHARS)
+    // One portal's read carries the kinds too (#1352), never cut, within its own limit.
+    const big = catalogRead(catalog, 'big') as { kinds: unknown; actions: unknown[]; note?: string }
+    expect(JSON.stringify(big).length).toBeLessThanOrEqual(CATALOG_PORTAL_CHARS)
+    expect(big.kinds).toEqual(AUTOMATION_KINDS)
     expect(big.actions).toHaveLength(80)
     expect(big.note).toContain('Cut to fit')
     // A small portal keeps each action's whole input.

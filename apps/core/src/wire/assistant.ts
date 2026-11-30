@@ -9,10 +9,12 @@ import { AssistantActions } from '../assistant/actions.ts'
 import { Assistant, type Channel } from '../assistant/assistant.ts'
 import {
   automationPlanHooks,
+  isChoicesAction,
   readChoices,
   registerAutomationChange,
   type AutomationChanges,
 } from '../assistant/automation-change.ts'
+import { listKept, portalLists } from '../assistant/catalog-read.ts'
 import { desktopPlanHooks, desktopTools } from '../assistant/desktop.ts'
 import { ChatMemory } from '../assistant/memory.ts'
 import { ASSISTANT_PLUGIN, AUTOMATIONS_ACTION, RULES_ACTION } from '../assistant/prompt.ts'
@@ -225,6 +227,20 @@ export function wireAssistant(
           mayFor: (name) => deps.host().mayFor(name),
           engine: deps.automations(),
         }).catalog(),
+      // A portal's lists in its catalog read (#1352, ADR-0036), read as the hub reads them and
+      // only where the owner's consent lets their class reach the AI and this turn's door.
+      lists: (catalog, portal) =>
+        portalLists(catalog, portal, {
+          isList: (name) => isChoicesAction(deps.automations().targets, name),
+          choices: (name) => readChoices(deps.host(), name),
+          kept: (name, id) => {
+            const refusal = consent.forList(name, id, consent.model())
+            if (refusal === null) return null
+            consent.refused(refusal, { action: name }, 'a list was kept back from the catalog')
+            return listKept(refusal.to)
+          },
+          log,
+        }),
       changes: { confirms, deps: automationChanges },
     },
     // Reads only (#671): the tools file a proposal and never reach the masters' writes.

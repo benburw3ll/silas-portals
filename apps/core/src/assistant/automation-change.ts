@@ -168,6 +168,20 @@ function readsChoices(targets: Targets, from: string): boolean {
 }
 
 /**
+ * Whether an action is a list a choice param may name (#1352): read as the engine reads a
+ * param's `from`, and answering `{ choices }` (its output needs that field and takes an empty one).
+ */
+export function isChoicesAction(targets: Targets, name: string): boolean {
+  const output = targets.action(name)?.contract.output
+  return (
+    readsChoices(targets, name) &&
+    output !== undefined &&
+    output.safeParse({ choices: [] }).success &&
+    !output.safeParse({}).success
+  )
+}
+
+/**
  * Each choice param's value by its label (#1351), read from its action as the hub reads it,
  * once per action. A read that fails, or a value its list doesn't have, shows the id.
  */
@@ -369,14 +383,17 @@ async function freeSlug(engine: ChangeEngine): Promise<string> {
   }
 }
 
+/** Where a saved automation lives (#1352): the last words of every saved line. */
+export const WHERE_SAVED = "It is on the hub's Automations page."
+
 const savedLine = (summary: string, on: boolean, why: string | null, needs: readonly Need[]) => {
   const step = needs[0]?.step
   if (on) {
     return step === undefined
-      ? `Saved: ${summary}. It is on.`
-      : `Saved: ${summary}. It is on, but it won't write until you: ${step}`
+      ? `Saved: ${summary}. It is on. ${WHERE_SAVED}`
+      : `Saved: ${summary}. It is on, but it won't write until you: ${step} ${WHERE_SAVED}`
   }
-  return `Saved, off: ${why ?? 'it is switched off'}.${step === undefined ? '' : ` ${step}`}`
+  return `Saved, off: ${why ?? 'it is switched off'}.${step === undefined ? '' : ` ${step}`} ${WHERE_SAVED}`
 }
 
 /**
@@ -585,18 +602,73 @@ export function automationPlanHooks(action: string, deps: AutomationChanges): Pl
     if (p === undefined) return {}
     return 'problem' in p ? { problem: p.problem } : { target: p }
   }
+  /** What a call rests on as it joins the list: the automation it names, as it is now. */
+  const pinOf = async (h: ChangeInput): Promise<Target | { problem: string } | undefined> => {
+    const n = h.action === 'remove' ? h.n : h.replaces
+    if (n === undefined) return undefined
+    try {
+      return await targetOf(engineOf(deps), n)
+    } catch (err) {
+      if (!(err instanceof ActionError)) throw err
+      return { problem: err.message }
+    }
+  }
+  /** The call's picture and what its calls need, from the stored input and what was pinned. */
+  const picture = async (
+    h: ChangeInput,
+    target: Target | undefined,
+  ): Promise<{ text: PlanText; needs: Need[] }> => {
+    if (h.action === 'remove') {
+      if (target === undefined) return { text: { lines: [], problem: AUTOMATION_STALE }, needs: [] }
+      const title = headingOf({ op: 'remove', target })
+      return { text: { title, whole: true, lines: [REMOVE_DETAIL] }, needs: [] }
+    }
+    if (h.replaces !== undefined && target === undefined) {
+      return { text: { lines: [], problem: AUTOMATION_STALE }, needs: [] }
+    }
+    const preview = await previewOf(deps, readSpec(h.spec), { replaces: target !== undefined })
+    const title = headingOf({
+      op: 'save',
+      title: h.title,
+      spec: null,
+      ...(target === undefined ? {} : { replaces: target }),
+    })
+    const lines = [
+      ...(target === undefined ? [] : [`Replaces automation ${String(target.n)}: ${target.title}`]),
+      ...preview.parts,
+      ...preview.notes,
+    ]
+    // The lines hold every value a Save runs (a part the words don't hold keeps its JSON), and
+    // the heading its title: the input's rows would say it all again.
+    const text: PlanText =
+      preview.problems.length === 0
+        ? { title, whole: true, lines }
+        : { title, lines, problem: `Can't be saved: ${preview.problems.join('; ')}` }
+    return { text, needs: preview.needs }
+  }
   return {
     owns: (name, input) => held(name, input) !== null,
-    pin: async (name, input) => {
+    // A save whose spec has problems, or a change or removal that names no automation of the
+    // owner's own, never joins a list (#1352): Silas is told why at the call.
+    refuse: async (name, input) => {
       const h = held(name, input)
-      const n = h === null ? undefined : h.action === 'remove' ? h.n : h.replaces
-      if (n === undefined) return undefined
+      if (h === null) return null
       try {
-        return await targetOf(engineOf(deps), n)
+        const pin = await pinOf(h)
+        if (pin !== undefined && 'problem' in pin) return pin.problem
+        if (h.action === 'remove') return null
+        const preview = await previewOf(deps, readSpec(h.spec), { replaces: pin !== undefined })
+        return preview.problems.length === 0
+          ? null
+          : `Can't be saved: ${preview.problems.join('; ')}`
       } catch (err) {
         if (!(err instanceof ActionError)) throw err
-        return { problem: err.message }
+        return `Can't be saved: ${err.message}`
       }
+    },
+    pin: async (name, input) => {
+      const h = held(name, input)
+      return h === null ? undefined : await pinOf(h)
     },
     show: async (name, input, pin): Promise<PlanText | null> => {
       const h = held(name, input)
@@ -604,36 +676,30 @@ export function automationPlanHooks(action: string, deps: AutomationChanges): Pl
       const { target, problem } = pinned(pin)
       if (problem !== undefined) return { lines: [], problem }
       try {
-        if (h.action === 'remove') {
-          if (target === undefined) return { lines: [], problem: AUTOMATION_STALE }
-          const title = headingOf({ op: 'remove', target })
-          return { title, whole: true, lines: [REMOVE_DETAIL] }
-        }
-        if (h.replaces !== undefined && target === undefined) {
-          return { lines: [], problem: AUTOMATION_STALE }
-        }
-        const preview = await previewOf(deps, readSpec(h.spec), { replaces: target !== undefined })
-        const title = headingOf({
-          op: 'save',
-          title: h.title,
-          spec: null,
-          ...(target === undefined ? {} : { replaces: target }),
-        })
-        const lines = [
-          ...(target === undefined
-            ? []
-            : [`Replaces automation ${String(target.n)}: ${target.title}`]),
-          ...preview.parts,
-          ...preview.notes,
-        ]
-        // The lines hold every value a Save runs (a part the words don't hold keeps its JSON),
-        // and the heading its title: the input's rows would say it all again.
-        return preview.problems.length === 0
-          ? { title, whole: true, lines }
-          : { title, lines, problem: `Can't be saved: ${preview.problems.join('; ')}` }
+        return (await picture(h, target)).text
       } catch (err) {
         if (!(err instanceof ActionError)) throw err
         return { lines: [], problem: `Can't be saved: ${err.message}` }
+      }
+    },
+    // What Silas is told of the held call (#1352): the card's heading and lines, and each step
+    // only the owner takes, so the answer needs no draft and no second read.
+    told: async (name, input) => {
+      const h = held(name, input)
+      if (h === null) return null
+      const { target, problem } = pinned(await pinOf(h))
+      if (problem !== undefined) return null
+      try {
+        const { text, needs } = await picture(h, target)
+        return {
+          ...(text.title === undefined ? {} : { title: text.title }),
+          lines: text.lines,
+          ...(text.problem === undefined ? {} : { problem: text.problem }),
+          ...(needs.length === 0 ? {} : { needs }),
+        }
+      } catch (err) {
+        if (!(err instanceof ActionError)) throw err
+        return null
       }
     },
     apply: async (name, input, pin) => {

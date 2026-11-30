@@ -157,6 +157,18 @@ export class Consent {
     )
   }
 
+  /**
+   * A portal's list of choices for Silas (#1352, ADR-0036): the classes of the entries whose
+   * `readBy` names its action, or, when none does, every class of its portal, as for what a
+   * portal sends on its own behalf. So a list no entry declares never slips past its portal's.
+   */
+  forList(action: string, portal: string, to: readonly ConsentDestination[]): Refusal | null {
+    const named = this.#plugins()
+      .flatMap((p) => p.manifest.master?.knows?.data ?? [])
+      .some((e) => e.readBy.includes(action))
+    return named ? this.forTool(action, to) : this.forPortal(portal, to)
+  }
+
   /** The memory store's policy (ADR-0076 decision 6): `ai` is the model and the turn's door. */
   readonly memoryPolicy: MemoryPolicy = (cls, to) =>
     to === 'ai' ? this.blocked([cls], this.model()) === null : this.allows(cls, to)

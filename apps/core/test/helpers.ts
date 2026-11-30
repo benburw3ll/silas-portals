@@ -21,10 +21,12 @@ import { AssistantActions } from '../src/assistant/actions.ts'
 import { desktopPlanHooks, desktopTools } from '../src/assistant/desktop.ts'
 import {
   automationPlanHooks,
+  isChoicesAction,
   readChoices,
   registerAutomationChange,
   type AutomationChanges,
 } from '../src/assistant/automation-change.ts'
+import { listKept, portalLists, type PortalLists } from '../src/assistant/catalog-read.ts'
 import { ASSISTANT_PLUGIN, AUTOMATIONS_ACTION, RULES_ACTION } from '../src/assistant/prompt.ts'
 import { CatalogService, type Catalog } from '../src/catalog/service.ts'
 import { ownOf, Plans } from '../src/confirm/plan.ts'
@@ -474,6 +476,18 @@ export async function testApp(
               engine: automations,
             }).catalog()
           },
+          // A portal's lists (#1352), as core wires them.
+          lists: (catalog: Catalog, portal: string): Promise<PortalLists> =>
+            portalLists(catalog, portal, {
+              isList: (name) =>
+                automations !== undefined && isChoicesAction(automations.targets, name),
+              choices: (name): Promise<{ id: string; label: string }[]> => readChoices(host, name),
+              kept: (name, id) => {
+                const refusal = consent.forList(name, id, consent.model())
+                return refusal === null ? null : listKept(refusal.to)
+              },
+              log,
+            }),
           changes: { confirms, deps: automationChanges },
         },
       }),

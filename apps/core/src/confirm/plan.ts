@@ -180,6 +180,17 @@ export interface PlanOwn {
   /** Whether the call is one of these: its Save is `apply`, never the plugin host. */
   owns: (action: string, input: unknown) => boolean
   /**
+   * Why the call can't join a list (#1352: a save whose spec has problems, a change or a removal
+   * that names no automation of the owner's), asked as the turn holds it and again before `pin`;
+   * null when it may. A call it refuses is answered with the reason and joins no list.
+   */
+  refuse?: (action: string, input: unknown) => Promise<string | null>
+  /**
+   * What Silas is told of the held call beside `held: true` (#1352): the item's heading and
+   * lines and the steps only the owner takes; null for nothing more.
+   */
+  told?: (action: string, input: unknown) => Promise<Record<string, unknown> | null>
+  /**
    * What the call rests on as it joins the list (the rule as it reads, the automation it
    * replaces), kept with it; undefined when the call is none of these.
    */
@@ -297,8 +308,11 @@ export interface PlanDeps {
 
 /** Several parts' own calls as one: the first part that knows a call answers for it. */
 export function ownOf(...parts: readonly PlanOwn[]): PlanOwn {
+  const owner = (action: string, input: unknown) => parts.find((p) => p.owns(action, input))
   return {
     owns: (action, input) => parts.some((p) => p.owns(action, input)),
+    refuse: async (action, input) => (await owner(action, input)?.refuse?.(action, input)) ?? null,
+    told: async (action, input) => (await owner(action, input)?.told?.(action, input)) ?? null,
     pin: async (action, input) => {
       for (const p of parts) {
         const pin = await p.pin(action, input)
@@ -376,6 +390,37 @@ export class Plans {
     } catch (err) {
       // Its name only: a database error can quote the row it was writing.
       this.#log.warn({ id, error: (err as Error).name }, "could not keep a plan's answer")
+    }
+  }
+
+  /** Why one of core's own calls can't join a list (#1352), or null; a check that fails is none. */
+  async #refused(action: string, input: unknown): Promise<string | null> {
+    try {
+      return (await this.#deps.own?.refuse?.(action, input)) ?? null
+    } catch (err) {
+      // Its name only: the message could quote the input.
+      this.#log.warn({ action, error: (err as Error).name }, 'a held call could not be checked')
+      return null
+    }
+  }
+
+  /**
+   * What a call comes to as a turn holds it (#1352): one of core's own that can't join a list is
+   * refused with why; else what Silas is told of it beside `held: true` (core's heading, lines
+   * and needs), or null for nothing more. Nothing is stored here.
+   */
+  async held(
+    action: string,
+    input: unknown,
+  ): Promise<{ refused: string } | { told: Record<string, unknown> } | null> {
+    const refused = await this.#refused(action, input)
+    if (refused !== null) return { refused }
+    try {
+      const told = (await this.#deps.own?.told?.(action, input)) ?? null
+      return told === null ? null : { told }
+    } catch (err) {
+      this.#log.warn({ action, error: (err as Error).name }, 'a held call could not be described')
+      return null
     }
   }
 
@@ -478,10 +523,16 @@ export class Plans {
     }
     let added = 0
     let skipped = 0
+    let refused = 0
     for (const h of held) {
       if (calls.some((c) => c.done !== true && sameCall(c, h))) continue
       if (calls.length >= MAX_PLAN_ITEMS) {
         skipped++
+        continue
+      }
+      // One of core's own calls that can't be saved joins no list (#1352): the turn told Silas.
+      if ((await this.#refused(h.action, h.input)) !== null) {
+        refused++
         continue
       }
       // What one of core's own calls rests on is kept with it, so its Save can tell a change.
@@ -497,6 +548,7 @@ export class Plans {
       added++
     }
     if (skipped > 0) this.#log.warn({ skipped }, 'a plan is full; held calls were left off it')
+    if (refused > 0) this.#log.info({ refused }, 'held calls that cannot be saved joined no plan')
     if (found === null) {
       if (added === 0) return { plan: null, skipped }
       const plan = await this.#keep({ ...chat, next, calls }, 'a plan waits for Save')

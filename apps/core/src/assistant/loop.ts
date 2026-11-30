@@ -70,10 +70,20 @@ import {
   SET_TILES_ACTION,
 } from './prompt.ts'
 import type { AssistantSettings } from './settings.ts'
-import { resultText, toolError, type ToolError } from './tool-result.ts'
+import { CATALOG_PORTAL_CHARS } from './catalog-read.ts'
+import { MAX_RESULT_CHARS, resultText, toolError, type ToolError } from './tool-result.ts'
 import { inputGist } from './turns.ts'
 
 export { MAX_RESULT_CHARS } from './tool-result.ts'
+
+/**
+ * A tool whose own read bounds its result past MAX_RESULT_CHARS (#1352): the automations tool's
+ * catalog answers the kinds and one portal in one read, up to CATALOG_PORTAL_CHARS, with room for
+ * its wrapper. Every other tool gets MAX_RESULT_CHARS.
+ */
+const RESULT_CHARS: ReadonlyMap<string, number> = new Map([
+  [AUTOMATIONS_ACTION, CATALOG_PORTAL_CHARS + 1000],
+])
 
 /** Rounds that may call tools; one more after them may only answer (v0.1's limit). */
 export const TOOL_ROUNDS = 6
@@ -247,6 +257,17 @@ export interface TurnInput {
    * the call never reaches the plugin host, is never held and is not in `ran`.
    */
   inTurn?: ReadonlyMap<string, (input: unknown) => Promise<unknown>> | null
+  /**
+   * Asked of each call as it is held (#1352, `Plans.held`): one of core's own that can't join a
+   * list (an automation's save whose spec has problems) is refused with why and held nowhere;
+   * otherwise `told` joins `held: true` in what Claude gets (the item's lines and needs).
+   */
+  holding?:
+    | ((
+        action: string,
+        input: unknown,
+      ) => Promise<{ refused: string } | { told: Record<string, unknown> } | null>)
+    | null
   /**
    * Silas started the turn (ADR-0025): a call whose `may` is `ask` is held for the owner's Run
    * button, as an old message's writes are; only `auto` runs.
@@ -757,21 +778,35 @@ export async function runTurn(
         kept = true
         // Asked for again, it is still held once: Run must not do it twice.
         const same = JSON.stringify(call.input)
+        let entry: HeldCall | null = null
         if (!held.some((h) => h.action === tool.action && JSON.stringify(h.input) === same)) {
           // Marked for whoever lists it (#306): the turn read outside text, or the chat's memory
           // holds some and the owner's words don't name this change.
           const marked =
             why === OUTSIDE_HOLD ||
             (holdAfter?.named === true && !namedBy(holdAfter.text ?? '', call.input))
-          held.push({
+          // Pushed before the await below, so the list keeps the order Claude asked in.
+          entry = {
             tool: call.name,
             action: tool.action,
             label: tool.label,
             input: call.input,
             ...(marked ? { outside: true as const } : {}),
-          })
+          }
+          held.push(entry)
         }
         result = { held: true, reason: why }
+        // One of core's own calls that can't be saved is refused here and held nowhere (#1352);
+        // one held is told in core's words, so Claude needs no second read to answer.
+        const words = (await input.holding?.(tool.action, call.input)) ?? null
+        if (words !== null && 'refused' in words) {
+          if (entry !== null) held.splice(held.indexOf(entry), 1)
+          failed = true
+          kept = false
+          result = { error: 'failed', code: 'refused', message: words.refused } satisfies ToolError
+        } else if (words !== null) {
+          result = { held: true, reason: why, ...words.told }
+        }
       }
     } else {
       const run: ToolRun = {
@@ -848,7 +883,7 @@ export async function runTurn(
     }
     // Valid JSON however long the result: a long one is trimmed, and says so. An outside
     // action's goes inside the outside wrapper, after the trim (#306).
-    const trimmed = resultText(result)
+    const trimmed = resultText(result, RESULT_CHARS.get(tool?.action ?? '') ?? MAX_RESULT_CHARS)
     const content = readOutside ? wrapOutside('tool', trimmed) : trimmed
     // Metadata only: arguments, results and photos are the owner's data.
     const sent = photo?.photos ?? []

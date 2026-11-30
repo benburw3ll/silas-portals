@@ -96,7 +96,7 @@ Apart from chat memory, `TurnHistory` in `assistant/turns.ts` keeps every turn w
 
 Much of what Silas seems to do is core's, on its own clock:
 
-- **Automations:** `AutomationEngine.tick()` in `automations/engine.ts`, on an event or each minute; every write still needs its `may`. The owner makes them by asking Silas; a portal ships none unasked.
+- **Automations:** `AutomationEngine.tick()` in `automations/engine.ts`, on an event or each minute; every write still needs its `may`. The owner makes them by asking Silas; a portal ships none unasked. Silas makes one in two calls (#1352): `catalog` with the portal the ask names (the kinds, that portal's names and its lists, each choice with its id, from `catalogRead()` and `portalLists()` in `assistant/catalog-read.ts`), then `save`. A save whose spec has problems is refused at the call (`PlanOwn.refuse`, asked by `Plans.held()` as the turn holds it) and joins no list; one held tells Silas the item's lines and needs (`PlanOwn.told`), so the answer is a sentence or two with no `draft`.
 - **Nudges:** `NudgeEngine.tick()` in `nudges/engine.ts` starts a master's nudge at its time unless its goal is met, and climbs its ladder.
 - **The daily summary:** `DailySummary.nightly()` in `daily/summary.ts`, run by the job `core.dailySummary` (`jobs/core-jobs.ts`), stores one row a day with each portal's line, from the portals' own tables.
 - **The trust offer:** `coach/trust.ts` files a proposal to stop asking after five Run presses in a row for one action.
