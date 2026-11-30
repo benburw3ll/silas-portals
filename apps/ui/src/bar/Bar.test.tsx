@@ -15,10 +15,12 @@ import {
   matching,
   MAX_LINES,
   NEW_CHAT_ASK,
+  NEW_CHAT_LINE,
   NO_MATCH,
   OFFLINE,
   PLACEHOLDER,
   ROW_H,
+  WORKING,
   type BarRoom,
   type BarShell,
   type Command,
@@ -115,6 +117,10 @@ function show(mock: Mock = {}) {
 const type = (field: HTMLElement, value: string) => {
   fireEvent.change(field, { target: { value } })
 }
+
+/** The row's own status beside the field: the thread has one of its own while Silas works. */
+const rowStatus = (field: HTMLElement) =>
+  within(field.parentElement ?? document.body).getByRole('status')
 
 // jsdom lays nothing out: a text area's content is as tall as its lines, and a result as its
 // text's lines, so the heights the page asks for can be told apart.
@@ -290,7 +296,7 @@ describe('the prompt', () => {
     expect(t.calls).toEqual([])
     expect(fireEvent.keyDown(t.field, { key: 'Enter' })).toBe(false)
     // While Silas works the row says so and the field can't be changed.
-    expect(screen.getByRole('status').textContent).toBe('Silas is working…')
+    expect(rowStatus(t.field).textContent).toBe('Silas is working…')
     expect(t.field.readOnly).toBe(true)
     expect(await screen.findByText('Purple, mostly.')).toBeTruthy()
     expect(screen.getByText('Silas · $0.0021')).toBeTruthy()
@@ -322,9 +328,9 @@ describe('the prompt', () => {
     })
     type(t.field, 'how bright was it')
     fireEvent.keyDown(t.field, { key: 'Enter' })
-    expect(screen.getByRole('status').textContent).toBe('Silas is working…')
+    expect(rowStatus(t.field).textContent).toBe('Silas is working…')
     await waitFor(() => {
-      expect(screen.getByRole('status').textContent).toBe(
+      expect(rowStatus(t.field).textContent).toBe(
         'Silas is working: Example Portal and Example Lab…',
       )
     })
@@ -999,7 +1005,26 @@ describe('the chat above the prompt (#1001)', () => {
     expect(t.calls).toEqual([])
   })
 
-  it('empties the thread on "New chat", after one confirm when a plan is open', async () => {
+  it('shows "Silas is working…" at the thread’s foot while a turn runs, until the answer (#1069)', async () => {
+    let answer: (r: Response) => void = () => undefined
+    const t = show({ plan: () => new Promise<Response>((done) => (answer = done)) })
+    type(t.field, 'add milk to the list')
+    fireEvent.keyDown(t.field, { key: 'Enter' })
+    // Under the owner's line, the thread's last; the row keeps its own status.
+    const log = screen.getByRole('log')
+    const working = within(log).getByRole('status')
+    expect(working.textContent).toBe(WORKING)
+    expect(log.lastElementChild).toBe(working)
+    expect(working.previousElementSibling?.textContent).toBe('add milk to the list')
+    expect(rowStatus(t.field).textContent).toBe(WORKING)
+    // The answer takes its place.
+    answer(json({ text: 'Milk is on the list.', usd: 0.001, plan: null }))
+    expect(await within(log).findByText('Milk is on the list.')).toBeTruthy()
+    expect(within(log).queryByRole('status')).toBeNull()
+    expect(log.lastElementChild?.getAttribute('aria-label')).toBe('Silas')
+  })
+
+  it('keeps the chat open and empty on "New chat", after one confirm when a plan is open (#1069)', async () => {
     const t = await planned()
     fireEvent.click(screen.getByRole('button', { name: 'New chat' }))
     // A list waits: nothing is forgotten until the owner says so.
@@ -1009,19 +1034,35 @@ describe('the chat above the prompt (#1001)', () => {
     expect(screen.queryByText(NEW_CHAT_ASK)).toBeNull()
     expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'New chat' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Yes, new chat' }))
-    // Core forgets the chat and cancels the plan in one call; the page shows the row alone.
+    const yes = screen.getByRole('button', { name: 'Yes, new chat' })
+    yes.focus()
+    fireEvent.click(yes)
+    // Core forgets the chat and cancels the plan in one call.
     await waitFor(() => {
       expect(t.calls.at(-1)).toEqual({ path: '/v1/commands/chat/reset', body: {} })
     })
-    await waitFor(() => {
-      expect(screen.queryByRole('log')).toBeNull()
-    })
+    // The chat is still shown, empty but for one quiet line, and the keyboard is in the field.
+    const log = await within(screen.getByRole('region', { name: 'Chat with Silas' })).findByRole(
+      'log',
+    )
+    await within(log).findByText(NEW_CHAT_LINE)
+    expect(within(log).queryAllByRole('article')).toEqual([])
     expect(screen.queryByRole('region', { name: 'Silas’s plan' })).toBeNull()
-    expect(screen.queryByRole('button', { name: /^Chat/ })).toBeNull()
-    // With no plan waiting it asks nothing first.
+    expect(document.activeElement).toBe(t.field)
+    // The empty chat still asks its window for room above the row, and has nothing to forget.
+    expect(t.asked.at(-1)).toEqual({ row: ROW_H, above: 100 + ABOVE_EDGE })
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'New chat' }).disabled).toBe(true)
+    // The next line lands in that same thread, in place of the quiet line.
     type(t.field, 'a new day')
     fireEvent.keyDown(t.field, { key: 'Enter' })
+    expect(screen.getByRole('log')).toBe(log)
+    expect(
+      within(log)
+        .getAllByRole('article')
+        .map((e) => e.textContent),
+    ).toEqual(['a new day'])
+    expect(within(log).queryByText(NEW_CHAT_LINE)).toBeNull()
+    // With no plan waiting it asks nothing first.
     await screen.findByRole('region', { name: 'Silas’s plan' })
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     fireEvent.click(screen.getByRole('button', { name: 'New chat' }))
@@ -1029,5 +1070,10 @@ describe('the chat above the prompt (#1001)', () => {
     await waitFor(() => {
       expect(t.calls.filter((c) => c.path === '/v1/commands/chat/reset')).toHaveLength(2)
     })
+    await within(log).findByText(NEW_CHAT_LINE)
+    // Closing an empty chat leaves the row alone, with no Chat control.
+    fireEvent.keyDown(t.field, { key: 'Escape' })
+    expect(screen.queryByRole('log')).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Chat/ })).toBeNull()
   })
 })
