@@ -12,6 +12,7 @@ import {
   coreTablesNamed,
   createdNames,
   dataCatalogProblems,
+  eventLabelProblems,
   experimentalProblems,
   importsOf,
   internalUses,
@@ -269,6 +270,22 @@ describe('labelProblems (#1117)', () => {
         ],
       }),
     ).toEqual([])
+  })
+})
+
+describe('eventLabelProblems (#1351)', () => {
+  const ev = (label: unknown) => ({ events: [{ topic: 'zorbulon.rang', label }] })
+  it('refuses a label over 80 characters or ending in a full stop, and takes none at all', () => {
+    expect(eventLabelProblems(ev('a'.repeat(81)))).toEqual([
+      'event "zorbulon.rang": its label is 81 characters, over 80 (#1351)',
+    ])
+    expect(eventLabelProblems(ev('the synthetic bell rings.'))).toEqual([
+      'event "zorbulon.rang": its label reads after "When", so it ends with no full stop (#1351)',
+    ])
+    expect(eventLabelProblems(ev(' '))).toHaveLength(1)
+    expect(eventLabelProblems(ev('the synthetic bell rings'))).toEqual([])
+    expect(eventLabelProblems(ev('a'.repeat(80)))).toEqual([])
+    expect(eventLabelProblems({ events: [{ topic: 'zorbulon.rang' }] })).toEqual([])
   })
 })
 

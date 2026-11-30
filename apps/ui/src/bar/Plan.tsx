@@ -30,11 +30,15 @@ const TilesShow = z.object({
 type TilesShow = z.infer<typeof TilesShow>
 
 /**
- * Core's words for one of its own changes (#293: an automation's summary, its dry run and what it
- * still needs; #1054: a rule as it is and as it would be), or why it can't be saved. Built by
- * core from the item's exact input, never from Silas's answer.
+ * Core's words for one of its own changes (#293, #1351: an automation's parts in words, every
+ * value shown, and what it still needs; #1054: a rule as it is and as it would be), or why it
+ * can't be saved. Built by core from the item's exact input, never from Silas's answer. `title`
+ * heads the item in place of the label ("New automation: <title>"); `whole` says the lines hold
+ * all the input runs, so its rows aren't drawn again, unless the item is marked outside.
  */
 const TextShow = z.object({
+  title: z.string().optional().catch(undefined),
+  whole: z.literal(true).optional().catch(undefined),
   lines: z.array(z.string()),
   problem: z.string().optional(),
 })
@@ -125,6 +129,19 @@ const shownOf =
   (item: Pick<PlanItem, 'outside'>) =>
   (s: string): string =>
     item.outside === true ? visible(s) : s
+
+/**
+ * An item's heading: core's own for one of its changes (#1351: "New automation: <title>"), else
+ * the portal's line (#1117: "Tick Food A"), else the action's label.
+ */
+export const headingOf = (item: Pick<PlanItem, 'show' | 'line' | 'label'>): string =>
+  (item.show !== undefined && 'lines' in item.show ? item.show.title : undefined) ??
+  item.line ??
+  item.label
+
+/** Whether core's words hold all the item's input runs (#1351), so its rows aren't drawn. */
+const wholeWords = (item: Pick<PlanItem, 'show'>): boolean =>
+  item.show !== undefined && 'lines' in item.show && item.show.whole === true
 
 /** The items a Save can still run: every one but those that ran before the list was made. */
 export const waiting = (items: readonly PlanItem[]): PlanItem[] =>
@@ -279,10 +296,8 @@ export function PlanView({
                     )}
                     {/* Its number, so "leave the second one out" names something on screen. */}
                     {numbered && <span className={styles.itemN}>{item.n}</span>}
-                    {/* The portal's line in place of the label (#1117: "Tick Food A"). */}
-                    <span className={styles.itemLabel}>
-                      {shownOf(item)(item.line ?? item.label)}
-                    </span>
+                    {/* Core's heading or the portal's line in place of the label (#1351, #1117). */}
+                    <span className={styles.itemLabel}>{shownOf(item)(headingOf(item))}</span>
                     {/* Core's mark (#306), in the warning tone until the plan is saved. */}
                     {item.outside === true && !ran && results === null && (
                       <span className={`${styles.itemResult} ${styles.waits}`}>{OUTSIDE_MARK}</span>
@@ -389,9 +404,11 @@ function Words({ show }: { show: TextShow }) {
 function ItemInput({ item }: { item: PlanItem }) {
   // The tiles read better as tiles than as rows of ids; they are the same list.
   if (item.show !== undefined && 'tiles' in item.show) return <Tiles show={item.show} />
-  // The line is the item's heading; the rows stay unless it says all they hold (#1117). An item
-  // that may come from text the owner didn't type (#306) always shows them.
-  const rows = item.covers === true && item.outside !== true ? [] : inputRows(item.input)
+  // The line is the item's heading; the rows stay unless it, or core's words below it, say all
+  // they hold (#1117, #1351). An item that may come from text the owner didn't type (#306)
+  // always shows them.
+  const said = item.covers === true || wholeWords(item)
+  const rows = said && item.outside !== true ? [] : inputRows(item.input)
   const shown = shownOf(item)
   const words =
     item.show === undefined

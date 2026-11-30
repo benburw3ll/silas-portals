@@ -26,6 +26,7 @@ function fields(schema: JsonSchema): string[] {
 
 const eventOf = (e: CatalogEvent) => ({
   topic: e.topic,
+  ...(e.label === undefined ? {} : { label: e.label }),
   description: e.description,
   fields: fields(e.payload),
 })

@@ -206,7 +206,8 @@ const planItemLine = (i: PlanItem, max: number, preview = false): string => {
   if (text !== undefined) {
     // Never cut: these words are all the owner sees of a spec or a rule before the Save. A list
     // they make too long for one message gets no Save (PLAN_TOO_LONG), as any long list does.
-    what = `${esc(i.portalName)} · ${esc(i.label)}: ${esc(shown(text.problem ?? text.lines.join(' · ')))}`
+    // Headed by core's own heading when it gives one (#1351: "New automation: <title>").
+    what = `${esc(i.portalName)} · ${esc(shown(text.title ?? i.label))}: ${esc(shown(text.problem ?? text.lines.join(' · ')))}`
   } else {
     // The portal's line in place of the label (#1117: "Tick Food A"), and the input beside it
     // only when it holds more than the line says.

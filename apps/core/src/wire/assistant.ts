@@ -9,6 +9,7 @@ import { AssistantActions } from '../assistant/actions.ts'
 import { Assistant, type Channel } from '../assistant/assistant.ts'
 import {
   automationPlanHooks,
+  readChoices,
   registerAutomationChange,
   type AutomationChanges,
 } from '../assistant/automation-change.ts'
@@ -123,6 +124,9 @@ export function wireAssistant(
     mayFor: (name) => deps.host().mayFor(name),
     clock: (at) => clockTime(at, timeZone(), new Date()),
     log,
+    // A choice by its label on the card (#1351), read as the hub's Automations page reads it.
+    choices: (action) => readChoices(deps.host(), action),
+    portalName: (id) => registry.plugins.find((p) => p.manifest.id === id)?.manifest.name ?? id,
   }
   // The kinds of question core asks, one line each: a new kind registers here. One that needs the
   // host or an engine reads it at call time (`deps.host()`), as the automation's does. (The held

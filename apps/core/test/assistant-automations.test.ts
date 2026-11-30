@@ -165,8 +165,13 @@ describe('assistant.automations: catalog, draft, save and remove (#293)', () => 
         ok: true,
         output: { pending: true, confirm: { kind: 'automation-change' } },
       })
-      return (asked as { output: { confirm: { id: number; title: string; detail: string } } })
-        .output.confirm
+      interface Asked {
+        id: number
+        title: string
+        change: string
+        detail: string
+      }
+      return (asked as { output: { confirm: Asked } }).output.confirm
     }
     const press = (id: number, button: string) =>
       t.confirms.pressFromHub(id, button, AbortSignal.timeout(5000))
@@ -234,10 +239,14 @@ describe('assistant.automations: catalog, draft, save and remove (#293)', () => 
     const { t, run, list, ask, press, later } = await app()
     // Cancel, and a press after its ten minutes, save nothing.
     const first = await ask({ action: 'save', title: 'Bell paints twice', spec: bellSpec(2) })
-    expect(first.title).toBe('Make an automation: Bell paints twice')
-    // The summary names no value, so the question shows the call's input as it would run.
-    expect(first.detail).toContain('Do: zorbulon.paint {"coats":2}')
-    expect(first.detail).toContain('When: {"event":"zorbulon.ding"}')
+    expect(first.title).toBe('New automation: Bell paints twice')
+    // The question reads in words with every value in them, the call's input as it would run.
+    expect(first.change.split('\n')).toEqual([
+      'When: the synthetic bell rings',
+      'Then: paint a wall: coats 2',
+      // Its own limit, set other than the default.
+      'Limits: no least time between runs',
+    ])
     await press(first.id, 'cancel')
     const late = await ask({ action: 'save', title: 'Bell paints twice', spec: bellSpec(2) })
     later(11 * 60_000)
@@ -396,21 +405,34 @@ describe('an automation asked for in a chat (#293)', () => {
     ])
     at = clock
     const token = (await t.tokens.create('bar', ['commands'])).token
+    interface Show {
+      title?: string
+      whole?: true
+      lines: string[]
+    }
     const post = async (path: string, body: unknown) =>
       (await (await t.call('POST', `/v1/commands/${path}`, { token, body })).json()) as {
-        plan: { id: number; items: { n: number; show: { lines: string[] } }[] }
+        plan: { id: number; items: { n: number; show: Show }[] }
         results: { n: number; ok: boolean; message: string }[]
         error?: string
       }
     const { plan } = await post('plan', { text: 'When the bell rings, paint the wall twice.' })
-    // Core's words for it, from the stored spec: the summary, the dry run and what it needs.
+    // Core's words for it, from the stored spec (#1351): headed by its title, its parts in words
+    // with every value (two specs that differ only in a value read apart), no dry run for an
+    // event trigger, and what it needs in the owner's words, with no command line.
     expect(plan.items).toMatchObject([{ n: 1, action: 'assistant.automations' }])
-    const lines = plan.items[0]?.show.lines ?? []
-    expect(lines[0]).toContain('paint a wall')
-    expect(lines[1]).toMatch(/^Dry run: /)
-    expect(lines[2]).toContain('Needs: Set "zorbulon.paint" to Auto')
-    // And the spec's parts with their values: two specs that differ only there read apart.
-    expect(lines).toContain('Do: zorbulon.paint {"coats":2}')
+    const show = plan.items[0]?.show
+    expect(show?.title).toBe('New automation: Bell paints twice')
+    expect(show?.whole).toBe(true)
+    const lines = show?.lines ?? []
+    expect(lines.slice(0, 2)).toEqual([
+      'When: the synthetic bell rings',
+      'Then: paint a wall: coats 2',
+    ])
+    expect(lines.at(-1)).toBe(
+      'Saved switched off: "Paint a wall" is set to ask. Set it to Auto on the Example Portal page in the hub.',
+    )
+    expect(lines.join('\n')).not.toMatch(/Dry run|Next run|masters set|Needs:/)
     // Nothing is saved or asked before the Save.
     expect(await t.automations?.get('core.chat1')).toBeUndefined()
     expect(await t.confirms.pendingForHub()).toEqual([])

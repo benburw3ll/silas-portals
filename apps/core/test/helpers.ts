@@ -21,6 +21,7 @@ import { AssistantActions } from '../src/assistant/actions.ts'
 import { desktopPlanHooks, desktopTools } from '../src/assistant/desktop.ts'
 import {
   automationPlanHooks,
+  readChoices,
   registerAutomationChange,
   type AutomationChanges,
 } from '../src/assistant/automation-change.ts'
@@ -250,6 +251,8 @@ export interface TestApp {
   confirms: ConfirmService
   /** The desktop prompt's plans (#975), on the test's clock. */
   plans: Plans
+  /** What an automation asked for in a chat reads and is checked with (#293, #1351). */
+  automationChanges: AutomationChanges
   /** The owner's findings (#505), their captures under `blobsDir` (a fresh temp path otherwise). */
   findings: FindingsStore
   /** The proposals inbox (#148) on the test's clock: rules always, automations with the engine. */
@@ -353,6 +356,8 @@ export async function testApp(
     mayFor: (name): Promise<May> => host.mayFor(name),
     clock: (at) => clockTime(at, timeZone(), (opts.now ?? (() => new Date()))()),
     log,
+    choices: (action) => readChoices(host, action),
+    portalName: (id) => registry.plugins.find((p) => p.manifest.id === id)?.manifest.name ?? id,
   }
   registerAutomationChange(confirms, automationChanges)
   let nudges: NudgeEngine | undefined
@@ -699,6 +704,7 @@ export async function testApp(
     consent,
     confirms,
     plans,
+    automationChanges,
     findings,
     fakeTelegram,
     admin,

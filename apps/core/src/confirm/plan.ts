@@ -151,6 +151,13 @@ export const PLAN_LINE_CHARS = 200
  * pinned, never from Silas's words.
  */
 export const PlanText = z.object({
+  /** The item's heading in place of the action's label (#1351): "New automation: <title>". */
+  title: z.string().optional(),
+  /**
+   * The lines say every word and number the input holds that a Save runs (#1351), so a door
+   * draws no raw rows of it, unless the item is marked `outside`, which always shows them.
+   */
+  whole: z.literal(true).optional(),
   lines: z.array(z.string()),
   problem: z.string().optional(),
 })
@@ -216,8 +223,12 @@ export function lineCovers(line: string, input: unknown): boolean {
   return inputValues(input).every((v) => said.includes(v.trim().toLowerCase()))
 }
 
-/** An item in words: its portal's line when it has one, else the action's label. */
-export const itemWords = (item: Pick<PlanItem, 'line' | 'label'>): string => item.line ?? item.label
+/**
+ * An item in words: core's heading for one of its own (#1351), else its portal's line when it
+ * has one, else the action's label.
+ */
+export const itemWords = (item: Pick<PlanItem, 'line' | 'label'> & { show?: unknown }): string =>
+  PlanText.safeParse(item.show).data?.title ?? item.line ?? item.label
 
 /**
  * An input as words for a list (#1117): "field: value" for a flat input, JSON for a nested one,

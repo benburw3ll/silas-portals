@@ -5,7 +5,7 @@ import { builtinModules } from 'node:module'
 import { access, readdir, readFile } from 'node:fs/promises'
 import { join, posix, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { isNamedEvent } from '../../packages/sdk/src/event.ts'
+import { EVENT_LABEL_CHARS, isNamedEvent } from '../../packages/sdk/src/event.ts'
 import {
   browserActHostsProblems,
   browserDrawnHostsProblems,
@@ -378,7 +378,7 @@ export interface LoadedPlugin {
   service?: unknown
   keepPhoto?: unknown
   keepFile?: unknown
-  events?: readonly { topic?: unknown }[]
+  events?: readonly { topic?: unknown; label?: unknown }[]
   migrations?: URL | null
   actions?: readonly {
     contract?: {
@@ -698,6 +698,27 @@ export function labelProblems(def: LoadedPlugin): string[] {
   })
 }
 
+/**
+ * An event's `label` (#1351) is a short clause that reads after "When" on an automation waiting
+ * for Save: at most EVENT_LABEL_CHARS characters, not empty, and no full stop at its end.
+ */
+export function eventLabelProblems(def: LoadedPlugin): string[] {
+  return (def.events ?? []).flatMap(({ topic, label }) => {
+    if (label === undefined) return []
+    const text = typeof label === 'string' ? label.trim() : ''
+    const why = `event "${String(topic)}": its label`
+    if (text === '') return [`${why} is a short clause, never empty (#1351)`]
+    if (text.length > EVENT_LABEL_CHARS) {
+      return [
+        `${why} is ${String(text.length)} characters, over ${String(EVENT_LABEL_CHARS)} (#1351)`,
+      ]
+    }
+    return text.endsWith('.')
+      ? [`${why} reads after "When", so it ends with no full stop (#1351)`]
+      : []
+  })
+}
+
 /** The data catalog's entries a plugin's master declares (#106), as far as these checks read them. */
 function dataEntriesOf(def: LoadedPlugin): { name?: unknown; kind?: unknown; readBy?: unknown }[] {
   const master = def.manifest?.master as { knows?: { data?: unknown } } | undefined
@@ -782,6 +803,7 @@ export async function checkDefinition(dir: string, id: string): Promise<string[]
   problems.push(...keepFileProblems(def))
   problems.push(...riskProblems(def))
   problems.push(...labelProblems(def))
+  problems.push(...eventLabelProblems(def))
   problems.push(
     ...dataCatalogProblems(def, liveTables(await migrationSql(join(dir, 'migrations')))),
   )

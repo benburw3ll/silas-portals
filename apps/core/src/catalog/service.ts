@@ -23,6 +23,8 @@ export type CatalogState = PortalStatus['state'] | 'off' | 'unknown'
 
 export interface CatalogEvent {
   topic: string
+  /** What happened, as a clause after "When" (#1351); absent when the contract has none. */
+  label?: string
   description: string
   payload: JsonSchema
 }
@@ -82,6 +84,7 @@ export interface Catalog {
 
 const eventOf = (e: EventContract): CatalogEvent => ({
   topic: e.topic,
+  ...(e.label === undefined ? {} : { label: e.label }),
   description: e.description,
   payload: toJsonSchema(e.payload, 'output'),
 })
