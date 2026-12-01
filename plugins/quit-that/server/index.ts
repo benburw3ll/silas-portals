@@ -17,7 +17,10 @@ import {
 import type { z } from 'zod'
 import {
   addHabit,
+  addProduct,
   archiveHabit,
+  archiveProduct,
+  catalog,
   checkedIn,
   checkIn,
   CUE_NUDGES,
@@ -30,14 +33,19 @@ import {
   history,
   importEvidence,
   log,
+  logDose,
   logged,
+  products,
+  restoreProduct,
   reviewEvidence,
   series,
   setBenefits,
+  settleDose,
   startCheckIn,
   undo,
   updated,
   updateHabit,
+  updateProduct,
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { automations } from './automations.ts'
@@ -46,7 +54,16 @@ import { active as usedOn, dailyLine } from './daily.ts'
 import { cleanBenefits, draftRequest, DraftReply, FRESH_TIMEOUT_MS, freshTakeFor } from './ai.ts'
 import { CUE_DAYS, cueCounts, cueKey, dueHours, usualHours, type HourCounts } from './cues.ts'
 import { addDays, daysBetween, minuteOfDay } from './days.ts'
-import { addLine, logLine, undoLine, updateLine } from './describe.ts'
+import { addLine, doseLine, logLine, settleLine, undoLine, updateLine } from './describe.ts'
+import {
+  confirmDose,
+  expireLookups,
+  logDoseFor,
+  settle,
+  waitingForCard,
+  waitingOf,
+} from './dose.ts'
+import { runNextLookup } from './lookup.ts'
 import {
   active,
   archive,
@@ -65,6 +82,25 @@ import {
   update,
 } from './habits.ts'
 import { importItems, itemsOf, reviewItem } from './evidence.ts'
+import { tidy } from './amount.ts'
+import {
+  addProductTo,
+  archiveProductRow,
+  catalogOf,
+  changeProduct,
+  defaultSize,
+  doseAt,
+  productNamesOf,
+  productsOf,
+  resolveArchived,
+  resolveProduct,
+  restoreProductRow,
+  toCatalogProduct,
+  toProduct,
+  trackedProducts,
+  useStats,
+  type ProductRow,
+} from './products.ts'
 import { buildSeries, seriesFrom } from './series.ts'
 import { quitCommand } from './telegram.ts'
 
@@ -78,6 +114,20 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
   // Each habit's hour counts for the usual hours (#514), read once an owner's day and kept in
   // memory; a restart reads them again. The waking window is applied on every use, so a change
   // of it counts at once.
+  /** A product as the actions give it, with its uses: never a source's title or link (#1356). */
+  async function productOut(ctx: PluginContext, p: ProductRow, unit: string | null) {
+    return toProduct(p, unit, (await useStats(ctx, p.habitId, ctx.dayOf())).get(p.id))
+  }
+
+  /** The tracked habit a product belongs to. */
+  async function habitOf(ctx: PluginContext, p: ProductRow): Promise<HabitRow> {
+    const row = (await active(ctx)).find((h) => h.id === p.habitId)
+    if (row === undefined) {
+      throw new ActionError('unknown_habit', "That product's habit isn't tracked any more.", 404)
+    }
+    return row
+  }
+
   const counted = new Map<string, { day: string; counts: HourCounts }>()
   async function usualHoursOf(ctx: PluginContext, row: HabitRow, today: string) {
     let kept = counted.get(row.id)
@@ -132,9 +182,22 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
           (await active(ctx)).map(async (row) => ({
             ...(await statusOf(ctx, row)),
             aliases: row.aliases,
+            // What waits for the owner's OK (#1360), never a source.
+            lookups: await waitingOf(ctx, row),
           })),
         ),
       })),
+
+      // A product logged by name and size (#1360): at once, on the owner's OK, or looked up.
+      implement(logDose, async (input, ctx) => await logDoseFor(ctx, input), {
+        describe: async (input, ctx) => await doseLine(ctx, input),
+      }),
+
+      implement(
+        settleDose,
+        async ({ lookup, ...answer }, ctx) => await settle(ctx, lookup, answer),
+        { describe: async (input, ctx) => await settleLine(ctx, input) },
+      ),
 
       implement(checkIn, async ({ habit }, ctx) => {
         const row = await resolve(ctx, habit)
@@ -176,6 +239,7 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
             limit: s.plan.limit,
             verdict: s.verdict,
             total: s.total,
+            amount: s.amount,
           }
         },
         // A held log in words (#1117): the habit by its name, never its id.
@@ -202,6 +266,11 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
                 name: row.name,
                 had: days.reduce((n, d) => n + d.had, 0),
                 waited: days.reduce((n, d) => n + d.waited, 0),
+                // The range's dose total (#1358); none with no unit.
+                amount:
+                  row.amountUnit === null
+                    ? null
+                    : tidy(days.reduce((n, d) => n + (d.amount ?? 0), 0)),
                 days,
               }
             }),
@@ -222,14 +291,36 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
           createdDay,
           today,
           count,
-          goal: row.goal,
+          // A habit tracked only has no goal (#1357).
+          goal: row.planMode === 'track' ? null : row.goal,
           timeZone: ctx.owner().timeZone,
+          productNames: await productNamesOf(ctx, row.id),
+          // The trend in the unit for a habit with one (#1366); toward the goal only when the
+          // limit counts the dose under a plan.
+          amount:
+            row.amountUnit === null
+              ? null
+              : { goal: row.limitBy === 'amount' && row.planMode !== 'track' ? row.goal : null },
         })
       }),
 
       implement(
         addHabit,
-        async ({ name, aliases, plan, wakeStart, wakeEnd, amountUnit, presets, limitBy }, ctx) =>
+        async (
+          {
+            name,
+            aliases,
+            plan,
+            wakeStart,
+            wakeEnd,
+            amountUnit,
+            presets,
+            limitBy,
+            byPotency,
+            halfLifeMinutes,
+          },
+          ctx,
+        ) =>
           toHabit(
             await create(ctx, {
               name,
@@ -240,6 +331,8 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
               ...(amountUnit === undefined ? {} : { amountUnit }),
               ...(presets === undefined ? {} : { presets }),
               ...(limitBy === undefined ? {} : { limitBy }),
+              ...(byPotency === undefined ? {} : { byPotency }),
+              ...(halfLifeMinutes === undefined ? {} : { halfLifeMinutes }),
             }),
           ),
         { describe: (input) => addLine(input) },
@@ -262,6 +355,8 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
             easingLine,
             cueBefore,
             cueLadder,
+            byPotency,
+            halfLifeMinutes,
           },
           ctx,
         ) =>
@@ -279,10 +374,64 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
               ...(easingLine === undefined ? {} : { easingLine }),
               ...(cueBefore === undefined ? {} : { cueBefore }),
               ...(cueLadder === undefined ? {} : { cueLadder }),
+              ...(byPotency === undefined ? {} : { byPotency }),
+              ...(halfLifeMinutes === undefined ? {} : { halfLifeMinutes }),
             }),
           ),
         { describe: async (input, ctx) => await updateLine(ctx, input) },
       ),
+
+      // The product catalog (#1356): what each habit is had as, with its sizes and doses.
+      implement(products, async ({ habit }, ctx) => {
+        const row = await resolve(ctx, habit)
+        const stats = await useStats(ctx, row.id, ctx.dayOf())
+        return {
+          habitId: row.id,
+          amountUnit: row.amountUnit,
+          byPotency: row.byPotency,
+          products: (await productsOf(ctx, [row.id])).map((p) =>
+            toProduct(p, row.amountUnit, stats.get(p.id)),
+          ),
+        }
+      }),
+
+      implement(addProduct, async ({ habit, ...input }, ctx) => {
+        const row = await resolve(ctx, habit)
+        return toProduct(await addProductTo(ctx, row, input), row.amountUnit)
+      }),
+
+      implement(updateProduct, async ({ product, ...input }, ctx) => {
+        const p = await resolveProduct(ctx, product)
+        const row = await habitOf(ctx, p)
+        return await productOut(ctx, await changeProduct(ctx, p, row, input), row.amountUnit)
+      }),
+
+      // A habit's settings list its products with their sources (#1359): no Claude tool.
+      implement(catalog, async ({ habit }, ctx) => {
+        const row = await resolve(ctx, habit)
+        const stats = await useStats(ctx, row.id, ctx.dayOf())
+        return {
+          habitId: row.id,
+          amountUnit: row.amountUnit,
+          byPotency: row.byPotency,
+          products: (await catalogOf(ctx, row.id)).map((p) =>
+            toCatalogProduct(p, row.amountUnit, stats.get(p.id)),
+          ),
+        }
+      }),
+
+      implement(restoreProduct, async ({ product }, ctx) => {
+        const p = await restoreProductRow(ctx, await resolveArchived(ctx, product))
+        const row = await habitOf(ctx, p)
+        const stats = await useStats(ctx, p.habitId, ctx.dayOf())
+        return toCatalogProduct(p, row.amountUnit, stats.get(p.id))
+      }),
+
+      implement(archiveProduct, async ({ product }, ctx) => {
+        const p = await resolveProduct(ctx, product)
+        await archiveProductRow(ctx, p)
+        return { productId: p.id }
+      }),
 
       implement(archiveHabit, async ({ habit }, ctx) => {
         const row = await resolve(ctx, habit)
@@ -356,12 +505,31 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
           habits: await Promise.all(
             (await active(ctx)).map(async (row) => {
               const status = await statusOf(ctx, row)
+              const days = await daysOf(ctx, row, from, today)
+              const stats = await useStats(ctx, row.id, today)
               return {
                 habit: toHabit(row),
                 // The status already counted the streak; it is null (0 here) while measuring.
                 status: { ...status, streakDays: status.facts.streakDays ?? 0 },
-                last14: (await daysOf(ctx, row, from, today)).map((d) => d.had),
+                last14: days.map((d) => d.had),
+                // Each day's dose total (#1358), for a habit with a unit.
+                last14Amount: row.amountUnit === null ? null : days.map((d) => d.amount ?? 0),
                 usualHours: await usualHoursOf(ctx, row, today),
+                // What waits for the owner's OK, with its source, for the card (#1365).
+                waiting: await waitingForCard(ctx, row),
+                // Its products at their default size, for the check-in (#1358).
+                products: (await productsOf(ctx, [row.id])).map((p) => {
+                  const size = defaultSize(p)
+                  return {
+                    id: p.id,
+                    name: p.name,
+                    sizeUnit: p.sizeUnit,
+                    size: size.size,
+                    sizeName: size.name,
+                    dose: doseAt(p, size.size, row.amountUnit),
+                    uses30: stats.get(p.id)?.uses30 ?? 0,
+                  }
+                }),
               }
             }),
           ),
@@ -381,12 +549,29 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
         quiet: true,
         run: startCues,
       }),
+      defineJob({
+        name: 'quit-that.lookups',
+        description:
+          "Looks up one new product's dose on the web when the AI caps have room, and ends doses that waited a day.",
+        schedule: '* * * * *',
+        // One lookup a tick (ADR-0083): a missed tick is caught by the next.
+        catchUp: false,
+        quiet: true,
+        run: async (ctx) => {
+          await expireLookups(ctx)
+          await runNextLookup(ctx)
+        },
+      }),
     ],
-    alerts: [checkInPrompt],
+    alerts: [checkInPrompt, confirmDose],
     // Ships off, with no switch or habit picked (#512).
     automations,
-    // A message with a habit's name or alias gets this portal's tools (#140).
-    terms: async (ctx) => (await active(ctx)).flatMap((h) => [h.name, ...h.aliases]),
+    // A message with a habit's or a product's name or alias gets this portal's tools (#140, #1356).
+    terms: async (ctx) =>
+      [...(await active(ctx)), ...(await trackedProducts(ctx))].flatMap((x) => [
+        x.name,
+        ...x.aliases,
+      ]),
     commands: [quitCommand({ freshTimeoutMs })],
     migrations: new URL('../migrations/', import.meta.url),
   })

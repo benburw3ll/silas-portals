@@ -1,0 +1,1 @@
+ALTER TABLE `quit_that_habits` ADD `half_life_minutes` integer;

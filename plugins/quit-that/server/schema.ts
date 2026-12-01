@@ -11,11 +11,24 @@ export interface BenefitRow {
   text: string
 }
 
-/** A named amount the owner logs with one tap. */
+/** A named amount the owner logs with one tap: today a product at its default size (#1356). */
 export interface PresetRow {
   name: string
   amount: number
 }
+
+/**
+ * One size of a product the owner OK'd, in the product's size unit, with an optional name
+ * ("session"); its own `dose`, in the habit's unit, overrides the product's dose per unit × size.
+ */
+export interface SizeRow {
+  size: number
+  name: string | null
+  dose: number | null
+}
+
+/** Who a product's figure or effects text came from: the owner, or a source looked up (#1363). */
+export const BASES = ['owner', 'sourced'] as const
 
 /** One habit the owner is quitting or cutting down on, with its step-down plan. */
 export const habits = sqliteTable('quit_that_habits', {
@@ -25,6 +38,13 @@ export const habits = sqliteTable('quit_that_habits', {
   /** Other words that, sent alone to the bot, start a check-in. */
   aliases: text('aliases', { mode: 'json' }).$type<string[]>().notNull(),
   sort: integer('sort').notNull(),
+  /**
+   * The plan's mode (#1357): a step-down plan, or tracking only with no limit, whose other plan
+   * fields are kept unused so switching back restores them.
+   */
+  planMode: text('plan_mode', { enum: ['step-down', 'track'] })
+    .notNull()
+    .default('step-down'),
   /** The first daily limit; null measures a baseline week first. */
   startLimit: integer('start_limit'),
   goal: integer('goal').notNull(),
@@ -40,7 +60,10 @@ export const habits = sqliteTable('quit_that_habits', {
   wakeEnd: integer('wake_end').notNull().default(1380),
   /** The label amounts are counted in, such as "units"; null when none is set. */
   amountUnit: text('amount_unit'),
-  /** Up to 5 named amounts, none by default; the first is the size of "one more". */
+  /**
+   * The named amounts from before products (#1356): the products migration made each one a
+   * product, and nothing writes it since. active() fills a row's `presets` from its products.
+   */
   presets: text('presets', { mode: 'json' })
     .$type<PresetRow[]>()
     .notNull()
@@ -62,9 +85,53 @@ export const habits = sqliteTable('quit_that_habits', {
   cueLadder: text('cue_ladder', { enum: ['message', 'cue'] })
     .notNull()
     .default('message'),
+  /** Its products' doses come from their potency (#1356): a lookup asks for the potency. */
+  byPotency: integer('by_potency', { mode: 'boolean' }).notNull().default(false),
+  /** The owner's half-life for the "in you now" estimate (#1362), in minutes; null for none. */
+  halfLifeMinutes: integer('half_life_minutes'),
   createdAt: text('created_at').notNull(),
   archivedAt: text('archived_at'),
 })
+
+/**
+ * What a habit is had as (#1356): a product with its sizes and its dose per size unit, in the
+ * habit's unit, given directly or from its potency. A new substance is data here, never code.
+ */
+export const products = sqliteTable(
+  'quit_that_products',
+  {
+    /** Buttons and tools carry it, never the name. */
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    habitId: text('habit_id')
+      .notNull()
+      .references(() => habits.id),
+    name: text('name').notNull(),
+    /** Up to 5 other names; names and aliases are unique across habits and products. */
+    aliases: text('aliases', { mode: 'json' }).$type<string[]>().notNull(),
+    /** What sizes are given in: a mass (mg, g), a volume (ml) or a count ("piece"). */
+    sizeUnit: text('size_unit').notNull(),
+    /** The dose in the habit's unit per one size unit. */
+    concentration: real('concentration').notNull(),
+    /** The share of the size that is the dose, 0 < p ≤ 100; null for a dose given directly. */
+    potencyPercent: real('potency_percent'),
+    /** Up to 8 sizes the owner OK'd; the first is the default. */
+    sizes: text('sizes', { mode: 'json' }).$type<SizeRow[]>().notNull(),
+    /** A short text on its effects, at most 500 characters, and who it came from. */
+    effects: text('effects'),
+    effectsBy: text('effects_by', { enum: BASES }),
+    /** Who the dose or potency came from; a source's title, https link and year when sourced. */
+    basis: text('basis', { enum: BASES }).notNull(),
+    sourceTitle: text('source_title'),
+    sourceUrl: text('source_url'),
+    sourceYear: integer('source_year'),
+    /** The owner's order; the first active product is the default. */
+    sort: integer('sort').notNull(),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+    archivedAt: text('archived_at'),
+  },
+  (t) => [index('quit_that_products_habit').on(t.habitId, t.sort)],
+)
 
 /** One decision: had one, or waited out the urge. */
 export const entries = sqliteTable(
@@ -81,10 +148,16 @@ export const entries = sqliteTable(
     day: text('day').notNull(),
     /** The check-in it answers, so the same decision is never logged twice. */
     checkInId: text('check_in_id'),
-    /** How much, in the habit's unit; null when not given, as for every entry from before. */
+    /**
+     * How much, in the habit's unit, as logged; null when not given, as for every entry from
+     * before. A product changed later rewrites it only when asked (`fixPast`).
+     */
     amount: real('amount'),
-    /** The preset's name at the time, when logged with one. */
+    /** The product's (or before #1356 the preset's) name at the time, when logged with one. */
     method: text('method'),
+    /** The product it was had as (#1356), and its size in the product's size unit. */
+    productId: integer('product_id').references(() => products.id),
+    size: real('size'),
     /** When it was logged, in UTC: undo works for a while after this. */
     createdAt: text('created_at').notNull(),
   },
@@ -124,5 +197,76 @@ export const evidence = sqliteTable(
   (t) => [
     index('quit_that_evidence_habit_status').on(t.habitId, t.status),
     uniqueIndex('quit_that_evidence_claim_source').on(t.habitId, t.claim, t.sourceUrl),
+  ],
+)
+
+/**
+ * Where a dose waiting for the owner's OK stands (#1360, #1363): `queued` and `running` for a
+ * new product's web lookup, `found` with a figure (a lookup's, or a known product's new size
+ * scaled), `failed` with a reason code, then `logged`, `cancelled` or `expired` (24 hours on).
+ */
+export const LOOKUP_STATUSES = [
+  'queued',
+  'running',
+  'found',
+  'failed',
+  'logged',
+  'cancelled',
+  'expired',
+] as const
+/** The statuses that still wait for the owner, or for the lookup job. */
+export const WAITING = ['queued', 'running', 'found', 'failed'] as const
+
+/**
+ * A dose that waits for the owner's OK before anything is logged or saved (#1360): a known
+ * product in a size not seen before (its dose scaled), or a product looked up on the web (#1363,
+ * ADR-0083). Its source and effects text live here and in the alert only.
+ */
+export const lookups = sqliteTable(
+  'quit_that_lookups',
+  {
+    /** The confirm alert's key and its buttons carry it, never the name. */
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    habitId: text('habit_id')
+      .notNull()
+      .references(() => habits.id),
+    /** The known product in a new size; null for a product to look up. */
+    productId: integer('product_id').references(() => products.id),
+    /** The product's name as the owner said it. */
+    name: text('name').notNull(),
+    /** The size had, in `size_unit`, and its name when given by one; null when not said. */
+    size: real('size'),
+    sizeName: text('size_name'),
+    sizeUnit: text('size_unit'),
+    /** How many were had, 1 to 10, and when (UTC) and on which owner's day. */
+    uses: integer('uses').notNull(),
+    at: text('at').notNull(),
+    day: text('day').notNull(),
+    status: text('status', { enum: LOOKUP_STATUSES }).notNull(),
+    /** The dose was scaled from a known size (`scaled_from`) by arithmetic, with no lookup. */
+    scaled: integer('scaled', { mode: 'boolean' }).notNull().default(false),
+    scaledFrom: real('scaled_from'),
+    /** The figure found: the dose for the size had, or the dose per size unit, or a potency. */
+    dose: real('dose'),
+    concentration: real('concentration'),
+    potencyPercent: real('potency_percent'),
+    /** Effects text from a source, at most 300 characters; never a Claude tool's output. */
+    effects: text('effects'),
+    sourceTitle: text('source_title'),
+    /** An https link whose site the search returned. */
+    sourceUrl: text('source_url'),
+    sourceYear: integer('source_year'),
+    /** Why it failed: a code (not_found, bad_reply, caps, blocked, stopped). */
+    reason: text('reason'),
+    /** What the lookup cost, in US dollars. */
+    usd: real('usd').notNull().default(0),
+    createdAt: text('created_at').notNull(),
+    /** When the lookup job took it: a run a restart left behind is found by it. */
+    startedAt: text('started_at'),
+    settledAt: text('settled_at'),
+  },
+  (t) => [
+    index('quit_that_lookups_status').on(t.status, t.createdAt),
+    index('quit_that_lookups_habit').on(t.habitId, t.status),
   ],
 )

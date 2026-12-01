@@ -3,15 +3,17 @@
 // - measuring: the plan's baseline week;
 // - excessive: one more now would go over today's limit;
 // - cutting down: under the limit, and the daily average is below the week before's;
-// - moderation: under the limit, but the average isn't dropping.
+// - moderation: under the limit, but the average isn't dropping;
+// - none for a habit tracked only (#1357): the reason gives today and the week's average.
 // The limit counts uses, or the amounts logged (amount.ts); `count` is always the uses.
 import type { z } from 'zod'
-import type { Benefit, PlanSettings, Status } from '../contract.ts'
+import type { Benefit, Status } from '../contract.ts'
 import { benefitsFor, perDay, unitOf } from '../shared.ts'
-import { stepOf, tidy, totalsByDay } from './amount.ts'
+import { amountsByDay, defaultAmount, stepOf, tidy, totalsByDay } from './amount.ts'
+import { inYouNow } from './decay.ts'
 import { addDays, dayRange } from './days.ts'
 import { pacingFor } from './pacing.ts'
-import { planFor } from './plan.ts'
+import { planFor, type PlanInput } from './plan.ts'
 
 export interface EntryRow {
   kind: 'had' | 'waited'
@@ -21,12 +23,14 @@ export interface EntryRow {
   day: string
   /** How much, in the habit's unit; null or missing when not given. */
   amount?: number | null
+  /** The product it was had as (#1356); null or missing without one. */
+  productId?: number | null
 }
 
 export interface HabitInput {
   id: string
   name: string
-  plan: z.output<typeof PlanSettings>
+  plan: PlanInput
   planStart: string
   benefits: z.output<typeof Benefit>[]
   /** The owner's day the habit was added: averages never count days before it. */
@@ -35,6 +39,8 @@ export interface HabitInput {
   limitBy?: 'uses' | 'amount'
   presets?: readonly { name: string; amount: number }[]
   amountUnit?: string | null
+  /** The owner's half-life for the "in you now" estimate (#1362); none when missing. */
+  halfLifeMinutes?: number | null
 }
 
 /** An average needs at least this many days of history in its window. */
@@ -74,9 +80,25 @@ export function habitStatus(args: {
   const hadOn = (day: string) => totals.get(day) ?? 0
   const step = stepOf(amounts)
   const unit = unitOf({ limitBy: amounts.limitBy, amountUnit: habit.amountUnit ?? null })
+  // The day's dose total, whatever the limit counts (#1358); none with no unit.
+  const amountUnit = habit.amountUnit ?? null
+  const doses = amountsByDay(had, { amountUnit, presets: amounts.presets })
+  const doseOn = (day: string) => doses?.get(day) ?? 0
 
   const count = had.filter((e) => e.day === today).length
   const total = hadOn(today)
+  const amount = doses === null ? null : doseOn(today)
+  // About how much is in the owner now (#1362), from the owner's half-life; a use without an
+  // amount counts the default product's default dose, as the dose total does.
+  const halfLife = habit.halfLifeMinutes ?? null
+  const inYou =
+    halfLife === null || amountUnit === null
+      ? null
+      : inYouNow(
+          had.map((e) => ({ at: e.at, amount: e.amount ?? defaultAmount(amounts) })),
+          halfLife,
+          now,
+        )
   const waited = args.entries.filter((e) => e.kind === 'waited' && e.day === today).length
   const plan = planFor(today, habit.planStart, habit.plan, hadOn)
   const last = had.at(-1) ?? null
@@ -86,20 +108,31 @@ export function habitStatus(args: {
   const yesterday = addDays(today, -1)
   const sameTimeYesterday = had.filter((e) => e.day === yesterday && e.at <= dayAgo).length
 
-  const average = (from: number, to: number): number | null => {
+  const average = (from: number, to: number, on = hadOn): number | null => {
     const days = dayRange(addDays(today, from), addDays(today, to)).filter(
       (d) => d >= habit.createdDay,
     )
     if (days.length < MIN_DAYS_FOR_AVERAGE) return null
-    return tidy(days.reduce((sum, d) => sum + hadOn(d), 0) / days.length)
+    return tidy(days.reduce((sum, d) => sum + on(d), 0) / days.length)
   }
   const avg7 = average(-7, -1)
   const prevAvg7 = average(-14, -8)
+  // The same days' average of the dose totals (#1366); none with no unit.
+  const avg7Amount = doses === null ? null : average(-7, -1, doseOn)
 
   let verdict: z.output<typeof Status>['verdict']
   let reason: string
   const limit = plan.limit
-  if (plan.phase === 'measuring' || limit === null) {
+  if (plan.phase === 'tracking') {
+    // Tracking only: no verdict, the numbers plainly; the dose total with a unit (#1358).
+    verdict = null
+    const shown =
+      amount === null
+        ? { today: total, week: avg7, unit }
+        : { today: amount, week: avg7Amount, unit: ` ${amountUnit ?? ''}` }
+    const week = shown.week === null ? '' : `; ${perDay(shown.week)}${shown.unit} a day this week`
+    reason = `Tracking only: ${perDay(shown.today)}${shown.unit} today${week}.`
+  } else if (plan.phase === 'measuring' || limit === null) {
     verdict = 'measuring'
     reason = `Measuring your usual amount: day ${String(plan.measuringDay ?? 1)} of 7. Your first daily limit comes from this week's average.`
   } else if (tidy(total + step) > limit) {
@@ -143,6 +176,7 @@ export function habitStatus(args: {
     sameTimeYesterday,
     avg7,
     prevAvg7,
+    avg7Amount,
     verdict,
     reason,
     pacing: pacingFor({
@@ -160,6 +194,8 @@ export function habitStatus(args: {
       unit,
     }),
     total,
+    amount,
+    inYou,
     limitBy: amounts.limitBy,
     amountUnit: habit.amountUnit ?? null,
     benefits: benefitsFor(habit.benefits, minutesSinceLast),

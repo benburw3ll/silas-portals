@@ -430,14 +430,15 @@ describe('the Quit That widget', () => {
     ])
   })
 
-  it('saves the unit, a preset and what the limit counts from the settings', async () => {
+  it('saves the unit and what the limit counts from the settings, with no preset rows (#1359)', async () => {
     const mock = new MockCore().handle(dashboard, () => board()).handle(updateHabit, () => HABIT)
     show(mock)
     await openRow('Habit A')
     await userEvent.click(await screen.findByRole('button', { name: 'Settings for Habit A' }))
     await userEvent.type(screen.getByLabelText('Unit'), 'zu')
-    await userEvent.click(screen.getByRole('button', { name: '+ Preset' }))
-    await userEvent.type(screen.getByLabelText('Preset 1 name'), 'Zorb')
+    // Presets became products, edited in their own section below Amounts.
+    expect(screen.queryByRole('button', { name: '+ Preset' })).toBeNull()
+    expect(screen.queryByLabelText('Preset 1 name')).toBeNull()
     await userEvent.selectOptions(screen.getByLabelText('Limit counts'), 'amount')
     expect(
       screen.getByText('Changing what the limit counts restarts the plan from today.'),
@@ -452,7 +453,6 @@ describe('the Quit That widget', () => {
             name: 'Habit A',
             aliases: ['ha'],
             amountUnit: 'zu',
-            presets: [{ name: 'Zorb', amount: 1 }],
             limitBy: 'amount',
           },
         },

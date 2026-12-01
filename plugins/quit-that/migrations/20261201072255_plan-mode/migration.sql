@@ -1,0 +1,1 @@
+ALTER TABLE `quit_that_habits` ADD `plan_mode` text DEFAULT 'step-down' NOT NULL;

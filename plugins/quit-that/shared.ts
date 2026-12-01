@@ -27,6 +27,18 @@ export const VERDICT_EMOJI: Record<z.output<typeof Verdict>, string> = {
   excessive: '🛑',
 }
 
+/** A habit tracked only has no verdict (#1357): the words and the mark it shows instead. */
+export const TRACKING_LABEL = 'Tracking only'
+export const TRACKING_EMOJI = '📊'
+
+/** A verdict's word, or "Tracking only" for none. */
+export const verdictLabel = (v: z.output<typeof Verdict> | null): string =>
+  v === null ? TRACKING_LABEL : VERDICT_LABEL[v]
+
+/** A verdict's mark, or the tracking one for none. */
+export const verdictEmoji = (v: z.output<typeof Verdict> | null): string =>
+  v === null ? TRACKING_EMOJI : VERDICT_EMOJI[v]
+
 /** "40 min", "2h", "2h 05m", "1 day", "3d 4h". */
 export function duration(minutes: number): string {
   const m = Math.max(0, Math.round(minutes))
@@ -95,15 +107,55 @@ export function benefitsFor(
 export const unitOf = (s: { limitBy: 'uses' | 'amount'; amountUnit: string | null }): string =>
   s.limitBy === 'amount' && s.amountUnit !== null ? ` ${s.amountUnit}` : ''
 
-/** Today against the plan: "4 of 5 today · drops to 4 on Mon, Nov 10" (the total, in amount mode). */
+/**
+ * The day's dose beside the count (#1358): "340 mg" for a habit with a unit whose limit counts
+ * uses; none when the limit counts the amount (the total is the dose then) or with no unit.
+ */
+export const doseToday = (s: {
+  limitBy: 'uses' | 'amount'
+  amountUnit: string | null
+  amount: number | null
+}): string | null =>
+  s.limitBy === 'uses' && s.amount !== null && s.amountUnit !== null
+    ? `${perDay(s.amount)} ${s.amountUnit}`
+    : null
+
+/** A half-life in words: "45 min", "5 h", "1 h 30 min". */
+export function halfLifeWords(minutes: number): string {
+  const h = Math.floor(minutes / 60)
+  const m = minutes % 60
+  if (h === 0) return `${String(m)} min`
+  return m === 0 ? `${String(h)} h` : `${String(h)} h ${String(m)} min`
+}
+
+/**
+ * The "in you now" line (#1362), for a habit with a half-life: "About 120 mg in you now (an
+ * estimate from a 5 h half-life)."; null without one.
+ */
+export function inYouLine(
+  s: { inYou: number | null; amountUnit: string | null },
+  halfLifeMinutes: number | null,
+): string | null {
+  if (s.inYou === null || s.amountUnit === null || halfLifeMinutes === null) return null
+  return `About ${String(s.inYou)} ${s.amountUnit} in you now (an estimate from a ${halfLifeWords(halfLifeMinutes)} half-life).`
+}
+
+/**
+ * Today against the plan: "4 of 5 today · drops to 4 on Mon, Nov 10" (the total, in amount mode),
+ * "3 today · tracking only" with no limit (#1357), and the dose beside the count for a habit with
+ * a unit ("3 today · 340 mg", #1358).
+ */
 export function limitLine(s: StatusData): string {
   const { plan } = s
   const unit = unitOf(s)
+  const dose = doseToday(s)
+  const withDose = dose === null ? '' : ` · ${dose}`
+  if (plan.phase === 'tracking') return `${perDay(s.total)}${unit} today${withDose} · tracking only`
   if (plan.phase === 'measuring') {
     const starts = plan.nextStepOn === null ? '' : ` · plan starts ${shortDay(plan.nextStepOn)}`
-    return `${perDay(s.total)}${unit} today · measuring, day ${String(plan.measuringDay ?? 1)} of 7${starts}`
+    return `${perDay(s.total)}${unit} today${withDose} · measuring, day ${String(plan.measuringDay ?? 1)} of 7${starts}`
   }
-  const today = `${perDay(s.total)} of ${String(plan.limit ?? 0)}${unit} today`
+  const today = `${perDay(s.total)} of ${String(plan.limit ?? 0)}${unit} today${withDose}`
   if (plan.phase === 'goal') return `${today} · at your goal`
   const next =
     plan.nextStepOn === null || plan.nextLimit === null

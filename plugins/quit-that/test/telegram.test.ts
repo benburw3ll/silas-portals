@@ -131,7 +131,7 @@ describe('/quit', () => {
   it('offers a row of presets only for a habit that has them, each logging once', async () => {
     const { act, run } = setup()
     const a = await act('quit-that.addHabit', { name: 'Habit A', plan: { startLimit: 3 } })
-    expect(commands(await run(`c ${a.id}`)).filter((c) => / \d$/.test(c))).toEqual([])
+    expect(commands(await run(`c ${a.id}`)).filter((c) => / p?\d+$/.test(c))).toEqual([])
     const b = await act('quit-that.addHabit', {
       name: 'Habit B',
       plan: { startLimit: 5 },
@@ -145,9 +145,10 @@ describe('/quit', () => {
     const reply = await run(`c ${b.id}`)
     expect(reply.buttons?.[1]?.map((button) => button.text)).toEqual(['Zorb', 'Grand Zorb'])
     const [had = '', , zorb = '', grand = ''] = commands(reply)
-    expect([zorb, grand]).toEqual([`${had} 0`, `${had} 1`])
+    // Products by id (#1361), never by name; the reply names the product, its size and dose.
+    expect([zorb, grand]).toEqual([`${had} p1`, `${had} p2`])
     expect((await run(grand.replace('/quit ', ''))).text).toBe(
-      '✅ Logged: your 1st today, at 3:00 PM, 2.5 of 5 zu today.',
+      '✅ Logged Grand Zorb 1 piece: 2.5 zu, your 1st today at 3:00 PM. Today: 2.5 of 5 zu.',
     )
     expect((await run(zorb.replace('/quit ', ''))).text).toBe(
       'Already logged from this check-in (had one).',

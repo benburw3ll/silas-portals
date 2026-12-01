@@ -4,7 +4,8 @@
 // decision logged emits quit-that.logged for other portals (ADR-0026). Logs carry
 // habit ids and counts only, never names.
 import { ActionError, type PluginContext } from '@silas/sdk'
-import { and, asc, desc, eq, gte, isNull, lte } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, isNull, lte } from 'drizzle-orm'
+import type { BatchItem } from 'drizzle-orm/batch'
 import { randomBytes } from 'node:crypto'
 import type { z } from 'zod'
 import {
@@ -23,25 +24,48 @@ import {
   type Status,
   type Undoable,
 } from '../contract.ts'
-import { totalsByDay } from './amount.ts'
+import { amountOf, amountsByDay, tidy, totalsByDay } from './amount.ts'
+import { daysFor } from './decay.ts'
 import { addDays, dayRange, minuteOfDay } from './days.ts'
 import { easingFor } from './easing.ts'
 import { itemsOf, pickEvidence } from './evidence.ts'
 import { factsOf, pickLine, remember, type Facts } from './inspiration.ts'
+import { byName, normalize, tidyName } from './names.ts'
 import { habitStatus, type EntryRow } from './pattern.ts'
 import { planFor } from './plan.ts'
+import {
+  checkTaken,
+  defaultSize,
+  doseAt,
+  findProduct,
+  presetsOf,
+  presetWrites,
+  productsOf,
+} from './products.ts'
 import { entries, habits, type BenefitRow, type PresetRow } from './schema.ts'
+
+export { normalize, wordForms } from './names.ts'
 
 export type HabitRow = typeof habits.$inferSelect
 type Plan = z.output<typeof PlanSettings>
 /** Some parts of a plan, as a partial zod input gives them: a missing part is undefined. */
 type PlanPatch = { [K in keyof Plan]?: Plan[K] | undefined }
 
-export const DEFAULT_PLAN: Plan = { startLimit: null, goal: 0, stepBy: 1, stepEveryDays: 7 }
+export const DEFAULT_PLAN: Plan = {
+  mode: 'step-down',
+  startLimit: null,
+  goal: 0,
+  stepBy: 1,
+  stepEveryDays: 7,
+}
 
-/** `base` with the parts the patch gives; null is a start limit ("measure first"), not a gap. */
+/**
+ * `base` with the parts the patch gives; null is a start limit ("measure first"), not a gap. The
+ * other parts stay while a habit is tracked only (#1357), so switching back restores them.
+ */
 function withPlan(base: Plan, patch: PlanPatch = {}): Plan {
   return {
+    mode: patch.mode ?? base.mode,
     startLimit: patch.startLimit === undefined ? base.startLimit : patch.startLimit,
     goal: patch.goal ?? base.goal,
     stepBy: patch.stepBy ?? base.stepBy,
@@ -55,15 +79,6 @@ const STATUS_DAYS = 15
 export const newId = (): string => randomBytes(4).toString('hex')
 export const newCheckInId = (): string => randomBytes(6).toString('base64url')
 
-/** How names, aliases and messages are compared: case, spacing and end punctuation ignored. */
-export const normalize = (s: string): string =>
-  s
-    .normalize('NFKC')
-    .toLowerCase()
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/[\s.!?…,;:]+$/u, '')
-
 export function changed(ctx: PluginContext, habitId: string | null): void {
   ctx.emit(updated, { at: ctx.now().toISOString(), habitId })
 }
@@ -73,26 +88,48 @@ export function checkedInOn(ctx: PluginContext, habitId: string): void {
   ctx.emit(checkedIn, { habitId, at: ctx.now().toISOString() })
 }
 
-/** Every habit still tracked, in the owner's order. */
+/**
+ * Every habit still tracked, in the owner's order. A row's `presets` are its first five products
+ * at their default size (#1356), never the old column, so every reader of presets (the buttons,
+ * the size of "one more") reads the products.
+ */
 export async function active(ctx: PluginContext): Promise<HabitRow[]> {
-  return await ctx.db
-    .select()
-    .from(habits)
-    .where(isNull(habits.archivedAt))
-    .orderBy(asc(habits.sort), asc(habits.createdAt))
+  return await withPresets(
+    ctx,
+    await ctx.db
+      .select()
+      .from(habits)
+      .where(isNull(habits.archivedAt))
+      .orderBy(asc(habits.sort), asc(habits.createdAt)),
+  )
 }
 
-/**
- * A normalized ref's singular and plural forms (#1164): a trailing "s" or "es" dropped or added,
- * so "zorble" also reads as "zorbles" and "cigarettes" as "cigarette". Nothing fuzzier.
- */
-export function wordForms(key: string): string[] {
-  const forms = new Set([`${key}s`, `${key}es`])
-  if (key.endsWith('s')) forms.add(key.slice(0, -1))
-  if (key.endsWith('es')) forms.add(key.slice(0, -2))
-  forms.delete(key)
-  forms.delete('')
-  return [...forms]
+/** These habits, archived ones too, in the owner's order, with their presets as active() has. */
+export async function habitsByIds(ctx: PluginContext, ids: readonly string[]): Promise<HabitRow[]> {
+  if (ids.length === 0) return []
+  return await withPresets(
+    ctx,
+    await ctx.db
+      .select()
+      .from(habits)
+      .where(inArray(habits.id, [...ids]))
+      .orderBy(asc(habits.sort), asc(habits.createdAt)),
+  )
+}
+
+/** Rows with their presets read from their products (#1356). */
+async function withPresets(ctx: PluginContext, rows: HabitRow[]): Promise<HabitRow[]> {
+  const list = await productsOf(
+    ctx,
+    rows.map((r) => r.id),
+  )
+  return rows.map((r) => ({
+    ...r,
+    presets: presetsOf(
+      list.filter((p) => p.habitId === r.id),
+      r.amountUnit,
+    ),
+  }))
 }
 
 /**
@@ -101,16 +138,7 @@ export function wordForms(key: string): string[] {
  */
 export async function find(ctx: PluginContext, ref: string): Promise<HabitRow | undefined> {
   const list = await active(ctx)
-  const byId = list.find((h) => h.id === ref.trim())
-  if (byId !== undefined) return byId
-  const key = normalize(ref)
-  if (key === '') return undefined
-  const keys = (h: HabitRow) => [h.name, ...h.aliases].map(normalize)
-  const exact = list.find((h) => keys(h).includes(key))
-  if (exact !== undefined) return exact
-  const forms = new Set(wordForms(key))
-  const byForm = list.filter((h) => keys(h).some((n) => forms.has(n)))
-  return byForm.length === 1 ? byForm[0] : undefined
+  return list.find((h) => h.id === ref.trim()) ?? byName(list, ref)
 }
 
 export async function resolve(ctx: PluginContext, ref: string): Promise<HabitRow> {
@@ -131,12 +159,7 @@ export function toHabit(row: HabitRow): z.input<typeof Habit> {
     id: row.id,
     name: row.name,
     aliases: row.aliases,
-    plan: {
-      startLimit: row.startLimit,
-      goal: row.goal,
-      stepBy: row.stepBy,
-      stepEveryDays: row.stepEveryDays,
-    },
+    plan: planOf(row),
     planStart: row.planStart,
     benefits: row.benefits,
     freshAi: row.freshAi,
@@ -148,12 +171,14 @@ export function toHabit(row: HabitRow): z.input<typeof Habit> {
     easingLine: row.easingLine,
     cueBefore: row.cueBefore,
     cueLadder: row.cueLadder,
+    byPotency: row.byPotency,
+    halfLifeMinutes: row.halfLifeMinutes,
   }
 }
 
 /** A unit label, trimmed; empty is none. */
 const cleanUnit = (unit: string | null): string | null => {
-  const t = unit?.trim().replace(/\s+/g, ' ') ?? ''
+  const t = tidyName(unit ?? '')
   return t === '' ? null : t
 }
 
@@ -164,7 +189,7 @@ function checkPresets(presets: readonly PresetRow[]): PresetRow[] {
   }
   const keys = new Set<string>()
   return presets.map((p) => {
-    const name = p.name.trim().replace(/\s+/g, ' ')
+    const name = tidyName(p.name)
     const key = normalize(name)
     if (key === '') throw new ActionError('bad_presets', 'A preset needs a name.')
     if (keys.has(key)) throw new ActionError('bad_presets', 'Two presets cannot share a name.')
@@ -188,19 +213,24 @@ function withWake(
   return { wakeStart, wakeEnd }
 }
 
-/** A name and aliases, cleaned and checked against every other tracked habit's. */
+/**
+ * A name and aliases, cleaned and checked against every other tracked habit's and every active
+ * product's (#1356): one name means one thing across both. A name the habit already holds
+ * (`held`) is never refused, so one shared since before products doesn't block a save.
+ */
 async function cleanNames(
   ctx: PluginContext,
   name: string,
   aliases: readonly string[],
   self: string | null,
+  held: readonly string[] = [],
 ): Promise<{ name: string; aliases: string[] }> {
-  const clean = name.trim().replace(/\s+/g, ' ')
+  const clean = tidyName(name)
   if (normalize(clean) === '') throw new ActionError('bad_name', 'The name is empty.')
   const keys = new Set([normalize(clean)])
   const kept: string[] = []
   for (const alias of aliases) {
-    const a = alias.trim().replace(/\s+/g, ' ')
+    const a = tidyName(alias)
     const key = normalize(a)
     if (key === '' || keys.has(key)) continue
     keys.add(key)
@@ -209,15 +239,21 @@ async function cleanNames(
   if (kept.length > MAX_ALIASES) {
     throw new ActionError('too_many_aliases', `At most ${String(MAX_ALIASES)} aliases.`)
   }
-  for (const other of await active(ctx)) {
-    if (other.id === self) continue
-    const clash = [other.name, ...other.aliases].find((n) => keys.has(normalize(n)))
-    if (clash !== undefined) {
-      throw new ActionError('name_taken', `"${clash}" already belongs to ${other.name}.`, 409)
-    }
-  }
+  await checkTaken(ctx, keys, self === null ? null : { habitId: self }, held)
   return { name: clean, aliases: kept }
 }
+
+/** A habit's plan settings, from its row. */
+export const planOf = (row: HabitRow): Plan => ({
+  mode: row.planMode,
+  startLimit: row.startLimit,
+  goal: row.goal,
+  stepBy: row.stepBy,
+  stepEveryDays: row.stepEveryDays,
+})
+
+/** A plan as the row's columns. */
+const planColumns = ({ mode, ...parts }: Plan) => ({ planMode: mode, ...parts })
 
 function checkPlan(plan: Plan): Plan {
   if (plan.startLimit !== null && plan.goal > plan.startLimit) {
@@ -237,6 +273,8 @@ export async function create(
     amountUnit?: string | null
     presets?: readonly PresetRow[]
     limitBy?: 'uses' | 'amount'
+    byPotency?: boolean
+    halfLifeMinutes?: number | null
   },
 ): Promise<HabitRow> {
   const list = await active(ctx)
@@ -251,25 +289,41 @@ export async function create(
     id: newId(),
     ...names,
     sort: Math.max(0, ...list.map((h) => h.sort + 1)),
-    ...plan,
+    ...planColumns(plan),
     planStart: ctx.dayOf(),
     benefits: [],
     freshAi: false,
     ...wake,
     amountUnit: cleanUnit(input.amountUnit ?? null),
-    presets,
+    // The old column stays empty: presets are products (#1356).
+    presets: [],
     limitBy: input.limitBy ?? 'uses',
     easingLine: true,
     cueBefore: false,
     cueLadder: 'message',
+    byPotency: input.byPotency ?? false,
+    halfLifeMinutes: input.halfLifeMinutes ?? null,
     recentLines: [],
     createdAt: ctx.now().toISOString(),
     archivedAt: null,
   }
-  await ctx.db.insert(habits).values(row)
-  ctx.log.info({ habit: row.id, measuring: plan.startLimit === null }, 'habit added')
+  // The habit and the products its presets make land together.
+  const own = { id: row.id, amountUnit: row.amountUnit, names: [names.name, ...names.aliases] }
+  await ctx.db.batch([
+    ctx.db.insert(habits).values(row),
+    ...(await presetWrites(ctx, own, presets)),
+  ])
+  ctx.log.info(
+    {
+      habit: row.id,
+      measuring: plan.startLimit === null,
+      tracking: plan.mode === 'track',
+      products: presets.length,
+    },
+    'habit added',
+  )
   changed(ctx, row.id)
-  return row
+  return { ...row, presets: presetsOf(await productsOf(ctx, [row.id]), row.amountUnit) }
 }
 
 export async function update(
@@ -289,18 +343,24 @@ export async function update(
     easingLine?: boolean
     cueBefore?: boolean
     cueLadder?: 'message' | 'cue'
+    byPotency?: boolean
+    halfLifeMinutes?: number | null
   },
 ): Promise<HabitRow> {
   const next: HabitRow = { ...row }
   if (input.name !== undefined || input.aliases !== undefined) {
     Object.assign(
       next,
-      await cleanNames(ctx, input.name ?? row.name, input.aliases ?? row.aliases, row.id),
+      await cleanNames(ctx, input.name ?? row.name, input.aliases ?? row.aliases, row.id, [
+        row.name,
+        ...row.aliases,
+      ]),
     )
   }
+  // A plan change, a switch to or from tracking only (#1357) too, restarts the plan from today.
   if (input.plan !== undefined) {
-    const plan = checkPlan(withPlan(toHabit(row).plan, input.plan))
-    Object.assign(next, plan, { planStart: ctx.dayOf() })
+    const plan = checkPlan(withPlan(planOf(row), input.plan))
+    Object.assign(next, planColumns(plan), { planStart: ctx.dayOf() })
   }
   // The waking window only paces the day: changing it keeps the plan and its start.
   const wakeChanged = input.wakeStart !== undefined || input.wakeEnd !== undefined
@@ -308,7 +368,14 @@ export async function update(
   // The unit and the presets keep the plan; what the limit counts changes what its numbers mean,
   // so a change of it restarts the plan from today, as a plan change does.
   if (input.amountUnit !== undefined) next.amountUnit = cleanUnit(input.amountUnit)
-  if (input.presets !== undefined) next.presets = checkPresets(input.presets)
+  // Presets add or re-dose products by name, never archive one (#1356).
+  const presets = input.presets === undefined ? [] : checkPresets(input.presets)
+  const own = { id: row.id, amountUnit: next.amountUnit, names: [next.name, ...next.aliases] }
+  const productWrites = await presetWrites(ctx, own, presets)
+  // Where its products' doses come from keeps the plan too.
+  if (input.byPotency !== undefined) next.byPotency = input.byPotency
+  // So does the half-life for the "in you now" estimate (#1362); null clears it.
+  if (input.halfLifeMinutes !== undefined) next.halfLifeMinutes = input.halfLifeMinutes
   const limitByChanged = input.limitBy !== undefined && input.limitBy !== row.limitBy
   if (input.limitBy !== undefined && limitByChanged) {
     next.limitBy = input.limitBy
@@ -322,10 +389,13 @@ export async function update(
   if (input.cueLadder !== undefined) next.cueLadder = input.cueLadder
   if (input.benefits !== undefined) next.benefits = input.benefits
   const { id, ...rest } = next
-  // The lines check-ins showed are written by rememberLine() alone, never back from this read.
+  // The lines check-ins showed are written by rememberLine() alone, never back from this read;
+  // the presets column is the products' now, never written again (#1356).
   const set: Partial<HabitRow> = rest
   delete set.recentLines
-  await ctx.db.update(habits).set(set).where(eq(habits.id, id))
+  delete set.presets
+  await ctx.db.batch([ctx.db.update(habits).set(set).where(eq(habits.id, id)), ...productWrites])
+  next.presets = presetsOf(await productsOf(ctx, [id]), next.amountUnit)
   ctx.log.info(
     {
       habit: id,
@@ -334,10 +404,13 @@ export async function update(
       wake: wakeChanged,
       limitBy: limitByChanged,
       presets: next.presets.length,
+      productWrites: productWrites.length,
       freshAi: next.freshAi,
       easingLine: next.easingLine,
       cueBefore: next.cueBefore,
       cueLadder: next.cueLadder,
+      byPotency: next.byPotency,
+      halfLife: next.halfLifeMinutes !== null,
       benefits: next.benefits.length,
     },
     'habit changed',
@@ -363,7 +436,13 @@ export async function entriesOf(
   toDay?: string,
 ): Promise<EntryRow[]> {
   return await ctx.db
-    .select({ kind: entries.kind, at: entries.at, day: entries.day, amount: entries.amount })
+    .select({
+      kind: entries.kind,
+      at: entries.at,
+      day: entries.day,
+      amount: entries.amount,
+      productId: entries.productId,
+    })
     .from(entries)
     .where(
       and(
@@ -390,17 +469,19 @@ function daysFrom(row: HabitRow, list: readonly EntryRow[], from: string, to: st
     m.set(e.day, (m.get(e.day) ?? 0) + 1)
   }
   // The plan reads each day's total, as the check-in does (amount.ts).
-  const totals = totalsByDay(
-    list.filter((e) => e.kind === 'had'),
-    row,
-  )
+  const uses = list.filter((e) => e.kind === 'had')
+  const totals = totalsByDay(uses, row)
   const hadOn = (day: string) => totals.get(day) ?? 0
-  const plan = toHabit(row).plan
+  // The day's dose total, whatever the limit counts (#1358); none with no unit.
+  const doses = amountsByDay(uses, row)
+  // A habit tracked only has no limit on any day (#1357).
+  const plan = planOf(row)
   return dayRange(from, to).map((day) => ({
     day,
     had: had.get(day) ?? 0,
     waited: waited.get(day) ?? 0,
     total: hadOn(day),
+    amount: doses === null ? null : (doses.get(day) ?? 0),
     limit: day < row.planStart ? null : planFor(day, row.planStart, plan, hadOn).limit,
   }))
 }
@@ -410,7 +491,8 @@ const MAX_STREAK_DAYS = 366
 
 /**
  * The ended days in a row, up to today, at or under each day's limit: it stops at a day over its
- * limit, a day without one (measuring) or the plan's start. `list` covers the plan's start on.
+ * limit, a day without one (measuring, tracking only) or the plan's start. `list` covers the
+ * plan's start on.
  */
 function streakFrom(row: HabitRow, list: readonly EntryRow[], today: string): number {
   const yesterday = addDays(today, -1)
@@ -456,7 +538,12 @@ export async function statusOf(
 > {
   const now = ctx.now()
   const today = ctx.dayOf(now)
-  const window = addDays(today, -STATUS_DAYS)
+  // The averages look 15 days back; a long half-life (#1362) further, up to its 5 half-lives.
+  const back = Math.max(
+    STATUS_DAYS,
+    row.halfLifeMinutes === null ? 0 : daysFor(row.halfLifeMinutes),
+  )
+  const window = addDays(today, -back)
   const from = row.planStart < window ? row.planStart : window
   const createdDay = ctx.dayOf(new Date(row.createdAt))
   const list = await entriesOf(ctx, row.id, from)
@@ -464,13 +551,14 @@ export async function statusOf(
     habit: {
       id: row.id,
       name: row.name,
-      plan: toHabit(row).plan,
+      plan: planOf(row),
       planStart: row.planStart,
       benefits: row.benefits,
       createdDay,
       limitBy: row.limitBy,
       presets: row.presets,
       amountUnit: row.amountUnit,
+      halfLifeMinutes: row.halfLifeMinutes,
     },
     entries: list,
     now,
@@ -483,15 +571,16 @@ export async function statusOf(
   // Whether the pull is easing (#445), from the averages above, two weeks' gaps and the research.
   const easing = easingFor({ ...status, entries: list, now, createdDay, items: approved })
   const evidence = pickEvidence(approved, status.minutesSinceLast)
-  // The owner's numbers for the inspiring line and the fresh take (#446); no streak while measuring.
-  const measuring = status.plan.phase === 'measuring'
+  // The owner's numbers for the inspiring line and the fresh take (#446); no streak while
+  // measuring or tracking only (#1357): there is no limit to stay under.
+  const noLimit = status.plan.phase === 'measuring' || status.plan.phase === 'tracking'
   const facts = factsOf({
     status,
     longestGapThisWeek: easing.longestGapThisWeek,
     entries: list,
     now,
     // From the entries already read: they start at the plan's start, or earlier.
-    streakDays: measuring ? null : streakFrom(row, list, today),
+    streakDays: noLimit ? null : streakFrom(row, list, today),
   })
   // The check-in's "If you wait": the research, else this line, else the saved benefits.
   const inspiration = evidence === null ? pickLine(facts, row.recentLines) : null
@@ -515,6 +604,89 @@ export async function rememberLine(ctx: PluginContext, row: HabitRow, id: string
   }
 }
 
+/** When an entry happened: now, or a time said, never ahead of now nor over a week back. */
+export function whenOf(ctx: PluginContext, at?: string): Date {
+  const now = ctx.now()
+  const when = at === undefined ? now : new Date(at)
+  if (when.getTime() > now.getTime() + 60_000) {
+    throw new ActionError('future_time', "That time hasn't happened yet.")
+  }
+  if (now.getTime() - when.getTime() > MAX_BACKDATE_DAYS * 86_400_000) {
+    throw new ActionError(
+      'too_old',
+      `Entries can be logged up to ${String(MAX_BACKDATE_DAYS)} days back.`,
+    )
+  }
+  return when
+}
+
+/**
+ * Logs `uses` uses of a product at once (#1360): an entry each, with the dose of one, the product
+ * and its size, in one statement with the writes that go with it (a size saved, a waiting dose
+ * settled), then a quit-that.logged event each, counted up from the day before them. The time
+ * is checked by the caller (whenOf).
+ */
+export async function logUses(
+  ctx: PluginContext,
+  row: HabitRow,
+  use: {
+    at: Date
+    productId: number
+    method: string
+    size: number | null
+    dose: number
+    uses: number
+  },
+  alongside: BatchItem<'sqlite'>[] = [],
+): Promise<number[]> {
+  const day = ctx.dayOf(use.at)
+  const [before] = await daysOf(ctx, row, day, day)
+  const at = use.at.toISOString()
+  const values = Array.from({ length: use.uses }, () => ({
+    habitId: row.id,
+    kind: 'had' as const,
+    at,
+    day,
+    checkInId: null,
+    amount: use.dose,
+    method: use.method,
+    productId: use.productId,
+    size: use.size,
+    createdAt: ctx.now().toISOString(),
+  }))
+  // The batch answers each statement's result in order: the first is the entries' ids.
+  const [saved] = (await ctx.db.batch([
+    ctx.db.insert(entries).values(values).returning({ id: entries.id }),
+    ...alongside,
+  ])) as [{ id: number }[], ...unknown[]]
+  const ids = saved.map((s) => s.id)
+  ctx.log.info({ habit: row.id, product: use.productId, uses: ids.length }, 'uses logged')
+  changed(ctx, row.id)
+  // The limit of a day never moves with its own entries; the count and the dose climb a use each.
+  const limit = before?.limit ?? null
+  const step = amountOf({ amount: use.dose }, row)
+  let count = before?.total ?? 0
+  let amount = before?.amount ?? null
+  for (const entryId of ids) {
+    const was = count
+    count = tidy(count + step)
+    amount = amount === null ? null : tidy(amount + use.dose)
+    ctx.emit(logged, {
+      habitId: row.id,
+      entryId,
+      kind: 'had',
+      day,
+      at,
+      count,
+      limit,
+      overLimit: limit !== null && count > limit && was <= limit,
+      amount,
+      productId: use.productId,
+    })
+  }
+  return ids
+}
+
 /**
  * Logs a decision. With a check-in id, a second log for the same check-in changes nothing and
  * returns the first one.
@@ -530,20 +702,27 @@ export async function logEntry(
     method?: string
   },
 ): Promise<{ entryId: number; at: string; alreadyLogged: boolean; kind: 'had' | 'waited' }> {
-  // A preset, by name, gives its amount; one the habit doesn't have is refused before any write.
+  // A product (a preset before #1356), by name, alias or id, gives its default size's dose; one
+  // the habit doesn't have is refused before any write. An amount given is kept as given, with
+  // no size, so a product's later correction (`fixPast`) never rewrites it.
   let amount = input.amount ?? null
   let method: string | null = null
+  let productId: number | null = null
+  let size: number | null = null
   if (input.kind === 'waited' && (input.amount !== undefined || input.method !== undefined)) {
     throw new ActionError('bad_amount', 'An amount goes with a use, not an urge waited out.')
   }
   if (input.method !== undefined) {
-    const key = normalize(input.method)
-    const preset = row.presets.find((p) => normalize(p.name) === key)
-    if (preset === undefined) {
+    const product = await findProduct(ctx, input.method, row.id)
+    if (product === undefined) {
       throw new ActionError('unknown_preset', 'This habit has no preset by that name.')
     }
-    method = preset.name
-    amount ??= preset.amount
+    method = product.name
+    productId = product.id
+    if (amount === null) {
+      size = defaultSize(product).size
+      amount = doseAt(product, size, row.amountUnit)
+    }
   }
   if (input.checkInId !== undefined) {
     const [before] = await ctx.db
@@ -555,16 +734,7 @@ export async function logEntry(
     }
   }
   const now = ctx.now()
-  const at = input.at === undefined ? now : new Date(input.at)
-  if (at.getTime() > now.getTime() + 60_000) {
-    throw new ActionError('future_time', "That time hasn't happened yet.")
-  }
-  if (now.getTime() - at.getTime() > MAX_BACKDATE_DAYS * 86_400_000) {
-    throw new ActionError(
-      'too_old',
-      `Entries can be logged up to ${String(MAX_BACKDATE_DAYS)} days back.`,
-    )
-  }
+  const at = whenOf(ctx, input.at)
   const day = ctx.dayOf(at)
   // The day's total before this entry, so the event can say whether it crossed the limit (#1067).
   const before = input.kind === 'had' ? ((await daysOf(ctx, row, day, day))[0]?.total ?? 0) : 0
@@ -578,6 +748,8 @@ export async function logEntry(
       checkInId: input.checkInId ?? null,
       amount,
       method,
+      productId,
+      size,
       createdAt: now.toISOString(),
     })
     .returning({ id: entries.id })
@@ -599,6 +771,9 @@ export async function logEntry(
     count,
     limit,
     overLimit: input.kind === 'had' && limit !== null && count > limit && before <= limit,
+    // The day's dose total and the product, by id (#1358): an automation's condition reads them.
+    amount: after?.amount ?? null,
+    productId,
   })
   return { entryId: saved.id, at: at.toISOString(), alreadyLogged: false, kind: input.kind }
 }

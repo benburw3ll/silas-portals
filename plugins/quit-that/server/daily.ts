@@ -2,14 +2,19 @@
 // own table. The step-down plan stays in its own tables. It is the portal's line on the rail and
 // its Glance tile too (the free line, #1272), so on a day with nothing logged yet it says where the
 // first habit stands, as its row does (#1303), and "Nothing logged yet." only with no habit.
+// A day with entries names each habit logged (#1358): "Logged: Habit A 3 had, 340 mg; Habit B 1
+// waited out." The dose shows only for a habit with a unit; a product's name never does.
 import type { PluginContext } from '@silas/sdk'
 import { eq } from 'drizzle-orm'
-import { dayStanding } from '../shared.ts'
-import { active as tracked, daysOf } from './habits.ts'
+import { dayStanding, perDay } from '../shared.ts'
+import { active as tracked, daysOf, habitsByIds } from './habits.ts'
 import { entries } from './schema.ts'
 
 export async function dailyLine(day: string, ctx: PluginContext): Promise<string | null> {
-  const rows = await ctx.db.select({ kind: entries.kind }).from(entries).where(eq(entries.day, day))
+  const rows = await ctx.db
+    .select({ habitId: entries.habitId })
+    .from(entries)
+    .where(eq(entries.day, day))
   if (rows.length === 0) {
     // "Yet" only while the day is still going: a past day is over (#108).
     if (day !== ctx.dayOf()) return 'Nothing logged.'
@@ -18,8 +23,23 @@ export async function dailyLine(day: string, ctx: PluginContext): Promise<string
     const [today] = await daysOf(ctx, first, day, day)
     return `${first.name}: ${dayStanding(today?.total ?? 0, today?.limit ?? null)}.`
   }
-  const had = rows.filter((r) => r.kind === 'had').length
-  return `Logged: ${String(had)} had, ${String(rows.length - had)} waited out.`
+  // Each habit logged that day, archived ones too, in the owner's order.
+  const logged = await habitsByIds(ctx, [...new Set(rows.map((r) => r.habitId))])
+  const parts = await Promise.all(
+    logged.map(async (h) => {
+      const [d] = await daysOf(ctx, h, day, day)
+      const had = d?.had ?? 0
+      const waited = d?.waited ?? 0
+      const dose = had > 0 && d?.amount != null ? `${perDay(d.amount)} ${h.amountUnit ?? ''}` : ''
+      const said = [
+        had > 0 ? `${String(had)} had` : '',
+        dose,
+        waited > 0 ? `${String(waited)} waited out` : '',
+      ].filter((s) => s !== '')
+      return `${h.name} ${said.join(', ')}`
+    }),
+  )
+  return `Logged: ${parts.join('; ')}.`
 }
 
 /** Whether the owner used the portal on `day` (#513): a use or an urge waited out logged then. */

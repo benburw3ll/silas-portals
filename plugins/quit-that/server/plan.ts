@@ -5,18 +5,33 @@
 // - Every `stepEveryDays`, the limit drops by `stepBy`, down to the goal.
 // - A step is held, and the limit kept, when it was passed on more than HOLD_AFTER_DAYS_OVER days
 //   of the period that just ended.
+// - A habit tracked only (#1357) has no limit at all: its other plan fields wait, unused.
 import type { z } from 'zod'
 import {
   BASELINE_DAYS,
   HOLD_AFTER_DAYS_OVER,
+  type PlanMode,
   type PlanSettings,
   type PlanState,
 } from '../contract.ts'
 import { tidy } from './amount.ts'
 import { addDays, dayRange, daysBetween } from './days.ts'
 
-type Settings = z.output<typeof PlanSettings>
+/** A plan's settings; a missing mode is a step-down plan, as every plan was before #1357. */
+export type PlanInput = Omit<z.output<typeof PlanSettings>, 'mode'> & {
+  mode?: z.output<typeof PlanMode>
+}
 type State = z.output<typeof PlanState>
+
+/** A habit tracked only: no limit, no step, nothing held. */
+const TRACKING: State = {
+  phase: 'tracking',
+  limit: null,
+  measuringDay: null,
+  nextStepOn: null,
+  nextLimit: null,
+  held: false,
+}
 
 /**
  * The plan as of `today`. `hadOn(day)` is a day's total: its uses, or its amount when the limit
@@ -25,9 +40,10 @@ type State = z.output<typeof PlanState>
 export function planFor(
   today: string,
   start: string,
-  plan: Settings,
+  plan: PlanInput,
   hadOn: (day: string) => number,
 ): State {
+  if (plan.mode === 'track') return { ...TRACKING }
   const elapsed = Math.max(0, daysBetween(start, today))
   let limit: number
   let periodStart: string
