@@ -62,7 +62,8 @@ describe('a button check-in', () => {
       ['Small'],
     ])
     const checkIn = /^wait-([0-9a-f]{12})$/.exec(ids(buttons)[1] ?? '')?.[1]
-    expect(ids(buttons)).toEqual([`had-${checkIn}`, `wait-${checkIn}`, `had-${checkIn}-0`])
+    // A product's button carries its id (#1361).
+    expect(ids(buttons)).toEqual([`had-${checkIn}`, `wait-${checkIn}`, `had-${checkIn}-p1`])
     // The habit's fresh-take switch asks no AI here.
     expect(home.asked).toEqual([])
     await expect(act('quit-that.startCheckIn', { habit: '0000beef' })).rejects.toMatchObject({
@@ -100,7 +101,7 @@ describe('a button check-in', () => {
     await act('quit-that.startCheckIn', { habit: id })
     const preset = ids(home.raised[0]?.message.buttons)[2] ?? ''
     expect((await checkInPrompt.onButton({ key: id, button: preset }, home.ctx)).text).toMatch(
-      /^✅ Logged: your 1st today/,
+      /^✅ Logged Small 1 piece, your 1st today/,
     )
     // A later press of the switch closes the open one and sends a new check-in (core's cooldown
     // holds back a second press within 30 seconds: quit-that-button.test.ts).

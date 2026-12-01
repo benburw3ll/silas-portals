@@ -128,14 +128,15 @@ Optional, per habit, with no AI (`server/decay.ts`, #1362): an estimate of how m
 
 Core answers these without the assistant, so they cost no AI unless a fresh take is on or asked for.
 
-- **A habit's name or alias, sent alone:** the check-in. Case, spacing and end punctuation don't matter. Anything longer still goes to the assistant.
+- **A habit's name or alias, sent alone:** the check-in. Case, spacing and end punctuation don't matter. Anything longer still goes to the assistant. **A product's name or alias, sent alone,** opens its habit's check-in with that product first (#1361), when one product alone has it; still nothing is logged without a press.
 - **`/quit`:** every habit with today's count, as buttons. **`/quit <name>`:** that habit's check-in.
 - **`/quit easing <name>`**, or **"how is <name> going"** sent alone (a name or an alias; case, spacing and end punctuation don't matter): that habit's full easing summary. **`/quit easing`:** every habit's easing line, with a button each. "how is it going" is not claimed: it goes to the assistant.
-- **The check-in's buttons:** ✅ Having one, ⏳ I'll wait, ✨ Fresh take, and ↩ Undo after a log. A habit with presets gets a second row, one button per preset (`/quit had <habit id> <check-in id> <preset index>`). They carry ids and indexes only (`/quit had <habit id> <check-in id>`, `/quit undo <entry id>`), never names.
+- **The check-in's buttons:** ✅ Having one, ⏳ I'll wait, ✨ Fresh take, and ↩ Undo after a log. A habit with products gets them as buttons (#1361): up to 6, the most used in the last 30 days first, then the owner's order, three a row, each logging its default size once (`/quit had <habit id> <check-in id> p<product id>`); ✅ Having one logs the default product's default size. A button from before products, with a preset index, still logs: index n is the product with sort n. A size other than the default goes through Silas (`quit-that.logDose`). The buttons carry ids only (`/quit had <habit id> <check-in id>`, `/quit undo <entry id>`), never names.
+- **The logged reply** names the product, its size and dose, then the day: "✅ Logged Product A 500 ml: 160 mg, your 3rd today at 2:05 PM. Today: 340 of 400 mg." ("Today: 3 · 340 mg" with no limit).
 
 ## A button check-in
 
-A press of a Hue switch's button can bring a habit's check-in to Telegram (#512), the same one `/quit <name>` sends, with ✅ Having one, ⏳ I'll wait and the presets. Its decision logs once per check-in, through the same code as `/quit`'s buttons; there is no ✨ Fresh take (an alert's answer drops its buttons, and an automation asks no AI), and no ↩ Undo button (undo in the widget).
+A press of a Hue switch's button can bring a habit's check-in to Telegram (#512), the same one `/quit <name>` sends, with ✅ Having one, ⏳ I'll wait and the same product buttons (ids `had-<check-in id>-p<product id>`). Its decision logs once per check-in, through the same code as `/quit`'s buttons; there is no ✨ Fresh take (an alert's answer drops its buttons, and an automation asks no AI), and no ↩ Undo button (undo in the widget).
 
 1. On the Automations page, open **A button starts a check-in** (it ships off), pick the **Switch** (every Hue sensor is listed: pick the switch), its **Button** (1 to 4; 1 is the top one) and the **Habit**, then switch it on. With no switch or habit picked it can't be switched on, so nothing runs.
 2. Under Portal masters, set **Quit That**'s `quit-that.startCheckIn` to **Auto**. It ships Ask, and an Ask step waits for your OK, so without Auto a press does nothing you see.
