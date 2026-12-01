@@ -89,7 +89,7 @@ describe('habits', () => {
     ])
     const replanned = await call(updateHabit, { habit: a.id, plan: { goal: 1 } }, later)
     expect([replanned.plan, replanned.planStart]).toEqual([
-      { startLimit: 5, goal: 1, stepBy: 1, stepEveryDays: 7 },
+      { mode: 'step-down', startLimit: 5, goal: 1, stepBy: 1, stepEveryDays: 7 },
       '2026-03-10',
     ])
     await call(archiveHabit, { habit: 'habit b' })

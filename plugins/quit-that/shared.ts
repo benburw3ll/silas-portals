@@ -27,6 +27,18 @@ export const VERDICT_EMOJI: Record<z.output<typeof Verdict>, string> = {
   excessive: '🛑',
 }
 
+/** A habit tracked only has no verdict (#1357): the words and the mark it shows instead. */
+export const TRACKING_LABEL = 'Tracking only'
+export const TRACKING_EMOJI = '📊'
+
+/** A verdict's word, or "Tracking only" for none. */
+export const verdictLabel = (v: z.output<typeof Verdict> | null): string =>
+  v === null ? TRACKING_LABEL : VERDICT_LABEL[v]
+
+/** A verdict's mark, or the tracking one for none. */
+export const verdictEmoji = (v: z.output<typeof Verdict> | null): string =>
+  v === null ? TRACKING_EMOJI : VERDICT_EMOJI[v]
+
 /** "40 min", "2h", "2h 05m", "1 day", "3d 4h". */
 export function duration(minutes: number): string {
   const m = Math.max(0, Math.round(minutes))
@@ -95,10 +107,14 @@ export function benefitsFor(
 export const unitOf = (s: { limitBy: 'uses' | 'amount'; amountUnit: string | null }): string =>
   s.limitBy === 'amount' && s.amountUnit !== null ? ` ${s.amountUnit}` : ''
 
-/** Today against the plan: "4 of 5 today · drops to 4 on Mon, Nov 10" (the total, in amount mode). */
+/**
+ * Today against the plan: "4 of 5 today · drops to 4 on Mon, Nov 10" (the total, in amount mode),
+ * or "3 today · tracking only" with no limit (#1357).
+ */
 export function limitLine(s: StatusData): string {
   const { plan } = s
   const unit = unitOf(s)
+  if (plan.phase === 'tracking') return `${perDay(s.total)}${unit} today · tracking only`
   if (plan.phase === 'measuring') {
     const starts = plan.nextStepOn === null ? '' : ` · plan starts ${shortDay(plan.nextStepOn)}`
     return `${perDay(s.total)}${unit} today · measuring, day ${String(plan.measuringDay ?? 1)} of 7${starts}`

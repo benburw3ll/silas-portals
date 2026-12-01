@@ -63,7 +63,8 @@ import {
   perDay,
   shortDay,
   unitOf,
-  VERDICT_EMOJI,
+  verdictEmoji,
+  verdictLabel,
   VERDICT_LABEL,
 } from '../shared.ts'
 import { EvidenceLine, Research } from './evidence.tsx'
@@ -74,7 +75,8 @@ type Data = z.output<(typeof dashboard)['output']>
 type Row = Data['habits'][number]
 type HabitData = Row['habit']
 type StatusData = Row['status']
-type Plan = z.output<typeof PlanSettings>
+/** A plan as the forms edit it: a new one names no mode, so it is a step-down plan (#1357). */
+type Plan = z.input<typeof PlanSettings>
 type BenefitData = z.output<typeof Benefit>
 type PresetData = z.output<typeof Preset>
 type LimitByData = z.output<typeof LimitBy>
@@ -150,6 +152,7 @@ const daysText = (n: number) => (n === 1 ? '1 day' : `${String(n)} days`)
 
 /** The row's line under the name: "≤ 2 a day", "Measuring, day 3 of 7". */
 function rowLimit(s: StatusData): string {
+  if (s.plan.phase === 'tracking') return 'Tracking only'
   if (s.plan.phase === 'measuring' || s.plan.limit === null) {
     return `Measuring, day ${String(s.plan.measuringDay ?? 1)} of 7`
   }
@@ -518,6 +521,7 @@ function HabitRow({
 /** The plan under the bar: "Measuring, day 3 of 7", "Drops to 4 on Mon, Nov 10", "At your goal". */
 function planMeta(s: StatusData): string {
   const { plan } = s
+  if (plan.phase === 'tracking') return 'Tracking only: no limit'
   if (plan.phase === 'measuring') {
     const starts = plan.nextStepOn === null ? '' : ` · plan starts ${shortDay(plan.nextStepOn)}`
     return `Measuring your usual amount, day ${String(plan.measuringDay ?? 1)} of 7${starts}`
@@ -537,7 +541,8 @@ function HabitCard({ data }: { data: Row }) {
   const { page } = useWidgetPage()
   const [view, setView] = useState<'card' | 'check-in' | 'settings' | 'graphs'>('card')
   const { habit, status: s } = data
-  const tone = TONE[s.verdict]
+  // A habit tracked only has no verdict (#1357): a neutral tone.
+  const tone = s.verdict === null ? 'info' : TONE[s.verdict]
   const limit = s.plan.limit
   const filled =
     limit === null
@@ -556,7 +561,7 @@ function HabitCard({ data }: { data: Row }) {
       accent={tone}
       aside={
         <span style={{ fontSize: 11 }}>
-          {VERDICT_EMOJI[s.verdict]} {VERDICT_LABEL[s.verdict]}
+          {verdictEmoji(s.verdict)} {verdictLabel(s.verdict)}
         </span>
       }
     >
@@ -733,7 +738,7 @@ function CheckInPanel({ habit, onClose }: { habit: HabitData; onClose: () => voi
     body = (
       <>
         <p style={{ margin: '6px 0 2px' }}>
-          <b>{VERDICT_LABEL[s.verdict]}:</b> {s.reason}
+          {s.verdict !== null && <b>{VERDICT_LABEL[s.verdict]}:</b>} {s.reason}
         </p>
         {s.pacing !== null && <p style={{ margin: '2px 0' }}>{pacingLine(s.pacing)}</p>}
         {habit.easingLine && s.easing !== null && (

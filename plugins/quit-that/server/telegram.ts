@@ -25,7 +25,7 @@ import {
   pacingLine,
   perDay,
   unitOf,
-  VERDICT_EMOJI,
+  verdictEmoji,
   VERDICT_LABEL,
 } from '../shared.ts'
 import { freshTakeFor, FRESH_TIMEOUT_MS } from './ai.ts'
@@ -83,10 +83,11 @@ export function checkInText(
   showEasing = true,
 ): string {
   const lines = [
-    `${VERDICT_EMOJI[s.verdict]} **${s.name}** check-in`,
+    `${verdictEmoji(s.verdict)} **${s.name}** check-in`,
     limitLine(s),
     lastLine(s, timeZone),
-    `**${VERDICT_LABEL[s.verdict]}:** ${s.reason}`,
+    // A habit tracked only has no verdict (#1357): its reason alone.
+    s.verdict === null ? s.reason : `**${VERDICT_LABEL[s.verdict]}:** ${s.reason}`,
   ]
   if (s.pacing !== null) lines.push(pacingLine(s.pacing))
   if (showEasing && s.easing !== null) lines.push(easingLine(s.easing, { unit: unitOf(s) }))
@@ -227,6 +228,11 @@ export function loggedText(
     return `⏳ Waited out. That's ${urges} waited out today.${counting}`
   }
   const limit = s.plan.limit
+  if (s.plan.phase === 'tracking') {
+    // Tracking only (#1357): today's count (the total in amount mode), with no limit to say.
+    const total = s.limitBy === 'amount' ? `, ${perDay(s.total)}${unitOf(s)} today` : ''
+    return `✅ Logged: your ${ordinal(s.count)} today, at ${clock(at, timeZone)}${total}. Tracking only, so no limit.`
+  }
   if (s.limitBy === 'amount') {
     // The limit counts the amount: say today's total against it.
     const unit = unitOf(s)

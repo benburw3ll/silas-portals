@@ -251,7 +251,8 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
           createdDay,
           today,
           count,
-          goal: row.goal,
+          // A habit tracked only has no goal (#1357).
+          goal: row.planMode === 'track' ? null : row.goal,
           timeZone: ctx.owner().timeZone,
         })
       }),

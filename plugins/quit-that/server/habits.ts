@@ -49,11 +49,21 @@ type Plan = z.output<typeof PlanSettings>
 /** Some parts of a plan, as a partial zod input gives them: a missing part is undefined. */
 type PlanPatch = { [K in keyof Plan]?: Plan[K] | undefined }
 
-export const DEFAULT_PLAN: Plan = { startLimit: null, goal: 0, stepBy: 1, stepEveryDays: 7 }
+export const DEFAULT_PLAN: Plan = {
+  mode: 'step-down',
+  startLimit: null,
+  goal: 0,
+  stepBy: 1,
+  stepEveryDays: 7,
+}
 
-/** `base` with the parts the patch gives; null is a start limit ("measure first"), not a gap. */
+/**
+ * `base` with the parts the patch gives; null is a start limit ("measure first"), not a gap. The
+ * other parts stay while a habit is tracked only (#1357), so switching back restores them.
+ */
 function withPlan(base: Plan, patch: PlanPatch = {}): Plan {
   return {
+    mode: patch.mode ?? base.mode,
     startLimit: patch.startLimit === undefined ? base.startLimit : patch.startLimit,
     goal: patch.goal ?? base.goal,
     stepBy: patch.stepBy ?? base.stepBy,
@@ -127,12 +137,7 @@ export function toHabit(row: HabitRow): z.input<typeof Habit> {
     id: row.id,
     name: row.name,
     aliases: row.aliases,
-    plan: {
-      startLimit: row.startLimit,
-      goal: row.goal,
-      stepBy: row.stepBy,
-      stepEveryDays: row.stepEveryDays,
-    },
+    plan: planOf(row),
     planStart: row.planStart,
     benefits: row.benefits,
     freshAi: row.freshAi,
@@ -213,6 +218,18 @@ async function cleanNames(
   return { name: clean, aliases: kept }
 }
 
+/** A habit's plan settings, from its row. */
+export const planOf = (row: HabitRow): Plan => ({
+  mode: row.planMode,
+  startLimit: row.startLimit,
+  goal: row.goal,
+  stepBy: row.stepBy,
+  stepEveryDays: row.stepEveryDays,
+})
+
+/** A plan as the row's columns. */
+const planColumns = ({ mode, ...parts }: Plan) => ({ planMode: mode, ...parts })
+
 function checkPlan(plan: Plan): Plan {
   if (plan.startLimit !== null && plan.goal > plan.startLimit) {
     throw new ActionError('bad_plan', 'The goal must be at or below the starting limit.')
@@ -246,7 +263,7 @@ export async function create(
     id: newId(),
     ...names,
     sort: Math.max(0, ...list.map((h) => h.sort + 1)),
-    ...plan,
+    ...planColumns(plan),
     planStart: ctx.dayOf(),
     benefits: [],
     freshAi: false,
@@ -270,7 +287,12 @@ export async function create(
     ...(await presetWrites(ctx, own, presets)),
   ])
   ctx.log.info(
-    { habit: row.id, measuring: plan.startLimit === null, products: presets.length },
+    {
+      habit: row.id,
+      measuring: plan.startLimit === null,
+      tracking: plan.mode === 'track',
+      products: presets.length,
+    },
     'habit added',
   )
   changed(ctx, row.id)
@@ -304,9 +326,10 @@ export async function update(
       await cleanNames(ctx, input.name ?? row.name, input.aliases ?? row.aliases, row.id),
     )
   }
+  // A plan change, a switch to or from tracking only (#1357) too, restarts the plan from today.
   if (input.plan !== undefined) {
-    const plan = checkPlan(withPlan(toHabit(row).plan, input.plan))
-    Object.assign(next, plan, { planStart: ctx.dayOf() })
+    const plan = checkPlan(withPlan(planOf(row), input.plan))
+    Object.assign(next, planColumns(plan), { planStart: ctx.dayOf() })
   }
   // The waking window only paces the day: changing it keeps the plan and its start.
   const wakeChanged = input.wakeStart !== undefined || input.wakeEnd !== undefined
@@ -411,7 +434,8 @@ function daysFrom(row: HabitRow, list: readonly EntryRow[], from: string, to: st
     row,
   )
   const hadOn = (day: string) => totals.get(day) ?? 0
-  const plan = toHabit(row).plan
+  // A habit tracked only has no limit on any day (#1357).
+  const plan = planOf(row)
   return dayRange(from, to).map((day) => ({
     day,
     had: had.get(day) ?? 0,
@@ -426,7 +450,8 @@ const MAX_STREAK_DAYS = 366
 
 /**
  * The ended days in a row, up to today, at or under each day's limit: it stops at a day over its
- * limit, a day without one (measuring) or the plan's start. `list` covers the plan's start on.
+ * limit, a day without one (measuring, tracking only) or the plan's start. `list` covers the
+ * plan's start on.
  */
 function streakFrom(row: HabitRow, list: readonly EntryRow[], today: string): number {
   const yesterday = addDays(today, -1)
@@ -480,7 +505,7 @@ export async function statusOf(
     habit: {
       id: row.id,
       name: row.name,
-      plan: toHabit(row).plan,
+      plan: planOf(row),
       planStart: row.planStart,
       benefits: row.benefits,
       createdDay,
@@ -499,15 +524,16 @@ export async function statusOf(
   // Whether the pull is easing (#445), from the averages above, two weeks' gaps and the research.
   const easing = easingFor({ ...status, entries: list, now, createdDay, items: approved })
   const evidence = pickEvidence(approved, status.minutesSinceLast)
-  // The owner's numbers for the inspiring line and the fresh take (#446); no streak while measuring.
-  const measuring = status.plan.phase === 'measuring'
+  // The owner's numbers for the inspiring line and the fresh take (#446); no streak while
+  // measuring or tracking only (#1357): there is no limit to stay under.
+  const noLimit = status.plan.phase === 'measuring' || status.plan.phase === 'tracking'
   const facts = factsOf({
     status,
     longestGapThisWeek: easing.longestGapThisWeek,
     entries: list,
     now,
     // From the entries already read: they start at the plan's start, or earlier.
-    streakDays: measuring ? null : streakFrom(row, list, today),
+    streakDays: noLimit ? null : streakFrom(row, list, today),
   })
   // The check-in's "If you wait": the research, else this line, else the saved benefits.
   const inspiration = evidence === null ? pickLine(facts, row.recentLines) : null

@@ -1,5 +1,7 @@
 // Quit That's data migrations on a synthetic home from before them: the products migration
-// (#1356) makes each habit's presets its products, in order, and links the uses logged with them.
+// (#1356) makes each habit's presets its products, in order, and links the uses logged with them;
+// the plan-mode migration (#1357) keeps every existing habit on its step-down plan.
+import type { PluginContext } from '@silas/sdk'
 import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -34,17 +36,30 @@ const SEED_SQL = [
   entry(5, 'had', '3', "'Gone'"),
 ].join('\n')
 
+/** Runs `check` on a home seeded before the products migration, then migrated to now. */
+async function onOldHome(
+  check: (
+    run: (contract: { name: string }, input: unknown) => Promise<unknown>,
+    ctx: PluginContext,
+  ) => Promise<void>,
+): Promise<void> {
+  const dir = mkdtempSync(join(tmpdir(), 'quit-that-migrations-'))
+  cpSync(fileURLToPath(new URL('../migrations/', import.meta.url)), dir, { recursive: true })
+  mkdirSync(join(dir, SEED))
+  writeFileSync(join(dir, SEED, 'migration.sql'), SEED_SQL)
+  try {
+    const { ctx } = fakeContext({ now: NOW, db: testDb(pathToFileURL(`${dir}/`)) })
+    const run = async (contract: { name: string }, input: unknown) =>
+      await plugin.actions.find((a) => a.contract === contract)?.run(input, ctx)
+    await check(run, ctx)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
 describe('the products migration', () => {
   it('makes each preset a product in order, and keeps every amount while linking the uses', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'quit-that-products-'))
-    cpSync(fileURLToPath(new URL('../migrations/', import.meta.url)), dir, { recursive: true })
-    mkdirSync(join(dir, SEED))
-    writeFileSync(join(dir, SEED, 'migration.sql'), SEED_SQL)
-    try {
-      const { ctx } = fakeContext({ now: NOW, db: testDb(pathToFileURL(`${dir}/`)) })
-      const run = async (contract: { name: string }, input: unknown) =>
-        await plugin.actions.find((a) => a.contract === contract)?.run(input, ctx)
-
+    await onOldHome(async (run, ctx) => {
       const a = products.output.parse(await run(products, { habit: 'Habit A' }))
       expect(a.products.map((p) => [p.name, p.sizeUnit, p.sizes, p.basis])).toEqual([
         ['Small', 'piece', [{ size: 1, name: null, dose: 1, ownDose: false }], 'owner'],
@@ -69,8 +84,20 @@ describe('the products migration', () => {
         [null, null, null, null],
         ['Gone', 3, null, null],
       ])
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
+    })
+  })
+})
+
+describe('the plan-mode migration', () => {
+  it('reads an existing habit as a step-down plan, its plan unchanged', async () => {
+    await onOldHome(async (run) => {
+      const d = dashboard.output.parse(await run(dashboard, {}))
+      const a = d.habits.find((h) => h.habit.id === 'aaaa0001')
+      expect([a?.habit.plan, a?.habit.planStart, a?.status.plan.phase]).toEqual([
+        { mode: 'step-down', startLimit: 5, goal: 0, stepBy: 1, stepEveryDays: 7 },
+        '2026-02-20',
+        'stepping',
+      ])
+    })
   })
 })

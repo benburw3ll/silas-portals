@@ -66,9 +66,10 @@ export function seriesDays(
 /**
  * A least-squares line through the non-empty averages of `days` (the last is today). Falling when
  * its slope is below 0; then `goalOn` is the first day from today the line is at or under the goal,
- * when that is within a year.
+ * when that is within a year. A habit tracked only (#1357) has no goal: the line still says
+ * whether the average falls, and `goalOn` is null.
  */
-export function trendOf(days: readonly SeriesDay[], goal: number): SeriesOut['trend'] {
+export function trendOf(days: readonly SeriesDay[], goal: number | null): SeriesOut['trend'] {
   const flat: SeriesOut['trend'] = { falling: false, perDay: null, goal, goalOn: null }
   const points = days.flatMap((d, x) => (d.avg7 === null ? [] : [{ x, y: d.avg7 }]))
   const today = days.at(-1)?.day
@@ -81,6 +82,7 @@ export function trendOf(days: readonly SeriesDay[], goal: number): SeriesOut['tr
   const raw = sxx === 0 ? 0 : sxy / sxx
   const slope = Math.abs(raw) < FLAT ? 0 : raw
   if (slope >= 0) return { ...flat, perDay: slope }
+  if (goal === null) return { falling: true, perDay: slope, goal, goalOn: null }
   const atToday = my + slope * (days.length - 1 - mx)
   const ahead = atToday <= goal ? 0 : Math.ceil((atToday - goal) / -slope)
   return {
@@ -120,7 +122,8 @@ export function buildSeries(args: {
   createdDay: string
   today: string
   count: number
-  goal: number
+  /** The plan's goal; null for a habit tracked only. */
+  goal: number | null
   timeZone: string
 }): SeriesOut {
   const days = seriesDays(args.rows, args.createdDay, args.count)

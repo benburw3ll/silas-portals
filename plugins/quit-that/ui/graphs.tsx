@@ -57,6 +57,8 @@ export function trendLine(s: SeriesData): string {
       : 'Not yet falling.'
   }
   const falling = `Falling about ${rate(trend.perDay)} a day`
+  // A habit tracked only has no goal to reach (#1357).
+  if (trend.goal === null) return `${falling}.`
   const goal = `the goal of ${String(trend.goal)}`
   if (trend.goalOn === null) return `${falling}; ${goal} is over a year away at this rate.`
   if (trend.goalOn === today) return `${falling}; the trend is at ${goal} already.`

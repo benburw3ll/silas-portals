@@ -27,6 +27,9 @@ const habitName = async (ctx: PluginContext, ref: string) =>
 /** "start at 10 a day, down by 1 every 7 days, goal 0 a day", for the parts given. */
 function planWords(plan: Plan): string {
   const parts: string[] = []
+  if (plan.mode !== undefined) {
+    parts.push(plan.mode === 'track' ? 'track only, no limit' : 'a step-down plan')
+  }
   if (plan.startLimit !== undefined) {
     parts.push(
       plan.startLimit === null

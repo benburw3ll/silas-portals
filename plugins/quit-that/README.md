@@ -22,7 +22,7 @@ It is a new plugin, not a port of a v0.1 widget. It uses the Glass family.
 - **The last row,** "Add a habit", opens the new habit form.
 - **One-line words** (`compact`, #295; nothing draws them since ADR-0039, when the rail's `line` glance took that place): the longest streak, and the first habit's count today ("Habit A · 3 today").
 
-**The streak** (`status.streakDays` in `quit-that.dashboard`) is the number of ended days in a row, up to today, at or under each day's limit. It is 0 while measuring, stops at a day over its limit, and doesn't count days before the plan started, so a new plan starts a new streak. Today counts once it ends.
+**The streak** (`status.streakDays` in `quit-that.dashboard`) is the number of ended days in a row, up to today, at or under each day's limit. It is 0 while measuring or tracking only, stops at a day over its limit, and doesn't count days before the plan started, so a new plan starts a new streak. Today counts once it ends.
 
 ## Graphs
 
@@ -46,6 +46,10 @@ Each habit has a plan, worked out from the plan and the history alone (`server/p
 - **Holds:** a step is held, keeping the limit, when the limit was passed on more than 2 days of the period that just ended.
 - Changing a plan restarts it from today. The history stays.
 
+### Track only
+
+A habit can be tracked only, for knowing rather than cutting down (`plan.mode`: `step-down` by default, or `track`; #1357): each day's count and total, the history and the averages, with no limit, verdict, pacing or step-down. Its phase is `tracking`; its limit is null every day (in the history, the graphs and `quit-that.logged`, whose `overLimit` stays false); its streak is 0; the graphs' trend still says whether the average falls, with no goal. The other plan fields are kept unused, so switching back to `step-down` restores them; a switch either way restarts the plan from today, as a plan change does. Add one with `plan: { mode: "track" }`; a limit comes later by asking Silas for a plan (`mode: "step-down"` with a start limit, or a measured week). Every habit from before keeps its step-down plan.
+
 ## The verdict
 
 `server/pattern.ts`, one of:
@@ -59,9 +63,11 @@ Each habit has a plan, worked out from the plan and the history alone (`server/p
 
 Averages skip days before the habit was added, and need 3 days of history.
 
+A habit tracked only has no verdict (`verdict` is null in the status and the log's result): its reason says what it counts ("Tracking only: 3 today; 2.4 a day this week."), and the check-in, Telegram's check-in and logged reply and the fresh take's prompt show that reason instead of a verdict line.
+
 ## Pacing
 
-`server/pacing.ts`, with no AI: how to spread today's uses left across the waking time left. `status.pacing` is null while measuring.
+`server/pacing.ts`, with no AI: how to spread today's uses left across the waking time left. `status.pacing` is null while measuring or tracking only.
 
 - **The waking day:** each habit's `wakeStart` and `wakeEnd`, in minutes after midnight in the owner's day (07:00 to 23:00 by default). The widget's settings call them "Day starts" and "Day ends". Changing them keeps the plan and its start.
 - **The target gap** is the waking time left divided by the uses left under today's limit; while the daily average is falling, never below the usual gap.

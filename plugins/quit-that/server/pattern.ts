@@ -3,15 +3,16 @@
 // - measuring: the plan's baseline week;
 // - excessive: one more now would go over today's limit;
 // - cutting down: under the limit, and the daily average is below the week before's;
-// - moderation: under the limit, but the average isn't dropping.
+// - moderation: under the limit, but the average isn't dropping;
+// - none for a habit tracked only (#1357): the reason gives today and the week's average.
 // The limit counts uses, or the amounts logged (amount.ts); `count` is always the uses.
 import type { z } from 'zod'
-import type { Benefit, PlanSettings, Status } from '../contract.ts'
+import type { Benefit, Status } from '../contract.ts'
 import { benefitsFor, perDay, unitOf } from '../shared.ts'
 import { stepOf, tidy, totalsByDay } from './amount.ts'
 import { addDays, dayRange } from './days.ts'
 import { pacingFor } from './pacing.ts'
-import { planFor } from './plan.ts'
+import { planFor, type PlanInput } from './plan.ts'
 
 export interface EntryRow {
   kind: 'had' | 'waited'
@@ -26,7 +27,7 @@ export interface EntryRow {
 export interface HabitInput {
   id: string
   name: string
-  plan: z.output<typeof PlanSettings>
+  plan: PlanInput
   planStart: string
   benefits: z.output<typeof Benefit>[]
   /** The owner's day the habit was added: averages never count days before it. */
@@ -99,7 +100,12 @@ export function habitStatus(args: {
   let verdict: z.output<typeof Status>['verdict']
   let reason: string
   const limit = plan.limit
-  if (plan.phase === 'measuring' || limit === null) {
+  if (plan.phase === 'tracking') {
+    // Tracking only: no verdict, the numbers plainly.
+    verdict = null
+    const week = avg7 === null ? '' : `; ${perDay(avg7)}${unit} a day this week`
+    reason = `Tracking only: ${perDay(total)}${unit} today${week}.`
+  } else if (plan.phase === 'measuring' || limit === null) {
     verdict = 'measuring'
     reason = `Measuring your usual amount: day ${String(plan.measuringDay ?? 1)} of 7. Your first daily limit comes from this week's average.`
   } else if (tidy(total + step) > limit) {

@@ -56,7 +56,13 @@ export const Benefit = z.object({
   text: z.string().min(1).max(200),
 })
 
-export const PlanSettings = z.object({
+/** A step-down plan, or tracking only: counts with no limit, verdict or pacing (#1357). */
+export const PlanMode = z.enum(['step-down', 'track'])
+const PlanModeSetting = PlanMode.describe(
+  '"step-down" (the default): a daily limit that steps down to the goal; "track": tracking only, counts and averages with no limit, verdict or pacing. A switch either way restarts the plan from today, and the other parts are kept for switching back.',
+)
+
+const PLAN_PARTS = {
   startLimit: z
     .number()
     .int()
@@ -74,7 +80,14 @@ export const PlanSettings = z.object({
     .describe('The daily limit the plan steps down to; 0 means quitting.'),
   stepBy: z.number().int().min(1).max(20).describe('How much the daily limit drops at each step.'),
   stepEveryDays: z.number().int().min(1).max(60).describe('Days between steps.'),
-})
+}
+
+export const PlanSettings = z.object({ mode: PlanModeSetting.default('step-down'), ...PLAN_PARTS })
+/**
+ * Some parts of a plan, as addHabit and updateHabit take them: no default for the mode, so a
+ * change of another part never switches it.
+ */
+const PlanPatch = z.object({ mode: PlanModeSetting, ...PLAN_PARTS }).partial()
 
 /** Minutes after midnight in the owner's day, for the waking window pacing spreads uses across. */
 const MinuteOfDay = z.number().int().min(0).max(1440)
@@ -239,8 +252,9 @@ const Potency = z
   )
 
 export const PlanState = z.object({
-  phase: z.enum(['measuring', 'stepping', 'goal']),
-  /** Today's limit; null while measuring. */
+  /** tracking: a habit tracked only, with no limit (#1357). */
+  phase: z.enum(['measuring', 'stepping', 'goal', 'tracking']),
+  /** Today's limit; null while measuring or tracking. */
   limit: Count.nullable(),
   /** Day n of the baseline week, while measuring. */
   measuringDay: z.number().int().min(1).nullable(),
@@ -360,10 +374,11 @@ export const Status = z.object({
   /** Daily average over the 7 days before today, and the 7 before those (null with too few days). */
   avg7: z.number().nullable(),
   prevAvg7: z.number().nullable(),
-  verdict: Verdict,
-  /** One line with the numbers behind the verdict. */
+  /** None for a habit tracked only (#1357): its reason says so. */
+  verdict: Verdict.nullable(),
+  /** One line with the numbers behind the verdict, or what a habit tracked only counts. */
   reason: z.string(),
-  /** How long to wait to stay on pace today; null while measuring. */
+  /** How long to wait to stay on pace today; null while measuring or tracking. */
   pacing: Pacing.nullable(),
   /** Today's total in the habit's unit; equal to `count` when the limit counts uses. */
   total: z.number().min(0),
@@ -398,7 +413,7 @@ export const MAX_UNDOABLE = 5
 export const habits = defineAction({
   name: 'quit-that.habits',
   description:
-    "Quit That widget (habits the owner is quitting or cutting down on, each with a step-down daily limit): every habit with today's count and limit, the last use, a verdict (measuring, moderation, cutting down or excessive), whether its pull is easing and the entries quit-that.undo can still take back. Use for questions about these habits.",
+    "Quit That widget (habits the owner is quitting or cutting down on, each with a step-down daily limit or tracked only): every habit with today's count and limit, the last use, a verdict (measuring, moderation, cutting down or excessive; none for a habit tracked only, whose reason says so), whether its pull is easing and the entries quit-that.undo can still take back. Use for questions about these habits.",
   input: z.object({}),
   output: z.object({
     today: Day,
@@ -432,7 +447,8 @@ export const LogResult = z.object({
   count: Count,
   waited: Count,
   limit: Count.nullable(),
-  verdict: Verdict,
+  /** None for a habit tracked only (#1357). */
+  verdict: Verdict.nullable(),
   /** Today's total in the habit's unit; equal to `count` when the limit counts uses. */
   total: z.number().min(0),
 })
@@ -520,7 +536,8 @@ export const Series = z.object({
     falling: z.boolean(),
     /** The average's change a day, negative when falling; null with under 7 averages. */
     perDay: z.number().nullable(),
-    goal: Count,
+    /** The plan's goal; null for a habit tracked only (#1357). */
+    goal: Count.nullable(),
     /** The day the line reaches the goal at this rate, within a year; null when not falling. */
     goalOn: Day.nullable(),
   }),
@@ -546,14 +563,12 @@ export const addHabit = defineAction({
   name: 'quit-that.addHabit',
   label: 'Start tracking a habit',
   description:
-    'Quit That: start tracking a habit to quit or cut down on. By default its plan measures a baseline week, then drops the daily limit by 1 every 7 days down to 0. Its benefits list is drafted in the widget.',
+    'Quit That: start tracking a habit to quit or cut down on. By default its plan measures a baseline week, then drops the daily limit by 1 every 7 days down to 0. A habit can be tracked only, with no limit, verdict or pacing (plan: { mode: "track" }); a limit is added later with a plan (mode "step-down" and a start limit, or a measured week). Its benefits list is drafted in the widget.',
   input: z
     .object({
       name: Name.describe("The habit's name, as the owner says it."),
       aliases: Aliases.optional(),
-      plan: PlanSettings.partial()
-        .optional()
-        .describe('Any part of the plan; the rest is default.'),
+      plan: PlanPatch.optional().describe('Any part of the plan; the rest is default.'),
       wakeStart: WakeStart.optional(),
       wakeEnd: WakeEnd.optional(),
       amountUnit: AmountUnit.optional(),
@@ -570,15 +585,15 @@ export const updateHabit = defineAction({
   name: 'quit-that.updateHabit',
   label: 'Change a habit',
   description:
-    'Quit That: rename a habit, change its aliases, switch its fresh AI take or its easing line on every check-in, change its plan, change the waking day its pacing spreads uses across, or set its amount unit, presets and what the limit counts, or switch the cue before its usual hours. A plan change, or a change of what the limit counts, restarts the plan from today; the history stays. The waking day, the unit, the presets, the easing line and the cue keep the plan.',
+    'Quit That: rename a habit, change its aliases, switch its fresh AI take or its easing line on every check-in, change its plan, change the waking day its pacing spreads uses across, or set its amount unit, presets and what the limit counts, or switch the cue before its usual hours. A habit can be tracked only (plan: { mode: "track" }), with no limit; a limit is added later with a plan (mode "step-down" and a start limit, or startLimit null to measure a week first). A plan change, or a change of what the limit counts, restarts the plan from today; the history stays. The waking day, the unit, the presets, the easing line and the cue keep the plan.',
   input: z
     .object({
       habit: HabitRef,
       name: Name.optional().describe('A new name.'),
       aliases: Aliases.optional(),
-      plan: PlanSettings.partial()
-        .optional()
-        .describe('The parts of the plan to change; the plan restarts from today.'),
+      plan: PlanPatch.optional().describe(
+        'The parts of the plan to change; the plan restarts from today.',
+      ),
       freshAi: z
         .boolean()
         .optional()
@@ -892,7 +907,7 @@ export const logged = defineEvent({
     at: At,
     /** The day's total after this entry, in what the limit counts (uses or the amount, #1067). */
     count: z.number().min(0),
-    /** The day's limit under the habit's plan; null with none (a baseline day). */
+    /** The day's limit under the habit's plan; null with none (a baseline day, or tracked only). */
     limit: z.number().min(0).nullable(),
     /** True only on the entry that took `count` past `limit`; never on an urge waited out. */
     overLimit: z.boolean(),

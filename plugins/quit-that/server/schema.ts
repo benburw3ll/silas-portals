@@ -38,6 +38,13 @@ export const habits = sqliteTable('quit_that_habits', {
   /** Other words that, sent alone to the bot, start a check-in. */
   aliases: text('aliases', { mode: 'json' }).$type<string[]>().notNull(),
   sort: integer('sort').notNull(),
+  /**
+   * The plan's mode (#1357): a step-down plan, or tracking only with no limit, whose other plan
+   * fields are kept unused so switching back restores them.
+   */
+  planMode: text('plan_mode', { enum: ['step-down', 'track'] })
+    .notNull()
+    .default('step-down'),
   /** The first daily limit; null measures a baseline week first. */
   startLimit: integer('start_limit'),
   goal: integer('goal').notNull(),

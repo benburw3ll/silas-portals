@@ -70,13 +70,18 @@ export function freshRequest(s: z.output<typeof Status>, facts: Facts): AiReques
   // In amount mode the numbers are the day's total, in the habit's unit.
   const unit = unitOf(s)
   const limit =
-    plan.phase === 'measuring'
-      ? 'none yet (measuring their usual amount this week)'
-      : `${String(plan.limit ?? 0)}${unit}`
+    plan.phase === 'tracking'
+      ? 'none (they track it only, with no limit)'
+      : plan.phase === 'measuring'
+        ? 'none yet (measuring their usual amount this week)'
+        : `${String(plan.limit ?? 0)}${unit}`
   const lines = [
     `Habit: ${s.name}`,
     `Today so far: ${perDay(s.total)}${unit}; today's limit: ${limit}`,
-    `Verdict: ${VERDICT_LABEL[s.verdict]} (${s.reason})`,
+    // A habit tracked only has no verdict (#1357): its reason instead.
+    s.verdict === null
+      ? `Where they stand: ${s.reason}`
+      : `Verdict: ${VERDICT_LABEL[s.verdict]} (${s.reason})`,
     ...(s.minutesSinceLast === null ? ['Since the last one: nothing logged yet'] : []),
     `Urges waited out today: ${String(s.waited)}`,
     // The same facts the check-in's inspiring line is built from (#446).
