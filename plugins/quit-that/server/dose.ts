@@ -371,33 +371,73 @@ async function queueLookup(
     size = 1
     sizeUnit ??= 'piece'
   }
-  const open = await ctx.db
-    .select()
-    .from(lookups)
-    .where(and(eq(lookups.habitId, row.id), inArray(lookups.status, ['queued', 'running'])))
-  const same = open.find((l) => l.productId === null && normalize(l.name) === normalize(name))
-  const l =
-    same ??
-    (
-      await ctx.db
-        .insert(lookups)
-        .values({
-          habitId: row.id,
-          productId: null,
-          name,
-          size,
-          sizeName,
-          sizeUnit,
-          uses: input.uses,
-          at: input.at.toISOString(),
-          day: ctx.dayOf(input.at),
-          status: 'queued',
-          createdAt: ctx.now().toISOString(),
-        })
-        .returning()
-    )[0]
-  if (l === undefined) throw new Error('the insert returned no row')
-  if (same === undefined) {
+  // The habit's waiting lookups of this name: one still looking answers again; one with its
+  // answer in (found, or failed and unanswered) is copied for this use with no AI call.
+  const open = (await waitingRows(ctx, row.id)).filter(
+    (l) => l.productId === null && normalize(l.name) === normalize(name),
+  )
+  const looking = open.find((l) => l.status === 'queued' || l.status === 'running')
+  const answered = open.filter((l) => l.status === 'found' || l.status === 'failed').at(-1)
+  const had = {
+    habitId: row.id,
+    productId: null,
+    name,
+    size,
+    sizeName,
+    sizeUnit,
+    uses: input.uses,
+    at: input.at.toISOString(),
+    day: ctx.dayOf(input.at),
+    createdAt: ctx.now().toISOString(),
+  }
+  let l = looking
+  if (l === undefined && answered !== undefined) {
+    // The same figure and source, refigured for this size; nothing paid twice.
+    const copy = {
+      ...had,
+      status: answered.status,
+      concentration: answered.concentration,
+      potencyPercent: answered.potencyPercent,
+      effects: answered.effects,
+      sourceTitle: answered.sourceTitle,
+      sourceUrl: answered.sourceUrl,
+      sourceYear: answered.sourceYear,
+      reason: answered.reason,
+      usd: 0,
+    }
+    const dose =
+      size === answered.size && sizeUnit === answered.sizeUnit
+        ? answered.dose
+        : lookupDose({ ...answered, ...copy, dose: null }, row.amountUnit)
+    ;[l] = await ctx.db
+      .insert(lookups)
+      .values({ ...copy, dose })
+      .returning()
+    if (l === undefined) throw new Error('the insert returned no row')
+    ctx.log.info(
+      { habit: row.id, lookup: l.id, from: answered.id, status: l.status },
+      'lookup copied',
+    )
+    await tellLookup(ctx, l, row)
+    if (l.status === 'found' && l.size !== null && l.sizeUnit !== null && l.dose !== null) {
+      return {
+        status: 'confirm',
+        habitId: row.id,
+        lookupId: l.id,
+        product: l.name,
+        size: l.size,
+        sizeUnit: l.sizeUnit,
+        dose: l.dose,
+        scaledFrom: null,
+        uses: l.uses,
+      }
+    }
+  } else if (l === undefined) {
+    ;[l] = await ctx.db
+      .insert(lookups)
+      .values({ ...had, status: 'queued' })
+      .returning()
+    if (l === undefined) throw new Error('the insert returned no row')
     ctx.log.info({ habit: row.id, lookup: l.id }, 'lookup queued')
     changed(ctx, row.id)
   }
@@ -480,13 +520,22 @@ export async function settle(
       `No figure was found for ${named(l)}: give the dose for one${unit === null ? '' : `, in ${unit}`}.`,
     )
   }
-  if (l.productId === null) await checkTaken(ctx, new Set([normalize(l.name)]), null)
+  // A new product the habit has saved since (another lookup of it answered first) is logged
+  // against that product at this size, the size added as a confirm adds it; any other name
+  // another habit or product holds is refused before anything moves.
+  let target = l
+  if (l.productId === null) {
+    const key = normalize(l.name)
+    const saved = (await productsOf(ctx, [row.id])).find((p) => normalize(p.name) === key)
+    if (saved === undefined) await checkTaken(ctx, new Set([key]), null)
+    else target = { ...l, productId: saved.id }
+  }
   // Only the call that moves it from waiting logs; the figure is the owner's or the one found.
   if (!(await claim(ctx, l.id, own ? WAITING : ['found'], 'logged'))) {
     return await unchanged(answeredText((await lookupOf(ctx, l.id)).status))
   }
   try {
-    const logged = await logSettled(ctx, row, l, {
+    const logged = await logSettled(ctx, row, target, {
       size,
       dose: input.dose,
       potency: input.potencyPercent,
@@ -683,4 +732,68 @@ export async function expireLookups(ctx: PluginContext): Promise<number> {
     for (const habitId of new Set(gone.map((l) => l.habitId))) changed(ctx, habitId)
   }
   return gone.length
+}
+
+/** Why a lookup failed, as its `reason` keeps it. */
+export const REASONS = ['not_found', 'bad_reply', 'caps', 'blocked', 'stopped'] as const
+export type Reason = (typeof REASONS)[number]
+
+/** "Couldn't find a figure …: why." */
+const WHY: Readonly<Record<Reason, string>> = {
+  not_found: 'no source found',
+  bad_reply: "the answer couldn't be used",
+  caps: 'the AI budget has no room for it now',
+  blocked: "the AI can't be asked for it",
+  stopped: 'the lookup stopped before it finished',
+}
+
+/** A link on its own line, kept plain under core's Markdown. */
+const plainLink = (url: string): string => url.replace(/\*/g, '%2A').replace(/`/g, '%60')
+
+/** The alert for a figure found: the figure, the source's host and year, the link on its own line. */
+export function foundText(l: LookupRow, unit: string | null): string {
+  const host = l.sourceUrl === null ? null : new URL(l.sourceUrl).hostname
+  const year = l.sourceYear === null ? '' : `, ${String(l.sourceYear)}`
+  const from = host === null ? 'no source could be checked' : `source: ${host}${year}`
+  const link = l.sourceUrl === null ? [] : [plainLink(l.sourceUrl)]
+  if (l.potencyPercent !== null) {
+    const dose = lookupDose(l, unit)
+    const serving =
+      l.size === null || dose === null
+        ? `. Reply with the size you had${l.sizeUnit === null ? '' : `, in ${l.sizeUnit}`}, to log it.`
+        : `; ${l.sizeName === null ? '' : `a ${l.sizeName} of `}${sizeWords(l.size, l.sizeUnit, null)} is ${doseWords(dose, unit)}. Log it?`
+    return [`**${l.name}**: ${perDay(l.potencyPercent)} % (${from})${serving}`, ...link].join('\n')
+  }
+  return [`**${named(l)}**: ${doseWords(l.dose ?? 0, unit)} (${from}). Log it?`, ...link].join('\n')
+}
+
+/** The alert for a lookup that failed: why, and the owner's own figure offered. */
+export function failedText(l: LookupRow, row: Pick<HabitRow, 'amountUnit' | 'byPotency'>): string {
+  const why =
+    WHY[
+      (REASONS as readonly string[]).includes(l.reason ?? '') ? (l.reason as Reason) : 'bad_reply'
+    ]
+  const one = l.size === null ? 'one' : `one ${sizeWords(l.size, l.sizeUnit, null)}`
+  const unit = row.amountUnit ?? 'figure'
+  const ask = row.byPotency
+    ? `Reply with its potency in %, or the ${unit} for ${one}, to log it.`
+    : `Reply with the ${unit} for ${one} to log it.`
+  return `Couldn't find a figure for ${named(l)}: ${why}. ${ask}`
+}
+
+/** The alert's buttons: Log it only with a figure and a size to log; ✖ Cancel always. */
+function buttonsOf(l: LookupRow, unit: string | null): AlertButton[][] {
+  if (l.status === 'failed') return [[{ text: '✖ Cancel', id: `cancel-${String(l.id)}` }]]
+  return confirmButtons(l.id, lookupDose(l, unit) !== null)
+}
+
+/** Raises a lookup's alert, keyed by its id, with the confirm's buttons (#1363). */
+export async function tellLookup(ctx: PluginContext, l: LookupRow, row: HabitRow): Promise<void> {
+  const text = l.status === 'failed' ? failedText(l, row) : foundText(l, row.amountUnit)
+  const sent = await ctx.alerts.raise(confirmDose, String(l.id), {
+    text,
+    buttons: buttonsOf(l, row.amountUnit),
+  })
+  ctx.log.info({ lookup: l.id, status: l.status, alert: sent }, 'lookup told')
+  changed(ctx, row.id)
 }

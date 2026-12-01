@@ -22,7 +22,7 @@ import {
 } from '../contract.ts'
 import { confirmDose } from '../server/dose.ts'
 import { quitThatPlugin } from '../server/index.ts'
-import { runNextLookup } from '../server/lookup.ts'
+import { checkedSource, runNextLookup } from '../server/lookup.ts'
 import { lookups } from '../server/schema.ts'
 
 const T0 = new Date('2026-03-04T12:00:00.000Z')
@@ -169,6 +169,46 @@ describe('looking a new product up', () => {
     await queue('Product D', 'Habit A', 1, 'piece')
     await runNextLookup(make(ai({ dose: 100_001 })).ctx)
     expect((await waiting()).map((l) => l.status)).toEqual(['found', 'failed'])
+  })
+})
+
+describe('a lookup’s source and a second use (the security review)', () => {
+  it('keeps only a link the search itself returned, at most 300 characters', () => {
+    expect(checkedSource(PAGE.url, [PAGE])).toEqual({
+      url: PAGE.url,
+      host: 'example.com',
+      title: 'Example page',
+    })
+    // The search's site, but a path it never returned.
+    expect(checkedSource('https://example.com/do-this-now', [PAGE])).toBeNull()
+    const long = `https://example.com/${'a'.repeat(300)}`
+    expect(checkedSource(long, [{ url: long, title: null }])).toBeNull()
+  })
+
+  it('copies a found figure for another use with no AI call, and logs both against one product', async () => {
+    const { make, call, queue, ai } = setup()
+    await call(addHabit, { name: 'Habit A', amountUnit: 'mg' })
+    const first = await queue('Product B', 'Habit A', 330, 'ml')
+    const f = make(ai({ dose: 110, sourceUrl: PAGE.url, sourceYear: 2025 }))
+    await runNextLookup(f.ctx)
+    const calls = f.asked.length
+    const again = { product: 'Product B', habit: 'Habit A', size: 330, sizeUnit: 'ml', at: HAD_AT }
+    const second = await call(logDose, again, f.ctx)
+    expect(second).toMatchObject({ status: 'confirm', dose: 110, scaledFrom: null })
+    const id = second.status === 'confirm' ? second.lookupId : 0
+    expect(f.asked.length).toBe(calls)
+    expect(f.raised.map((r) => r.key)).toEqual([String(first), String(id)])
+    expect(f.raised[1]?.message.text).toBe(f.raised[0]?.message.text)
+    for (const key of [first, id]) {
+      const press = await confirmDose.onButton(
+        { key: String(key), button: `log-${String(key)}` },
+        f.ctx,
+      )
+      expect(press.text).toBe('Logged Product B 330 ml: 110 mg.')
+    }
+    expect(
+      (await call(catalog, { habit: 'Habit A' })).products.map((p) => [p.name, p.uses30]),
+    ).toEqual([['Product B', 2]])
   })
 })
 

@@ -17,21 +17,15 @@ import {
   type AiReply,
   type AiSource,
   type AiUsageStatus,
-  type AlertButton,
   type PluginAi,
   type PluginContext,
 } from '@silas/sdk'
 import { and, asc, eq, isNull, lt, or } from 'drizzle-orm'
 import { z } from 'zod'
 import { perDay } from '../shared.ts'
-import {
-  confirmButtons,
-  confirmDose,
-  doseWords,
-  lookupDose,
-  sizeWords,
-  type LookupRow,
-} from './dose.ts'
+import { lookupDose, tellLookup, type LookupRow, type Reason } from './dose.ts'
+
+export { REASONS, type Reason } from './dose.ts'
 import { changed, habitsByIds, type HabitRow } from './habits.ts'
 import { lookups } from './schema.ts'
 import { massFactor } from './units.ts'
@@ -50,15 +44,13 @@ export const STUCK_MS = 15 * 60_000
 /** What a lookup keeps of a source's effects text, its title and the reply it reads. */
 const MAX_EFFECTS = 300
 const MAX_TITLE = 200
+/** The longest source link kept: the alert stays far under Telegram's 4,096 characters. */
+const MAX_LINK = 300
 const MAX_NOTE = 4_000
 const MAX_SOURCES = 10
 /** The most a dose of one may be, as an amount logged may. */
 const MAX_DOSE = 100_000
 const SOURCE = 'core:quit-that'
-
-/** Why a lookup failed, as its `reason` keeps it. */
-export const REASONS = ['not_found', 'bad_reply', 'caps', 'blocked', 'stopped'] as const
-export type Reason = (typeof REASONS)[number]
 
 /** The refusals that mean the AI may not be asked at all: consent kept back, or no key. */
 const BLOCKED = new Set(['class_blocked', 'ai_not_configured', 'ai_key_invalid', 'no_ai'])
@@ -167,21 +159,13 @@ export function checkedSource(
   }
   const u = url === null ? null : parse(url)
   if (u?.protocol !== 'https:' || u.username !== '' || u.password !== '') return null
-  const host = u.hostname.toLowerCase()
-  const seen = sources.flatMap((s) => {
-    const x = parse(s.url)
-    return x?.protocol === 'https:'
-      ? [{ host: x.hostname.toLowerCase(), href: x.href, title: s.title }]
-      : []
-  })
-  if (!seen.some((s) => host === s.host || host.endsWith(`.${s.host}`))) return null
+  // Exactly a page the search returned, never a path the model wrote on a returned site: the
+  // alert shows the link, and Silas reads a sent alert in its next turn.
+  const page = sources.find((s) => parse(s.url)?.href === u.href)
+  if (page === undefined || u.href.length > MAX_LINK) return null
   // The title is the search's own for that page, never one the model wrote.
-  const title = seen.find((s) => s.href === u.href)?.title ?? null
-  return {
-    url: u.href,
-    host,
-    title: title === null ? null : noLinks(title).slice(0, MAX_TITLE) || null,
-  }
+  const title = page.title === null ? '' : noLinks(page.title).slice(0, MAX_TITLE)
+  return { url: u.href, host: u.hostname.toLowerCase(), title: title === '' ? null : title }
 }
 
 /** What a lookup found, checked: a figure in range, or why not. */
@@ -275,72 +259,6 @@ async function lookUp(
   }
 }
 
-/** "Couldn't find a figure …: why." */
-const WHY: Readonly<Record<Reason, string>> = {
-  not_found: 'no source found',
-  bad_reply: "the answer couldn't be used",
-  caps: 'the AI budget has no room for it now',
-  blocked: "the AI can't be asked for it",
-  stopped: 'the lookup stopped before it finished',
-}
-
-/** A product and its size as the alert says them. */
-const named = (l: LookupRow): string => {
-  const size = sizeWords(l.size, l.sizeUnit, l.sizeName)
-  return size === '' ? l.name : `${l.name} ${size}`
-}
-
-/** A link on its own line, kept plain under core's Markdown. */
-const plainLink = (url: string): string => url.replace(/\*/g, '%2A').replace(/`/g, '%60')
-
-/** The alert for a figure found: the figure, the source's host and year, the link on its own line. */
-export function foundText(l: LookupRow, unit: string | null): string {
-  const host = l.sourceUrl === null ? null : new URL(l.sourceUrl).hostname
-  const year = l.sourceYear === null ? '' : `, ${String(l.sourceYear)}`
-  const from = host === null ? 'no source could be checked' : `source: ${host}${year}`
-  const link = l.sourceUrl === null ? [] : [plainLink(l.sourceUrl)]
-  if (l.potencyPercent !== null) {
-    const dose = lookupDose(l, unit)
-    const serving =
-      l.size === null || dose === null
-        ? `. Reply with the size you had${l.sizeUnit === null ? '' : `, in ${l.sizeUnit}`}, to log it.`
-        : `; ${l.sizeName === null ? '' : `a ${l.sizeName} of `}${sizeWords(l.size, l.sizeUnit, null)} is ${doseWords(dose, unit)}. Log it?`
-    return [`**${l.name}**: ${perDay(l.potencyPercent)} % (${from})${serving}`, ...link].join('\n')
-  }
-  return [`**${named(l)}**: ${doseWords(l.dose ?? 0, unit)} (${from}). Log it?`, ...link].join('\n')
-}
-
-/** The alert for a lookup that failed: why, and the owner's own figure offered. */
-export function failedText(l: LookupRow, row: Pick<HabitRow, 'amountUnit' | 'byPotency'>): string {
-  const why =
-    WHY[
-      (REASONS as readonly string[]).includes(l.reason ?? '') ? (l.reason as Reason) : 'bad_reply'
-    ]
-  const one = l.size === null ? 'one' : `one ${sizeWords(l.size, l.sizeUnit, null)}`
-  const unit = row.amountUnit ?? 'figure'
-  const ask = row.byPotency
-    ? `Reply with its potency in %, or the ${unit} for ${one}, to log it.`
-    : `Reply with the ${unit} for ${one} to log it.`
-  return `Couldn't find a figure for ${named(l)}: ${why}. ${ask}`
-}
-
-/** The alert's buttons: Log it only with a figure and a size to log; ✖ Cancel always. */
-function buttonsOf(l: LookupRow, unit: string | null): AlertButton[][] {
-  if (l.status === 'failed') return [[{ text: '✖ Cancel', id: `cancel-${String(l.id)}` }]]
-  return confirmButtons(l.id, lookupDose(l, unit) !== null)
-}
-
-/** Raises the lookup's alert, keyed by its id, as #1360's confirm. */
-async function tell(ctx: PluginContext, l: LookupRow, row: HabitRow): Promise<void> {
-  const text = l.status === 'failed' ? failedText(l, row) : foundText(l, row.amountUnit)
-  const sent = await ctx.alerts.raise(confirmDose, String(l.id), {
-    text,
-    buttons: buttonsOf(l, row.amountUnit),
-  })
-  ctx.log.info({ lookup: l.id, status: l.status, alert: sent }, 'lookup told')
-  changed(ctx, row.id)
-}
-
 /** Ends a lookup with a reason, from one of `from`, in one guarded statement; the row when it won. */
 async function fail(
   ctx: PluginContext,
@@ -376,7 +294,7 @@ export async function runNextLookup(ctx: PluginContext): Promise<number | null> 
   for (const l of stuck) {
     ctx.log.warn({ lookup: l.id, status: 'failed', reason: 'stopped' }, 'a lookup was left running')
     const [row] = await habitsByIds(ctx, [l.habitId])
-    if (row !== undefined) await tell(ctx, l, row)
+    if (row !== undefined) await tellLookup(ctx, l, row)
   }
 
   const [next] = await ctx.db
@@ -403,7 +321,7 @@ export async function runNextLookup(ctx: PluginContext): Promise<number | null> 
       { lookup: next.id, status: 'failed', reason: 'caps', searches: 0, usd: 0 },
       'lookup ran',
     )
-    if (failed !== null) await tell(ctx, failed, row)
+    if (failed !== null) await tellLookup(ctx, failed, row)
     return next.id
   }
   const [started] = await ctx.db
@@ -461,6 +379,6 @@ export async function runNextLookup(ctx: PluginContext): Promise<number | null> 
     await ctx.db.update(lookups).set({ usd }).where(eq(lookups.id, started.id))
     return started.id
   }
-  await tell(ctx, done, row)
+  await tellLookup(ctx, done, row)
   return started.id
 }

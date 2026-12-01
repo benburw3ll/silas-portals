@@ -838,9 +838,12 @@ export const DoseConfirm = z.object({
   product: z.string(),
   size: z.number(),
   sizeUnit: z.string(),
-  /** The dose of one, scaled from a known size; nothing is logged until the owner's OK. */
+  /**
+   * The dose of one, scaled from a known size, or the figure already found for this product
+   * (`scaledFrom` null); nothing is logged until the owner's OK.
+   */
   dose: z.number(),
-  scaledFrom: z.number(),
+  scaledFrom: z.number().nullable(),
   uses: z.number().int(),
 })
 export const DoseLooking = z.object({
