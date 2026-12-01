@@ -4,7 +4,8 @@
 // "I want one" opens the check-in: where things stand, the pacing line, the approved research, a
 // line from the owner's own numbers or the benefits of waiting (or a fresh AI take), then "Having
 // one" or "I'll wait", with an undo for a while. The gear edits a habit: name, Telegram aliases,
-// plan, the waking day pacing spreads uses across, benefits, the fresh AI switch, and archiving.
+// plan, amounts, its products (./products.tsx, saved on their own), the waking day pacing spreads
+// uses across, benefits, the fresh AI switch, and archiving.
 // The last row adds a habit, and has Claude draft its benefits. The header's chip and the compact line show the longest
 // streak of days at or under the limit. In the grown console (ADR-0069, #1303) the picked habit's
 // graphs stand open beside the rows (./board.tsx), the first habit picked to start; a row's click
@@ -39,7 +40,6 @@ import {
   log,
   MAX_ALIASES,
   MAX_BENEFITS,
-  MAX_PRESETS,
   setBenefits,
   undo,
   UNDO_MINUTES,
@@ -49,7 +49,6 @@ import {
   type LimitBy,
   type LogResult,
   type PlanSettings,
-  type Preset,
   type Verdict,
 } from '../contract.ts'
 import {
@@ -70,6 +69,7 @@ import {
 import { EvidenceLine, Research } from './evidence.tsx'
 import { Board } from './board.tsx'
 import { Graphs } from './graphs.tsx'
+import { Products } from './products.tsx'
 
 type Data = z.output<(typeof dashboard)['output']>
 type Row = Data['habits'][number]
@@ -78,7 +78,6 @@ type StatusData = Row['status']
 /** A plan as the forms edit it: a new one names no mode, so it is a step-down plan (#1357). */
 type Plan = z.input<typeof PlanSettings>
 type BenefitData = z.output<typeof Benefit>
-type PresetData = z.output<typeof Preset>
 type LimitByData = z.output<typeof LimitBy>
 
 const DEFAULT_PLAN: Plan = { startLimit: null, goal: 0, stepBy: 1, stepEveryDays: 7 }
@@ -1108,25 +1107,18 @@ function BenefitEditor({
   )
 }
 
-/** What the limit counts, the unit, and up to 5 presets the check-in logs with one tap. */
+/** What the limit counts and the unit; the products the check-in logs with follow (#1359). */
 function AmountFields({
   unit,
-  presets,
   limitBy,
   onUnit,
-  onPresets,
   onLimitBy,
 }: {
   unit: string
-  presets: readonly PresetData[]
   limitBy: LimitByData
   onUnit: (unit: string) => void
-  onPresets: (presets: PresetData[]) => void
   onLimitBy: (limitBy: LimitByData) => void
 }) {
-  const set = (i: number, patch: Partial<PresetData>) => {
-    onPresets(presets.map((p, j) => (j === i ? { ...p, ...patch } : p)))
-  }
   return (
     <fieldset style={{ border: 'none', padding: 0, margin: '6px 0' }}>
       <legend style={{ ...muted, padding: 0 }}>Amounts</legend>
@@ -1145,62 +1137,20 @@ function AmountFields({
             <option value="amount">amount</option>
           </select>
         </label>
-        <input
-          aria-label="Unit"
-          placeholder="Unit, such as units"
-          maxLength={20}
-          value={unit}
-          style={{ ...field, width: 110 }}
-          onChange={(e) => {
-            onUnit(e.currentTarget.value)
-          }}
-        />
+        <label style={row}>
+          Unit
+          <input
+            aria-label="Unit"
+            placeholder="such as mg"
+            maxLength={20}
+            value={unit}
+            style={{ ...field, width: 90 }}
+            onChange={(e) => {
+              onUnit(e.currentTarget.value)
+            }}
+          />
+        </label>
       </div>
-      {presets.map((p, i) => (
-        <div key={i} style={{ ...row, marginTop: 4, flexWrap: 'nowrap' }}>
-          <input
-            aria-label={`Preset ${String(i + 1)} name`}
-            maxLength={30}
-            value={p.name}
-            style={{ ...field, flex: 1, minWidth: 0 }}
-            onChange={(e) => {
-              set(i, { name: e.currentTarget.value })
-            }}
-          />
-          <input
-            aria-label={`Preset ${String(i + 1)} amount`}
-            type="number"
-            min={0}
-            step="any"
-            style={number}
-            value={p.amount}
-            onChange={(e) => {
-              set(i, { amount: Number(e.currentTarget.value) || 0 })
-            }}
-          />
-          <Button
-            aria-label={`Remove preset ${String(i + 1)}`}
-            onClick={() => {
-              onPresets(presets.filter((_, j) => j !== i))
-            }}
-          >
-            ✕
-          </Button>
-        </div>
-      ))}
-      {presets.length < MAX_PRESETS && (
-        <Button
-          onClick={() => {
-            onPresets([...presets, { name: '', amount: 1 }])
-          }}
-        >
-          + Preset
-        </Button>
-      )}
-      <p style={muted}>
-        Each preset is a button on the check-in. When the limit counts the amount, the first is the
-        size of one more.
-      </p>
     </fieldset>
   )
 }
@@ -1232,16 +1182,15 @@ function Settings({
   const [wakeStart, setWakeStart] = useState(habit.wakeStart)
   const [wakeEnd, setWakeEnd] = useState(habit.wakeEnd)
   const [unit, setUnit] = useState(habit.amountUnit ?? '')
-  const [presets, setPresets] = useState<PresetData[]>(habit.presets)
   const [limitBy, setLimitBy] = useState<LimitByData>(habit.limitBy)
   const [benefits, setList] = useState<BenefitData[]>(habit.benefits)
   const [confirmArchive, setConfirmArchive] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // While a product is open, its Save is the view's one gold button.
+  const [editingProduct, setEditingProduct] = useState(false)
   const planChanged = JSON.stringify(plan) !== JSON.stringify(habit.plan)
   const windowOk = wakeStart < wakeEnd
   const newUnit = unit.trim() === '' ? null : unit.trim()
-  const keptPresets = presets.filter((p) => p.name.trim() !== '')
-  const presetsOk = keptPresets.every((p) => p.amount > 0)
   const busy = save.isPending || saveBenefits.isPending || draft.isPending || remove.isPending
   const failed = (err: CoreError) => {
     setError(err.message)
@@ -1259,11 +1208,8 @@ function Settings({
         // The waking window paces the day; changing it keeps the plan's start.
         ...(wakeStart === habit.wakeStart ? {} : { wakeStart }),
         ...(wakeEnd === habit.wakeEnd ? {} : { wakeEnd }),
-        // The unit and the presets keep the plan; what the limit counts restarts it.
+        // The unit keeps the plan; what the limit counts restarts it. Products save on their own.
         ...(newUnit === habit.amountUnit ? {} : { amountUnit: newUnit }),
-        ...(JSON.stringify(keptPresets) === JSON.stringify(habit.presets)
-          ? {}
-          : { presets: keptPresets }),
         ...(limitBy === habit.limitBy ? {} : { limitBy }),
       })
       const kept = benefits.filter((b) => b.text.trim() !== '')
@@ -1310,22 +1256,11 @@ function Settings({
       </label>
       <PlanFields plan={plan} onChange={setPlan} />
       {planChanged && <p style={muted}>Saving a new plan restarts it from today.</p>}
-      <AmountFields
-        unit={unit}
-        presets={presets}
-        limitBy={limitBy}
-        onUnit={setUnit}
-        onPresets={setPresets}
-        onLimitBy={setLimitBy}
-      />
+      <AmountFields unit={unit} limitBy={limitBy} onUnit={setUnit} onLimitBy={setLimitBy} />
       {limitBy !== habit.limitBy && (
         <p style={muted}>Changing what the limit counts restarts the plan from today.</p>
       )}
-      {!presetsOk && (
-        <p role="alert" style={alert}>
-          Each preset needs an amount above 0.
-        </p>
-      )}
+      <Products habit={habit} onEditing={setEditingProduct} />
       <div style={{ ...row, margin: '6px 0' }}>
         <label style={row}>
           Day starts
@@ -1448,8 +1383,8 @@ function Settings({
       <div style={{ ...row, marginTop: 8 }}>
         <Button
           type="submit"
-          variant="primary"
-          disabled={busy || name.trim() === '' || !windowOk || !presetsOk}
+          variant={editingProduct ? 'default' : 'primary'}
+          disabled={busy || name.trim() === '' || !windowOk}
         >
           Save
         </Button>
