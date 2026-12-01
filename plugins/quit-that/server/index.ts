@@ -295,6 +295,12 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
           goal: row.planMode === 'track' ? null : row.goal,
           timeZone: ctx.owner().timeZone,
           productNames: await productNamesOf(ctx, row.id),
+          // The trend in the unit for a habit with one (#1366); toward the goal only when the
+          // limit counts the dose under a plan.
+          amount:
+            row.amountUnit === null
+              ? null
+              : { goal: row.limitBy === 'amount' && row.planMode !== 'track' ? row.goal : null },
         })
       }),
 

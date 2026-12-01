@@ -371,75 +371,43 @@ async function queueLookup(
     size = 1
     sizeUnit ??= 'piece'
   }
-  // The habit's waiting lookups of this name: one still looking answers again; one with its
-  // answer in (found, or failed and unanswered) is copied for this use with no AI call.
-  const open = (await waitingRows(ctx, row.id)).filter(
-    (l) => l.productId === null && normalize(l.name) === normalize(name),
-  )
-  const looking = open.find((l) => l.status === 'queued' || l.status === 'running')
-  const answered = open.filter((l) => l.status === 'found' || l.status === 'failed').at(-1)
-  const had = {
-    habitId: row.id,
-    productId: null,
-    name,
-    size,
-    sizeName,
-    sizeUnit,
-    uses: input.uses,
-    at: input.at.toISOString(),
-    day: ctx.dayOf(input.at),
-    createdAt: ctx.now().toISOString(),
-  }
-  let l = looking
-  if (l === undefined && answered !== undefined) {
-    // The same figure and source, refigured for this size; nothing paid twice.
-    const copy = {
-      ...had,
-      status: answered.status,
-      concentration: answered.concentration,
-      potencyPercent: answered.potencyPercent,
-      effects: answered.effects,
-      sourceTitle: answered.sourceTitle,
-      sourceUrl: answered.sourceUrl,
-      sourceYear: answered.sourceYear,
-      reason: answered.reason,
-      usd: 0,
+  // Every use is its own lookup, with its own size, uses and time, so none is lost (#1366).
+  const [queued] = await ctx.db
+    .insert(lookups)
+    .values({
+      habitId: row.id,
+      productId: null,
+      name,
+      size,
+      sizeName,
+      sizeUnit,
+      uses: input.uses,
+      at: input.at.toISOString(),
+      day: ctx.dayOf(input.at),
+      status: 'queued',
+      createdAt: ctx.now().toISOString(),
+    })
+    .returning()
+  if (queued === undefined) throw new Error('the insert returned no row')
+  ctx.log.info({ habit: row.id, lookup: queued.id }, 'lookup queued')
+  changed(ctx, row.id)
+  // One of this name already answered: its figure is copied now, with no AI call; one still
+  // looking leaves this queued for the job, which copies it once that one is answered.
+  const answered = answeredSibling(await waitingRows(ctx, row.id), queued)
+  const l =
+    answered === undefined ? queued : ((await copyInto(ctx, queued, answered, row)) ?? queued)
+  if (l.status === 'found' && l.size !== null && l.sizeUnit !== null && l.dose !== null) {
+    return {
+      status: 'confirm',
+      habitId: row.id,
+      lookupId: l.id,
+      product: l.name,
+      size: l.size,
+      sizeUnit: l.sizeUnit,
+      dose: l.dose,
+      scaledFrom: null,
+      uses: l.uses,
     }
-    const dose =
-      size === answered.size && sizeUnit === answered.sizeUnit
-        ? answered.dose
-        : lookupDose({ ...answered, ...copy, dose: null }, row.amountUnit)
-    ;[l] = await ctx.db
-      .insert(lookups)
-      .values({ ...copy, dose })
-      .returning()
-    if (l === undefined) throw new Error('the insert returned no row')
-    ctx.log.info(
-      { habit: row.id, lookup: l.id, from: answered.id, status: l.status },
-      'lookup copied',
-    )
-    await tellLookup(ctx, l, row)
-    if (l.status === 'found' && l.size !== null && l.sizeUnit !== null && l.dose !== null) {
-      return {
-        status: 'confirm',
-        habitId: row.id,
-        lookupId: l.id,
-        product: l.name,
-        size: l.size,
-        sizeUnit: l.sizeUnit,
-        dose: l.dose,
-        scaledFrom: null,
-        uses: l.uses,
-      }
-    }
-  } else if (l === undefined) {
-    ;[l] = await ctx.db
-      .insert(lookups)
-      .values({ ...had, status: 'queued' })
-      .returning()
-    if (l === undefined) throw new Error('the insert returned no row')
-    ctx.log.info({ habit: row.id, lookup: l.id }, 'lookup queued')
-    changed(ctx, row.id)
   }
   return {
     status: 'looking',
@@ -450,6 +418,99 @@ async function queueLookup(
     sizeUnit: l.sizeUnit,
     uses: l.uses,
   }
+}
+
+/** The other waiting lookups of `l`'s new product, by name, in the same habit. */
+export const siblingsOf = (waiting: readonly LookupRow[], l: LookupRow): LookupRow[] =>
+  waiting.filter(
+    (s) => s.id !== l.id && s.productId === null && normalize(s.name) === normalize(l.name),
+  )
+
+/** The latest sibling with its answer in: found, or failed and still unanswered. */
+export const answeredSibling = (
+  waiting: readonly LookupRow[],
+  l: LookupRow,
+): LookupRow | undefined =>
+  siblingsOf(waiting, l)
+    .filter((s) => s.status === 'found' || s.status === 'failed')
+    .at(-1)
+
+/**
+ * Settles a queued lookup from an answered one of the same product, with no AI call: the same
+ * figure and source, its dose refigured for this size, and its own alert. Guarded on `queued`;
+ * the row when it won.
+ */
+export async function copyInto(
+  ctx: PluginContext,
+  l: LookupRow,
+  from: LookupRow,
+  row: HabitRow,
+): Promise<LookupRow | null> {
+  const figures = {
+    concentration: from.concentration,
+    potencyPercent: from.potencyPercent,
+    effects: from.effects,
+    sourceTitle: from.sourceTitle,
+    sourceUrl: from.sourceUrl,
+    sourceYear: from.sourceYear,
+    reason: from.reason,
+  }
+  const dose =
+    l.size === from.size && l.sizeUnit === from.sizeUnit
+      ? from.dose
+      : lookupDose({ ...l, ...figures, dose: null }, row.amountUnit)
+  const [won] = await ctx.db
+    .update(lookups)
+    .set({ ...figures, status: from.status, dose, usd: 0 })
+    .where(and(eq(lookups.id, l.id), eq(lookups.status, 'queued')))
+    .returning()
+  if (won === undefined) return null
+  ctx.log.info(
+    { habit: row.id, lookup: won.id, from: from.id, status: won.status },
+    'lookup copied',
+  )
+  await tellLookup(ctx, won, row)
+  return won
+}
+
+/**
+ * Settles a queued lookup whose product the habit has saved since (another lookup of it was
+ * logged): that product at this size waits for the OK, scaled as a new size is when the product
+ * hasn't that size. No AI call. Guarded on `queued`; the row when it won.
+ */
+export async function knownInto(
+  ctx: PluginContext,
+  l: LookupRow,
+  product: ProductRow,
+  row: HabitRow,
+): Promise<LookupRow | null> {
+  const unit = row.amountUnit
+  const size = l.size ?? defaultSize(product).size
+  const computes = product.potencyPercent !== null && massFactor(product.sizeUnit, unit) !== null
+  const known = product.sizes.some((s) => s.size === size) || computes
+  const [won] = await ctx.db
+    .update(lookups)
+    .set({
+      productId: product.id,
+      size,
+      sizeUnit: product.sizeUnit,
+      status: 'found',
+      scaled: !known,
+      scaledFrom: known ? null : defaultSize(product).size,
+      dose: doseAt(product, size, unit),
+      concentration: concentrationOf(product, unit),
+      usd: 0,
+    })
+    .where(and(eq(lookups.id, l.id), eq(lookups.status, 'queued')))
+    .returning()
+  if (won === undefined) return null
+  const sent = await ctx.alerts.raise(confirmDose, String(won.id), {
+    text: scaledText(won, unit),
+    buttons: confirmButtons(won.id, true),
+  })
+  ctx.log.info({ habit: row.id, product: product.id, lookup: won.id, alert: sent }, 'lookup known')
+  changed(ctx, row.id)
+  return won
 }
 
 /** What a waiting dose's figure gives for its size, in the habit's unit; null without one. */

@@ -122,6 +122,31 @@ describe('the day’s dose total', () => {
   })
 })
 
+describe('the dose average and its trend (#1366)', () => {
+  it('averages the dose totals over avg7’s days, and trends them in the unit while the limit counts uses', async () => {
+    const { at, call } = setup()
+    await call(
+      addHabit,
+      { name: 'Habit A', amountUnit: 'mg', plan: { startLimit: 5 } },
+      at('2026-02-20T09:00:00Z'),
+    )
+    // One use a day, Feb 20 to Mar 4, 300 mg falling by 10 a day.
+    for (let i = 0; i <= 12; i++) {
+      const day = new Date(Date.UTC(2026, 1, 20 + i, 12)).toISOString()
+      await call(log, { habit: 'Habit A', amount: 300 - 10 * i }, at(day))
+    }
+    const [a] = (await call(habits, {})).habits
+    // Feb 25 to Mar 3: 250 down to 190.
+    expect([a?.avg7, a?.avg7Amount]).toEqual([1, 220])
+    const s = await call(series, { habit: 'Habit A', days: 30 })
+    expect([s.trend.falling, s.amountTrend?.falling, s.amountTrend?.goal]).toEqual([
+      false,
+      true,
+      null,
+    ])
+  })
+})
+
 describe('a limit counted in a dose unit', () => {
   it('takes a start limit of 400 in steps of 50, refuses one over 100,000, and judges the dose', async () => {
     const { at, call } = setup()

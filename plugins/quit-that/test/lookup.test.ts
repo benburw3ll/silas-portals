@@ -212,6 +212,31 @@ describe('a lookup’s source and a second use (the security review)', () => {
   })
 })
 
+describe('two uses of a new product before its lookup ran (#1366)', () => {
+  it('looks it up once, copies the answer to the second, and logs both against one product', async () => {
+    const { make, call, queue, ai } = setup()
+    await call(addHabit, { name: 'Habit A', amountUnit: 'mg' })
+    const first = await queue('Product B', 'Habit A', 330, 'ml')
+    const second = await queue('Product B', 'Habit A', 330, 'ml')
+    expect(second).not.toBe(first)
+    const f = make(ai({ dose: 110, sourceUrl: PAGE.url, sourceYear: 2025 }))
+    expect(await runNextLookup(f.ctx)).toBe(first)
+    expect(await runNextLookup(f.ctx)).toBe(second)
+    expect(f.asked.filter((r) => r.web !== undefined)).toHaveLength(1)
+    expect(f.raised.map((r) => r.key)).toEqual([String(first), String(second)])
+    for (const key of [first, second]) {
+      const press = await confirmDose.onButton(
+        { key: String(key), button: `log-${String(key)}` },
+        f.ctx,
+      )
+      expect(press.text).toBe('Logged Product B 330 ml: 110 mg.')
+    }
+    expect(
+      (await call(catalog, { habit: 'Habit A' })).products.map((p) => [p.name, p.uses30]),
+    ).toEqual([['Product B', 2]])
+  })
+})
+
 describe('a lookup that makes no call', () => {
   it('fails with caps when the caps leave no room, and the owner’s figure logs it as theirs', async () => {
     const { make, call, queue, ai, waiting } = setup()

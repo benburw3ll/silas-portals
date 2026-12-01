@@ -23,7 +23,19 @@ import {
 import { and, asc, eq, isNull, lt, or } from 'drizzle-orm'
 import { z } from 'zod'
 import { perDay } from '../shared.ts'
-import { lookupDose, tellLookup, type LookupRow, type Reason } from './dose.ts'
+import {
+  answeredSibling,
+  copyInto,
+  knownInto,
+  lookupDose,
+  siblingsOf,
+  tellLookup,
+  waitingRows,
+  type LookupRow,
+  type Reason,
+} from './dose.ts'
+import { normalize } from './names.ts'
+import { productsOf } from './products.ts'
 
 export { REASONS, type Reason } from './dose.ts'
 import { changed, habitsByIds, type HabitRow } from './habits.ts'
@@ -311,6 +323,22 @@ export async function runNextLookup(ctx: PluginContext): Promise<number | null> 
       .update(lookups)
       .set({ status: 'cancelled', settledAt: ctx.now().toISOString() })
       .where(and(eq(lookups.id, next.id), eq(lookups.status, 'queued')))
+    return next.id
+  }
+
+  // Another use of a product already being looked up is never looked up again (#1366): it waits
+  // while that one runs, then takes its answer, or the product it was saved as, with no call.
+  const waiting = await waitingRows(ctx, row.id)
+  if (siblingsOf(waiting, next).some((s) => s.status === 'running')) return null
+  const key = normalize(next.name)
+  const saved = (await productsOf(ctx, [row.id])).find((p) => normalize(p.name) === key)
+  if (saved !== undefined) {
+    await knownInto(ctx, next, saved, row)
+    return next.id
+  }
+  const answered = answeredSibling(waiting, next)
+  if (answered !== undefined) {
+    await copyInto(ctx, next, answered, row)
     return next.id
   }
 

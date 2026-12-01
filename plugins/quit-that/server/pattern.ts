@@ -117,6 +117,8 @@ export function habitStatus(args: {
   }
   const avg7 = average(-7, -1)
   const prevAvg7 = average(-14, -8)
+  // The same days' average of the dose totals (#1366); none with no unit.
+  const avg7Amount = doses === null ? null : average(-7, -1, doseOn)
 
   let verdict: z.output<typeof Status>['verdict']
   let reason: string
@@ -127,7 +129,7 @@ export function habitStatus(args: {
     const shown =
       amount === null
         ? { today: total, week: avg7, unit }
-        : { today: amount, week: average(-7, -1, doseOn), unit: ` ${amountUnit ?? ''}` }
+        : { today: amount, week: avg7Amount, unit: ` ${amountUnit ?? ''}` }
     const week = shown.week === null ? '' : `; ${perDay(shown.week)}${shown.unit} a day this week`
     reason = `Tracking only: ${perDay(shown.today)}${shown.unit} today${week}.`
   } else if (plan.phase === 'measuring' || limit === null) {
@@ -174,6 +176,7 @@ export function habitStatus(args: {
     sameTimeYesterday,
     avg7,
     prevAvg7,
+    avg7Amount,
     verdict,
     reason,
     pacing: pacingFor({

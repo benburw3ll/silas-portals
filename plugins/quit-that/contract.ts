@@ -397,6 +397,8 @@ export const Status = z.object({
   /** Daily average over the 7 days before today, and the 7 before those (null with too few days). */
   avg7: z.number().nullable(),
   prevAvg7: z.number().nullable(),
+  /** The dose totals' average over the days `avg7` counts (#1366); null with no unit or too few. */
+  avg7Amount: z.number().nullable().default(null),
   /** None for a habit tracked only (#1357): its reason says so. */
   verdict: Verdict.nullable(),
   /** One line with the numbers behind the verdict, or what a habit tracked only counts. */
@@ -580,6 +582,17 @@ export const history = defineAction({
 /** The ranges quit-that.series gives, in days. */
 export const SERIES_RANGES = [30, 90] as const
 
+/** A least-squares line through a range's 7-day averages, toward the plan's goal. */
+const Trend = z.object({
+  falling: z.boolean(),
+  /** The average's change a day, negative when falling; null with under 7 averages. */
+  perDay: z.number().nullable(),
+  /** The plan's goal; null for a habit tracked only (#1357). */
+  goal: Count.nullable(),
+  /** The day the line reaches the goal at this rate, within a year; null when not falling. */
+  goalOn: Day.nullable(),
+})
+
 export const Series = z.object({
   habitId: z.string(),
   /** The last 30 or 90 owner's days, oldest first, today last. */
@@ -615,15 +628,13 @@ export const Series = z.object({
     )
     .default([]),
   /** A least-squares line through the range's 7-day averages, toward the plan's goal. */
-  trend: z.object({
-    falling: z.boolean(),
-    /** The average's change a day, negative when falling; null with under 7 averages. */
-    perDay: z.number().nullable(),
-    /** The plan's goal; null for a habit tracked only (#1357). */
-    goal: Count.nullable(),
-    /** The day the line reaches the goal at this rate, within a year; null when not falling. */
-    goalOn: Day.nullable(),
-  }),
+  trend: Trend,
+  /**
+   * The same line through the days' `avg7Amount`, in the habit's unit, for a habit with a unit
+   * whatever its limit counts (#1366); its goal only when the limit counts the amount under a
+   * plan. Null with no unit.
+   */
+  amountTrend: Trend.nullable().default(null),
   /** Uses and urges waited out per hour of the owner's day (0–23), over the range. */
   hours: z.object({ had: z.array(Count).length(24), waited: z.array(Count).length(24) }),
 })

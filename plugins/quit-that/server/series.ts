@@ -112,9 +112,17 @@ export function productTotals(
  * when that is within a year. A habit tracked only (#1357) has no goal: the line still says
  * whether the average falls, and `goalOn` is null.
  */
-export function trendOf(days: readonly SeriesDay[], goal: number | null): SeriesOut['trend'] {
+export function trendOf(
+  days: readonly SeriesDay[],
+  goal: number | null,
+  // The averages the line goes through: the totals' by default, the doses' for #1366.
+  avgOf: (d: SeriesDay) => number | null = (d) => d.avg7,
+): SeriesOut['trend'] {
   const flat: SeriesOut['trend'] = { falling: false, perDay: null, goal, goalOn: null }
-  const points = days.flatMap((d, x) => (d.avg7 === null ? [] : [{ x, y: d.avg7 }]))
+  const points = days.flatMap((d, x) => {
+    const y = avgOf(d)
+    return y === null ? [] : [{ x, y }]
+  })
   const today = days.at(-1)?.day
   if (points.length < MIN_TREND_POINTS || today === undefined) return flat
   const n = points.length
@@ -170,15 +178,22 @@ export function buildSeries(args: {
   timeZone: string
   /** Every product's name, by id, archived ones too (#1358); none leaves `products` empty. */
   productNames?: ReadonlyMap<number, string>
+  /**
+   * For a habit with a unit (#1366): the goal the dose trend heads to, null when the limit
+   * doesn't count the dose; left out or null with no unit, so no dose trend.
+   */
+  amount?: { goal: number | null } | null
 }): SeriesOut {
   const days = seriesDays(args.rows, args.createdDay, args.count)
   const first = addDays(args.today, -(args.count - 1))
   const from = first > args.createdDay ? first : args.createdDay
   const names = args.productNames
+  const amount = args.amount ?? null
   return {
     habitId: args.habitId,
     days,
     trend: trendOf(days, args.goal),
+    amountTrend: amount === null ? null : trendOf(days, amount.goal, (d) => d.avg7Amount),
     hours: hoursOf(args.entries, from, args.today, args.timeZone),
     products: names === undefined ? [] : productTotals(args.entries, names, from, args.today),
   }
