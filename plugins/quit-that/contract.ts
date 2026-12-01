@@ -1103,6 +1103,35 @@ export const DashboardProduct = z.object({
   uses30: Count,
 })
 
+/**
+ * A dose that waits for the owner's OK, as the card shows it (#1365): the figure, where it came
+ * from and why a lookup failed. The dashboard is no Claude tool, so its source stays off Silas's
+ * side.
+ */
+export const DashboardWaiting = z.object({
+  id: z.number().int(),
+  /** The product's name as the owner said it. */
+  product: z.string(),
+  size: z.number().nullable(),
+  sizeUnit: z.string().nullable(),
+  sizeName: z.string().nullable(),
+  /** When it was had, and how many. */
+  at: At,
+  uses: z.number().int(),
+  /** The dose of one, in the habit's unit, once there is one; the potency found, if any. */
+  dose: z.number().nullable(),
+  potencyPercent: z.number().nullable(),
+  /** The checked source: its site (the link's host) and its https link. */
+  source: z.object({ site: z.string(), url: z.string() }).nullable(),
+  /** queued or running while it is looked up, found with a figure, failed without one. */
+  status: LookupStatus,
+  /** Why it failed: not_found, bad_reply, caps, blocked or stopped. */
+  reason: z.string().nullable(),
+  /** A known product's new size, scaled from this size rather than looked up. */
+  scaled: z.boolean(),
+  scaledFrom: z.number().nullable(),
+})
+
 export const dashboard = defineAction({
   name: 'quit-that.dashboard',
   description: 'Everything the Quit That widget shows.',
@@ -1127,6 +1156,8 @@ export const dashboard = defineAction({
         usualHours: z.array(z.number().int().min(0).max(23)).default([]),
         /** The habit's products in the owner's order, each at its default size (#1358). */
         products: z.array(DashboardProduct).default([]),
+        /** What waits for the owner's OK (#1365), oldest first. */
+        waiting: z.array(DashboardWaiting).default([]),
       }),
     ),
     updatedAt: At,

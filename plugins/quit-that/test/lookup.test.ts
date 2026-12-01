@@ -9,7 +9,17 @@ import { testDb } from '@silas/sdk/testing/db'
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import type { z } from 'zod'
-import { addHabit, catalog, habits, history, logDose, products, settleDose } from '../contract.ts'
+import {
+  addHabit,
+  addProduct,
+  catalog,
+  dashboard,
+  habits,
+  history,
+  logDose,
+  products,
+  settleDose,
+} from '../contract.ts'
 import { confirmDose } from '../server/dose.ts'
 import { quitThatPlugin } from '../server/index.ts'
 import { runNextLookup } from '../server/lookup.ts'
@@ -224,5 +234,57 @@ describe('the lookup job', () => {
     expect(later.asked).toEqual([])
     expect((await waiting()).map((l) => l.status)).toEqual(['found', 'failed'])
     expect(later.raised.at(-1)?.message.text).toMatch(/: the lookup stopped before it finished\./)
+  })
+})
+
+describe('the card’s waiting doses (#1365)', () => {
+  it('gives the dashboard each waiting dose with its figure, source site and link, or its scaling', async () => {
+    const { make, call, queue, ai } = setup()
+    await call(addHabit, { name: 'Habit A', amountUnit: 'mg' })
+    await call(addProduct, {
+      habit: 'Habit A',
+      name: 'Product A',
+      sizeUnit: 'ml',
+      sizes: [{ size: 500 }],
+      dose: 160,
+    })
+    const scaled = await call(logDose, { product: 'Product A', size: 750 })
+    const looked = await queue('Product B', 'Habit A', 330, 'ml')
+    await runNextLookup(make(ai({ dose: 110, sourceUrl: PAGE.url, sourceYear: 2025 })).ctx)
+    const [a] = (await call(dashboard, {})).habits
+    expect(a?.waiting).toEqual([
+      {
+        id: scaled.status === 'confirm' ? scaled.lookupId : 0,
+        product: 'Product A',
+        size: 750,
+        sizeUnit: 'ml',
+        sizeName: null,
+        at: T0.toISOString(),
+        uses: 1,
+        dose: 240,
+        potencyPercent: null,
+        source: null,
+        status: 'found',
+        reason: null,
+        scaled: true,
+        scaledFrom: 500,
+      },
+      {
+        id: looked,
+        product: 'Product B',
+        size: 330,
+        sizeUnit: 'ml',
+        sizeName: null,
+        at: HAD_AT,
+        uses: 1,
+        dose: 110,
+        potencyPercent: null,
+        source: { site: 'example.com', url: PAGE.url },
+        status: 'found',
+        reason: null,
+        scaled: false,
+        scaledFrom: null,
+      },
+    ])
   })
 })

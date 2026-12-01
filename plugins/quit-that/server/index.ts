@@ -55,7 +55,14 @@ import { cleanBenefits, draftRequest, DraftReply, FRESH_TIMEOUT_MS, freshTakeFor
 import { CUE_DAYS, cueCounts, cueKey, dueHours, usualHours, type HourCounts } from './cues.ts'
 import { addDays, daysBetween, minuteOfDay } from './days.ts'
 import { addLine, doseLine, logLine, settleLine, undoLine, updateLine } from './describe.ts'
-import { confirmDose, expireLookups, logDoseFor, settle, waitingOf } from './dose.ts'
+import {
+  confirmDose,
+  expireLookups,
+  logDoseFor,
+  settle,
+  waitingForCard,
+  waitingOf,
+} from './dose.ts'
 import { runNextLookup } from './lookup.ts'
 import {
   active,
@@ -502,6 +509,8 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
                 // Each day's dose total (#1358), for a habit with a unit.
                 last14Amount: row.amountUnit === null ? null : days.map((d) => d.amount ?? 0),
                 usualHours: await usualHoursOf(ctx, row, today),
+                // What waits for the owner's OK, with its source, for the card (#1365).
+                waiting: await waitingForCard(ctx, row),
                 // Its products at their default size, for the check-in (#1358).
                 products: (await productsOf(ctx, [row.id])).map((p) => {
                   const size = defaultSize(p)

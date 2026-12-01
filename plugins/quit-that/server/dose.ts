@@ -14,6 +14,7 @@ import type { z } from 'zod'
 import {
   LOOKUP_EXPIRES_HOURS,
   MAX_SIZES,
+  type DashboardWaiting,
   type logDose,
   type LookupStatus,
   type SettleResult,
@@ -626,6 +627,33 @@ export async function waitingOf(
     uses: l.uses,
     dose: lookupDose(l, row.amountUnit),
     status: l.status,
+  }))
+}
+
+/**
+ * A habit's waiting doses as the card shows them (#1365): the figure, the source's site (the
+ * link's host, never a name the model wrote) and link, why one failed, and whether it was scaled.
+ * Only for the dashboard, which is no Claude tool.
+ */
+export async function waitingForCard(
+  ctx: PluginContext,
+  row: Pick<HabitRow, 'id' | 'amountUnit'>,
+): Promise<z.input<typeof DashboardWaiting>[]> {
+  return (await waitingRows(ctx, row.id)).map((l) => ({
+    id: l.id,
+    product: l.name,
+    size: l.size,
+    sizeUnit: l.sizeUnit,
+    sizeName: l.sizeName,
+    at: l.at,
+    uses: l.uses,
+    dose: lookupDose(l, row.amountUnit),
+    potencyPercent: l.potencyPercent,
+    source: l.sourceUrl === null ? null : { site: new URL(l.sourceUrl).hostname, url: l.sourceUrl },
+    status: l.status,
+    reason: l.reason,
+    scaled: l.scaled,
+    scaledFrom: l.scaledFrom,
   }))
 }
 

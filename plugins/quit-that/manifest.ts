@@ -107,7 +107,12 @@ export const manifest = defineManifest({
             "Doses waiting for the owner's OK: a new size scaled or a product looked up, with its source",
           granularity: 'moment',
           class: 'health',
-          readBy: ['quit-that.logDose', 'quit-that.settleDose', 'quit-that.habits'],
+          readBy: [
+            'quit-that.logDose',
+            'quit-that.settleDose',
+            'quit-that.habits',
+            'quit-that.dashboard',
+          ],
         },
         {
           name: 'quit_that_evidence',
