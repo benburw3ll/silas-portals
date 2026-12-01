@@ -180,26 +180,16 @@ const countText = (s: StatusData) => {
   return dose === null ? perDay(s.total) : `${String(s.count)} · ${dose}`
 }
 
-/** The days the status's 7-day average reads: the 7 before today, last14's 7th to 13th. */
-const WEEK = [6, 13] as const
-const sum = (list: readonly number[]) => list.reduce((a, b) => a + b, 0)
-
 /**
- * The 7-day average a habit tracked only shows, in its unit ("380 mg"); null under 3 days. With
- * a unit and a limit that counts uses, `avg7` is in uses, so the dose average comes from
- * `last14Amount` over the days `avg7` counted: its uses ÷ `avg7` (days before the habit was added
- * have none and aren't counted).
+ * The 7-day average a habit tracked only shows: with a unit, the server's dose average in it
+ * (`avg7Amount`, "380 mg") whatever the limit counts; else `avg7`. Null under 3 days.
  */
 function weekAverage(data: Row): { value: number; unit: string | null } | null {
   const s = data.status
-  if (s.avg7 === null) return null
-  const unit = s.amountUnit
-  if (unit === null || data.last14Amount === null) return { value: s.avg7, unit: null }
-  if (s.limitBy === 'amount') return { value: s.avg7, unit }
-  const uses = sum(data.last14.slice(...WEEK))
-  const days = s.avg7 === 0 ? 0 : Math.round(uses / s.avg7)
-  const value = days === 0 ? 0 : sum(data.last14Amount.slice(...WEEK)) / days
-  return { value, unit }
+  if (s.amountUnit !== null) {
+    return s.avg7Amount === null ? null : { value: s.avg7Amount, unit: s.amountUnit }
+  }
+  return s.avg7 === null ? null : { value: s.avg7, unit: null }
 }
 
 /** "7-day average 380 mg", or "No average yet" under 3 days. */

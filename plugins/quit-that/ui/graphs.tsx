@@ -62,14 +62,16 @@ const rate = (n: number) => {
 }
 
 /**
- * The line under the chart: the trend toward the goal, in plain words, in `unit` when the trend
- * is in it ("Falling about 6 mg a day; …"). A habit tracked only has no goal (#1357): its average
- * is falling, rising or flat.
+ * The line under the chart: the trend toward the goal, in plain words. A habit with a `unit` reads
+ * the server's trend over its dose (`amountTrend`, #1366) in that unit, whatever its limit counts
+ * ("Falling about 6 mg a day; …"); one with none reads `trend`. With no goal (a habit tracked
+ * only, #1357, or a dose trend under a limit on uses) the average is falling, rising or flat.
  */
 export function trendLine(s: SeriesData, unit: string | null = null): string {
-  const { trend } = s
+  const dose = unit === null ? null : s.amountTrend
+  const trend = dose ?? s.trend
   const today = s.days.at(-1)?.day
-  const u = unitAfter(unit)
+  const u = unitAfter(dose === null ? null : unit)
   const track = trend.goal === null
   if (trend.perDay === null) {
     return track
@@ -149,10 +151,6 @@ export interface HabitName {
 /** The unit a habit's graphs draw its days in: its own, whatever its limit counts (#1366). */
 export const unitOfHabit = (habit: HabitName): string | null => habit.amountUnit ?? null
 
-/** The unit its trend is in: the series' trend reads what the limit counts. */
-export const trendUnit = (habit: HabitName): string | null =>
-  habit.limitBy === 'amount' ? unitOfHabit(habit) : null
-
 /** What a habit's bars count: its dose total with a unit, the amount in amount mode, else uses. */
 export const dayWhat = (habit: HabitName) =>
   habit.amountUnit != null
@@ -174,7 +172,7 @@ export function HabitGraphs({
   return (
     <>
       <p data-testid="graph-trend" style={{ ...muted, color: 'var(--wb-text)' }}>
-        {trendLine(data, trendUnit(habit))}
+        {trendLine(data, unitOfHabit(habit))}
       </p>
       <p style={muted}>{summary(data, unitOfHabit(habit))}</p>
       <DayChart habit={habit} data={data} w={w} />

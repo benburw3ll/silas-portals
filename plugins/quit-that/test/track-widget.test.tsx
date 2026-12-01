@@ -71,6 +71,8 @@ const status = (id: string, name: string, over: StatusIn = {}) => ({
   sameTimeYesterday: 2,
   avg7: 2,
   prevAvg7: 2,
+  // The server's dose average over the same days (#1366).
+  avg7Amount: 380,
   verdict: null,
   reason: 'Tracking only: 415 mg today; 380 mg a day this week.',
   pacing: null,
@@ -164,7 +166,12 @@ describe('a habit tracked only', () => {
     client?.close()
 
     // Under 3 days there is no average yet.
-    show([entry(habit('aaaa0001', 'Habit A'), status('aaaa0001', 'Habit A', { avg7: null }))])
+    show([
+      entry(
+        habit('aaaa0001', 'Habit A'),
+        status('aaaa0001', 'Habit A', { avg7: null, avg7Amount: null }),
+      ),
+    ])
     expect(
       await screen.findByRole('button', { name: 'Habit A: 3 today, 415 mg; No average yet' }),
     ).toBeTruthy()

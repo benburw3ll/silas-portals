@@ -121,13 +121,16 @@ function makeSeries(name: string, n: number): SeriesIn {
       avg7Amount: amount,
     }
   })
+  const trend = k.track
+    ? { falling: false, perDay: 6, goal: null, goalOn: null }
+    : { falling: false, perDay: 0, goal: k.unit === null ? 0 : 200, goalOn: null }
   return {
     habitId: idOf(name),
     days,
     products: PRODUCTS[name] ?? [],
-    trend: k.track
-      ? { falling: false, perDay: 6, goal: null, goalOn: null }
-      : { falling: false, perDay: 0, goal: k.unit === null ? 0 : 200, goalOn: null },
+    trend,
+    // The server's trend over the dose, for a habit with a unit.
+    amountTrend: k.unit === null ? null : trend,
     hours: {
       had: Array.from({ length: 24 }, () => 0),
       waited: Array.from({ length: 24 }, () => 0),
@@ -266,17 +269,32 @@ describe('the words of a habit with a unit', () => {
 
   it('says the trend in the unit, and a habit tracked only falls, rises or stays flat', () => {
     const falling = { falling: true, perDay: -6, goal: 200, goalOn: '2026-03-20' }
-    expect(trendLine(parsed({ ...base, trend: falling }), 'mg')).toBe(
+    expect(trendLine(parsed({ ...base, amountTrend: falling }), 'mg')).toBe(
       'Falling about 6 mg a day; at this rate it reaches the goal of 200 mg around Fri, Mar 20.',
     )
     const track = (perDay: number) =>
       trendLine(
-        parsed({ ...base, trend: { falling: perDay < 0, perDay, goal: null, goalOn: null } }),
+        parsed({
+          ...base,
+          amountTrend: { falling: perDay < 0, perDay, goal: null, goalOn: null },
+        }),
         'mg',
       )
     expect(track(-6)).toBe('Falling about 6 mg a day.')
     expect(track(6)).toBe('Rising about 6 mg a day.')
     expect(track(0)).toBe('Flat.')
+  })
+
+  it('reads the dose trend for a habit whose limit counts uses, and the uses trend with no unit', () => {
+    const s = parsed({
+      ...base,
+      trend: { falling: true, perDay: -0.2, goal: 2, goalOn: null },
+      amountTrend: { falling: true, perDay: -6, goal: null, goalOn: null },
+    })
+    expect(trendLine(s, 'mg')).toBe('Falling about 6 mg a day.')
+    expect(trendLine(s, null)).toBe(
+      'Falling about 0.2 a day; the goal of 2 is over a year away at this rate.',
+    )
   })
 
   it('sums the range in the unit, with the days over the limit only for a habit with one', () => {
