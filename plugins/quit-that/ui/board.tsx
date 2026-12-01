@@ -1,23 +1,21 @@
 // Quit That's graphs in the grown console (#469, #1303): beside the habits, the picked habit's
-// panel (its name, its 7-day average, its trend in words, its day chart and its hour pattern),
-// then every habit's 7-day average compared. One switch for 30 or 90 days rules both. The charts
-// are the Graphs view's own (graphs.tsx).
+// panel (its name, its 7-day average, its trend and range in words, its day chart, its products
+// and its hour pattern), then every habit's 7-day average compared. A habit with a unit reads in
+// it (#1366). One switch for 30 or 90 days rules both. The charts are the Graphs view's own
+// (graphs.tsx).
 import { useConnection, useQuery } from '@silas/sdk/react'
 import { RangePicker } from '@silas/ui'
 import { useState, type CSSProperties } from 'react'
 import { series, updated } from '../contract.ts'
-import { perDay } from '../shared.ts'
 import {
   Compare,
-  DayChart,
-  dayWhat,
-  HourPattern,
+  grouped,
+  HabitGraphs,
   muted,
   RANGES,
   rangeDays,
   row,
-  summary,
-  trendLine,
+  unitOfHabit,
   type HabitName,
   type Range,
 } from './graphs.tsx'
@@ -65,7 +63,7 @@ export function Board({ habit, loading }: { habit: HabitName | null; loading: bo
           <HabitPanel key={habit.id} habit={habit} days={days} />
           <div role="region" aria-label="Every habit" style={panel}>
             <h3 style={heading}>Every habit</h3>
-            <p style={muted}>Each habit’s 7-day average on one scale.</p>
+            {/* Its note says whether the habits share one scale (#1366). */}
             <Compare days={days} w={PANEL_W} />
           </div>
         </div>
@@ -78,16 +76,23 @@ export function Board({ habit, loading }: { habit: HabitName | null; loading: bo
 function HabitPanel({ habit, days }: { habit: HabitName; days: 30 | 90 }) {
   const q = useQuery(series, { habit: habit.id, days }, { refreshOn: [updated] })
   const s = q.data
-  const avg = s?.days.at(-1)?.avg7 ?? null
+  // With a unit, the average of its dose total in that unit (#1366).
+  const unit = unitOfHabit(habit)
+  const today = s?.days.at(-1)
+  const avg = (unit === null ? today?.avg7 : today?.avg7Amount) ?? null
   const empty = s?.days.every((d) => d.had === null) === true
   return (
     <div role="region" aria-label={habit.name} data-testid="graphs-panel" style={panel}>
       <div style={{ ...row, justifyContent: 'space-between' }}>
         <h3 style={{ ...heading, minWidth: 0, overflowWrap: 'anywhere' }}>{habit.name}</h3>
         {avg !== null && !empty && (
-          <span style={muted}>
+          <span data-testid="graph-average-words" style={muted}>
             7-day average{' '}
-            <span style={{ ...numberFont, color: 'var(--wb-text)' }}>{perDay(avg)}</span> a day
+            <span style={{ ...numberFont, color: 'var(--wb-text)' }}>
+              {grouped(avg)}
+              {unit === null ? '' : ` ${unit}`}
+            </span>{' '}
+            a day
           </span>
         )}
       </div>
@@ -97,14 +102,7 @@ function HabitPanel({ habit, days }: { habit: HabitName; days: 30 | 90 }) {
       ) : empty ? (
         <p style={muted}>No entries yet.</p>
       ) : (
-        <>
-          <p data-testid="graph-trend" style={{ ...muted, color: 'var(--wb-text)' }}>
-            {trendLine(s)}
-          </p>
-          <p style={muted}>{summary(s)}</p>
-          <DayChart name={habit.name} what={dayWhat(habit)} data={s} w={PANEL_W} />
-          <HourPattern name={habit.name} hours={s.hours} w={PANEL_W} />
-        </>
+        <HabitGraphs habit={habit} data={s} w={PANEL_W} />
       )}
     </div>
   )

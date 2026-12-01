@@ -1,9 +1,12 @@
-// Quit That's Graphs view for one habit, opened from its card (quit-that.series): 30 or 90 days of
-// uses a day (the amount, when the limit counts it) as bars, with the plan's limit as steps and
-// the 7-day average as a line; the trend to the goal in one line; the hours of the owner's day
-// uses and waits come at; and "Compare habits" (off by default, never saved): every habit's 7-day
-// average on one scale, each named. Inline SVG at 100% width, so the 340 px frame sets the width;
-// colours are the design system's tokens. The pieces are shared with the portal's page (board.tsx).
+// Quit That's Graphs view for one habit, opened from its card (quit-that.series): the trend to the
+// goal in one line and the range in words, then 30 or 90 days of uses a day (the amount, when the
+// limit counts it) as bars, with the plan's limit as steps and the 7-day average as a line; a
+// habit with a unit draws its dose total a day in that unit instead, whatever its limit counts,
+// and sums the range by product (#1366). Then the hours of the owner's day uses and waits come at,
+// and "Compare habits" (off by default, never saved): every habit's 7-day average, on one scale
+// when they share a unit, else each on its own, each named. Inline SVG at 100% width, so the
+// 340 px frame sets the width; colours are the design system's tokens, and a colour says a state,
+// never a product. The pieces are shared with the portal's page (board.tsx).
 import { useCore, useLatest, useQuery } from '@silas/sdk/react'
 import { Button, RangePicker, shortDate, Toggle } from '@silas/ui'
 import { useEffect, useState, type CSSProperties, type ReactNode, type SVGProps } from 'react'
@@ -26,6 +29,11 @@ export const row: CSSProperties = {
   flexWrap: 'wrap',
 }
 const chart = { width: '100%', role: 'img', style: { display: 'block', height: 'auto' } } as const
+/** Every number in the number face. */
+const numberFace: CSSProperties = {
+  fontFamily: 'var(--wb-font-number)',
+  fontVariantNumeric: 'tabular-nums',
+}
 
 /** The chart's drawing box; the SVG scales it to the frame's width. */
 const W = 300
@@ -40,26 +48,41 @@ const seriesDash = (i: number) => (i < 4 ? undefined : '4 3')
 
 const counted = (n: number, one: string, many = `${one}s`) => `${String(n)} ${n === 1 ? one : many}`
 
+/** "10,200", "2.1": a tenth at most, thousands grouped (#1366). */
+export const grouped = (n: number) => (Math.round(n * 10) / 10).toLocaleString('en-US')
+
+/** " mg" after a figure, or nothing with no unit. */
+const unitAfter = (unit: string | null) => (unit === null ? '' : ` ${unit}`)
+
 /** "0.3", or two decimals under 0.05 a day. */
 const rate = (n: number) => {
   const v = Math.abs(n)
-  if (v >= 0.05) return perDay(v)
+  if (v >= 0.05) return grouped(v)
   return v < 0.005 ? 'less than 0.01' : v.toFixed(2)
 }
 
-/** The line under the chart: the trend toward the goal, in plain words. */
-export function trendLine(s: SeriesData): string {
+/**
+ * The line under the chart: the trend toward the goal, in plain words, in `unit` when the trend
+ * is in it ("Falling about 6 mg a day; …"). A habit tracked only has no goal (#1357): its average
+ * is falling, rising or flat.
+ */
+export function trendLine(s: SeriesData, unit: string | null = null): string {
   const { trend } = s
   const today = s.days.at(-1)?.day
-  if (!trend.falling || trend.perDay === null) {
-    return trend.perDay === null
-      ? 'Not yet falling: a trend needs 7 days of averages.'
-      : 'Not yet falling.'
+  const u = unitAfter(unit)
+  const track = trend.goal === null
+  if (trend.perDay === null) {
+    return track
+      ? 'No trend yet: it needs 7 days of averages.'
+      : 'Not yet falling: a trend needs 7 days of averages.'
   }
-  const falling = `Falling about ${rate(trend.perDay)} a day`
-  // A habit tracked only has no goal to reach (#1357).
+  if (!trend.falling) {
+    if (!track) return 'Not yet falling.'
+    return trend.perDay > 0 ? `Rising about ${rate(trend.perDay)}${u} a day.` : 'Flat.'
+  }
+  const falling = `Falling about ${rate(trend.perDay)}${u} a day`
   if (trend.goal === null) return `${falling}.`
-  const goal = `the goal of ${String(trend.goal)}`
+  const goal = `the goal of ${grouped(trend.goal)}${u}`
   if (trend.goalOn === null) return `${falling}; ${goal} is over a year away at this rate.`
   if (trend.goalOn === today) return `${falling}; the trend is at ${goal} already.`
   return `${falling}; at this rate it reaches ${goal} around ${shortDay(trend.goalOn)}.`
@@ -79,7 +102,6 @@ const peak = (counts: readonly number[]): number | null => {
 
 /** The path through the non-empty points, broken where a value is missing. */
 type Scale = (n: number) => number
-const avgsOf = (s: SeriesData) => s.days.map((d) => d.avg7)
 
 function linePath(values: readonly (number | null)[], x: Scale, y: Scale) {
   let d = ''
@@ -124,9 +146,43 @@ export interface HabitName {
   limitBy?: 'uses' | 'amount'
   amountUnit?: string | null
 }
-/** What a habit's bars count: the amount in amount mode, else uses. */
+/** The unit a habit's graphs draw its days in: its own, whatever its limit counts (#1366). */
+export const unitOfHabit = (habit: HabitName): string | null => habit.amountUnit ?? null
+
+/** The unit its trend is in: the series' trend reads what the limit counts. */
+export const trendUnit = (habit: HabitName): string | null =>
+  habit.limitBy === 'amount' ? unitOfHabit(habit) : null
+
+/** What a habit's bars count: its dose total with a unit, the amount in amount mode, else uses. */
 export const dayWhat = (habit: HabitName) =>
-  habit.limitBy === 'amount' ? `${habit.amountUnit ?? 'amount'} a day` : 'uses a day'
+  habit.amountUnit != null
+    ? `${habit.amountUnit} a day`
+    : habit.limitBy === 'amount'
+      ? 'amount a day'
+      : 'uses a day'
+
+/** One habit's trend and range in words, its days, its products and its hours, in that order. */
+export function HabitGraphs({
+  habit,
+  data,
+  w = W,
+}: {
+  habit: HabitName
+  data: SeriesData
+  w?: number
+}) {
+  return (
+    <>
+      <p data-testid="graph-trend" style={{ ...muted, color: 'var(--wb-text)' }}>
+        {trendLine(data, trendUnit(habit))}
+      </p>
+      <p style={muted}>{summary(data, unitOfHabit(habit))}</p>
+      <DayChart habit={habit} data={data} w={w} />
+      <ByProduct data={data} unit={unitOfHabit(habit)} />
+      <HourPattern name={habit.name} hours={data.hours} w={w} />
+    </>
+  )
+}
 
 export function Graphs({ habit, onClose }: { habit: HabitName; onClose: () => void }) {
   const [range, setRange] = useState<Range>('30 days')
@@ -144,14 +200,7 @@ export function Graphs({ habit, onClose }: { habit: HabitName; onClose: () => vo
       {s === undefined ? (
         q.error === null && <p style={muted}>Loading…</p>
       ) : (
-        <>
-          <DayChart name={habit.name} what={dayWhat(habit)} data={s} />
-          <p style={muted}>{summary(s)}</p>
-          <p data-testid="graph-trend" style={{ ...muted, color: 'var(--wb-text)' }}>
-            {trendLine(s)}
-          </p>
-          <HourPattern name={habit.name} hours={s.hours} />
-        </>
+        <HabitGraphs habit={habit} data={s} />
       )}
       <label style={{ ...row, ...muted }}>
         <Toggle checked={compare} onChange={setCompare} label="Compare habits" />
@@ -162,15 +211,24 @@ export function Graphs({ habit, onClose }: { habit: HabitName; onClose: () => vo
   )
 }
 
-/** The range in plain words: uses, urges waited out and days over the limit. */
-export function summary(s: SeriesData): string {
+/**
+ * The range in plain words: uses, urges waited out and days over the limit; with a unit, the dose
+ * total first and its daily mean ("10,200 mg from 109 uses (340 mg a day)"). A habit tracked only
+ * has no limit to be over.
+ */
+export function summary(s: SeriesData, unit: string | null = null): string {
   const shown = s.days.filter((d) => d.had !== null)
   if (shown.length === 0) return 'Nothing logged in this range yet.'
   const had = shown.reduce((n, d) => n + (d.had ?? 0), 0)
   const waited = shown.reduce((n, d) => n + (d.waited ?? 0), 0)
   const over = shown.filter((d) => d.limit !== null && (d.total ?? 0) > d.limit).length
   const tracked = counted(shown.length, 'day')
-  return `${tracked} tracked: ${counted(had, 'use')}, ${counted(waited, 'urge')} waited out, over the limit on ${counted(over, 'day')}.`
+  const urges = `${counted(waited, 'urge')} waited out`
+  const overLimit = s.trend.goal === null ? '' : `, over the limit on ${counted(over, 'day')}`
+  if (unit === null) return `${tracked} tracked: ${counted(had, 'use')}, ${urges}${overLimit}.`
+  const amount = shown.reduce((n, d) => n + (d.amount ?? 0), 0)
+  const mean = `${grouped(amount / shown.length)} ${unit} a day`
+  return `${tracked} tracked: ${grouped(amount)} ${unit} from ${counted(had, 'use')} (${mean}), ${urges}${overLimit}.`
 }
 
 /** A day's bar tone, as the row's 14 bars have it: its total against the limit. */
@@ -183,16 +241,29 @@ interface ChartProps {
   w?: number
 }
 
+/**
+ * A habit's days as bars, the limit as steps and the 7-day average as a line. With a unit the bars
+ * and the line are the dose total and its average in that unit, and the limit is drawn only when
+ * it counts the amount too.
+ */
 export function DayChart({
-  name,
-  what,
+  habit,
   data,
   w = W,
-}: ChartProps & { what: string; data: SeriesData }) {
+}: {
+  habit: HabitName
+  data: SeriesData
+  w?: number
+}) {
   const { days } = data
   const n = days.length
+  const unit = unitOfHabit(habit)
+  const valueOf = (d: SeriesDay) =>
+    unit === null ? d.total : d.had === null ? null : (d.amount ?? 0)
+  const avgOf = (d: SeriesDay) => (unit === null ? d.avg7 : d.avg7Amount)
+  const limitOf = (d: SeriesDay) => (unit === null || habit.limitBy === 'amount' ? d.limit : null)
   const top = Math.ceil(
-    Math.max(1, ...days.map((d) => Math.max(d.total ?? 0, d.limit ?? 0, d.avg7 ?? 0))),
+    Math.max(1, ...days.map((d) => Math.max(valueOf(d) ?? 0, limitOf(d) ?? 0, avgOf(d) ?? 0))),
   )
   const slot = (w - LEFT) / Math.max(1, n)
   const barW = Math.max(1, slot * 0.7)
@@ -202,33 +273,40 @@ export function DayChart({
   let limit = ''
   let prev: number | null = null
   days.forEach((d, i) => {
-    if (d.limit === null) {
+    const at = limitOf(d)
+    if (at === null) {
       prev = null
       return
     }
     const x0 = LEFT + i * slot
-    limit += `${prev === null ? 'M' : 'L'}${x0.toFixed(1)},${y(d.limit).toFixed(1)}H${(x0 + slot).toFixed(1)}`
-    prev = d.limit
+    limit += `${prev === null ? 'M' : 'L'}${x0.toFixed(1)},${y(at).toFixed(1)}H${(x0 + slot).toFixed(1)}`
+    prev = at
   })
-  const avg = linePath(avgsOf(data), mid, y)
+  const avg = linePath(days.map(avgOf), mid, y)
   const first = days[0]?.day
   const last = days.at(-1)?.day
+  /** A bar's words: "Mon, Mar 2: 340 of 400 mg", "340 mg"; with no unit "3 of 4" as before. */
+  const barText = (d: SeriesDay, v: number) => {
+    const at = limitOf(d)
+    if (unit === null) return `${perDay(v)}${at === null ? '' : ` of ${String(at)}`}`
+    return `${grouped(v)}${at === null ? '' : ` of ${grouped(at)}`} ${unit}`
+  }
   return (
     <>
       <Frame
         h={H}
         w={w}
-        label={`${name}: ${what} over the last ${String(n)} days, with the limit and the 7-day average`}
+        label={`${habit.name}: ${dayWhat(habit)} over the last ${String(n)} days, with the limit and the 7-day average`}
       >
         <line x1={LEFT} x2={w} y1={PLOT_H} y2={PLOT_H} stroke="var(--wb-chart-grid)" />
         <Label x={0} y={8}>
-          {top}
+          {unit === null ? top : `${grouped(top)} ${unit}`}
         </Label>
         <g data-testid="graph-bars">
           {days.map((d, i) => {
-            const h = d.total === null ? 1 : Math.max(1, (d.total / top) * PLOT_H)
-            const tone = d.total === null ? null : toneOf(d, i === n - 1)
-            const of = d.limit === null ? '' : ` of ${String(d.limit)}`
+            const v = valueOf(d)
+            const h = v === null ? 1 : Math.max(1, (v / top) * PLOT_H)
+            const tone = v === null ? null : toneOf(d, i === n - 1)
             return (
               <rect
                 key={d.day}
@@ -239,7 +317,7 @@ export function DayChart({
                 height={h}
                 fill={tone === null ? 'var(--wb-chart-empty)' : `var(--wb-tone-${tone})`}
               >
-                <title>{`${shortDay(d.day)}: ${d.total === null ? 'not tracked yet' : perDay(d.total)}${of}`}</title>
+                <title>{`${shortDay(d.day)}: ${v === null ? 'not tracked yet' : barText(d, v)}`}</title>
               </rect>
             )
           })}
@@ -259,14 +337,93 @@ export function DayChart({
           </Label>
         )}
       </Frame>
-      <p style={{ ...muted, ...row }} aria-hidden>
-        <Key colour="var(--wb-tone-good)">uses</Key>
-        <Key colour="var(--wb-text-muted)" dash="3 2">
-          limit
-        </Key>
+      <p data-testid="graph-key" style={{ ...muted, ...row }} aria-hidden>
+        <Key colour="var(--wb-tone-good)">{unit === null ? 'uses' : `${unit} a day`}</Key>
+        {/* The limit's key only when a limit is drawn. */}
+        {limit !== '' && (
+          <Key colour="var(--wb-text-muted)" dash="3 2">
+            limit
+          </Key>
+        )}
         <Key colour="var(--wb-text)">7-day average</Key>
       </p>
     </>
+  )
+}
+
+/** A thin bar for a share, in the text's colour: a product is no state, so it has no tone. */
+const SHARE_W = 40
+
+/**
+ * The range by product (#1366), largest first as the series gives them, and the uses logged with
+ * none last as "Without a product": each with its total, its uses and its share of the range.
+ * Shares are of the dose total with a unit, else of the uses. None for a habit without products.
+ */
+export function ByProduct({ data, unit }: { data: SeriesData; unit: string | null }) {
+  if (data.products.length === 0) return null
+  const shown = data.days.filter((d) => d.had !== null)
+  const uses = shown.reduce((n, d) => n + (d.had ?? 0), 0)
+  const amount = shown.reduce((n, d) => n + (d.amount ?? 0), 0)
+  const rest = {
+    uses: uses - data.products.reduce((n, p) => n + p.uses, 0),
+    amount: Math.max(0, amount - data.products.reduce((n, p) => n + p.amount, 0)),
+  }
+  const rows = [
+    ...data.products.map((p) => ({ key: String(p.productId), ...p })),
+    ...(rest.uses > 0 ? [{ key: 'none', name: 'Without a product', ...rest }] : []),
+  ]
+  const shareOf = (r: { uses: number; amount: number }) =>
+    unit !== null && amount > 0 ? r.amount / amount : uses > 0 ? r.uses / uses : 0
+  const columns =
+    unit === null ? 'minmax(0, 1fr) auto auto auto' : 'minmax(0, 1fr) auto auto auto auto'
+  return (
+    <div data-testid="graph-products">
+      <p style={{ ...muted, color: 'var(--wb-text)', fontWeight: 600 }}>By product</p>
+      <ul
+        aria-label="By product"
+        style={{ ...muted, listStyle: 'none', padding: 0, display: 'grid', gap: 2 }}
+      >
+        {rows.map((r) => {
+          const share = Math.round(shareOf(r) * 100)
+          const total = unit === null ? null : `${grouped(r.amount)} ${unit}`
+          const words = [total, counted(r.uses, 'use'), `${String(share)}%`].filter(
+            (t) => t !== null,
+          )
+          return (
+            <li
+              key={r.key}
+              aria-label={`${r.name}: ${words.join(', ')}`}
+              style={{
+                display: 'grid',
+                gridTemplateColumns: columns,
+                gap: 6,
+                alignItems: 'center',
+              }}
+            >
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {r.name}
+              </span>
+              {total !== null && <span style={{ ...numberFace, textAlign: 'right' }}>{total}</span>}
+              <span style={{ ...numberFace, textAlign: 'right' }}>{counted(r.uses, 'use')}</span>
+              <span
+                style={{ width: SHARE_W, height: 3, background: 'var(--wb-track)' }}
+                aria-hidden
+              >
+                <span
+                  style={{
+                    display: 'block',
+                    width: Math.round((share / 100) * SHARE_W),
+                    height: 3,
+                    background: 'var(--wb-text)',
+                  }}
+                />
+              </span>
+              <span style={{ ...numberFace, textAlign: 'right', minWidth: 28 }}>{share}%</span>
+            </li>
+          )
+        })}
+      </ul>
+    </div>
   )
 }
 
@@ -349,16 +506,20 @@ export function HourPattern({ name, hours, w = W }: ChartProps & { hours: Series
 /** What the last request for every habit's series gave; `key` says which request. */
 type Compared = { key: string } & ({ list: SeriesData[] } | { message: string })
 
-const averageText = (avg: number | null) =>
-  avg === null ? 'no average yet' : `${perDay(avg)} a day`
+const averageText = (avg: number | null, unit: string | null) =>
+  avg === null ? 'no average yet' : `${grouped(avg)}${unitAfter(unit)} a day`
 
-/** Every habit's 7-day average over the range, on one scale, each named. `w` widens the drawing
- *  box for the portal's page (#469), so the chart keeps its height across a wide panel. */
+/**
+ * Every habit's 7-day average over the range, each named with its figure and unit: a habit with a
+ * unit draws its dose average (#1366). Habits sharing a unit share one scale; when they don't,
+ * each line has its own, its highest average at the top, and the note says so. `w` widens the
+ * drawing box for the portal's page (#469), so the chart keeps its height across a wide panel.
+ */
 export function Compare({ days, w = W }: { days: 30 | 90; w?: number }) {
   const client = useCore()
   const board = useQuery(dashboard, {})
-  const names = new Map((board.data?.habits ?? []).map((r) => [r.habit.id, r.habit.name]))
-  const ids = [...names.keys()].join(' ')
+  const habits = new Map((board.data?.habits ?? []).map((r) => [r.habit.id, r.habit]))
+  const ids = [...habits.keys()].join(' ')
   const key = `${ids}|${String(days)}`
   // Fetched again on every change, as the main chart is; the last lines stay up meanwhile.
   const changedAt = useLatest(updated)?.at.getTime() ?? 0
@@ -388,29 +549,52 @@ export function Compare({ days, w = W }: { days: 30 | 90; w?: number }) {
   if (board.error !== null) return <p role="alert">{board.error.message}</p>
   if (state?.key !== key) return <p style={muted}>Loading every habit…</p>
   if ('message' in state) return <p role="alert">{state.message}</p>
-  const list = state.list.map((data) => ({ data, name: names.get(data.habitId) ?? data.habitId }))
+  const list = state.list.map((data) => {
+    const habit = habits.get(data.habitId)
+    const unit = habit?.amountUnit ?? null
+    const avgs = data.days.map((d) => (unit === null ? d.avg7 : d.avg7Amount))
+    return { data, name: habit?.name ?? data.habitId, unit, avgs }
+  })
   const dates = list[0]?.data.days.map((d) => d.day) ?? []
   // Both ends, as the habit's own chart has them, so the span can be read (#1278).
   const [first, last] = [dates[0], dates.at(-1)]
-  const top = Math.ceil(Math.max(1, ...list.flatMap((h) => h.data.days.map((d) => d.avg7 ?? 0))))
+  const shared = new Set(list.map((h) => h.unit)).size <= 1
+  const highest = (avgs: readonly (number | null)[]) => Math.max(0, ...avgs.map((a) => a ?? 0))
+  const top = Math.ceil(Math.max(1, ...list.map((h) => highest(h.avgs))))
   const slot = (w - LEFT) / Math.max(1, dates.length)
-  const y = (v: number) => PLOT_H - (v / top) * PLOT_H
   const x = (i: number) => LEFT + i * slot + slot / 2
+  // Each line's top: the one scale, or its own highest average.
+  const topOf = (avgs: readonly (number | null)[]) =>
+    shared ? top : highest(avgs) > 0 ? highest(avgs) : 1
+  const unit = list[0]?.unit ?? null
   return (
     <div data-testid="graph-compare">
+      <p style={muted}>
+        {shared
+          ? 'Each habit’s 7-day average on one scale.'
+          : 'Each habit’s 7-day average, each on its own scale.'}
+      </p>
       <Frame h={H} w={w} label={`Every habit's 7-day average over the last ${String(days)} days`}>
         <line x1={LEFT} x2={w} y1={PLOT_H} y2={PLOT_H} stroke="var(--wb-chart-grid)" />
-        <Label x={0} y={8}>
-          {top}
-        </Label>
-        {list.map((h, i) => (
-          <path
-            key={h.data.habitId}
-            data-habit={h.name}
-            d={linePath(avgsOf(h.data), x, y)}
-            {...stroke(seriesColour(i), seriesDash(i))}
-          />
-        ))}
+        {/* One scale has one top; on their own scales, each key carries its figure instead. */}
+        {shared && (
+          <Label x={0} y={8}>
+            {unit === null ? top : `${grouped(top)} ${unit}`}
+          </Label>
+        )}
+        {list.map((h, i) => {
+          const lineTop = topOf(h.avgs)
+          const y = (v: number) => PLOT_H - (v / lineTop) * PLOT_H
+          return (
+            <path
+              key={h.data.habitId}
+              data-habit={h.name}
+              data-top={lineTop}
+              d={linePath(h.avgs, x, y)}
+              {...stroke(seriesColour(i), seriesDash(i))}
+            />
+          )
+        })}
         {first !== undefined && (
           <Label x={LEFT} y={H - 2}>
             {shortDate(first)}
@@ -426,7 +610,7 @@ export function Compare({ days, w = W }: { days: 30 | 90; w?: number }) {
         {list.map((h, i) => (
           <li key={h.data.habitId}>
             <Key colour={seriesColour(i)} dash={seriesDash(i)}>
-              {`${h.name}: ${averageText(h.data.days.at(-1)?.avg7 ?? null)}`}
+              {`${h.name}: ${averageText(h.avgs.at(-1) ?? null, h.unit)}`}
             </Key>
           </li>
         ))}
