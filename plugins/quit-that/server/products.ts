@@ -137,9 +137,15 @@ export async function checkTaken(
   ctx: PluginContext,
   keys: ReadonlySet<string>,
   self: { habitId: string } | { productId: number } | null,
+  // The names the row already holds: only the ones a call adds are refused, so a name shared
+  // since before products (presets were unique within one habit only) never blocks a save.
+  held: readonly string[] = [],
 ): Promise<void> {
+  const kept = new Set(held.map(normalize))
+  const added = new Set([...keys].filter((k) => !kept.has(k)))
+  if (added.size === 0) return
   const list = await trackedHabits(ctx)
-  const clashIn = (names: readonly string[]) => names.find((n) => keys.has(normalize(n)))
+  const clashIn = (names: readonly string[]) => names.find((n) => added.has(normalize(n)))
   for (const h of list) {
     if (self !== null && 'habitId' in self && self.habitId === h.id) continue
     const clash = clashIn([h.name, ...h.aliases])
@@ -158,12 +164,16 @@ export async function checkTaken(
   }
 }
 
-/** A product's name and aliases, cleaned, with their keys; another's are refused. */
+/**
+ * A product's name and aliases, cleaned, with their keys; another's are refused, unless the
+ * product already holds it (`held`).
+ */
 async function productNames(
   ctx: PluginContext,
   name: string,
   aliases: readonly string[],
   self: number | null,
+  held: readonly string[] = [],
 ): Promise<{ name: string; aliases: string[] }> {
   const clean = tidyName(name)
   if (normalize(clean) === '') throw new ActionError('bad_name', 'The name is empty.')
@@ -179,7 +189,7 @@ async function productNames(
   if (kept.length > MAX_ALIASES) {
     throw new ActionError('too_many_aliases', `At most ${String(MAX_ALIASES)} aliases.`)
   }
-  await checkTaken(ctx, keys, self === null ? null : { productId: self })
+  await checkTaken(ctx, keys, self === null ? null : { productId: self }, held)
   return { name: clean, aliases: kept }
 }
 
@@ -357,7 +367,10 @@ export async function changeProduct(
   if (input.name !== undefined || input.aliases !== undefined) {
     Object.assign(
       next,
-      await productNames(ctx, input.name ?? row.name, input.aliases ?? row.aliases, row.id),
+      await productNames(ctx, input.name ?? row.name, input.aliases ?? row.aliases, row.id, [
+        row.name,
+        ...row.aliases,
+      ]),
     )
   }
   if (input.sizes !== undefined) next.sizes = cleanSizes(input.sizes)

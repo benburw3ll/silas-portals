@@ -215,13 +215,15 @@ function withWake(
 
 /**
  * A name and aliases, cleaned and checked against every other tracked habit's and every active
- * product's (#1356): one name means one thing across both.
+ * product's (#1356): one name means one thing across both. A name the habit already holds
+ * (`held`) is never refused, so one shared since before products doesn't block a save.
  */
 async function cleanNames(
   ctx: PluginContext,
   name: string,
   aliases: readonly string[],
   self: string | null,
+  held: readonly string[] = [],
 ): Promise<{ name: string; aliases: string[] }> {
   const clean = tidyName(name)
   if (normalize(clean) === '') throw new ActionError('bad_name', 'The name is empty.')
@@ -237,7 +239,7 @@ async function cleanNames(
   if (kept.length > MAX_ALIASES) {
     throw new ActionError('too_many_aliases', `At most ${String(MAX_ALIASES)} aliases.`)
   }
-  await checkTaken(ctx, keys, self === null ? null : { habitId: self })
+  await checkTaken(ctx, keys, self === null ? null : { habitId: self }, held)
   return { name: clean, aliases: kept }
 }
 
@@ -349,7 +351,10 @@ export async function update(
   if (input.name !== undefined || input.aliases !== undefined) {
     Object.assign(
       next,
-      await cleanNames(ctx, input.name ?? row.name, input.aliases ?? row.aliases, row.id),
+      await cleanNames(ctx, input.name ?? row.name, input.aliases ?? row.aliases, row.id, [
+        row.name,
+        ...row.aliases,
+      ]),
     )
   }
   // A plan change, a switch to or from tracking only (#1357) too, restarts the plan from today.
