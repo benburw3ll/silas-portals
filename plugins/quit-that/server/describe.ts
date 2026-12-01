@@ -54,6 +54,7 @@ function settingWords(s: {
   amountUnit?: string | null | undefined
   presets?: Presets | undefined
   limitBy?: 'uses' | 'amount' | undefined
+  byPotency?: boolean | undefined
 }): string[] {
   const parts: string[] = []
   if (s.aliases !== undefined) {
@@ -70,6 +71,9 @@ function settingWords(s: {
   }
   if (s.presets !== undefined) parts.push(presetWords(s.presets))
   if (s.limitBy !== undefined) parts.push(`the limit counts ${s.limitBy}`)
+  if (s.byPotency !== undefined) {
+    parts.push(s.byPotency ? 'doses from potency' : 'doses given directly')
+  }
   return parts
 }
 

@@ -12,6 +12,12 @@ export const MAX_HABITS = 20
 export const MAX_ALIASES = 5
 export const MAX_BENEFITS = 30
 export const MAX_PRESETS = 5
+/** The most active products a habit has, sizes a product has, and characters of its effects. */
+export const MAX_PRODUCTS = 40
+export const MAX_SIZES = 8
+export const MAX_EFFECTS = 500
+/** The days a product's `uses30` counts, today included. */
+export const PRODUCT_USE_DAYS = 30
 /** How long after logging an entry it can still be undone. */
 export const UNDO_MINUTES = 30
 /** How far back an entry may be logged after the fact. */
@@ -83,15 +89,18 @@ const windowInOrder = (w: { wakeStart?: number | undefined; wakeEnd?: number | u
   w.wakeStart === undefined || w.wakeEnd === undefined || w.wakeStart < w.wakeEnd
 const WINDOW_ORDER = { message: 'The day must start before it ends.', path: ['wakeEnd'] }
 
-/** A named amount, logged with one tap. */
+/**
+ * A named amount, logged with one tap: since #1356 a product at its default size, the first five
+ * of the habit's products in the owner's order.
+ */
 export const Preset = z.object({
-  name: z.string().min(1).max(30),
+  name: z.string().min(1).max(40),
   amount: z.number().gt(0).max(100_000),
 })
 /** What the daily limit counts: uses, or the amount logged. */
 export const LimitBy = z.enum(['uses', 'amount'])
 const Amount = z.number().gt(0).max(100_000)
-const PresetName = z.string().min(1).max(30)
+const PresetName = z.string().min(1).max(40)
 const AmountUnit = z
   .string()
   .min(1)
@@ -101,10 +110,17 @@ const AmountUnit = z
 const Presets = z
   .array(Preset)
   .max(MAX_PRESETS)
-  .describe('Named amounts logged with one tap, names unique; the first is the size of "one more".')
+  .describe(
+    'Products by name with the dose of one, names unique: a new name adds a product sized in pieces, a known one takes the new dose, and none is removed. The habit\'s first product is the size of "one more".',
+  )
 const LimitBySetting = LimitBy.describe(
   'What the daily limit counts: "uses" (the default) or "amount" (the total of the amounts).',
 )
+const ByPotency = z
+  .boolean()
+  .describe(
+    "Its products' doses come from their potency (the share of a size in a mass unit that is the dose) rather than a dose given per size; keeps the plan.",
+  )
 
 /** How the cue before the usual hours comes (#514): a message, or a light cue then a message. */
 export const CueLadder = z.enum(['message', 'cue'])
@@ -132,7 +148,95 @@ export const Habit = z.object({
   cueBefore: z.boolean().default(false),
   /** How that cue comes: a message, or a breath of light and then the message. */
   cueLadder: CueLadder.default('message'),
+  /** Its products' doses come from their potency (#1356). */
+  byPotency: z.boolean().default(false),
 })
+
+/** One size of a product, in its size unit, with its dose in the habit's unit (#1356). */
+export const ProductSize = z.object({
+  size: z.number(),
+  /** A name for it, such as "session". */
+  name: z.string().nullable(),
+  dose: z.number(),
+  /** The dose is this size's own, not the product's dose per unit × the size. */
+  ownDose: z.boolean(),
+})
+
+/**
+ * What a habit is had as (#1356): a product with its sizes, each with its dose in the habit's
+ * unit, given directly or from its potency. Never a source's title or link here, nor effects text
+ * that came from one: only the alerts and the screens show those.
+ */
+export const Product = z.object({
+  id: z.number().int(),
+  habitId: z.string(),
+  name: z.string(),
+  aliases: z.array(z.string()),
+  /** What its sizes are given in: a mass, a volume or a count such as "piece". */
+  sizeUnit: z.string(),
+  /** The dose in the habit's unit per one size unit. */
+  concentration: z.number(),
+  /** The share of a size that is the dose, in percent; null for a dose given directly. */
+  potencyPercent: z.number().nullable(),
+  /** The sizes the owner OK'd, the default first. */
+  sizes: z.array(ProductSize),
+  /** Who the dose or potency came from: the owner, or a source looked up. */
+  basis: z.enum(['owner', 'sourced']),
+  /** The owner's own words on its effects; null when none, or when they came from a source. */
+  effects: z.string().nullable(),
+  /** Uses of it over the last PRODUCT_USE_DAYS days, today included. */
+  uses30: Count,
+  /** Its last use, ever. */
+  lastAt: At.nullable(),
+})
+
+const ProductRef = z
+  .string()
+  .min(1)
+  .max(64)
+  .describe('The product: its name, one of its aliases, or its id.')
+const ProductAliases = z
+  .array(z.string().min(1).max(40))
+  .max(MAX_ALIASES)
+  .describe('Other names the owner calls it by.')
+const SizeUnit = z
+  .string()
+  .min(1)
+  .max(20)
+  .describe(
+    'What its sizes are given in: a mass ("mg", "g"), a volume ("ml") or a count ("piece").',
+  )
+const DoseValue = z.number().gt(0).max(100_000)
+const SizeInput = z.object({
+  size: z.number().gt(0).max(100_000).describe("How much, in the product's size unit."),
+  name: z
+    .string()
+    .min(1)
+    .max(30)
+    .nullable()
+    .optional()
+    .describe('A name for this size, such as "session"; none when left out.'),
+  dose: DoseValue.nullable()
+    .optional()
+    .describe(
+      "This size's own dose in the habit's unit, only when it isn't the product's dose per unit times the size.",
+    ),
+})
+const Sizes = z
+  .array(SizeInput)
+  .min(1)
+  .max(MAX_SIZES)
+  .describe('The sizes it comes in, sizes and names unique, the default first.')
+const ProductDose = DoseValue.describe(
+  "The dose of its default size, in the habit's unit: the owner's own figure.",
+)
+const Potency = z
+  .number()
+  .gt(0)
+  .max(100)
+  .describe(
+    "Instead of a dose: the share of a size that is the dose, in percent (78 for 78 %), for a product sized in a mass unit when the habit's unit is a mass too.",
+  )
 
 export const PlanState = z.object({
   phase: z.enum(['measuring', 'stepping', 'goal']),
@@ -352,7 +456,7 @@ export const log = defineAction({
       .describe('The check-in this answers, so the same decision is never logged twice.'),
     amount: Amount.optional().describe("How much, in the habit's unit (a use only)."),
     method: PresetName.optional().describe(
-      "One of the habit's presets, by name; without an amount it logs the preset's amount.",
+      "One of the habit's products (or presets), by name or alias; without an amount it logs the dose of its default size.",
     ),
   }),
   output: LogResult,
@@ -455,6 +559,7 @@ export const addHabit = defineAction({
       amountUnit: AmountUnit.optional(),
       presets: Presets.optional(),
       limitBy: LimitBySetting.optional(),
+      byPotency: ByPotency.optional(),
     })
     .refine(windowInOrder, WINDOW_ORDER),
   output: Habit,
@@ -498,10 +603,99 @@ export const updateHabit = defineAction({
       cueLadder: CueLadder.optional().describe(
         'How the cue comes: "message", or "cue" (a breath of light, then the message).',
       ),
+      byPotency: ByPotency.optional(),
     })
     .refine(windowInOrder, WINDOW_ORDER),
   output: Habit,
   mutates: true,
+})
+
+export const products = defineAction({
+  name: 'quit-that.products',
+  description:
+    "Quit That: one habit's products (what it is had as), in the owner's order, the first the default: each with its sizes and each size's dose in the habit's unit, its potency when its doses come from one, the owner's own notes on its effects, its uses in the last 30 days and its last use. Use for questions about a habit's products or doses.",
+  input: z.object({ habit: HabitRef }),
+  output: z.object({
+    habitId: z.string(),
+    /** The unit every dose is in; null for none. */
+    amountUnit: z.string().nullable(),
+    byPotency: z.boolean(),
+    products: z.array(Product),
+  }),
+})
+
+export const addProduct = defineAction({
+  name: 'quit-that.addProduct',
+  label: 'Add a product',
+  description:
+    'Quit That: adds a product a habit is had as, with the owner\'s own figures: the dose of its default size in the habit\'s unit (500 ml at 160 mg is sizeUnit "ml", sizes [{ size: 500 }], dose 160), or its potency for a product sized in a mass unit when the habit\'s unit is a mass too (78 % with a size of 0.1 g named "session"). Never a figure from your own knowledge: without the owner\'s, ask. Names are unique across habits and products.',
+  input: z.object({
+    habit: HabitRef,
+    name: Name.describe("The product's name, as the owner says it."),
+    aliases: ProductAliases.optional(),
+    sizeUnit: SizeUnit,
+    sizes: Sizes.optional().describe(
+      'The sizes it comes in, sizes and names unique, the default first; one of 1 when left out.',
+    ),
+    dose: ProductDose.optional(),
+    potencyPercent: Potency.optional(),
+    effects: z
+      .string()
+      .max(MAX_EFFECTS)
+      .optional()
+      .describe("The owner's own words on its effects, if they gave any."),
+  }),
+  output: Product,
+  mutates: true,
+})
+
+export const updateProduct = defineAction({
+  name: 'quit-that.updateProduct',
+  label: 'Change a product',
+  description:
+    "Quit That: renames a product, changes its aliases, its sizes, its dose or potency (the owner's own figures), its notes on effects or its place in the habit's list. A new dose leaves earlier uses at the dose they were logged at (the product changed), unless fixPast says it corrects a mistake.",
+  input: z.object({
+    product: ProductRef,
+    name: Name.optional().describe('A new name.'),
+    aliases: ProductAliases.optional(),
+    sizes: Sizes.optional().describe(
+      'Its sizes from now on, sizes and names unique, the default first.',
+    ),
+    dose: ProductDose.optional(),
+    potencyPercent: Potency.optional(),
+    effects: z
+      .string()
+      .max(MAX_EFFECTS)
+      .nullable()
+      .optional()
+      .describe("The owner's own words on its effects; null clears them."),
+    sort: z
+      .number()
+      .int()
+      .min(0)
+      .max(MAX_PRODUCTS - 1)
+      .optional()
+      .describe("Its place in the habit's list, from 0; 0 makes it the default."),
+    fixPast: z
+      .boolean()
+      .optional()
+      .describe(
+        'true when the new dose or potency corrects a mistake: earlier uses logged at a size are refigured with it.',
+      ),
+  }),
+  output: Product,
+  mutates: true,
+})
+
+export const archiveProduct = defineAction({
+  name: 'quit-that.archiveProduct',
+  label: 'Remove a product',
+  risk: 'delete',
+  description: 'Quit That: stops offering a product. Uses logged with it keep their dose and name.',
+  input: z.object({ product: ProductRef }),
+  output: z.object({ productId: z.number().int() }),
+  mutates: true,
+  tool: false,
 })
 
 export const archiveHabit = defineAction({

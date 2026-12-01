@@ -28,9 +28,21 @@ import { addDays, dayRange, minuteOfDay } from './days.ts'
 import { easingFor } from './easing.ts'
 import { itemsOf, pickEvidence } from './evidence.ts'
 import { factsOf, pickLine, remember, type Facts } from './inspiration.ts'
+import { byName, normalize, tidyName } from './names.ts'
 import { habitStatus, type EntryRow } from './pattern.ts'
 import { planFor } from './plan.ts'
+import {
+  checkTaken,
+  defaultSize,
+  doseAt,
+  findProduct,
+  presetsOf,
+  presetWrites,
+  productsOf,
+} from './products.ts'
 import { entries, habits, type BenefitRow, type PresetRow } from './schema.ts'
+
+export { normalize, wordForms } from './names.ts'
 
 export type HabitRow = typeof habits.$inferSelect
 type Plan = z.output<typeof PlanSettings>
@@ -55,15 +67,6 @@ const STATUS_DAYS = 15
 export const newId = (): string => randomBytes(4).toString('hex')
 export const newCheckInId = (): string => randomBytes(6).toString('base64url')
 
-/** How names, aliases and messages are compared: case, spacing and end punctuation ignored. */
-export const normalize = (s: string): string =>
-  s
-    .normalize('NFKC')
-    .toLowerCase()
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/[\s.!?…,;:]+$/u, '')
-
 export function changed(ctx: PluginContext, habitId: string | null): void {
   ctx.emit(updated, { at: ctx.now().toISOString(), habitId })
 }
@@ -73,26 +76,28 @@ export function checkedInOn(ctx: PluginContext, habitId: string): void {
   ctx.emit(checkedIn, { habitId, at: ctx.now().toISOString() })
 }
 
-/** Every habit still tracked, in the owner's order. */
+/**
+ * Every habit still tracked, in the owner's order. A row's `presets` are its first five products
+ * at their default size (#1356), never the old column, so every reader of presets (the buttons,
+ * the size of "one more") reads the products.
+ */
 export async function active(ctx: PluginContext): Promise<HabitRow[]> {
-  return await ctx.db
+  const rows = await ctx.db
     .select()
     .from(habits)
     .where(isNull(habits.archivedAt))
     .orderBy(asc(habits.sort), asc(habits.createdAt))
-}
-
-/**
- * A normalized ref's singular and plural forms (#1164): a trailing "s" or "es" dropped or added,
- * so "zorble" also reads as "zorbles" and "cigarettes" as "cigarette". Nothing fuzzier.
- */
-export function wordForms(key: string): string[] {
-  const forms = new Set([`${key}s`, `${key}es`])
-  if (key.endsWith('s')) forms.add(key.slice(0, -1))
-  if (key.endsWith('es')) forms.add(key.slice(0, -2))
-  forms.delete(key)
-  forms.delete('')
-  return [...forms]
+  const list = await productsOf(
+    ctx,
+    rows.map((r) => r.id),
+  )
+  return rows.map((r) => ({
+    ...r,
+    presets: presetsOf(
+      list.filter((p) => p.habitId === r.id),
+      r.amountUnit,
+    ),
+  }))
 }
 
 /**
@@ -101,16 +106,7 @@ export function wordForms(key: string): string[] {
  */
 export async function find(ctx: PluginContext, ref: string): Promise<HabitRow | undefined> {
   const list = await active(ctx)
-  const byId = list.find((h) => h.id === ref.trim())
-  if (byId !== undefined) return byId
-  const key = normalize(ref)
-  if (key === '') return undefined
-  const keys = (h: HabitRow) => [h.name, ...h.aliases].map(normalize)
-  const exact = list.find((h) => keys(h).includes(key))
-  if (exact !== undefined) return exact
-  const forms = new Set(wordForms(key))
-  const byForm = list.filter((h) => keys(h).some((n) => forms.has(n)))
-  return byForm.length === 1 ? byForm[0] : undefined
+  return list.find((h) => h.id === ref.trim()) ?? byName(list, ref)
 }
 
 export async function resolve(ctx: PluginContext, ref: string): Promise<HabitRow> {
@@ -148,12 +144,13 @@ export function toHabit(row: HabitRow): z.input<typeof Habit> {
     easingLine: row.easingLine,
     cueBefore: row.cueBefore,
     cueLadder: row.cueLadder,
+    byPotency: row.byPotency,
   }
 }
 
 /** A unit label, trimmed; empty is none. */
 const cleanUnit = (unit: string | null): string | null => {
-  const t = unit?.trim().replace(/\s+/g, ' ') ?? ''
+  const t = tidyName(unit ?? '')
   return t === '' ? null : t
 }
 
@@ -164,7 +161,7 @@ function checkPresets(presets: readonly PresetRow[]): PresetRow[] {
   }
   const keys = new Set<string>()
   return presets.map((p) => {
-    const name = p.name.trim().replace(/\s+/g, ' ')
+    const name = tidyName(p.name)
     const key = normalize(name)
     if (key === '') throw new ActionError('bad_presets', 'A preset needs a name.')
     if (keys.has(key)) throw new ActionError('bad_presets', 'Two presets cannot share a name.')
@@ -188,19 +185,22 @@ function withWake(
   return { wakeStart, wakeEnd }
 }
 
-/** A name and aliases, cleaned and checked against every other tracked habit's. */
+/**
+ * A name and aliases, cleaned and checked against every other tracked habit's and every active
+ * product's (#1356): one name means one thing across both.
+ */
 async function cleanNames(
   ctx: PluginContext,
   name: string,
   aliases: readonly string[],
   self: string | null,
 ): Promise<{ name: string; aliases: string[] }> {
-  const clean = name.trim().replace(/\s+/g, ' ')
+  const clean = tidyName(name)
   if (normalize(clean) === '') throw new ActionError('bad_name', 'The name is empty.')
   const keys = new Set([normalize(clean)])
   const kept: string[] = []
   for (const alias of aliases) {
-    const a = alias.trim().replace(/\s+/g, ' ')
+    const a = tidyName(alias)
     const key = normalize(a)
     if (key === '' || keys.has(key)) continue
     keys.add(key)
@@ -209,13 +209,7 @@ async function cleanNames(
   if (kept.length > MAX_ALIASES) {
     throw new ActionError('too_many_aliases', `At most ${String(MAX_ALIASES)} aliases.`)
   }
-  for (const other of await active(ctx)) {
-    if (other.id === self) continue
-    const clash = [other.name, ...other.aliases].find((n) => keys.has(normalize(n)))
-    if (clash !== undefined) {
-      throw new ActionError('name_taken', `"${clash}" already belongs to ${other.name}.`, 409)
-    }
-  }
+  await checkTaken(ctx, keys, self === null ? null : { habitId: self })
   return { name: clean, aliases: kept }
 }
 
@@ -237,6 +231,7 @@ export async function create(
     amountUnit?: string | null
     presets?: readonly PresetRow[]
     limitBy?: 'uses' | 'amount'
+    byPotency?: boolean
   },
 ): Promise<HabitRow> {
   const list = await active(ctx)
@@ -257,19 +252,29 @@ export async function create(
     freshAi: false,
     ...wake,
     amountUnit: cleanUnit(input.amountUnit ?? null),
-    presets,
+    // The old column stays empty: presets are products (#1356).
+    presets: [],
     limitBy: input.limitBy ?? 'uses',
     easingLine: true,
     cueBefore: false,
     cueLadder: 'message',
+    byPotency: input.byPotency ?? false,
     recentLines: [],
     createdAt: ctx.now().toISOString(),
     archivedAt: null,
   }
-  await ctx.db.insert(habits).values(row)
-  ctx.log.info({ habit: row.id, measuring: plan.startLimit === null }, 'habit added')
+  // The habit and the products its presets make land together.
+  const own = { id: row.id, amountUnit: row.amountUnit, names: [names.name, ...names.aliases] }
+  await ctx.db.batch([
+    ctx.db.insert(habits).values(row),
+    ...(await presetWrites(ctx, own, presets)),
+  ])
+  ctx.log.info(
+    { habit: row.id, measuring: plan.startLimit === null, products: presets.length },
+    'habit added',
+  )
   changed(ctx, row.id)
-  return row
+  return { ...row, presets: presetsOf(await productsOf(ctx, [row.id]), row.amountUnit) }
 }
 
 export async function update(
@@ -289,6 +294,7 @@ export async function update(
     easingLine?: boolean
     cueBefore?: boolean
     cueLadder?: 'message' | 'cue'
+    byPotency?: boolean
   },
 ): Promise<HabitRow> {
   const next: HabitRow = { ...row }
@@ -308,7 +314,12 @@ export async function update(
   // The unit and the presets keep the plan; what the limit counts changes what its numbers mean,
   // so a change of it restarts the plan from today, as a plan change does.
   if (input.amountUnit !== undefined) next.amountUnit = cleanUnit(input.amountUnit)
-  if (input.presets !== undefined) next.presets = checkPresets(input.presets)
+  // Presets add or re-dose products by name, never archive one (#1356).
+  const presets = input.presets === undefined ? [] : checkPresets(input.presets)
+  const own = { id: row.id, amountUnit: next.amountUnit, names: [next.name, ...next.aliases] }
+  const productWrites = await presetWrites(ctx, own, presets)
+  // Where its products' doses come from keeps the plan too.
+  if (input.byPotency !== undefined) next.byPotency = input.byPotency
   const limitByChanged = input.limitBy !== undefined && input.limitBy !== row.limitBy
   if (input.limitBy !== undefined && limitByChanged) {
     next.limitBy = input.limitBy
@@ -322,10 +333,13 @@ export async function update(
   if (input.cueLadder !== undefined) next.cueLadder = input.cueLadder
   if (input.benefits !== undefined) next.benefits = input.benefits
   const { id, ...rest } = next
-  // The lines check-ins showed are written by rememberLine() alone, never back from this read.
+  // The lines check-ins showed are written by rememberLine() alone, never back from this read;
+  // the presets column is the products' now, never written again (#1356).
   const set: Partial<HabitRow> = rest
   delete set.recentLines
-  await ctx.db.update(habits).set(set).where(eq(habits.id, id))
+  delete set.presets
+  await ctx.db.batch([ctx.db.update(habits).set(set).where(eq(habits.id, id)), ...productWrites])
+  next.presets = presetsOf(await productsOf(ctx, [id]), next.amountUnit)
   ctx.log.info(
     {
       habit: id,
@@ -334,10 +348,12 @@ export async function update(
       wake: wakeChanged,
       limitBy: limitByChanged,
       presets: next.presets.length,
+      productWrites: productWrites.length,
       freshAi: next.freshAi,
       easingLine: next.easingLine,
       cueBefore: next.cueBefore,
       cueLadder: next.cueLadder,
+      byPotency: next.byPotency,
       benefits: next.benefits.length,
     },
     'habit changed',
@@ -530,20 +546,27 @@ export async function logEntry(
     method?: string
   },
 ): Promise<{ entryId: number; at: string; alreadyLogged: boolean; kind: 'had' | 'waited' }> {
-  // A preset, by name, gives its amount; one the habit doesn't have is refused before any write.
+  // A product (a preset before #1356), by name, alias or id, gives its default size's dose; one
+  // the habit doesn't have is refused before any write. An amount given is kept as given, with
+  // no size, so a product's later correction (`fixPast`) never rewrites it.
   let amount = input.amount ?? null
   let method: string | null = null
+  let productId: number | null = null
+  let size: number | null = null
   if (input.kind === 'waited' && (input.amount !== undefined || input.method !== undefined)) {
     throw new ActionError('bad_amount', 'An amount goes with a use, not an urge waited out.')
   }
   if (input.method !== undefined) {
-    const key = normalize(input.method)
-    const preset = row.presets.find((p) => normalize(p.name) === key)
-    if (preset === undefined) {
+    const product = await findProduct(ctx, input.method, row.id)
+    if (product === undefined) {
       throw new ActionError('unknown_preset', 'This habit has no preset by that name.')
     }
-    method = preset.name
-    amount ??= preset.amount
+    method = product.name
+    productId = product.id
+    if (amount === null) {
+      size = defaultSize(product).size
+      amount = doseAt(product, size, row.amountUnit)
+    }
   }
   if (input.checkInId !== undefined) {
     const [before] = await ctx.db
@@ -578,6 +601,8 @@ export async function logEntry(
       checkInId: input.checkInId ?? null,
       amount,
       method,
+      productId,
+      size,
       createdAt: now.toISOString(),
     })
     .returning({ id: entries.id })

@@ -32,8 +32,8 @@ export const manifest = defineManifest({
   // off (#514); reads are auto and writes ask, until the owner says otherwise, so
   // quit-that.startCheckIn needs the owner's Auto for a one-press check-in.
   master: defineMaster({
-    // The data catalog (#106): the habits being quit, every use and urge, and the research behind
-    // the benefits of waiting are habits: all health.
+    // The data catalog (#106): the habits being quit, what they are had as, every use and urge,
+    // and the research behind the benefits of waiting are habits: all health.
     knows: {
       data: [
         {
@@ -58,10 +58,12 @@ export const manifest = defineManifest({
         {
           name: 'quit_that_entries',
           kind: 'table',
-          about: 'Each use had or urge waited out, with its time, day, amount and method',
+          about: 'Each use had or urge waited out, with its time, day, amount, product and size',
           granularity: 'moment',
           class: 'health',
           readBy: [
+            'quit-that.products',
+            'quit-that.updateProduct',
             'quit-that.habits',
             'quit-that.checkIn',
             'quit-that.log',
@@ -69,6 +71,28 @@ export const manifest = defineManifest({
             'quit-that.undo',
             'quit-that.series',
             'quit-that.freshTake',
+            'quit-that.dashboard',
+          ],
+        },
+        {
+          name: 'quit_that_products',
+          kind: 'table',
+          about:
+            'What each habit is had as: products with their sizes, dose or potency, effects notes and where a figure came from',
+          granularity: 'latest',
+          class: 'health',
+          readBy: [
+            'quit-that.products',
+            'quit-that.addProduct',
+            'quit-that.updateProduct',
+            'quit-that.archiveProduct',
+            'quit-that.habits',
+            'quit-that.checkIn',
+            'quit-that.log',
+            'quit-that.history',
+            'quit-that.addHabit',
+            'quit-that.updateHabit',
+            'quit-that.series',
             'quit-that.dashboard',
           ],
         },

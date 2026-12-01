@@ -3,14 +3,17 @@
 // check-in and the limit in the history are the same number.
 // - In uses mode every use counts 1, whatever amount it carries.
 // - In amount mode a use counts its amount; one without (from before amounts, or logged with
-//   "Having one") counts the first preset's amount, or 1 with no presets.
+//   "Having one") counts the default product's default dose, or 1 with no products.
+// Since #1356 a habit's presets are its first products at their default size (products.ts), so
+// the first preset's amount is the default product's default dose.
 
 export interface AmountSettings {
   limitBy: 'uses' | 'amount'
+  /** The habit's products at their default size, the default product first. */
   presets: readonly { name: string; amount: number }[]
 }
 
-/** The amount of a use logged without one. */
+/** The amount of a use logged without one: the default product's default dose. */
 export const defaultAmount = (h: AmountSettings): number => h.presets[0]?.amount ?? 1
 
 /** What one use counts toward the day's total. */

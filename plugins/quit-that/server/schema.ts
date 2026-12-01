@@ -11,11 +11,24 @@ export interface BenefitRow {
   text: string
 }
 
-/** A named amount the owner logs with one tap. */
+/** A named amount the owner logs with one tap: today a product at its default size (#1356). */
 export interface PresetRow {
   name: string
   amount: number
 }
+
+/**
+ * One size of a product the owner OK'd, in the product's size unit, with an optional name
+ * ("session"); its own `dose`, in the habit's unit, overrides the product's dose per unit × size.
+ */
+export interface SizeRow {
+  size: number
+  name: string | null
+  dose: number | null
+}
+
+/** Who a product's figure or effects text came from: the owner, or a source looked up (#1363). */
+export const BASES = ['owner', 'sourced'] as const
 
 /** One habit the owner is quitting or cutting down on, with its step-down plan. */
 export const habits = sqliteTable('quit_that_habits', {
@@ -40,7 +53,10 @@ export const habits = sqliteTable('quit_that_habits', {
   wakeEnd: integer('wake_end').notNull().default(1380),
   /** The label amounts are counted in, such as "units"; null when none is set. */
   amountUnit: text('amount_unit'),
-  /** Up to 5 named amounts, none by default; the first is the size of "one more". */
+  /**
+   * The named amounts from before products (#1356): the products migration made each one a
+   * product, and nothing writes it since. active() fills a row's `presets` from its products.
+   */
   presets: text('presets', { mode: 'json' })
     .$type<PresetRow[]>()
     .notNull()
@@ -62,9 +78,51 @@ export const habits = sqliteTable('quit_that_habits', {
   cueLadder: text('cue_ladder', { enum: ['message', 'cue'] })
     .notNull()
     .default('message'),
+  /** Its products' doses come from their potency (#1356): a lookup asks for the potency. */
+  byPotency: integer('by_potency', { mode: 'boolean' }).notNull().default(false),
   createdAt: text('created_at').notNull(),
   archivedAt: text('archived_at'),
 })
+
+/**
+ * What a habit is had as (#1356): a product with its sizes and its dose per size unit, in the
+ * habit's unit, given directly or from its potency. A new substance is data here, never code.
+ */
+export const products = sqliteTable(
+  'quit_that_products',
+  {
+    /** Buttons and tools carry it, never the name. */
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    habitId: text('habit_id')
+      .notNull()
+      .references(() => habits.id),
+    name: text('name').notNull(),
+    /** Up to 5 other names; names and aliases are unique across habits and products. */
+    aliases: text('aliases', { mode: 'json' }).$type<string[]>().notNull(),
+    /** What sizes are given in: a mass (mg, g), a volume (ml) or a count ("piece"). */
+    sizeUnit: text('size_unit').notNull(),
+    /** The dose in the habit's unit per one size unit. */
+    concentration: real('concentration').notNull(),
+    /** The share of the size that is the dose, 0 < p ≤ 100; null for a dose given directly. */
+    potencyPercent: real('potency_percent'),
+    /** Up to 8 sizes the owner OK'd; the first is the default. */
+    sizes: text('sizes', { mode: 'json' }).$type<SizeRow[]>().notNull(),
+    /** A short text on its effects, at most 500 characters, and who it came from. */
+    effects: text('effects'),
+    effectsBy: text('effects_by', { enum: BASES }),
+    /** Who the dose or potency came from; a source's title, https link and year when sourced. */
+    basis: text('basis', { enum: BASES }).notNull(),
+    sourceTitle: text('source_title'),
+    sourceUrl: text('source_url'),
+    sourceYear: integer('source_year'),
+    /** The owner's order; the first active product is the default. */
+    sort: integer('sort').notNull(),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+    archivedAt: text('archived_at'),
+  },
+  (t) => [index('quit_that_products_habit').on(t.habitId, t.sort)],
+)
 
 /** One decision: had one, or waited out the urge. */
 export const entries = sqliteTable(
@@ -81,10 +139,16 @@ export const entries = sqliteTable(
     day: text('day').notNull(),
     /** The check-in it answers, so the same decision is never logged twice. */
     checkInId: text('check_in_id'),
-    /** How much, in the habit's unit; null when not given, as for every entry from before. */
+    /**
+     * How much, in the habit's unit, as logged; null when not given, as for every entry from
+     * before. A product changed later rewrites it only when asked (`fixPast`).
+     */
     amount: real('amount'),
-    /** The preset's name at the time, when logged with one. */
+    /** The product's (or before #1356 the preset's) name at the time, when logged with one. */
     method: text('method'),
+    /** The product it was had as (#1356), and its size in the product's size unit. */
+    productId: integer('product_id').references(() => products.id),
+    size: real('size'),
     /** When it was logged, in UTC: undo works for a while after this. */
     createdAt: text('created_at').notNull(),
   },
