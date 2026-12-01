@@ -335,9 +335,9 @@ export async function addProductTo(
 }
 
 /**
- * Changes a product. A new dose or potency is the owner's (basis `owner`, the source dropped);
- * with `fixPast` the product's entries logged at a size are refigured with it in the same batch,
- * else every entry keeps the dose it was logged at.
+ * Changes a product. A new dose or potency is the owner's (basis `owner`); a source stays, shown
+ * for reference only (#1359). With `fixPast` the product's entries logged at a size are
+ * refigured with it in the same batch, else every entry keeps the dose it was logged at.
  */
 export async function changeProduct(
   ctx: PluginContext,
@@ -363,10 +363,7 @@ export async function changeProduct(
   if (input.sizes !== undefined) next.sizes = cleanSizes(input.sizes)
   const refigured = input.dose !== undefined || input.potencyPercent !== undefined
   if (refigured) {
-    Object.assign(next, figuresOf(unit, row.sizeUnit, next.sizes, input), {
-      basis: 'owner',
-      ...sourceOf(OWNER),
-    })
+    Object.assign(next, figuresOf(unit, row.sizeUnit, next.sizes, input), { basis: 'owner' })
   }
   checkDoses(next, unit)
   if (input.effects !== undefined) {
@@ -541,7 +538,6 @@ export async function presetWrites(
           potencyPercent: null,
           sizes: [{ ...size, dose: null }, ...known.sizes.slice(1)],
           basis: 'owner',
-          ...sourceOf(OWNER),
           updatedAt: now,
         })
         .where(eq(products.id, known.id)),

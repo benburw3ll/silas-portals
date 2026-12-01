@@ -1,0 +1,653 @@
+// Quit That logs what the owner had as a product (#1360): "Product A, 500 ml", "two of them".
+// - A known product in a known size logs at once: arithmetic, no AI.
+// - A known product in a size not seen before is scaled from its dose per unit and waits for the
+//   owner's OK as a lookup `found`, with the quit-that.confirmDose alert (Log it, Change, Cancel).
+// - A product the habit doesn't know is queued for the web lookup (#1363, ADR-0083). Nothing is
+//   logged or saved for it before the owner's OK.
+// The alert's buttons and quit-that.settleDose are one function, settle(), whose first write is a
+// guarded status change: a second press, or a press racing a typed answer, logs nothing more.
+// A waiting dose nobody answers expires after LOOKUP_EXPIRES_HOURS. Logs carry habit, product and
+// lookup ids, counts and statuses, never a product's name, a figure or a source.
+import { ActionError, defineAlert, type AlertButton, type PluginContext } from '@silas/sdk'
+import { and, asc, eq, inArray, lt } from 'drizzle-orm'
+import type { z } from 'zod'
+import {
+  LOOKUP_EXPIRES_HOURS,
+  MAX_SIZES,
+  type logDose,
+  type LookupStatus,
+  type SettleResult,
+  type settleDose,
+  type Waiting,
+} from '../contract.ts'
+import { perDay } from '../shared.ts'
+import {
+  active,
+  changed,
+  habitsByIds,
+  logUses,
+  resolve,
+  statusOf,
+  whenOf,
+  type HabitRow,
+} from './habits.ts'
+import { normalize, tidyName } from './names.ts'
+import {
+  addProductTo,
+  checkTaken,
+  concentrationOf,
+  defaultSize,
+  doseAt,
+  findProduct,
+  productsOf,
+  type ProductRow,
+} from './products.ts'
+import { lookups, products, WAITING, type SizeRow } from './schema.ts'
+import { massFactor } from './units.ts'
+
+export type LookupRow = typeof lookups.$inferSelect
+type Status = z.output<typeof LookupStatus>
+type DoseAnswer = z.input<typeof logDose.output>
+type SettleOut = z.input<typeof SettleResult>
+
+/** The most a dose of one may be, as an amount logged may. */
+const MAX_DOSE = 100_000
+/** The longest product name a lookup keeps, as a product's. */
+const MAX_NAME = 40
+
+/** "750 ml", "session (0.1 g)", or nothing with no size. */
+export function sizeWords(size: number | null, unit: string | null, name: string | null): string {
+  const n = size === null ? '' : `${perDay(size)}${unit === null ? '' : ` ${unit}`}`
+  if (name === null) return n
+  return n === '' ? name : `${name} (${n})`
+}
+
+/** "160 mg", or the number alone for a habit with no unit. */
+export const doseWords = (dose: number, unit: string | null): string =>
+  `${perDay(dose)}${unit === null ? '' : ` ${unit}`}`
+
+/** A product's name and size as a message says them: "Product A 750 ml". */
+const named = (l: Pick<LookupRow, 'name' | 'size' | 'sizeUnit' | 'sizeName'>): string => {
+  const size = sizeWords(l.size, l.sizeUnit, l.sizeName)
+  return size === '' ? l.name : `${l.name} ${size}`
+}
+
+/** The confirm alert's buttons, keyed by the lookup's id; Log it only with a figure. */
+export function confirmButtons(id: number, withLog: boolean): AlertButton[][] {
+  const key = String(id)
+  return [
+    [
+      ...(withLog ? [{ text: '✅ Log it', id: `log-${key}` }] : []),
+      { text: '✏ Change', id: `change-${key}` },
+      { text: '✖ Cancel', id: `cancel-${key}` },
+    ],
+  ]
+}
+
+/** The message for a known product in a new size, scaled: "**Product A 750 ml**: 240 mg …". */
+export function scaledText(l: LookupRow, unit: string | null): string {
+  const from =
+    l.scaledFrom === null ? '' : ` (scaled from ${sizeWords(l.scaledFrom, l.sizeUnit, null)})`
+  return `**${named(l)}**: ${doseWords(l.dose ?? 0, unit)}${from}. Log it?`
+}
+
+/** What the owner is asked for after ✏ Change. */
+function changeText(l: LookupRow, row: HabitRow): string {
+  const one = l.size === null ? 'one' : `one ${sizeWords(l.size, l.sizeUnit, null)}`
+  const unit = row.amountUnit === null ? '' : `, in ${row.amountUnit}`
+  return row.byPotency
+    ? `Reply with its potency in %, or the right figure for ${one}${unit}.`
+    : `Reply with the right figure for ${one}${unit}.`
+}
+
+/** "log-12": the verb and the lookup's id. */
+const PRESS = /^(log|change|cancel)-(\d{1,12})$/
+
+export const confirmDose = defineAlert({
+  name: 'quit-that.confirmDose',
+  title: 'Confirm a dose',
+  description:
+    "Sent when a dose waits for the owner's OK before it is logged: a new size scaled, or a figure looked up.",
+  onButton: async ({ key, button }, ctx) => {
+    const m = PRESS.exec(button)
+    if (m?.[2] !== key) {
+      return { text: "That button isn't one of this message's.", resolve: true }
+    }
+    const id = Number(key)
+    try {
+      if (m[1] === 'change') {
+        const l = await lookupOf(ctx, id)
+        const row = (await habitsByIds(ctx, [l.habitId]))[0]
+        if (row === undefined || !isWaiting(l.status)) {
+          return { text: answeredText(l.status), resolve: true }
+        }
+        // The owner's figure comes back as a reply: Silas settles it with settleDose.
+        return { text: changeText(l, row) }
+      }
+      const done = await settle(ctx, id, { answer: m[1] === 'log' ? 'log' : 'cancel' })
+      return { text: done.message, resolve: true }
+    } catch (err) {
+      if (!(err instanceof ActionError)) throw err
+      return { text: err.message }
+    }
+  },
+})
+
+const isWaiting = (s: Status): boolean => (WAITING as readonly string[]).includes(s)
+
+/** What a press or a typed answer to a dose no longer waiting says. */
+function answeredText(status: Status): string {
+  if (status === 'expired') return 'That one expired: nothing was logged.'
+  if (status === 'cancelled') return 'That one was cancelled: nothing was logged.'
+  return 'That one was answered already.'
+}
+
+async function lookupOf(ctx: PluginContext, id: number): Promise<LookupRow> {
+  const [l] = await ctx.db.select().from(lookups).where(eq(lookups.id, id))
+  if (l === undefined) throw new ActionError('unknown_lookup', 'No dose waits under that id.', 404)
+  return l
+}
+
+/**
+ * Moves a waiting dose from one of `from` to `to`, in one guarded statement: true only for the
+ * one call that moved it, so two presses, or a press and a typed answer, settle it once.
+ */
+export async function claim(
+  ctx: PluginContext,
+  id: number,
+  from: readonly Status[],
+  to: Status,
+): Promise<boolean> {
+  const won = await ctx.db
+    .update(lookups)
+    .set({ status: to, settledAt: ctx.now().toISOString() })
+    .where(and(eq(lookups.id, id), inArray(lookups.status, [...from])))
+    .returning({ id: lookups.id })
+  return won.length > 0
+}
+
+/** A size the owner named: one of the product's, or a name the habit's products already use. */
+function sizeNamed(
+  product: ProductRow,
+  siblings: readonly ProductRow[],
+  name: string,
+): SizeRow | undefined {
+  const key = normalize(name)
+  const own = product.sizes.find((s) => s.name !== null && normalize(s.name) === key)
+  if (own !== undefined) return own
+  const unit = normalize(product.sizeUnit)
+  for (const p of siblings) {
+    if (normalize(p.sizeUnit) !== unit) continue
+    const s = p.sizes.find((x) => x.name !== null && normalize(x.name) === key)
+    if (s !== undefined) return { size: s.size, name: s.name, dose: null }
+  }
+  return undefined
+}
+
+/** A dose of one, checked as an amount logged is. */
+function checkDose(dose: number): number {
+  if (!(dose > 0 && dose <= MAX_DOSE)) {
+    throw new ActionError('bad_dose', `A dose must be above 0 and at most ${String(MAX_DOSE)}.`)
+  }
+  return dose
+}
+
+/** The day after a log, as logDose and settleDose answer it. */
+async function dayAfter(ctx: PluginContext, row: HabitRow) {
+  const s = await statusOf(ctx, row)
+  return {
+    habitId: row.id,
+    count: s.count,
+    amount: s.amount,
+    total: s.total,
+    limit: s.plan.limit,
+    verdict: s.verdict,
+  }
+}
+
+/**
+ * quit-that.logDose: logs a known product at once, asks for the OK on a new size, or queues a
+ * lookup for a product the habit doesn't know.
+ */
+export async function logDoseFor(
+  ctx: PluginContext,
+  input: z.output<typeof logDose.input>,
+): Promise<DoseAnswer> {
+  const uses = input.uses ?? 1
+  const at = whenOf(ctx, input.at)
+  const habit = input.habit === undefined ? undefined : await resolve(ctx, input.habit)
+  const product = await findProduct(ctx, input.product, habit?.id)
+  if (product === undefined) {
+    if (habit === undefined) {
+      const names = (await active(ctx)).map((h) => h.name)
+      throw new ActionError(
+        'habit_needed',
+        `"${input.product.trim()}" isn't a known product: say which habit it counts toward. Yours: ${names.join(', ')}.`,
+      )
+    }
+    return await queueLookup(ctx, habit, { ...input, uses, at })
+  }
+  const row = habit ?? (await active(ctx)).find((h) => h.id === product.habitId)
+  if (row === undefined)
+    throw new ActionError('unknown_habit', "That product's habit isn't tracked.", 404)
+  const unit = row.amountUnit
+
+  // The size: the default, one of the product's (by number or name), or a name the habit uses.
+  let size: SizeRow
+  if (input.size === undefined) size = defaultSize(product)
+  else if (typeof input.size === 'string') {
+    const found = sizeNamed(product, await productsOf(ctx, [row.id]), input.size)
+    if (found === undefined) {
+      const known = product.sizes.flatMap((s) => (s.name === null ? [] : [s.name]))
+      throw new ActionError(
+        'unknown_size',
+        `${product.name} has no size called "${input.size.trim()}"${known.length === 0 ? '' : `: its sizes are ${known.join(', ')}`}. Give the size as a number in ${product.sizeUnit}.`,
+      )
+    }
+    size = found
+  } else {
+    if (input.sizeUnit !== undefined && normalize(input.sizeUnit) !== normalize(product.sizeUnit)) {
+      throw new ActionError(
+        'size_unit',
+        `${product.name} is sized in ${product.sizeUnit}: give the size in ${product.sizeUnit}.`,
+      )
+    }
+    const n = input.size
+    size = product.sizes.find((s) => s.size === n) ?? { size: n, name: null, dose: null }
+  }
+  const dose = checkDose(doseAt(product, size.size, unit))
+  const known = product.sizes.some((s) => s.size === size.size)
+  // A potency in mass units figures any size by arithmetic; another new size waits for the OK.
+  const computes = product.potencyPercent !== null && massFactor(product.sizeUnit, unit) !== null
+  if (known || computes) {
+    const entryIds = await logUses(ctx, row, {
+      at,
+      productId: product.id,
+      method: product.name,
+      size: size.size,
+      dose,
+      uses,
+    })
+    return {
+      status: 'logged',
+      ...(await dayAfter(ctx, row)),
+      productId: product.id,
+      product: product.name,
+      size: size.size,
+      sizeUnit: product.sizeUnit,
+      sizeName: size.name,
+      dose,
+      uses,
+      entryIds,
+      at: at.toISOString(),
+    }
+  }
+
+  const scaledFrom = defaultSize(product).size
+  const [l] = await ctx.db
+    .insert(lookups)
+    .values({
+      habitId: row.id,
+      productId: product.id,
+      name: product.name,
+      size: size.size,
+      sizeName: size.name,
+      sizeUnit: product.sizeUnit,
+      uses,
+      at: at.toISOString(),
+      day: ctx.dayOf(at),
+      status: 'found',
+      scaled: true,
+      scaledFrom,
+      dose,
+      concentration: concentrationOf(product, unit),
+      createdAt: ctx.now().toISOString(),
+    })
+    .returning()
+  if (l === undefined) throw new Error('the insert returned no row')
+  const sent = await ctx.alerts.raise(confirmDose, String(l.id), {
+    text: scaledText(l, unit),
+    buttons: confirmButtons(l.id, true),
+  })
+  ctx.log.info({ habit: row.id, product: product.id, lookup: l.id, alert: sent }, 'new size waits')
+  changed(ctx, row.id)
+  return {
+    status: 'confirm',
+    habitId: row.id,
+    lookupId: l.id,
+    product: product.name,
+    size: size.size,
+    sizeUnit: product.sizeUnit,
+    dose,
+    scaledFrom,
+    uses,
+  }
+}
+
+/**
+ * A product the habit doesn't know: a lookup queued for the job (#1363), nothing logged. One
+ * already queued or running for the same name is answered again rather than looked up twice.
+ */
+async function queueLookup(
+  ctx: PluginContext,
+  row: HabitRow,
+  input: {
+    product: string
+    size?: number | string | undefined
+    sizeUnit?: string | undefined
+    uses: number
+    at: Date
+  },
+): Promise<DoseAnswer> {
+  const name = tidyName(input.product)
+  if (normalize(name) === '' || name.length > MAX_NAME) {
+    throw new ActionError('bad_name', `A product's name is 1 to ${String(MAX_NAME)} characters.`)
+  }
+  await checkTaken(ctx, new Set([normalize(name)]), null)
+  let size: number | null = null
+  let sizeName: string | null = null
+  let sizeUnit = input.sizeUnit === undefined ? null : tidyName(input.sizeUnit)
+  if (typeof input.size === 'number') {
+    if (sizeUnit === null || sizeUnit === '') {
+      throw new ActionError('size_unit', 'Say the unit of that size too, such as ml or g.')
+    }
+    size = input.size
+  } else if (typeof input.size === 'string') {
+    // A size name the habit's products already use ("session") gives its size and unit.
+    const key = normalize(input.size)
+    for (const p of await productsOf(ctx, [row.id])) {
+      const s = p.sizes.find((x) => x.name !== null && normalize(x.name) === key)
+      if (s === undefined) continue
+      size = s.size
+      sizeName = s.name
+      sizeUnit = p.sizeUnit
+      break
+    }
+    sizeName ??= tidyName(input.size)
+  }
+  const open = await ctx.db
+    .select()
+    .from(lookups)
+    .where(and(eq(lookups.habitId, row.id), inArray(lookups.status, ['queued', 'running'])))
+  const same = open.find((l) => l.productId === null && normalize(l.name) === normalize(name))
+  const l =
+    same ??
+    (
+      await ctx.db
+        .insert(lookups)
+        .values({
+          habitId: row.id,
+          productId: null,
+          name,
+          size,
+          sizeName,
+          sizeUnit,
+          uses: input.uses,
+          at: input.at.toISOString(),
+          day: ctx.dayOf(input.at),
+          status: 'queued',
+          createdAt: ctx.now().toISOString(),
+        })
+        .returning()
+    )[0]
+  if (l === undefined) throw new Error('the insert returned no row')
+  if (same === undefined) {
+    ctx.log.info({ habit: row.id, lookup: l.id }, 'lookup queued')
+    changed(ctx, row.id)
+  }
+  return {
+    status: 'looking',
+    habitId: row.id,
+    lookupId: l.id,
+    product: l.name,
+    size: l.size,
+    sizeUnit: l.sizeUnit,
+    uses: l.uses,
+  }
+}
+
+/** What a waiting dose's figure gives for its size, in the habit's unit; null without one. */
+export function lookupDose(l: LookupRow, unit: string | null): number | null {
+  if (l.dose !== null) return l.dose
+  if (l.size === null) return null
+  if (l.potencyPercent !== null) {
+    const factor = massFactor(l.sizeUnit, unit)
+    return factor === null ? null : l.size * (l.potencyPercent / 100) * factor
+  }
+  return l.concentration === null ? null : l.size * l.concentration
+}
+
+/**
+ * Answers a waiting dose, for the alert's buttons and quit-that.settleDose alike. "cancel" logs
+ * nothing; "log" logs it once, with the figure found or the owner's own (basis `owner`), saves a
+ * known product's new size or a new product, and ends the alert. The first write is the guarded
+ * status change: whoever loses it changes nothing.
+ */
+export async function settle(
+  ctx: PluginContext,
+  id: number,
+  input: Omit<z.output<typeof settleDose.input>, 'lookup'>,
+): Promise<SettleOut> {
+  const l = await lookupOf(ctx, id)
+  const row = (await habitsByIds(ctx, [l.habitId]))[0]
+  if (row === undefined) throw new ActionError('unknown_habit', "That dose's habit is gone.", 404)
+  const unit = row.amountUnit
+  const base = {
+    lookupId: l.id,
+    product: l.name,
+    size: l.size,
+    sizeUnit: l.sizeUnit,
+    dose: lookupDose(l, unit),
+    entryIds: [] as number[],
+  }
+  const unchanged = async (message: string): Promise<SettleOut> => ({
+    ...(await dayAfter(ctx, row)),
+    ...base,
+    outcome: 'unchanged',
+    message,
+  })
+  if (!isWaiting(l.status)) return await unchanged(answeredText(l.status))
+
+  if (input.answer === 'cancel') {
+    if (!(await claim(ctx, l.id, WAITING, 'cancelled'))) {
+      return await unchanged(answeredText((await lookupOf(ctx, l.id)).status))
+    }
+    await ctx.alerts.resolve(confirmDose, String(l.id))
+    ctx.log.info({ habit: row.id, lookup: l.id }, 'dose cancelled')
+    changed(ctx, row.id)
+    return {
+      ...(await dayAfter(ctx, row)),
+      ...base,
+      outcome: 'cancelled',
+      message: 'Cancelled: nothing logged.',
+    }
+  }
+
+  const own = input.dose !== undefined || input.potencyPercent !== undefined
+  if (input.dose !== undefined && input.potencyPercent !== undefined) {
+    throw new ActionError('bad_figures', 'Give a dose or a potency, not both.')
+  }
+  const size = input.size ?? l.size
+  if (!own && l.status !== 'found') {
+    throw new ActionError(
+      'figure_needed',
+      `No figure was found for ${named(l)}: give the dose for one${unit === null ? '' : `, in ${unit}`}.`,
+    )
+  }
+  if (l.productId === null) await checkTaken(ctx, new Set([normalize(l.name)]), null)
+  // Only the call that moves it from waiting logs; the figure is the owner's or the one found.
+  if (!(await claim(ctx, l.id, own ? WAITING : ['found'], 'logged'))) {
+    return await unchanged(answeredText((await lookupOf(ctx, l.id)).status))
+  }
+  try {
+    const logged = await logSettled(ctx, row, l, {
+      size,
+      dose: input.dose,
+      potency: input.potencyPercent,
+    })
+    await ctx.alerts.resolve(confirmDose, String(l.id))
+    ctx.log.info({ habit: row.id, lookup: l.id, uses: logged.entryIds.length, own }, 'dose logged')
+    return {
+      ...(await dayAfter(ctx, row)),
+      ...base,
+      ...logged,
+      outcome: 'logged',
+      message: `Logged ${logged.product}${logged.size === null ? '' : ` ${sizeWords(logged.size, l.sizeUnit, null)}`}: ${doseWords(logged.dose, unit)}${l.uses > 1 ? ` × ${String(l.uses)}` : ''}.`,
+    }
+  } catch (err) {
+    // Nothing logged: the dose waits again, as it was.
+    await ctx.db
+      .update(lookups)
+      .set({ status: l.status, settledAt: null })
+      .where(eq(lookups.id, l.id))
+    throw err
+  }
+}
+
+/** Saves what a "log" answer saves (a size, or a new product) and logs the uses. */
+async function logSettled(
+  ctx: PluginContext,
+  row: HabitRow,
+  l: LookupRow,
+  given: { size: number | null; dose: number | undefined; potency: number | undefined },
+): Promise<{ product: string; size: number | null; dose: number; entryIds: number[] }> {
+  const unit = row.amountUnit
+  const at = new Date(l.at)
+  if (l.productId === null) {
+    // A new product: the owner's figure, or the one found with its source.
+    if (given.size === null) {
+      throw new ActionError(
+        'size_needed',
+        `Say the size had${l.sizeUnit === null ? '' : `, in ${l.sizeUnit}`}, to log ${l.name}.`,
+      )
+    }
+    const own = given.dose !== undefined || given.potency !== undefined
+    const figure = own
+      ? given.dose !== undefined
+        ? { dose: given.dose }
+        : { potencyPercent: given.potency }
+      : l.potencyPercent !== null
+        ? { potencyPercent: l.potencyPercent }
+        : { dose: checkDose(lookupDose(l, unit) ?? 0) }
+    const p = await addProductTo(
+      ctx,
+      row,
+      {
+        name: l.name,
+        sizeUnit: l.sizeUnit ?? 'piece',
+        sizes: [{ size: given.size, name: l.sizeName }],
+        effects: own ? null : l.effects,
+        ...figure,
+      },
+      own
+        ? { basis: 'owner' }
+        : { basis: 'sourced', title: l.sourceTitle, url: l.sourceUrl, year: l.sourceYear },
+    )
+    const dose = checkDose(doseAt(p, given.size, unit))
+    const entryIds = await logUses(ctx, row, {
+      at,
+      productId: p.id,
+      method: p.name,
+      size: given.size,
+      dose,
+      uses: l.uses,
+    })
+    return { product: p.name, size: given.size, dose, entryIds }
+  }
+
+  // A known product: its new size saved, with the owner's figure as the size's own dose.
+  const [p] = await ctx.db.select().from(products).where(eq(products.id, l.productId))
+  if (p === undefined) throw new ActionError('unknown_product', 'That product is gone.', 404)
+  const size = given.size ?? defaultSize(p).size
+  let next: ProductRow = p
+  if (given.potency !== undefined) {
+    const factor = massFactor(p.sizeUnit, unit)
+    if (factor === null) {
+      throw new ActionError(
+        'potency_needs_mass',
+        "A potency needs sizes in a mass unit (mcg, mg, g or kg) and the habit's unit in one too.",
+      )
+    }
+    next = {
+      ...next,
+      potencyPercent: given.potency,
+      concentration: (given.potency / 100) * factor,
+      basis: 'owner',
+    }
+  }
+  const known = next.sizes.some((s) => s.size === size)
+  const ownDose = given.dose ?? null
+  if (!known && next.sizes.length < MAX_SIZES) {
+    next = { ...next, sizes: [...next.sizes, { size, name: l.sizeName, dose: ownDose }] }
+  } else if (known && ownDose !== null) {
+    next = {
+      ...next,
+      sizes: next.sizes.map((s) => (s.size === size ? { ...s, dose: ownDose } : s)),
+    }
+  }
+  if (ownDose !== null) next = { ...next, basis: 'owner' }
+  const dose = checkDose(ownDose ?? doseAt(next, size, unit))
+  const entryIds = await logUses(
+    ctx,
+    row,
+    { at, productId: p.id, method: p.name, size, dose, uses: l.uses },
+    [
+      ctx.db
+        .update(products)
+        .set({
+          sizes: next.sizes,
+          potencyPercent: next.potencyPercent,
+          concentration: next.concentration,
+          basis: next.basis,
+          updatedAt: ctx.now().toISOString(),
+        })
+        .where(eq(products.id, p.id)),
+    ],
+  )
+  return { product: p.name, size, dose, entryIds }
+}
+
+/** The doses of a habit that wait for the owner (#1360), oldest first, as quit-that.habits lists them. */
+export async function waitingOf(
+  ctx: PluginContext,
+  row: Pick<HabitRow, 'id' | 'amountUnit'>,
+): Promise<z.input<typeof Waiting>[]> {
+  const rows = await waitingRows(ctx, row.id)
+  return rows.map((l) => ({
+    id: l.id,
+    product: l.name,
+    size: l.size,
+    sizeUnit: l.sizeUnit,
+    uses: l.uses,
+    dose: lookupDose(l, row.amountUnit),
+    status: l.status,
+  }))
+}
+
+/** A habit's waiting doses, oldest first. */
+export async function waitingRows(ctx: PluginContext, habitId: string): Promise<LookupRow[]> {
+  return await ctx.db
+    .select()
+    .from(lookups)
+    .where(and(eq(lookups.habitId, habitId), inArray(lookups.status, [...WAITING])))
+    .orderBy(asc(lookups.createdAt), asc(lookups.id))
+}
+
+/**
+ * Expires every dose that waited LOOKUP_EXPIRES_HOURS with no answer, in one guarded statement,
+ * and ends its alert. Nothing is logged for it. Answers how many expired.
+ */
+export async function expireLookups(ctx: PluginContext): Promise<number> {
+  const cutoff = new Date(ctx.now().getTime() - LOOKUP_EXPIRES_HOURS * 3_600_000).toISOString()
+  const gone = await ctx.db
+    .update(lookups)
+    .set({ status: 'expired', settledAt: ctx.now().toISOString() })
+    .where(and(inArray(lookups.status, [...WAITING]), lt(lookups.createdAt, cutoff)))
+    .returning({ id: lookups.id, habitId: lookups.habitId })
+  for (const l of gone) await ctx.alerts.resolve(confirmDose, String(l.id))
+  if (gone.length > 0) {
+    ctx.log.info({ expired: gone.length }, 'waiting doses expired')
+    for (const habitId of new Set(gone.map((l) => l.habitId))) changed(ctx, habitId)
+  }
+  return gone.length
+}

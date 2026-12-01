@@ -5,6 +5,7 @@
 // habit ids and counts only, never names.
 import { ActionError, type PluginContext } from '@silas/sdk'
 import { and, asc, desc, eq, gte, inArray, isNull, lte } from 'drizzle-orm'
+import type { BatchItem } from 'drizzle-orm/batch'
 import { randomBytes } from 'node:crypto'
 import type { z } from 'zod'
 import {
@@ -23,7 +24,7 @@ import {
   type Status,
   type Undoable,
 } from '../contract.ts'
-import { amountsByDay, totalsByDay } from './amount.ts'
+import { amountOf, amountsByDay, tidy, totalsByDay } from './amount.ts'
 import { daysFor } from './decay.ts'
 import { addDays, dayRange, minuteOfDay } from './days.ts'
 import { easingFor } from './easing.ts'
@@ -598,6 +599,89 @@ export async function rememberLine(ctx: PluginContext, row: HabitRow, id: string
   }
 }
 
+/** When an entry happened: now, or a time said, never ahead of now nor over a week back. */
+export function whenOf(ctx: PluginContext, at?: string): Date {
+  const now = ctx.now()
+  const when = at === undefined ? now : new Date(at)
+  if (when.getTime() > now.getTime() + 60_000) {
+    throw new ActionError('future_time', "That time hasn't happened yet.")
+  }
+  if (now.getTime() - when.getTime() > MAX_BACKDATE_DAYS * 86_400_000) {
+    throw new ActionError(
+      'too_old',
+      `Entries can be logged up to ${String(MAX_BACKDATE_DAYS)} days back.`,
+    )
+  }
+  return when
+}
+
+/**
+ * Logs `uses` uses of a product at once (#1360): an entry each, with the dose of one, the product
+ * and its size, in one statement with the writes that go with it (a size saved, a waiting dose
+ * settled), then a quit-that.logged event each, counted up from the day before them. The time
+ * is checked by the caller (whenOf).
+ */
+export async function logUses(
+  ctx: PluginContext,
+  row: HabitRow,
+  use: {
+    at: Date
+    productId: number
+    method: string
+    size: number | null
+    dose: number
+    uses: number
+  },
+  alongside: BatchItem<'sqlite'>[] = [],
+): Promise<number[]> {
+  const day = ctx.dayOf(use.at)
+  const [before] = await daysOf(ctx, row, day, day)
+  const at = use.at.toISOString()
+  const values = Array.from({ length: use.uses }, () => ({
+    habitId: row.id,
+    kind: 'had' as const,
+    at,
+    day,
+    checkInId: null,
+    amount: use.dose,
+    method: use.method,
+    productId: use.productId,
+    size: use.size,
+    createdAt: ctx.now().toISOString(),
+  }))
+  // The batch answers each statement's result in order: the first is the entries' ids.
+  const [saved] = (await ctx.db.batch([
+    ctx.db.insert(entries).values(values).returning({ id: entries.id }),
+    ...alongside,
+  ])) as [{ id: number }[], ...unknown[]]
+  const ids = saved.map((s) => s.id)
+  ctx.log.info({ habit: row.id, product: use.productId, uses: ids.length }, 'uses logged')
+  changed(ctx, row.id)
+  // The limit of a day never moves with its own entries; the count and the dose climb a use each.
+  const limit = before?.limit ?? null
+  const step = amountOf({ amount: use.dose }, row)
+  let count = before?.total ?? 0
+  let amount = before?.amount ?? null
+  for (const entryId of ids) {
+    const was = count
+    count = tidy(count + step)
+    amount = amount === null ? null : tidy(amount + use.dose)
+    ctx.emit(logged, {
+      habitId: row.id,
+      entryId,
+      kind: 'had',
+      day,
+      at,
+      count,
+      limit,
+      overLimit: limit !== null && count > limit && was <= limit,
+      amount,
+      productId: use.productId,
+    })
+  }
+  return ids
+}
+
 /**
  * Logs a decision. With a check-in id, a second log for the same check-in changes nothing and
  * returns the first one.
@@ -645,16 +729,7 @@ export async function logEntry(
     }
   }
   const now = ctx.now()
-  const at = input.at === undefined ? now : new Date(input.at)
-  if (at.getTime() > now.getTime() + 60_000) {
-    throw new ActionError('future_time', "That time hasn't happened yet.")
-  }
-  if (now.getTime() - at.getTime() > MAX_BACKDATE_DAYS * 86_400_000) {
-    throw new ActionError(
-      'too_old',
-      `Entries can be logged up to ${String(MAX_BACKDATE_DAYS)} days back.`,
-    )
-  }
+  const at = whenOf(ctx, input.at)
   const day = ctx.dayOf(at)
   // The day's total before this entry, so the event can say whether it crossed the limit (#1067).
   const before = input.kind === 'had' ? ((await daysOf(ctx, row, day, day))[0]?.total ?? 0) : 0

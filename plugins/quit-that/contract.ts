@@ -443,10 +443,34 @@ export const Undoable = z.object({ entryId: z.number().int(), kind: Kind, at: At
 /** The most entries a habit's "undoable" list holds: the newest. */
 export const MAX_UNDOABLE = 5
 
+/** Where a dose waiting for the owner's OK stands (#1360). */
+export const LookupStatus = z.enum([
+  'queued',
+  'running',
+  'found',
+  'failed',
+  'logged',
+  'cancelled',
+  'expired',
+])
+
+/** A dose that waits for the owner's OK, as quit-that.habits lists it: never a source. */
+export const Waiting = z.object({
+  id: z.number().int(),
+  /** The product's name as the owner said it. */
+  product: z.string(),
+  size: z.number().nullable(),
+  sizeUnit: z.string().nullable(),
+  uses: z.number().int(),
+  /** The dose of one, in the habit's unit, once there is a figure; null before. */
+  dose: z.number().nullable(),
+  status: LookupStatus,
+})
+
 export const habits = defineAction({
   name: 'quit-that.habits',
   description:
-    "Quit That widget (habits the owner is quitting or cutting down on, each with a step-down daily limit or tracked only): every habit with today's count, dose total (amount, in its unit) and limit, the last use, a verdict (measuring, moderation, cutting down or excessive; none for a habit tracked only, whose reason says so), whether its pull is easing, the entries quit-that.undo can still take back and, for a habit with a half-life the owner set, about how much is in them now (inYou: when asked, say it is an estimate from that half-life). Use for questions about these habits.",
+    "Quit That widget (habits the owner is quitting or cutting down on, each with a step-down daily limit or tracked only): every habit with today's count, dose total (amount, in its unit) and limit, the last use, a verdict (measuring, moderation, cutting down or excessive; none for a habit tracked only, whose reason says so), whether its pull is easing, the entries quit-that.undo can still take back, the doses that wait for the owner's OK (lookups, for quit-that.settleDose) and, for a habit with a half-life the owner set, about how much is in them now (inYou: when asked, say it is an estimate from that half-life). Use for questions about these habits.",
   input: z.object({}),
   output: z.object({
     today: Day,
@@ -457,6 +481,8 @@ export const habits = defineAction({
         easing: Easing.omit({ recovery: true }).nullable().default(null),
         /** Entries logged in the last UNDO_MINUTES minutes, newest first (#1166). */
         undoable: z.array(Undoable).max(MAX_UNDOABLE).default([]),
+        /** Doses that wait for the owner's OK (#1360), oldest first; never a source. */
+        lookups: z.array(Waiting).default([]),
       }),
     ),
   }),
@@ -620,7 +646,7 @@ export const addHabit = defineAction({
   name: 'quit-that.addHabit',
   label: 'Start tracking a habit',
   description:
-    'Quit That: start tracking a habit to quit or cut down on. By default its plan measures a baseline week, then drops the daily limit by 1 every 7 days down to 0. A habit can be tracked only, with no limit, verdict or pacing (plan: { mode: "track" }); a limit is added later with a plan (mode "step-down" and a start limit, or a measured week). Its benefits list is drafted in the widget.',
+    'Quit That: start tracking a habit to quit or cut down on. By default its plan measures a baseline week, then drops the daily limit by 1 every 7 days down to 0. A habit can be tracked only, with no limit, verdict or pacing (plan: { mode: "track" }); a limit is added later with a plan (mode "step-down" and a start limit, or a measured week). A substance counted in a dose is set up by asking the owner: a habit with that dose unit (amountUnit, such as "mg"), tracked only or with a limit (limitBy "amount" counts the dose), and byPotency when its products are sold by potency; its products come as they are logged (quit-that.logDose). Its benefits list is drafted in the widget.',
   input: z
     .object({
       name: Name.describe("The habit's name, as the owner says it."),
@@ -758,6 +784,141 @@ export const updateProduct = defineAction({
       ),
   }),
   output: Product,
+  mutates: true,
+})
+
+/** How many of a product one log may hold ("two of them" is 2). */
+export const MAX_USES = 10
+/** How long a dose waits for the owner's OK before it expires. */
+export const LOOKUP_EXPIRES_HOURS = 24
+
+const DoseSize = z
+  .union([z.number().gt(0).max(100_000), z.string().min(1).max(30)])
+  .describe(
+    'The size had: a number in the product\'s size unit (convert other units first), or one of its sizes\' names ("session"); its default size when left out.',
+  )
+const Uses = z
+  .number()
+  .int()
+  .min(1)
+  .max(MAX_USES)
+  .describe('How many were had: "two of them" is 2; 1 when left out.')
+
+/** What the day stands at after a log, as logDose and settleDose answer it. */
+const DayAfter = {
+  habitId: z.string(),
+  /** Uses today, the dose total in the habit's unit, what the limit counts, and the limit. */
+  count: Count,
+  amount: z.number().min(0).nullable(),
+  total: z.number().min(0),
+  limit: Count.nullable(),
+  verdict: Verdict.nullable(),
+}
+
+export const DoseLogged = z.object({
+  status: z.literal('logged'),
+  ...DayAfter,
+  productId: z.number().int(),
+  product: z.string(),
+  size: z.number(),
+  sizeUnit: z.string(),
+  sizeName: z.string().nullable(),
+  /** The dose of one, in the habit's unit. */
+  dose: z.number(),
+  uses: z.number().int(),
+  /** One entry a use, as quit-that.undo takes them. */
+  entryIds: z.array(z.number().int()),
+  at: At,
+})
+export const DoseConfirm = z.object({
+  status: z.literal('confirm'),
+  habitId: z.string(),
+  /** The waiting dose, as quit-that.settleDose takes it. */
+  lookupId: z.number().int(),
+  product: z.string(),
+  size: z.number(),
+  sizeUnit: z.string(),
+  /** The dose of one, scaled from a known size; nothing is logged until the owner's OK. */
+  dose: z.number(),
+  scaledFrom: z.number(),
+  uses: z.number().int(),
+})
+export const DoseLooking = z.object({
+  status: z.literal('looking'),
+  habitId: z.string(),
+  lookupId: z.number().int(),
+  product: z.string(),
+  size: z.number().nullable(),
+  sizeUnit: z.string().nullable(),
+  uses: z.number().int(),
+})
+
+export const logDose = defineAction({
+  name: 'quit-that.logDose',
+  label: 'Log a product',
+  description:
+    'Quit That, for a habit with a dose unit: logs what the owner had as a product, by name, with its size and how many ("Product A, 500 ml", "two of them"). Never a dose from your own knowledge. It answers one of three: "logged" (a known product and size, logged at once): say "Logged <product> <size>: <dose>. Today: <count> · <amount>"; "confirm" (a known product in a new size): give the scaled figure and say it waits for their OK; "looking" (a product not yet known, looked up on the web): say "Looking it up", and that it waits for their OK. Nothing is logged for "confirm" or "looking" until the owner answers (quit-that.settleDose).',
+  input: z.object({
+    product: ProductRef,
+    habit: HabitRef.optional().describe(
+      'The habit it counts toward; needed for a product not yet known.',
+    ),
+    size: DoseSize.optional(),
+    sizeUnit: z
+      .string()
+      .min(1)
+      .max(20)
+      .optional()
+      .describe(
+        'The unit of a numeric size for a product not yet known, such as "ml"; a known product uses its own.',
+      ),
+    uses: Uses.optional(),
+    at: At.optional().describe(
+      `When it was had (UTC ISO time), if not now; at most ${String(MAX_BACKDATE_DAYS)} days ago.`,
+    ),
+  }),
+  output: z.discriminatedUnion('status', [DoseLogged, DoseConfirm, DoseLooking]),
+  mutates: true,
+})
+
+export const SettleResult = z.object({
+  ...DayAfter,
+  lookupId: z.number().int(),
+  /** What the answer did: logged, cancelled, or nothing (it was answered or expired before). */
+  outcome: z.enum(['logged', 'cancelled', 'unchanged']),
+  /** One sentence on it. */
+  message: z.string(),
+  product: z.string(),
+  size: z.number().nullable(),
+  sizeUnit: z.string().nullable(),
+  dose: z.number().nullable(),
+  entryIds: z.array(z.number().int()),
+})
+
+export const settleDose = defineAction({
+  name: 'quit-that.settleDose',
+  label: 'Answer a waiting dose',
+  description:
+    'Quit That: answers a dose that waits for the owner\'s OK (from quit-that.logDose or the lookups in quit-that.habits): "log" logs it once, with the figure found or the owner\'s own figure; "cancel" logs nothing. For the owner\'s typed "yes", "no" or figure after a confirm message; a figure is only ever the owner\'s.',
+  input: z.object({
+    lookup: z
+      .number()
+      .int()
+      .min(1)
+      .describe('The waiting dose, by its id (quit-that.logDose or quit-that.habits).'),
+    answer: z.enum(['log', 'cancel']).describe('"log" to log it, "cancel" to log nothing.'),
+    dose: DoseValue.optional().describe(
+      "The owner's own dose for one, in the habit's unit, instead of the figure found.",
+    ),
+    potencyPercent: Potency.optional(),
+    size: z
+      .number()
+      .gt(0)
+      .max(100_000)
+      .optional()
+      .describe("The size had, in the product's size unit, when the waiting dose has none."),
+  }),
+  output: SettleResult,
   mutates: true,
 })
 

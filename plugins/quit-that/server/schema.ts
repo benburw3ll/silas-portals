@@ -199,3 +199,74 @@ export const evidence = sqliteTable(
     uniqueIndex('quit_that_evidence_claim_source').on(t.habitId, t.claim, t.sourceUrl),
   ],
 )
+
+/**
+ * Where a dose waiting for the owner's OK stands (#1360, #1363): `queued` and `running` for a
+ * new product's web lookup, `found` with a figure (a lookup's, or a known product's new size
+ * scaled), `failed` with a reason code, then `logged`, `cancelled` or `expired` (24 hours on).
+ */
+export const LOOKUP_STATUSES = [
+  'queued',
+  'running',
+  'found',
+  'failed',
+  'logged',
+  'cancelled',
+  'expired',
+] as const
+/** The statuses that still wait for the owner, or for the lookup job. */
+export const WAITING = ['queued', 'running', 'found', 'failed'] as const
+
+/**
+ * A dose that waits for the owner's OK before anything is logged or saved (#1360): a known
+ * product in a size not seen before (its dose scaled), or a product looked up on the web (#1363,
+ * ADR-0083). Its source and effects text live here and in the alert only.
+ */
+export const lookups = sqliteTable(
+  'quit_that_lookups',
+  {
+    /** The confirm alert's key and its buttons carry it, never the name. */
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    habitId: text('habit_id')
+      .notNull()
+      .references(() => habits.id),
+    /** The known product in a new size; null for a product to look up. */
+    productId: integer('product_id').references(() => products.id),
+    /** The product's name as the owner said it. */
+    name: text('name').notNull(),
+    /** The size had, in `size_unit`, and its name when given by one; null when not said. */
+    size: real('size'),
+    sizeName: text('size_name'),
+    sizeUnit: text('size_unit'),
+    /** How many were had, 1 to 10, and when (UTC) and on which owner's day. */
+    uses: integer('uses').notNull(),
+    at: text('at').notNull(),
+    day: text('day').notNull(),
+    status: text('status', { enum: LOOKUP_STATUSES }).notNull(),
+    /** The dose was scaled from a known size (`scaled_from`) by arithmetic, with no lookup. */
+    scaled: integer('scaled', { mode: 'boolean' }).notNull().default(false),
+    scaledFrom: real('scaled_from'),
+    /** The figure found: the dose for the size had, or the dose per size unit, or a potency. */
+    dose: real('dose'),
+    concentration: real('concentration'),
+    potencyPercent: real('potency_percent'),
+    /** Effects text from a source, at most 300 characters; never a Claude tool's output. */
+    effects: text('effects'),
+    sourceTitle: text('source_title'),
+    /** An https link whose site the search returned. */
+    sourceUrl: text('source_url'),
+    sourceYear: integer('source_year'),
+    /** Why it failed: a code (not_found, bad_reply, caps, blocked, stopped). */
+    reason: text('reason'),
+    /** What the lookup cost, in US dollars. */
+    usd: real('usd').notNull().default(0),
+    createdAt: text('created_at').notNull(),
+    /** When the lookup job took it: a run a restart left behind is found by it. */
+    startedAt: text('started_at'),
+    settledAt: text('settled_at'),
+  },
+  (t) => [
+    index('quit_that_lookups_status').on(t.status, t.createdAt),
+    index('quit_that_lookups_habit').on(t.habitId, t.status),
+  ],
+)

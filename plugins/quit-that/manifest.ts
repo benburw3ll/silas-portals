@@ -101,6 +101,15 @@ export const manifest = defineManifest({
           ],
         },
         {
+          name: 'quit_that_lookups',
+          kind: 'table',
+          about:
+            "Doses waiting for the owner's OK: a new size scaled or a product looked up, with its source",
+          granularity: 'moment',
+          class: 'health',
+          readBy: ['quit-that.logDose', 'quit-that.settleDose', 'quit-that.habits'],
+        },
+        {
           name: 'quit_that_evidence',
           kind: 'table',
           about:

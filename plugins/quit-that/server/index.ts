@@ -33,12 +33,14 @@ import {
   history,
   importEvidence,
   log,
+  logDose,
   logged,
   products,
   restoreProduct,
   reviewEvidence,
   series,
   setBenefits,
+  settleDose,
   startCheckIn,
   undo,
   updated,
@@ -52,7 +54,8 @@ import { active as usedOn, dailyLine } from './daily.ts'
 import { cleanBenefits, draftRequest, DraftReply, FRESH_TIMEOUT_MS, freshTakeFor } from './ai.ts'
 import { CUE_DAYS, cueCounts, cueKey, dueHours, usualHours, type HourCounts } from './cues.ts'
 import { addDays, daysBetween, minuteOfDay } from './days.ts'
-import { addLine, logLine, undoLine, updateLine } from './describe.ts'
+import { addLine, doseLine, logLine, settleLine, undoLine, updateLine } from './describe.ts'
+import { confirmDose, expireLookups, logDoseFor, settle, waitingOf } from './dose.ts'
 import {
   active,
   archive,
@@ -171,9 +174,22 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
           (await active(ctx)).map(async (row) => ({
             ...(await statusOf(ctx, row)),
             aliases: row.aliases,
+            // What waits for the owner's OK (#1360), never a source.
+            lookups: await waitingOf(ctx, row),
           })),
         ),
       })),
+
+      // A product logged by name and size (#1360): at once, on the owner's OK, or looked up.
+      implement(logDose, async (input, ctx) => await logDoseFor(ctx, input), {
+        describe: async (input, ctx) => await doseLine(ctx, input),
+      }),
+
+      implement(
+        settleDose,
+        async ({ lookup, ...answer }, ctx) => await settle(ctx, lookup, answer),
+        { describe: async (input, ctx) => await settleLine(ctx, input) },
+      ),
 
       implement(checkIn, async ({ habit }, ctx) => {
         const row = await resolve(ctx, habit)
@@ -517,8 +533,18 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
         quiet: true,
         run: startCues,
       }),
+      defineJob({
+        name: 'quit-that.lookups',
+        description: "Ends the doses that waited a day for the owner's OK, logging nothing.",
+        schedule: '* * * * *',
+        catchUp: false,
+        quiet: true,
+        run: async (ctx) => {
+          await expireLookups(ctx)
+        },
+      }),
     ],
-    alerts: [checkInPrompt],
+    alerts: [checkInPrompt, confirmDose],
     // Ships off, with no switch or habit picked (#512).
     automations,
     // A message with a habit's or a product's name or alias gets this portal's tools (#140, #1356).

@@ -5,11 +5,20 @@
 import type { PluginContext } from '@silas/sdk'
 import { eq } from 'drizzle-orm'
 import type { z } from 'zod'
-import type { addHabit, log, PlanSettings, Preset, updateHabit } from '../contract.ts'
-import { halfLifeWords } from '../shared.ts'
+import type {
+  addHabit,
+  log,
+  logDose,
+  PlanSettings,
+  Preset,
+  settleDose,
+  updateHabit,
+} from '../contract.ts'
+import { halfLifeWords, perDay } from '../shared.ts'
 import { minuteOfDay } from './days.ts'
 import { find } from './habits.ts'
-import { entries, habits } from './schema.ts'
+import { findProduct } from './products.ts'
+import { entries, habits, lookups } from './schema.ts'
 
 type Plan = {
   [K in keyof z.output<typeof PlanSettings>]?: z.output<typeof PlanSettings>[K] | undefined
@@ -117,6 +126,50 @@ export async function logLine(
     method ?? '',
   ].filter((s) => s !== '')
   return `Log one ${name} had${how.length === 0 ? '' : ` (${how.join(', ')})`}${when}`
+}
+
+/**
+ * A held product log (#1360): "Log one Product A 500 ml", "Log 2 Product A session at 08:30".
+ * The product by the name the owner knows, its size in its own unit.
+ */
+export async function doseLine(
+  ctx: PluginContext,
+  { product, habit, size, sizeUnit, uses, at }: z.output<typeof logDose.input>,
+): Promise<string> {
+  const row = habit === undefined ? undefined : await find(ctx, habit)
+  const p = await findProduct(ctx, product, row?.id)
+  const name = p?.name ?? product.trim()
+  const unit = p?.sizeUnit ?? sizeUnit ?? null
+  const sized =
+    size === undefined
+      ? ''
+      : typeof size === 'string'
+        ? ` ${size.trim()}`
+        : ` ${perDay(size)}${unit === null ? '' : ` ${unit}`}`
+  const how = uses === undefined || uses === 1 ? 'one' : String(uses)
+  const when = at === undefined ? '' : ` at ${whenWords(ctx, at)}`
+  return `Log ${how} ${name}${sized}${when}`
+}
+
+/**
+ * A held answer to a waiting dose (#1360): "Log Product B 330 ml (the figure found)", "Log Product
+ * B 330 ml at 110", or "Cancel Product B 330 ml"; null when the dose is gone. Never a source.
+ */
+export async function settleLine(
+  ctx: PluginContext,
+  { lookup, answer, dose, potencyPercent, size }: z.output<typeof settleDose.input>,
+): Promise<string | null> {
+  const [l] = await ctx.db
+    .select({ name: lookups.name, size: lookups.size, sizeUnit: lookups.sizeUnit })
+    .from(lookups)
+    .where(eq(lookups.id, lookup))
+  if (l === undefined) return null
+  const had = size ?? l.size
+  const what = `${l.name}${had === null ? '' : ` ${perDay(had)}${l.sizeUnit === null ? '' : ` ${l.sizeUnit}`}`}`
+  if (answer === 'cancel') return `Cancel ${what}, logging nothing`
+  if (dose !== undefined) return `Log ${what} at ${perDay(dose)}`
+  if (potencyPercent !== undefined) return `Log ${what} at ${perDay(potencyPercent)} %`
+  return `Log ${what} (the figure found)`
 }
 
 /**
