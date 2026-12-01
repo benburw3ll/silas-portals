@@ -142,11 +142,11 @@ function show(list: Item[]) {
     .handle(updateProduct, ({ product, dose }) => {
       const p = list.find((x) => String(x.id) === product)
       if (p === undefined) throw new Error('no product')
-      // The owner's figure: the source goes, the sizes scale.
+      // The owner's figure: the sizes scale, and the source stays for reference.
       if (dose !== undefined) {
         const first = p.sizes[0]?.size ?? 1
         p.sizes = p.sizes.map((s) => ({ ...s, dose: (dose / first) * s.size }))
-        Object.assign(p, { basis: 'owner', source: null })
+        Object.assign(p, { basis: 'owner' })
       }
       return p
     })
@@ -230,6 +230,10 @@ describe('the products in a habit’s settings', () => {
     const a = within(section).getByRole('listitem', { name: 'Product A' })
     expect(await within(a).findByText('typed by you')).toBeTruthy()
     expect(within(a).getByText('12 oz 130 mg · 20 oz 216.667 mg')).toBeTruthy()
+    // The source it had stays beside it, for reference.
+    expect(within(a).getByRole('link', { name: 'source ↗' }).getAttribute('href')).toBe(
+      'https://example.com/a',
+    )
   })
 
   it('refuses a potency of 0 or over 100 in one line, and saves nothing', async () => {

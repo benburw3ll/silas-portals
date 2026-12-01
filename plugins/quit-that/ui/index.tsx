@@ -6,7 +6,9 @@
 // progress bar's place, with no verdict, tone or plan.
 // "I want one" opens the check-in: where things stand, the pacing line, the approved research, a
 // line from the owner's own numbers or the benefits of waiting (or a fresh AI take), then "Having
-// one" or "I'll wait", with an undo for a while. The gear edits a habit: name, Telegram aliases,
+// one" or "I'll wait", with an undo for a while. A habit with products (#1365) offers them as
+// buttons, and "Something else…" (./doses.tsx); what waits for the owner's OK shows on the card,
+// and "· 1 to confirm" on the row. The gear edits a habit: name, Telegram aliases,
 // plan, amounts, its products (./products.tsx, saved on their own), the waking day pacing spreads
 // uses across, benefits, the fresh AI switch, and archiving.
 // The last row adds a habit, and has Claude draft its benefits. The header's chip and the compact line show the longest
@@ -53,7 +55,6 @@ import {
   updateHabit,
   type Benefit,
   type LimitBy,
-  type LogResult,
   type PlanSettings,
   type Verdict,
 } from '../contract.ts'
@@ -74,8 +75,17 @@ import {
 } from '../shared.ts'
 import { EvidenceLine, Research } from './evidence.tsx'
 import { Board } from './board.tsx'
+import {
+  doseWhat,
+  SomethingElse,
+  sizeWords,
+  toConfirm,
+  WaitingList,
+  type DayLogged,
+  type OnLogged,
+} from './doses.tsx'
 import { Graphs } from './graphs.tsx'
-import { Products } from './products.tsx'
+import { num, Products } from './products.tsx'
 
 type Data = z.output<(typeof dashboard)['output']>
 type Row = Data['habits'][number]
@@ -537,12 +547,15 @@ function HabitRow({
   const line = track ? averageLine(data) : rowLimit(s)
   const dose = doseOf(s)
   const today = dose === null ? `${perDay(s.total)} today` : `${String(s.count)} today, ${dose}`
+  // What waits on the owner's OK (#1365): the warn tone, the only one a track-only row shows.
+  const waits = toConfirm(data.waiting)
+  const confirm = waits === 0 ? '' : ` · ${String(waits)} to confirm`
   return (
     <button
       type="button"
       aria-expanded={open}
       aria-current={picked ? 'true' : undefined}
-      aria-label={`${habit.name}: ${today}${diff === null ? '' : `, ${diff.label}`}; ${line}`}
+      aria-label={`${habit.name}: ${today}${diff === null ? '' : `, ${diff.label}`}; ${line}${confirm}`}
       style={picked ? { ...rowButton, ...pickedRow } : rowButton}
       onClick={onToggle}
     >
@@ -551,7 +564,17 @@ function HabitRow({
       </span>
       <span style={nameCol}>
         <span style={{ ...ellipsis, fontWeight: 600 }}>{habit.name}</span>
-        <span style={{ ...ellipsis, ...muted, margin: 0 }}>{line}</span>
+        <span style={{ ...ellipsis, ...muted, margin: 0 }}>
+          {line}
+          {waits > 0 && (
+            <>
+              {' · '}
+              <span data-tone="warn" style={{ color: 'var(--wb-tone-warn)' }}>
+                {waits} to confirm
+              </span>
+            </>
+          )}
+        </span>
       </span>
       <DayBars
         name={habit.name}
@@ -707,7 +730,11 @@ function HabitCard({ data, readAt }: { data: Row; readAt: string | null }) {
           {inYou}
         </p>
       )}
-      {view === 'check-in' && <CheckInPanel habit={habit} onClose={close} />}
+      {/* What waits for the owner's OK (#1365), answered here or in Telegram. */}
+      <WaitingList items={data.waiting} unit={habit.amountUnit} />
+      {view === 'check-in' && (
+        <CheckInPanel habit={habit} products={data.products} onClose={close} />
+      )}
       {view === 'settings' && (
         <Settings habit={habit} usualHours={data.usualHours} onClose={close} />
       )}
@@ -778,24 +805,38 @@ function BenefitList({
   )
 }
 
+/**
+ * A log in words. With a product, what was had first ("✅ Logged Product A 12 oz: 120 mg."); a
+ * habit tracked only then says the day's count and dose ("Today 3 · 415 mg."), never a limit
+ * (#1365); a habit with a plan says where it stands, as before.
+ */
 function loggedMessage(
-  r: z.output<typeof LogResult>,
+  r: DayLogged,
   s: { limitBy: LimitByData; amountUnit: string | null } | undefined,
+  what: string | null = null,
 ): string {
-  if (r.alreadyLogged) return 'Already logged from this check-in.'
+  if (r.alreadyLogged === true) return 'Already logged from this check-in.'
   if (r.kind === 'waited') {
-    return `⏳ Waited out: ${r.waited === 1 ? '1 urge' : `${String(r.waited)} urges`} today.`
+    const waited = r.waited ?? 0
+    return `⏳ Waited out: ${waited === 1 ? '1 urge' : `${String(waited)} urges`} today.`
   }
+  if (r.verdict === null) {
+    // Tracked only: no limit, so no "measuring" either.
+    const dose =
+      r.amount !== null && s?.amountUnit != null ? ` · ${perDay(r.amount)} ${s.amountUnit}` : ''
+    return `✅ Logged${what === null ? '' : ` ${what}`}. Today ${String(r.count)}${dose}.`
+  }
+  const your = what === null ? '✅ Logged: your' : `✅ Logged ${what}. Your`
   if (s?.limitBy === 'amount') {
     // The limit counts the amount: today's total against it.
     const unit = unitOf(s)
     if (r.limit === null) {
-      return `✅ Logged: your ${ordinal(r.count)} today, ${perDay(r.total)}${unit} today. Measuring this week, so no limit yet.`
+      return `${your} ${ordinal(r.count)} today, ${perDay(r.total)}${unit} today. Measuring this week, so no limit yet.`
     }
     const of = ` of ${String(r.limit)}`
     const over =
       r.total > r.limit ? ` That's ${perDay(r.total - r.limit)}${unit} over today's limit.` : ''
-    return `✅ Logged: your ${ordinal(r.count)} today, ${perDay(r.total)}${of}${unit} today.${over}`
+    return `${your} ${ordinal(r.count)} today, ${perDay(r.total)}${of}${unit} today.${over}`
   }
   const where =
     r.limit === null
@@ -805,17 +846,49 @@ function loggedMessage(
         : r.count === r.limit
           ? " That's today's limit."
           : ` That's ${String(r.count - r.limit)} over today's limit.`
-  return `✅ Logged: your ${ordinal(r.count)} today.${where}`
+  return `${your} ${ordinal(r.count)} today.${where}`
 }
 
-function CheckInPanel({ habit, onClose }: { habit: HabitData; onClose: () => void }) {
+type ProductData = Row['products'][number]
+
+/** A product button's words: "Product A 12 oz · 120 mg". */
+const productLabel = (p: ProductData, unit: string | null) =>
+  `${p.name} ${sizeWords(p.size, p.sizeName, p.sizeUnit)} · ${num(p.dose)}${unit === null ? '' : ` ${unit}`}`
+
+/** The most product buttons a check-in offers, most used first. */
+const PRODUCT_BUTTONS = 4
+
+/**
+ * The check-in: where things stand, then the decision. A habit with products (#1365) heads it
+ * "Having one" with a button a product, most used first (the first is the view's gold button),
+ * then "Something else…" (./doses.tsx); one without keeps "Having one" and its presets.
+ */
+function CheckInPanel({
+  habit,
+  products,
+  onClose,
+}: {
+  habit: HabitData
+  products: readonly ProductData[]
+  onClose: () => void
+}) {
   const now = useNow()
   const start = useAction(checkIn)
   const fresh = useAction(freshTake)
   const decide = useAction(log, { invalidates: [dashboard] })
   const back = useAction(undo, { invalidates: [dashboard] })
-  const [logged, setLogged] = useState<{ entryId: number; text: string; at: number } | null>(null)
+  const [logged, setLogged] = useState<{ entryIds: number[]; text: string; at: number } | null>(
+    null,
+  )
   const [message, setMessage] = useState<string | null>(null)
+  const [other, setOther] = useState(false)
+  const unit = habit.amountUnit
+  // Most used first; the owner's order among equals.
+  const offered = [...products]
+    .map((p, i) => ({ p, i }))
+    .sort((a, b) => b.p.uses30 - a.p.uses30 || a.i - b.i)
+    .slice(0, PRODUCT_BUTTONS)
+    .map(({ p }) => p)
   const { mutate: begin } = start
   const { mutate: askFresh } = fresh
   useEffect(() => {
@@ -830,7 +903,8 @@ function CheckInPanel({ habit, onClose }: { habit: HabitData; onClose: () => voi
   }, [begin, askFresh, habit.id])
 
   const s = start.data
-  const choose = (kind: 'had' | 'waited', method?: string) => {
+  /** Logs once per check-in: a use (with a product or preset, `method`) or an urge waited out. */
+  const choose = (kind: 'had' | 'waited', method?: string, what: string | null = null) => {
     if (s === undefined) return
     decide.mutate(
       {
@@ -841,7 +915,7 @@ function CheckInPanel({ habit, onClose }: { habit: HabitData; onClose: () => voi
       },
       {
         onSuccess: (r) => {
-          setLogged({ entryId: r.entryId, text: loggedMessage(r, s), at: Date.now() })
+          setLogged({ entryIds: [r.entryId], text: loggedMessage(r, s, what), at: Date.now() })
         },
         onError: (err: CoreError) => {
           setMessage(err.message)
@@ -849,8 +923,40 @@ function CheckInPanel({ habit, onClose }: { habit: HabitData; onClose: () => voi
       },
     )
   }
+  const onLogged: OnLogged = (day, what, entryIds) => {
+    setLogged({ entryIds, text: loggedMessage(day, s, what), at: Date.now() })
+  }
+  const undoAll = async (ids: readonly number[]) => {
+    try {
+      for (const entryId of ids) await back.mutateAsync({ entryId })
+    } catch (err) {
+      setMessage((err as CoreError).message)
+    }
+  }
   const canUndo =
     logged !== null && now.getTime() - logged.at < UNDO_MINUTES * 60_000 && !back.isSuccess
+  const waitRow = (
+    <>
+      <Button
+        disabled={s === undefined || decide.isPending}
+        onClick={() => {
+          choose('waited')
+        }}
+      >
+        I&apos;ll wait
+      </Button>
+      {s !== undefined && fresh.data === undefined && !fresh.isPending && (
+        <Button
+          onClick={() => {
+            askFresh({ habit: habit.id })
+          }}
+        >
+          ✨ Fresh take
+        </Button>
+      )}
+      <Button onClick={onClose}>Close</Button>
+    </>
+  )
 
   let body: ReactNode
   if (start.error !== null) body = <p role="alert">{start.error.message}</p>
@@ -895,7 +1001,41 @@ function CheckInPanel({ habit, onClose }: { habit: HabitData; onClose: () => voi
           {message}
         </p>
       )}
-      {logged === null ? (
+      {logged === null && offered.length > 0 && (
+        <>
+          <p style={{ margin: '6px 0 2px', fontWeight: 600 }}>Having one</p>
+          {/* One tap logs one use of a product at its default size, once per check-in. */}
+          <div role="group" aria-label="Having one" style={row}>
+            {offered.map((p, i) => (
+              <Button
+                key={p.id}
+                variant={i === 0 ? 'primary' : 'default'}
+                disabled={s === undefined || decide.isPending}
+                onClick={() => {
+                  const what = doseWhat({ product: p.name, ...p, unit })
+                  choose('had', p.name, what)
+                }}
+              >
+                {productLabel(p, unit)}
+              </Button>
+            ))}
+          </div>
+          <div style={{ ...row, marginTop: 6 }}>
+            <Button
+              aria-expanded={other}
+              disabled={s === undefined}
+              onClick={() => {
+                setOther((o) => !o)
+              }}
+            >
+              Something else…
+            </Button>
+          </div>
+          {other && <SomethingElse habit={habit} unit={unit} onLogged={onLogged} />}
+          <div style={{ ...row, marginTop: 6 }}>{waitRow}</div>
+        </>
+      )}
+      {logged === null && offered.length === 0 && (
         <div style={{ ...row, marginTop: 6 }}>
           <Button
             variant="primary"
@@ -906,26 +1046,10 @@ function CheckInPanel({ habit, onClose }: { habit: HabitData; onClose: () => voi
           >
             Having one
           </Button>
-          <Button
-            disabled={s === undefined || decide.isPending}
-            onClick={() => {
-              choose('waited')
-            }}
-          >
-            I&apos;ll wait
-          </Button>
-          {s !== undefined && fresh.data === undefined && !fresh.isPending && (
-            <Button
-              onClick={() => {
-                askFresh({ habit: habit.id })
-              }}
-            >
-              ✨ Fresh take
-            </Button>
-          )}
-          <Button onClick={onClose}>Close</Button>
+          {waitRow}
         </div>
-      ) : (
+      )}
+      {logged !== null && (
         <>
           <p role="status" style={{ margin: '6px 0' }}>
             {back.isSuccess ? (back.data.undone ? '↩ Undone.' : back.data.message) : logged.text}
@@ -935,7 +1059,7 @@ function CheckInPanel({ habit, onClose }: { habit: HabitData; onClose: () => voi
               <Button
                 disabled={back.isPending}
                 onClick={() => {
-                  back.mutate({ entryId: logged.entryId })
+                  void undoAll(logged.entryIds)
                 }}
               >
                 ↩ Undo
@@ -947,7 +1071,7 @@ function CheckInPanel({ habit, onClose }: { habit: HabitData; onClose: () => voi
           </div>
         </>
       )}
-      {logged === null && habit.presets.length > 0 && (
+      {logged === null && offered.length === 0 && habit.presets.length > 0 && (
         // One tap with a preset logs a use with its amount; "Having one" stays the one primary.
         <div role="group" aria-label="Having one, with a preset" style={{ ...row, marginTop: 6 }}>
           {habit.presets.map((p) => (

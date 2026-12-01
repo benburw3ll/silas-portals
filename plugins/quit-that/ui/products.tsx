@@ -74,7 +74,7 @@ const rowButton: CSSProperties = {
 const labelCol: CSSProperties = { ...muted, width: 76, flex: 'none', margin: 0 }
 
 /** A size or a figure as the owner typed it: three decimals at most, no trailing zeros. */
-const num = (n: number) => String(Math.round(n * 1000) / 1000)
+export const num = (n: number) => String(Math.round(n * 1000) / 1000)
 
 /** "12 oz", or "1 session" for a size with a name. */
 const sizeName = (s: Item['sizes'][number], sizeUnit: string) =>
@@ -95,9 +95,12 @@ const notesText = (p: Item) => {
   return parts.length === 0 ? null : parts.join(' · ')
 }
 
-/** A source's link, only when it is https. */
+/**
+ * A source's link, only when it is https. A figure the owner changed keeps its source, for
+ * reference only.
+ */
 const httpsOf = (p: Item): string | null => {
-  const url = p.basis === 'sourced' ? (p.source?.url ?? null) : null
+  const url = p.source?.url ?? null
   return url?.startsWith('https://') === true ? url : null
 }
 
@@ -116,11 +119,14 @@ const splitNames = (text: string) =>
     .map((a) => a.trim())
     .filter((a) => a !== '')
 
-/** Where a product's figure came from: its source's link, or the owner. */
+/**
+ * Where a product's figure came from: its source's link, or the owner; a figure the owner changed
+ * says "typed by you" and keeps its source's link beside it, for reference (#1359).
+ */
 function Provenance({ item }: { item: Item }) {
   const url = httpsOf(item)
-  if (url !== null) {
-    return (
+  const link =
+    url === null ? null : (
       <a
         href={url}
         target="_blank"
@@ -135,11 +141,14 @@ function Provenance({ item }: { item: Item }) {
         source ↗
       </a>
     )
+  if (item.basis === 'sourced') {
+    return link ?? <span style={{ ...muted, margin: 0 }}>source</span>
   }
   return (
-    <span style={{ ...muted, margin: 0 }}>
-      {item.basis === 'owner' ? 'typed by you' : 'source'}
-    </span>
+    <>
+      <span style={{ ...muted, margin: 0 }}>typed by you</span>
+      {link}
+    </>
   )
 }
 
