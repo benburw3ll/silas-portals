@@ -108,18 +108,34 @@ export const unitOf = (s: { limitBy: 'uses' | 'amount'; amountUnit: string | nul
   s.limitBy === 'amount' && s.amountUnit !== null ? ` ${s.amountUnit}` : ''
 
 /**
+ * The day's dose beside the count (#1358): "340 mg" for a habit with a unit whose limit counts
+ * uses; none when the limit counts the amount (the total is the dose then) or with no unit.
+ */
+export const doseToday = (s: {
+  limitBy: 'uses' | 'amount'
+  amountUnit: string | null
+  amount: number | null
+}): string | null =>
+  s.limitBy === 'uses' && s.amount !== null && s.amountUnit !== null
+    ? `${perDay(s.amount)} ${s.amountUnit}`
+    : null
+
+/**
  * Today against the plan: "4 of 5 today · drops to 4 on Mon, Nov 10" (the total, in amount mode),
- * or "3 today · tracking only" with no limit (#1357).
+ * "3 today · tracking only" with no limit (#1357), and the dose beside the count for a habit with
+ * a unit ("3 today · 340 mg", #1358).
  */
 export function limitLine(s: StatusData): string {
   const { plan } = s
   const unit = unitOf(s)
-  if (plan.phase === 'tracking') return `${perDay(s.total)}${unit} today · tracking only`
+  const dose = doseToday(s)
+  const withDose = dose === null ? '' : ` · ${dose}`
+  if (plan.phase === 'tracking') return `${perDay(s.total)}${unit} today${withDose} · tracking only`
   if (plan.phase === 'measuring') {
     const starts = plan.nextStepOn === null ? '' : ` · plan starts ${shortDay(plan.nextStepOn)}`
-    return `${perDay(s.total)}${unit} today · measuring, day ${String(plan.measuringDay ?? 1)} of 7${starts}`
+    return `${perDay(s.total)}${unit} today${withDose} · measuring, day ${String(plan.measuringDay ?? 1)} of 7${starts}`
   }
-  const today = `${perDay(s.total)} of ${String(plan.limit ?? 0)}${unit} today`
+  const today = `${perDay(s.total)} of ${String(plan.limit ?? 0)}${unit} today${withDose}`
   if (plan.phase === 'goal') return `${today} · at your goal`
   const next =
     plan.nextStepOn === null || plan.nextLimit === null

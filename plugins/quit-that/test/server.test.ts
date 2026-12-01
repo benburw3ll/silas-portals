@@ -164,6 +164,9 @@ describe('checking in and logging', () => {
           count: 1,
           limit: 3,
           overLimit: false,
+          // No unit, no product (#1358).
+          amount: null,
+          productId: null,
         },
       },
     ])
@@ -299,7 +302,7 @@ describe('checking in and logging', () => {
     await call(log, { habit: 'Habit A' }, late)
     const h = await call(history, { habit: 'Habit A', from: '2026-03-03' }, late)
     expect(h.habits[0]?.days).toEqual([
-      { day: '2026-03-03', had: 1, waited: 0, limit: null, total: 1 },
+      { day: '2026-03-03', had: 1, waited: 0, limit: null, total: 1, amount: null },
     ])
   })
 
@@ -337,9 +340,9 @@ describe('history and the dashboard', () => {
       1,
     ])
     expect(h.habits[0]?.days.slice(-3)).toEqual([
-      { day: '2026-03-08', had: 0, waited: 0, limit: 4, total: 0 },
-      { day: '2026-03-09', had: 1, waited: 0, limit: 4, total: 1 },
-      { day: '2026-03-10', had: 1, waited: 1, limit: 3, total: 1 },
+      { day: '2026-03-08', had: 0, waited: 0, limit: 4, total: 0, amount: null },
+      { day: '2026-03-09', had: 1, waited: 0, limit: 4, total: 1, amount: null },
+      { day: '2026-03-10', had: 1, waited: 1, limit: 3, total: 1, amount: null },
     ])
     expect(h.habits[0]?.days[0]?.limit).toBeNull()
     await expect(call(history, { from: '2026-03-02', to: '2026-03-01' })).rejects.toThrow(

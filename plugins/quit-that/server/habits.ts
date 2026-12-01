@@ -4,7 +4,7 @@
 // decision logged emits quit-that.logged for other portals (ADR-0026). Logs carry
 // habit ids and counts only, never names.
 import { ActionError, type PluginContext } from '@silas/sdk'
-import { and, asc, desc, eq, gte, isNull, lte } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, isNull, lte } from 'drizzle-orm'
 import { randomBytes } from 'node:crypto'
 import type { z } from 'zod'
 import {
@@ -23,7 +23,7 @@ import {
   type Status,
   type Undoable,
 } from '../contract.ts'
-import { totalsByDay } from './amount.ts'
+import { amountsByDay, totalsByDay } from './amount.ts'
 import { addDays, dayRange, minuteOfDay } from './days.ts'
 import { easingFor } from './easing.ts'
 import { itemsOf, pickEvidence } from './evidence.ts'
@@ -92,11 +92,31 @@ export function checkedInOn(ctx: PluginContext, habitId: string): void {
  * the size of "one more") reads the products.
  */
 export async function active(ctx: PluginContext): Promise<HabitRow[]> {
-  const rows = await ctx.db
-    .select()
-    .from(habits)
-    .where(isNull(habits.archivedAt))
-    .orderBy(asc(habits.sort), asc(habits.createdAt))
+  return await withPresets(
+    ctx,
+    await ctx.db
+      .select()
+      .from(habits)
+      .where(isNull(habits.archivedAt))
+      .orderBy(asc(habits.sort), asc(habits.createdAt)),
+  )
+}
+
+/** These habits, archived ones too, in the owner's order, with their presets as active() has. */
+export async function habitsByIds(ctx: PluginContext, ids: readonly string[]): Promise<HabitRow[]> {
+  if (ids.length === 0) return []
+  return await withPresets(
+    ctx,
+    await ctx.db
+      .select()
+      .from(habits)
+      .where(inArray(habits.id, [...ids]))
+      .orderBy(asc(habits.sort), asc(habits.createdAt)),
+  )
+}
+
+/** Rows with their presets read from their products (#1356). */
+async function withPresets(ctx: PluginContext, rows: HabitRow[]): Promise<HabitRow[]> {
   const list = await productsOf(
     ctx,
     rows.map((r) => r.id),
@@ -402,7 +422,13 @@ export async function entriesOf(
   toDay?: string,
 ): Promise<EntryRow[]> {
   return await ctx.db
-    .select({ kind: entries.kind, at: entries.at, day: entries.day, amount: entries.amount })
+    .select({
+      kind: entries.kind,
+      at: entries.at,
+      day: entries.day,
+      amount: entries.amount,
+      productId: entries.productId,
+    })
     .from(entries)
     .where(
       and(
@@ -429,11 +455,11 @@ function daysFrom(row: HabitRow, list: readonly EntryRow[], from: string, to: st
     m.set(e.day, (m.get(e.day) ?? 0) + 1)
   }
   // The plan reads each day's total, as the check-in does (amount.ts).
-  const totals = totalsByDay(
-    list.filter((e) => e.kind === 'had'),
-    row,
-  )
+  const uses = list.filter((e) => e.kind === 'had')
+  const totals = totalsByDay(uses, row)
   const hadOn = (day: string) => totals.get(day) ?? 0
+  // The day's dose total, whatever the limit counts (#1358); none with no unit.
+  const doses = amountsByDay(uses, row)
   // A habit tracked only has no limit on any day (#1357).
   const plan = planOf(row)
   return dayRange(from, to).map((day) => ({
@@ -441,6 +467,7 @@ function daysFrom(row: HabitRow, list: readonly EntryRow[], from: string, to: st
     had: had.get(day) ?? 0,
     waited: waited.get(day) ?? 0,
     total: hadOn(day),
+    amount: doses === null ? null : (doses.get(day) ?? 0),
     limit: day < row.planStart ? null : planFor(day, row.planStart, plan, hadOn).limit,
   }))
 }
@@ -650,6 +677,9 @@ export async function logEntry(
     count,
     limit,
     overLimit: input.kind === 'had' && limit !== null && count > limit && before <= limit,
+    // The day's dose total and the product, by id (#1358): an automation's condition reads them.
+    amount: after?.amount ?? null,
+    productId,
   })
   return { entryId: saved.id, at: at.toISOString(), alreadyLogged: false, kind: input.kind }
 }

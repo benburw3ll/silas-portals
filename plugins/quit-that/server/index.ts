@@ -69,10 +69,14 @@ import {
   update,
 } from './habits.ts'
 import { importItems, itemsOf, reviewItem } from './evidence.ts'
+import { tidy } from './amount.ts'
 import {
   addProductTo,
   archiveProductRow,
   changeProduct,
+  defaultSize,
+  doseAt,
+  productNamesOf,
   productsOf,
   resolveProduct,
   toProduct,
@@ -205,6 +209,7 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
             limit: s.plan.limit,
             verdict: s.verdict,
             total: s.total,
+            amount: s.amount,
           }
         },
         // A held log in words (#1117): the habit by its name, never its id.
@@ -231,6 +236,11 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
                 name: row.name,
                 had: days.reduce((n, d) => n + d.had, 0),
                 waited: days.reduce((n, d) => n + d.waited, 0),
+                // The range's dose total (#1358); none with no unit.
+                amount:
+                  row.amountUnit === null
+                    ? null
+                    : tidy(days.reduce((n, d) => n + (d.amount ?? 0), 0)),
                 days,
               }
             }),
@@ -254,6 +264,7 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
           // A habit tracked only has no goal (#1357).
           goal: row.planMode === 'track' ? null : row.goal,
           timeZone: ctx.owner().timeZone,
+          productNames: await productNamesOf(ctx, row.id),
         })
       }),
 
@@ -423,12 +434,29 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
           habits: await Promise.all(
             (await active(ctx)).map(async (row) => {
               const status = await statusOf(ctx, row)
+              const days = await daysOf(ctx, row, from, today)
+              const stats = await useStats(ctx, row.id, today)
               return {
                 habit: toHabit(row),
                 // The status already counted the streak; it is null (0 here) while measuring.
                 status: { ...status, streakDays: status.facts.streakDays ?? 0 },
-                last14: (await daysOf(ctx, row, from, today)).map((d) => d.had),
+                last14: days.map((d) => d.had),
+                // Each day's dose total (#1358), for a habit with a unit.
+                last14Amount: row.amountUnit === null ? null : days.map((d) => d.amount ?? 0),
                 usualHours: await usualHoursOf(ctx, row, today),
+                // Its products at their default size, for the check-in (#1358).
+                products: (await productsOf(ctx, [row.id])).map((p) => {
+                  const size = defaultSize(p)
+                  return {
+                    id: p.id,
+                    name: p.name,
+                    sizeUnit: p.sizeUnit,
+                    size: size.size,
+                    sizeName: size.name,
+                    dose: doseAt(p, size.size, row.amountUnit),
+                    uses30: stats.get(p.id)?.uses30 ?? 0,
+                  }
+                }),
               }
             }),
           ),

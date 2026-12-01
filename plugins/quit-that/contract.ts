@@ -62,12 +62,16 @@ const PlanModeSetting = PlanMode.describe(
   '"step-down" (the default): a daily limit that steps down to the goal; "track": tracking only, counts and averages with no limit, verdict or pacing. A switch either way restarts the plan from today, and the other parts are kept for switching back.',
 )
 
+/** The highest limit and step a plan takes (#1358): a dose limit uses a small unit, such as mg. */
+export const MAX_LIMIT = 100_000
+export const MAX_STEP = 10_000
+
 const PLAN_PARTS = {
   startLimit: z
     .number()
     .int()
     .min(0)
-    .max(100)
+    .max(MAX_LIMIT)
     .nullable()
     .describe(
       'The first daily limit, or null to measure a baseline week first and start from its average.',
@@ -76,9 +80,14 @@ const PLAN_PARTS = {
     .number()
     .int()
     .min(0)
-    .max(100)
+    .max(MAX_LIMIT)
     .describe('The daily limit the plan steps down to; 0 means quitting.'),
-  stepBy: z.number().int().min(1).max(20).describe('How much the daily limit drops at each step.'),
+  stepBy: z
+    .number()
+    .int()
+    .min(1)
+    .max(MAX_STEP)
+    .describe('How much the daily limit drops at each step.'),
   stepEveryDays: z.number().int().min(1).max(60).describe('Days between steps.'),
 }
 
@@ -382,6 +391,11 @@ export const Status = z.object({
   pacing: Pacing.nullable(),
   /** Today's total in the habit's unit; equal to `count` when the limit counts uses. */
   total: z.number().min(0),
+  /**
+   * Today's dose total in the habit's unit, whatever the limit counts (#1358): each use's amount,
+   * else the default product's default dose. Null for a habit with no unit.
+   */
+  amount: z.number().min(0).nullable().default(null),
   limitBy: LimitBy,
   amountUnit: z.string().nullable(),
   benefits: z.object({
@@ -413,7 +427,7 @@ export const MAX_UNDOABLE = 5
 export const habits = defineAction({
   name: 'quit-that.habits',
   description:
-    "Quit That widget (habits the owner is quitting or cutting down on, each with a step-down daily limit or tracked only): every habit with today's count and limit, the last use, a verdict (measuring, moderation, cutting down or excessive; none for a habit tracked only, whose reason says so), whether its pull is easing and the entries quit-that.undo can still take back. Use for questions about these habits.",
+    "Quit That widget (habits the owner is quitting or cutting down on, each with a step-down daily limit or tracked only): every habit with today's count, dose total (amount, in its unit) and limit, the last use, a verdict (measuring, moderation, cutting down or excessive; none for a habit tracked only, whose reason says so), whether its pull is easing and the entries quit-that.undo can still take back. Use for questions about these habits.",
   input: z.object({}),
   output: z.object({
     today: Day,
@@ -451,6 +465,8 @@ export const LogResult = z.object({
   verdict: Verdict.nullable(),
   /** Today's total in the habit's unit; equal to `count` when the limit counts uses. */
   total: z.number().min(0),
+  /** Today's dose total in the habit's unit (#1358); null with no unit. */
+  amount: z.number().min(0).nullable().default(null),
 })
 
 export const log = defineAction({
@@ -482,7 +498,7 @@ export const log = defineAction({
 export const history = defineAction({
   name: 'quit-that.history',
   description:
-    'Quit That: uses, urges waited out and the limit for each day of a range (default the last 14 days), for one habit or all of them. Use for questions about progress over time.',
+    "Quit That: uses, urges waited out, the limit and the dose total in the habit's unit for each day of a range (default the last 14 days), for one habit or all of them. Use for questions about progress over time.",
   input: z.object({
     habit: HabitRef.optional().describe('One habit (name, alias or id); all habits when left out.'),
     from: Day.optional().describe('First day, inclusive (YYYY-MM-DD).'),
@@ -497,6 +513,8 @@ export const history = defineAction({
         name: z.string(),
         had: Count,
         waited: Count,
+        /** The range's dose total in the habit's unit (#1358); null with no unit. */
+        amount: z.number().min(0).nullable().default(null),
         days: z.array(
           z.object({
             day: Day,
@@ -505,6 +523,8 @@ export const history = defineAction({
             limit: Count.nullable(),
             /** The day's total in the habit's unit; equal to `had` when the limit counts uses. */
             total: z.number().min(0),
+            /** The day's dose total in the habit's unit (#1358); null with no unit. */
+            amount: z.number().min(0).nullable().default(null),
           }),
         ),
       }),
@@ -529,8 +549,26 @@ export const Series = z.object({
       total: z.number().min(0).nullable(),
       /** The mean of `total` over this day and the 6 before it; null with under 3 such days. */
       avg7: z.number().nullable(),
+      /** The day's dose total in the habit's unit (#1358); null when empty or with no unit. */
+      amount: z.number().min(0).nullable().default(null),
+      /** The mean of `amount` over this day and the 6 before it, as `avg7` is of `total`. */
+      avg7Amount: z.number().nullable().default(null),
     }),
   ),
+  /**
+   * Uses and the dose total of each product over the range's days (#1358), largest first: the
+   * entries logged with a product, archived ones too.
+   */
+  products: z
+    .array(
+      z.object({
+        productId: z.number().int(),
+        name: z.string(),
+        uses: Count,
+        amount: z.number().min(0),
+      }),
+    )
+    .default([]),
   /** A least-squares line through the range's 7-day averages, toward the plan's goal. */
   trend: z.object({
     falling: z.boolean(),
@@ -819,6 +857,20 @@ export const undo = defineAction({
   mutates: true,
 })
 
+/** A product as the widget's check-in offers it (#1358): its default size and that size's dose. */
+export const DashboardProduct = z.object({
+  id: z.number().int(),
+  name: z.string(),
+  sizeUnit: z.string(),
+  /** The default size, in the size unit, and its name. */
+  size: z.number(),
+  sizeName: z.string().nullable(),
+  /** The default size's dose, in the habit's unit. */
+  dose: z.number(),
+  /** Uses of it over the last 30 days, today included. */
+  uses30: Count,
+})
+
 export const dashboard = defineAction({
   name: 'quit-that.dashboard',
   description: 'Everything the Quit That widget shows.',
@@ -837,8 +889,12 @@ export const dashboard = defineAction({
         }),
         /** Uses on each of the last 14 days, oldest first, today last. */
         last14: z.array(Count),
+        /** The dose total of each of those days (#1358); null for a habit with no unit. */
+        last14Amount: z.array(z.number().min(0)).nullable().default(null),
         /** The usual hours a cue comes before (#514), earliest first; empty with too few entries. */
         usualHours: z.array(z.number().int().min(0).max(23)).default([]),
+        /** The habit's products in the owner's order, each at its default size (#1358). */
+        products: z.array(DashboardProduct).default([]),
       }),
     ),
     updatedAt: At,
@@ -895,7 +951,7 @@ export const checkedIn = defineEvent({
 export const logged = defineEvent({
   topic: 'quit-that.logged',
   description:
-    "Sent when a decision is logged for a habit: had one, or waited out an urge. Carries the habit id, never its name, and the day's count against its limit: overLimit is true only on the use that takes the day past its limit.",
+    "Sent when a decision is logged for a habit: had one, or waited out an urge. Carries the habit id, never its name, and the day's count against its limit: overLimit is true only on the use that takes the day past its limit. With a unit it carries the day's dose total (amount), and the product's id when it was had as one.",
   payload: z.object({
     habitId: EventId,
     /** The entry's id, as quit-that.undo takes it. */
@@ -911,6 +967,10 @@ export const logged = defineEvent({
     limit: z.number().min(0).nullable(),
     /** True only on the entry that took `count` past `limit`; never on an urge waited out. */
     overLimit: z.boolean(),
+    /** The day's dose total after this entry, in the habit's unit (#1358); null with no unit. */
+    amount: z.number().min(0).nullable(),
+    /** The product the entry was had as, by id (never its name); null without one. */
+    productId: z.number().int().nullable(),
   }),
   retain: false,
 })

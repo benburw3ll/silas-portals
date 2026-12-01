@@ -15,6 +15,7 @@ import type { z } from 'zod'
 import type { Easing, Status } from '../contract.ts'
 import {
   clock,
+  doseToday,
   duration,
   easingLine,
   easingSummary,
@@ -228,9 +229,12 @@ export function loggedText(
     return `⏳ Waited out. That's ${urges} waited out today.${counting}`
   }
   const limit = s.plan.limit
+  // The day's dose beside the count, for a habit with a unit whose limit counts uses (#1358).
+  const dose = doseToday(s)
+  const withDose = dose === null ? '' : `, ${dose} today`
   if (s.plan.phase === 'tracking') {
     // Tracking only (#1357): today's count (the total in amount mode), with no limit to say.
-    const total = s.limitBy === 'amount' ? `, ${perDay(s.total)}${unitOf(s)} today` : ''
+    const total = s.limitBy === 'amount' ? `, ${perDay(s.total)}${unitOf(s)} today` : withDose
     return `✅ Logged: your ${ordinal(s.count)} today, at ${clock(at, timeZone)}${total}. Tracking only, so no limit.`
   }
   if (s.limitBy === 'amount') {
@@ -252,7 +256,7 @@ export function loggedText(
         : s.count === limit
           ? ` That's today's limit of ${String(limit)}.`
           : ` That's ${String(s.count - limit)} over today's limit of ${String(limit)}.`
-  return `✅ Logged: your ${ordinal(s.count)} today, at ${clock(at, timeZone)}.${where}`
+  return `✅ Logged: your ${ordinal(s.count)} today, at ${clock(at, timeZone)}${withDose}.${where}`
 }
 
 export function quitCommand(opts: { freshTimeoutMs?: number } = {}) {

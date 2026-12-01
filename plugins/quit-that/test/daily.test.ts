@@ -41,7 +41,7 @@ describe('the quit-that master', () => {
       { habitId: 'h1', kind: 'had', at: '2026-03-05T10:00:00.000Z', day: DAY, createdAt: 'x' },
       { habitId: 'h1', kind: 'waited', at: '2026-03-05T11:00:00.000Z', day: DAY, createdAt: 'x' },
     ])
-    expect(await line()).toBe('Logged: 1 had, 1 waited out.')
+    expect(await line()).toBe('Logged: Habit A 1 had, 1 waited out.')
   })
 
   it('says where the first habit stands on a day with nothing logged yet (#1303)', async () => {

@@ -81,7 +81,14 @@ function linesOf(today: string, name: string): string | null {
  */
 function lineOf(name: (typeof TOUCHED)[number]['name'], d: FixtureDay): string {
   if (name === 'Meal') return `${String(d.meal)} of ${String(MEAL_ITEMS)} meal items checked off.`
-  if (name === 'Quit That') return `Logged: ${String(d.had)} had, ${String(d.waited)} waited out.`
+  if (name === 'Quit That') {
+    // Each habit logged that day, by name, its counts above 0 (#1358).
+    const said = [
+      ...(d.had > 0 ? [`${String(d.had)} had`] : []),
+      ...(d.waited > 0 ? [`${String(d.waited)} waited out`] : []),
+    ]
+    return `Logged: ${HABIT.name} ${said.join(', ')}.`
+  }
   const last = DAYS.filter((x) => x.day < d.day && x.lbs !== null).at(-1)?.day ?? ''
   return d.lbs === null ? `No weigh-in; the last was on ${last}.` : 'Weighed in.'
 }

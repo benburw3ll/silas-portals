@@ -100,6 +100,18 @@ export async function productsOf(
     .orderBy(asc(products.sort), asc(products.id))
 }
 
+/** Every product's name of a habit, archived ones too, by id: entries keep their product. */
+export async function productNamesOf(
+  ctx: PluginContext,
+  habitId: string,
+): Promise<Map<number, string>> {
+  const rows = await ctx.db
+    .select({ id: products.id, name: products.name })
+    .from(products)
+    .where(eq(products.habitId, habitId))
+  return new Map(rows.map((r) => [r.id, r.name]))
+}
+
 /** The tracked habits' names, aliases and ids. */
 async function trackedHabits(ctx: PluginContext) {
   return await ctx.db

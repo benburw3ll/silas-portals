@@ -3,9 +3,11 @@
 // - days: the last 30 or 90 owner's days, oldest first, each with its 7-day average; days before
 //   the habit was added are empty (null), never 0;
 // - trend: a least-squares line through those averages, and the day it would reach the goal;
-// - hours: uses and urges waited out per hour of the owner's day.
+// - hours: uses and urges waited out per hour of the owner's day;
+// - products: each product's uses and dose total over the range (#1358), largest first.
 import type { z } from 'zod'
 import type { Series } from '../contract.ts'
+import { tidy } from './amount.ts'
 import { addDays, hourOf } from './days.ts'
 import type { EntryRow } from './pattern.ts'
 
@@ -20,6 +22,15 @@ export interface DayRow {
   limit: number | null
   /** The day's total: the amount when the limit counts it (#443), else the uses. */
   total?: number
+  /** The day's dose total (#1358); null or missing with no unit. */
+  amount?: number | null
+}
+
+/** The mean of `value` over `week`, or null with under MIN_DAYS_FOR_AVERAGE days. */
+function meanOf(week: readonly DayRow[], value: (w: DayRow) => number): number | null {
+  return week.length < MIN_DAYS_FOR_AVERAGE
+    ? null
+    : week.reduce((sum, w) => sum + value(w), 0) / week.length
 }
 
 /** A 7-day average is this day and the 6 before it. */
@@ -48,19 +59,51 @@ export function seriesDays(
 ): SeriesDay[] {
   const days = rows.map((r, i): SeriesDay => {
     if (r.day < createdDay) {
-      return { day: r.day, had: null, waited: null, limit: r.limit, total: null, avg7: null }
+      const empty = { had: null, waited: null, total: null, avg7: null }
+      return { day: r.day, ...empty, limit: r.limit, amount: null, avg7Amount: null }
     }
     const week = rows
       .slice(Math.max(0, i - (AVG_DAYS - 1)), i + 1)
       .filter((w) => w.day >= createdDay)
-    const avg7 =
-      week.length < MIN_DAYS_FOR_AVERAGE
-        ? null
-        : week.reduce((sum, w) => sum + (w.total ?? w.had), 0) / week.length
+    const avg7 = meanOf(week, (w) => w.total ?? w.had)
     const total = r.total ?? r.had
-    return { day: r.day, had: r.had, waited: r.waited, limit: r.limit, total, avg7 }
+    // The dose total and its average (#1358), for a habit with a unit only.
+    const amount = r.amount ?? null
+    const avg7Amount = amount === null ? null : meanOf(week, (w) => w.amount ?? 0)
+    return {
+      day: r.day,
+      had: r.had,
+      waited: r.waited,
+      limit: r.limit,
+      total,
+      avg7,
+      amount,
+      avg7Amount,
+    }
   })
   return days.slice(-count)
+}
+
+/**
+ * Each product's uses and dose total over entries on days `from` to `to` (#1358), largest dose
+ * first, then most uses: only uses logged with a product. `names` holds every product's name,
+ * archived ones too.
+ */
+export function productTotals(
+  entries: readonly EntryRow[],
+  names: ReadonlyMap<number, string>,
+  from: string,
+  to: string,
+): SeriesOut['products'] {
+  const totals = new Map<number, { uses: number; amount: number }>()
+  for (const e of entries) {
+    if (e.kind !== 'had' || e.productId == null || e.day < from || e.day > to) continue
+    const t = totals.get(e.productId) ?? { uses: 0, amount: 0 }
+    totals.set(e.productId, { uses: t.uses + 1, amount: tidy(t.amount + (e.amount ?? 0)) })
+  }
+  return [...totals]
+    .map(([productId, t]) => ({ productId, name: names.get(productId) ?? '', ...t }))
+    .sort((a, b) => b.amount - a.amount || b.uses - a.uses)
 }
 
 /**
@@ -125,14 +168,18 @@ export function buildSeries(args: {
   /** The plan's goal; null for a habit tracked only. */
   goal: number | null
   timeZone: string
+  /** Every product's name, by id, archived ones too (#1358); none leaves `products` empty. */
+  productNames?: ReadonlyMap<number, string>
 }): SeriesOut {
   const days = seriesDays(args.rows, args.createdDay, args.count)
   const first = addDays(args.today, -(args.count - 1))
   const from = first > args.createdDay ? first : args.createdDay
+  const names = args.productNames
   return {
     habitId: args.habitId,
     days,
     trend: trendOf(days, args.goal),
     hours: hoursOf(args.entries, from, args.today, args.timeZone),
+    products: names === undefined ? [] : productTotals(args.entries, names, from, args.today),
   }
 }
