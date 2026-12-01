@@ -7,7 +7,7 @@
 // - An entry keeps the dose it was logged at; a product changed later rewrites it only when the
 //   owner says the new figure corrects a mistake (`fixPast`).
 // - A source's title and link, and effects text that came from one, never leave this file through
-//   toProduct(): only the alerts and the screens show them.
+//   toProduct(): only the alerts and the screens show them (toCatalogProduct(), #1359).
 // Logs carry habit and product ids and counts, never a name, effects, a potency or a dose.
 import { ActionError, type PluginContext } from '@silas/sdk'
 import { and, asc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
@@ -20,6 +20,7 @@ import {
   MAX_SIZES,
   PRODUCT_USE_DAYS,
   updated,
+  type CatalogProduct,
   type Product,
 } from '../contract.ts'
 import { tidy } from './amount.ts'
@@ -429,6 +430,84 @@ export async function archiveProductRow(ctx: PluginContext, row: ProductRow): Pr
     .where(eq(products.id, row.id))
   ctx.log.info({ habit: row.habitId, product: row.id }, 'product archived')
   changed(ctx, row.habitId)
+}
+
+/** A habit's products for its settings (#1359): the active ones in order, then the archived. */
+export async function catalogOf(ctx: PluginContext, habitId: string): Promise<ProductRow[]> {
+  const rows = await ctx.db
+    .select()
+    .from(products)
+    .where(eq(products.habitId, habitId))
+    .orderBy(asc(products.sort), asc(products.id))
+  return [
+    ...rows.filter((p) => p.archivedAt === null),
+    ...rows.filter((p) => p.archivedAt !== null),
+  ]
+}
+
+/** The archived product of a tracked habit `ref` names: its id, or its name or alias. */
+export async function resolveArchived(ctx: PluginContext, ref: string): Promise<ProductRow> {
+  const ids = (await trackedHabits(ctx)).map((h) => h.id)
+  const list =
+    ids.length === 0
+      ? []
+      : await ctx.db
+          .select()
+          .from(products)
+          .where(and(inArray(products.habitId, ids), isNotNull(products.archivedAt)))
+          .orderBy(asc(products.sort), asc(products.id))
+  const id = ref.trim()
+  const found =
+    (/^\d{1,12}$/.test(id) ? list.find((p) => p.id === Number(id)) : undefined) ?? byName(list, ref)
+  if (found === undefined) {
+    throw new ActionError('unknown_product', `No archived product called "${id}".`, 404)
+  }
+  return found
+}
+
+/**
+ * Offers an archived product again, in its old place in the order. Refused when the habit has
+ * MAX_PRODUCTS active, or when another habit or product took its name since: rename that first.
+ */
+export async function restoreProductRow(ctx: PluginContext, row: ProductRow): Promise<ProductRow> {
+  if ((await productsOf(ctx, [row.habitId])).length >= MAX_PRODUCTS) {
+    throw new ActionError(
+      'too_many_products',
+      `At most ${String(MAX_PRODUCTS)} products a habit: archive one first.`,
+      409,
+    )
+  }
+  const keys = new Set([row.name, ...row.aliases].map(normalize))
+  await checkTaken(ctx, keys, { productId: row.id })
+  const now = ctx.now().toISOString()
+  await ctx.db
+    .update(products)
+    .set({ archivedAt: null, updatedAt: now })
+    .where(eq(products.id, row.id))
+  ctx.log.info({ habit: row.habitId, product: row.id }, 'product restored')
+  changed(ctx, row.habitId)
+  return { ...row, archivedAt: null, updatedAt: now }
+}
+
+/**
+ * A product as a habit's settings show it (#1359): toProduct()'s figures, the effects whoever
+ * wrote them, the source, its place and when it was archived. Only for actions that are no
+ * Claude tool.
+ */
+export function toCatalogProduct(
+  p: ProductRow,
+  unit: string | null,
+  stats?: { uses30: number; lastAt: string | null },
+): z.input<typeof CatalogProduct> {
+  return {
+    ...toProduct(p, unit, stats),
+    effects: p.effects,
+    effectsBy: p.effectsBy,
+    source:
+      p.sourceUrl === null ? null : { title: p.sourceTitle, year: p.sourceYear, url: p.sourceUrl },
+    sort: p.sort,
+    archivedAt: p.archivedAt,
+  }
 }
 
 /**

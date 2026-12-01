@@ -761,6 +761,56 @@ export const updateProduct = defineAction({
   mutates: true,
 })
 
+/**
+ * A product as a habit's settings list it (#1359): everything `Product` has, the effects whoever
+ * wrote them, and the source's title, year and link. Not a Claude tool's shape: only the screens
+ * show a source or a looked-up text.
+ */
+export const CatalogProduct = Product.omit({ effects: true }).extend({
+  /** Its notes on effects, and who wrote them: the owner, or a source looked up. */
+  effects: z.string().nullable(),
+  effectsBy: z.enum(['owner', 'sourced']).nullable(),
+  /** Where a sourced figure came from; null for the owner's own. The link is https. */
+  source: z
+    .object({ title: z.string().nullable(), year: z.number().int().nullable(), url: z.string() })
+    .nullable(),
+  /** The owner's order, from 0 among its habit's products. */
+  sort: z.number().int(),
+  /** When it was archived; null while it is offered. */
+  archivedAt: At.nullable(),
+})
+
+export const catalog = defineAction({
+  name: 'quit-that.catalog',
+  description:
+    "Quit That: one habit's products for its settings, active ones in the owner's order then archived ones: sizes with each size's dose and whether it is the size's own or scaled, potency, effects and who wrote them, basis and source.",
+  input: z.object({ habit: HabitRef }),
+  output: z.object({
+    habitId: z.string(),
+    amountUnit: z.string().nullable(),
+    byPotency: z.boolean(),
+    products: z.array(CatalogProduct),
+  }),
+  tool: false,
+})
+
+export const restoreProduct = defineAction({
+  name: 'quit-that.restoreProduct',
+  label: 'Restore a product',
+  description:
+    'Quit That: offers an archived product again, under its name, in its place in the order.',
+  input: z.object({
+    product: z
+      .string()
+      .min(1)
+      .max(64)
+      .describe('The archived product: its id, or its name or alias.'),
+  }),
+  output: CatalogProduct,
+  mutates: true,
+  tool: false,
+})
+
 export const archiveProduct = defineAction({
   name: 'quit-that.archiveProduct',
   label: 'Remove a product',

@@ -64,6 +64,8 @@ export const manifest = defineManifest({
           readBy: [
             'quit-that.products',
             'quit-that.updateProduct',
+            'quit-that.catalog',
+            'quit-that.restoreProduct',
             'quit-that.habits',
             'quit-that.checkIn',
             'quit-that.log',
@@ -86,6 +88,8 @@ export const manifest = defineManifest({
             'quit-that.addProduct',
             'quit-that.updateProduct',
             'quit-that.archiveProduct',
+            'quit-that.catalog',
+            'quit-that.restoreProduct',
             'quit-that.habits',
             'quit-that.checkIn',
             'quit-that.log',

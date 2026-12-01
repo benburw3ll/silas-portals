@@ -20,6 +20,7 @@ import {
   addProduct,
   archiveHabit,
   archiveProduct,
+  catalog,
   checkedIn,
   checkIn,
   CUE_NUDGES,
@@ -34,6 +35,7 @@ import {
   log,
   logged,
   products,
+  restoreProduct,
   reviewEvidence,
   series,
   setBenefits,
@@ -73,12 +75,16 @@ import { tidy } from './amount.ts'
 import {
   addProductTo,
   archiveProductRow,
+  catalogOf,
   changeProduct,
   defaultSize,
   doseAt,
   productNamesOf,
   productsOf,
+  resolveArchived,
   resolveProduct,
+  restoreProductRow,
+  toCatalogProduct,
   toProduct,
   trackedProducts,
   useStats,
@@ -368,6 +374,27 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
         const p = await resolveProduct(ctx, product)
         const row = await habitOf(ctx, p)
         return await productOut(ctx, await changeProduct(ctx, p, row, input), row.amountUnit)
+      }),
+
+      // A habit's settings list its products with their sources (#1359): no Claude tool.
+      implement(catalog, async ({ habit }, ctx) => {
+        const row = await resolve(ctx, habit)
+        const stats = await useStats(ctx, row.id, ctx.dayOf())
+        return {
+          habitId: row.id,
+          amountUnit: row.amountUnit,
+          byPotency: row.byPotency,
+          products: (await catalogOf(ctx, row.id)).map((p) =>
+            toCatalogProduct(p, row.amountUnit, stats.get(p.id)),
+          ),
+        }
+      }),
+
+      implement(restoreProduct, async ({ product }, ctx) => {
+        const p = await restoreProductRow(ctx, await resolveArchived(ctx, product))
+        const row = await habitOf(ctx, p)
+        const stats = await useStats(ctx, p.habitId, ctx.dayOf())
+        return toCatalogProduct(p, row.amountUnit, stats.get(p.id))
       }),
 
       implement(archiveProduct, async ({ product }, ctx) => {
