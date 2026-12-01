@@ -9,7 +9,8 @@
 import type { z } from 'zod'
 import type { Benefit, Status } from '../contract.ts'
 import { benefitsFor, perDay, unitOf } from '../shared.ts'
-import { amountsByDay, stepOf, tidy, totalsByDay } from './amount.ts'
+import { amountsByDay, defaultAmount, stepOf, tidy, totalsByDay } from './amount.ts'
+import { inYouNow } from './decay.ts'
 import { addDays, dayRange } from './days.ts'
 import { pacingFor } from './pacing.ts'
 import { planFor, type PlanInput } from './plan.ts'
@@ -38,6 +39,8 @@ export interface HabitInput {
   limitBy?: 'uses' | 'amount'
   presets?: readonly { name: string; amount: number }[]
   amountUnit?: string | null
+  /** The owner's half-life for the "in you now" estimate (#1362); none when missing. */
+  halfLifeMinutes?: number | null
 }
 
 /** An average needs at least this many days of history in its window. */
@@ -85,6 +88,17 @@ export function habitStatus(args: {
   const count = had.filter((e) => e.day === today).length
   const total = hadOn(today)
   const amount = doses === null ? null : doseOn(today)
+  // About how much is in the owner now (#1362), from the owner's half-life; a use without an
+  // amount counts the default product's default dose, as the dose total does.
+  const halfLife = habit.halfLifeMinutes ?? null
+  const inYou =
+    halfLife === null || amountUnit === null
+      ? null
+      : inYouNow(
+          had.map((e) => ({ at: e.at, amount: e.amount ?? defaultAmount(amounts) })),
+          halfLife,
+          now,
+        )
   const waited = args.entries.filter((e) => e.kind === 'waited' && e.day === today).length
   const plan = planFor(today, habit.planStart, habit.plan, hadOn)
   const last = had.at(-1) ?? null
@@ -178,6 +192,7 @@ export function habitStatus(args: {
     }),
     total,
     amount,
+    inYou,
     limitBy: amounts.limitBy,
     amountUnit: habit.amountUnit ?? null,
     benefits: benefitsFor(habit.benefits, minutesSinceLast),

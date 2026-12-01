@@ -19,6 +19,7 @@ import {
   duration,
   easingLine,
   easingSummary,
+  inYouLine,
   lastLine,
   limitLine,
   minutesSince,
@@ -82,6 +83,7 @@ export function checkInText(
   timeZone: string,
   fresh: { text: string | null; note: string | null } | null = null,
   showEasing = true,
+  halfLifeMinutes: number | null = null,
 ): string {
   const lines = [
     `${verdictEmoji(s.verdict)} **${s.name}** check-in`,
@@ -90,6 +92,9 @@ export function checkInText(
     // A habit tracked only has no verdict (#1357): its reason alone.
     s.verdict === null ? s.reason : `**${VERDICT_LABEL[s.verdict]}:** ${s.reason}`,
   ]
+  // The estimate from the owner's half-life (#1362), only when one is set.
+  const inYou = inYouLine(s, halfLifeMinutes)
+  if (inYou !== null) lines.push(inYou)
   if (s.pacing !== null) lines.push(pacingLine(s.pacing))
   if (showEasing && s.easing !== null) lines.push(easingLine(s.easing, { unit: unitOf(s) }))
   if (s.waited > 0) lines.push(`Urges waited out today: ${String(s.waited)}`)
@@ -178,7 +183,7 @@ export async function checkInMessage(
   const line = fresh?.text == null && s.inspiration !== null ? s.inspiration.id : null
   if (opts.remember && line !== null) await rememberLine(ctx, row, line)
   return {
-    text: checkInText(s, ctx.owner().timeZone, fresh, row.easingLine),
+    text: checkInText(s, ctx.owner().timeZone, fresh, row.easingLine, row.halfLifeMinutes),
     fresh: fresh?.text != null,
     line,
   }
@@ -324,7 +329,7 @@ export function quitCommand(opts: { freshTimeoutMs?: number } = {}) {
           const s = await statusOf(ctx, row)
           const fresh = await freshTakeFor(ctx, s, timeoutMs)
           return {
-            text: checkInText(s, tz(ctx), fresh, row.easingLine),
+            text: checkInText(s, tz(ctx), fresh, row.easingLine, row.halfLifeMinutes),
             buttons: decisionButtons(row.id, checkInId, false, row.presets),
           }
         }

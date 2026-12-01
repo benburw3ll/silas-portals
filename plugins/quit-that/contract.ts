@@ -138,6 +138,18 @@ const Presets = z
 const LimitBySetting = LimitBy.describe(
   'What the daily limit counts: "uses" (the default) or "amount" (the total of the amounts).',
 )
+/** The half-life a habit may have for its "in you now" estimate (#1362): 10 minutes to a week. */
+export const MIN_HALF_LIFE = 10
+export const MAX_HALF_LIFE = 10_080
+const HalfLife = z
+  .number()
+  .int()
+  .min(MIN_HALF_LIFE)
+  .max(MAX_HALF_LIFE)
+  .nullable()
+  .describe(
+    "The half-life in minutes for an estimate of how much is in the owner now (300 is 5 h), 10 to 10,080; null clears it. Only the owner's own figure: never one you make up. Keeps the plan.",
+  )
 const ByPotency = z
   .boolean()
   .describe(
@@ -172,6 +184,8 @@ export const Habit = z.object({
   cueLadder: CueLadder.default('message'),
   /** Its products' doses come from their potency (#1356). */
   byPotency: z.boolean().default(false),
+  /** The owner's half-life for the "in you now" estimate (#1362), in minutes; null for none. */
+  halfLifeMinutes: z.number().int().nullable().default(null),
 })
 
 /** One size of a product, in its size unit, with its dose in the habit's unit (#1356). */
@@ -396,6 +410,11 @@ export const Status = z.object({
    * else the default product's default dose. Null for a habit with no unit.
    */
   amount: z.number().min(0).nullable().default(null),
+  /**
+   * About how much is in the owner now, in the habit's unit, rounded (#1362): an estimate from the
+   * owner's half-life. Null with no half-life or no unit.
+   */
+  inYou: z.number().min(0).nullable().default(null),
   limitBy: LimitBy,
   amountUnit: z.string().nullable(),
   benefits: z.object({
@@ -427,7 +446,7 @@ export const MAX_UNDOABLE = 5
 export const habits = defineAction({
   name: 'quit-that.habits',
   description:
-    "Quit That widget (habits the owner is quitting or cutting down on, each with a step-down daily limit or tracked only): every habit with today's count, dose total (amount, in its unit) and limit, the last use, a verdict (measuring, moderation, cutting down or excessive; none for a habit tracked only, whose reason says so), whether its pull is easing and the entries quit-that.undo can still take back. Use for questions about these habits.",
+    "Quit That widget (habits the owner is quitting or cutting down on, each with a step-down daily limit or tracked only): every habit with today's count, dose total (amount, in its unit) and limit, the last use, a verdict (measuring, moderation, cutting down or excessive; none for a habit tracked only, whose reason says so), whether its pull is easing, the entries quit-that.undo can still take back and, for a habit with a half-life the owner set, about how much is in them now (inYou: when asked, say it is an estimate from that half-life). Use for questions about these habits.",
   input: z.object({}),
   output: z.object({
     today: Day,
@@ -613,6 +632,7 @@ export const addHabit = defineAction({
       presets: Presets.optional(),
       limitBy: LimitBySetting.optional(),
       byPotency: ByPotency.optional(),
+      halfLifeMinutes: HalfLife.optional(),
     })
     .refine(windowInOrder, WINDOW_ORDER),
   output: Habit,
@@ -657,6 +677,7 @@ export const updateHabit = defineAction({
         'How the cue comes: "message", or "cue" (a breath of light, then the message).',
       ),
       byPotency: ByPotency.optional(),
+      halfLifeMinutes: HalfLife.optional(),
     })
     .refine(windowInOrder, WINDOW_ORDER),
   output: Habit,

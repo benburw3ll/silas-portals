@@ -24,6 +24,7 @@ import {
   type Undoable,
 } from '../contract.ts'
 import { amountsByDay, totalsByDay } from './amount.ts'
+import { daysFor } from './decay.ts'
 import { addDays, dayRange, minuteOfDay } from './days.ts'
 import { easingFor } from './easing.ts'
 import { itemsOf, pickEvidence } from './evidence.ts'
@@ -170,6 +171,7 @@ export function toHabit(row: HabitRow): z.input<typeof Habit> {
     cueBefore: row.cueBefore,
     cueLadder: row.cueLadder,
     byPotency: row.byPotency,
+    halfLifeMinutes: row.halfLifeMinutes,
   }
 }
 
@@ -269,6 +271,7 @@ export async function create(
     presets?: readonly PresetRow[]
     limitBy?: 'uses' | 'amount'
     byPotency?: boolean
+    halfLifeMinutes?: number | null
   },
 ): Promise<HabitRow> {
   const list = await active(ctx)
@@ -296,6 +299,7 @@ export async function create(
     cueBefore: false,
     cueLadder: 'message',
     byPotency: input.byPotency ?? false,
+    halfLifeMinutes: input.halfLifeMinutes ?? null,
     recentLines: [],
     createdAt: ctx.now().toISOString(),
     archivedAt: null,
@@ -337,6 +341,7 @@ export async function update(
     cueBefore?: boolean
     cueLadder?: 'message' | 'cue'
     byPotency?: boolean
+    halfLifeMinutes?: number | null
   },
 ): Promise<HabitRow> {
   const next: HabitRow = { ...row }
@@ -363,6 +368,8 @@ export async function update(
   const productWrites = await presetWrites(ctx, own, presets)
   // Where its products' doses come from keeps the plan too.
   if (input.byPotency !== undefined) next.byPotency = input.byPotency
+  // So does the half-life for the "in you now" estimate (#1362); null clears it.
+  if (input.halfLifeMinutes !== undefined) next.halfLifeMinutes = input.halfLifeMinutes
   const limitByChanged = input.limitBy !== undefined && input.limitBy !== row.limitBy
   if (input.limitBy !== undefined && limitByChanged) {
     next.limitBy = input.limitBy
@@ -397,6 +404,7 @@ export async function update(
       cueBefore: next.cueBefore,
       cueLadder: next.cueLadder,
       byPotency: next.byPotency,
+      halfLife: next.halfLifeMinutes !== null,
       benefits: next.benefits.length,
     },
     'habit changed',
@@ -524,7 +532,12 @@ export async function statusOf(
 > {
   const now = ctx.now()
   const today = ctx.dayOf(now)
-  const window = addDays(today, -STATUS_DAYS)
+  // The averages look 15 days back; a long half-life (#1362) further, up to its 5 half-lives.
+  const back = Math.max(
+    STATUS_DAYS,
+    row.halfLifeMinutes === null ? 0 : daysFor(row.halfLifeMinutes),
+  )
+  const window = addDays(today, -back)
   const from = row.planStart < window ? row.planStart : window
   const createdDay = ctx.dayOf(new Date(row.createdAt))
   const list = await entriesOf(ctx, row.id, from)
@@ -539,6 +552,7 @@ export async function statusOf(
       limitBy: row.limitBy,
       presets: row.presets,
       amountUnit: row.amountUnit,
+      halfLifeMinutes: row.halfLifeMinutes,
     },
     entries: list,
     now,

@@ -271,7 +271,18 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
       implement(
         addHabit,
         async (
-          { name, aliases, plan, wakeStart, wakeEnd, amountUnit, presets, limitBy, byPotency },
+          {
+            name,
+            aliases,
+            plan,
+            wakeStart,
+            wakeEnd,
+            amountUnit,
+            presets,
+            limitBy,
+            byPotency,
+            halfLifeMinutes,
+          },
           ctx,
         ) =>
           toHabit(
@@ -285,6 +296,7 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
               ...(presets === undefined ? {} : { presets }),
               ...(limitBy === undefined ? {} : { limitBy }),
               ...(byPotency === undefined ? {} : { byPotency }),
+              ...(halfLifeMinutes === undefined ? {} : { halfLifeMinutes }),
             }),
           ),
         { describe: (input) => addLine(input) },
@@ -308,6 +320,7 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
             cueBefore,
             cueLadder,
             byPotency,
+            halfLifeMinutes,
           },
           ctx,
         ) =>
@@ -326,6 +339,7 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
               ...(cueBefore === undefined ? {} : { cueBefore }),
               ...(cueLadder === undefined ? {} : { cueLadder }),
               ...(byPotency === undefined ? {} : { byPotency }),
+              ...(halfLifeMinutes === undefined ? {} : { halfLifeMinutes }),
             }),
           ),
         { describe: async (input, ctx) => await updateLine(ctx, input) },

@@ -6,6 +6,7 @@ import type { PluginContext } from '@silas/sdk'
 import { eq } from 'drizzle-orm'
 import type { z } from 'zod'
 import type { addHabit, log, PlanSettings, Preset, updateHabit } from '../contract.ts'
+import { halfLifeWords } from '../shared.ts'
 import { minuteOfDay } from './days.ts'
 import { find } from './habits.ts'
 import { entries, habits } from './schema.ts'
@@ -58,6 +59,7 @@ function settingWords(s: {
   presets?: Presets | undefined
   limitBy?: 'uses' | 'amount' | undefined
   byPotency?: boolean | undefined
+  halfLifeMinutes?: number | null | undefined
 }): string[] {
   const parts: string[] = []
   if (s.aliases !== undefined) {
@@ -76,6 +78,13 @@ function settingWords(s: {
   if (s.limitBy !== undefined) parts.push(`the limit counts ${s.limitBy}`)
   if (s.byPotency !== undefined) {
     parts.push(s.byPotency ? 'doses from potency' : 'doses given directly')
+  }
+  if (s.halfLifeMinutes !== undefined) {
+    parts.push(
+      s.halfLifeMinutes === null
+        ? 'no half-life'
+        : `a half-life of ${halfLifeWords(s.halfLifeMinutes)}`,
+    )
   }
   return parts
 }

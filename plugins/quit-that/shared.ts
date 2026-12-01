@@ -120,6 +120,26 @@ export const doseToday = (s: {
     ? `${perDay(s.amount)} ${s.amountUnit}`
     : null
 
+/** A half-life in words: "45 min", "5 h", "1 h 30 min". */
+export function halfLifeWords(minutes: number): string {
+  const h = Math.floor(minutes / 60)
+  const m = minutes % 60
+  if (h === 0) return `${String(m)} min`
+  return m === 0 ? `${String(h)} h` : `${String(h)} h ${String(m)} min`
+}
+
+/**
+ * The "in you now" line (#1362), for a habit with a half-life: "About 120 mg in you now (an
+ * estimate from a 5 h half-life)."; null without one.
+ */
+export function inYouLine(
+  s: { inYou: number | null; amountUnit: string | null },
+  halfLifeMinutes: number | null,
+): string | null {
+  if (s.inYou === null || s.amountUnit === null || halfLifeMinutes === null) return null
+  return `About ${String(s.inYou)} ${s.amountUnit} in you now (an estimate from a ${halfLifeWords(halfLifeMinutes)} half-life).`
+}
+
 /**
  * Today against the plan: "4 of 5 today · drops to 4 on Mon, Nov 10" (the total, in amount mode),
  * "3 today · tracking only" with no limit (#1357), and the dose beside the count for a habit with

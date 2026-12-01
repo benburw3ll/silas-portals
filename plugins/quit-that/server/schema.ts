@@ -87,6 +87,8 @@ export const habits = sqliteTable('quit_that_habits', {
     .default('message'),
   /** Its products' doses come from their potency (#1356): a lookup asks for the potency. */
   byPotency: integer('by_potency', { mode: 'boolean' }).notNull().default(false),
+  /** The owner's half-life for the "in you now" estimate (#1362), in minutes; null for none. */
+  halfLifeMinutes: integer('half_life_minutes'),
   createdAt: text('created_at').notNull(),
   archivedAt: text('archived_at'),
 })
