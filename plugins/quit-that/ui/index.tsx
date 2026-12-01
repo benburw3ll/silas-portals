@@ -1,6 +1,9 @@
 // Quit That's widget: a row per habit with its name and limit, the last 14 days as small bars,
 // today's count and its change against today's limit. A click on a row opens today's card under
-// it: the verdict, the progress bar, the plan, the last use (ticking), "I want one" and the gear.
+// it: the verdict, the progress bar, the plan, the last use (ticking), "In you now" with a
+// half-life, "I want one" and the gear. A habit tracked only (#1364) reads as a count and a dose
+// total ("3 · 415 mg") with its 7-day average under its name, and its card has two Stats in the
+// progress bar's place, with no verdict, tone or plan.
 // "I want one" opens the check-in: where things stand, the pacing line, the approved research, a
 // line from the owner's own numbers or the benefits of waiting (or a fresh AI take), then "Having
 // one" or "I'll wait", with an undo for a while. The gear edits a habit: name, Telegram aliases,
@@ -21,6 +24,7 @@ import {
   ProgressBar,
   Sparkline,
   StaleBadge,
+  Stat,
   Toggle,
   useWidgetPage,
   WidgetFrame,
@@ -40,6 +44,8 @@ import {
   log,
   MAX_ALIASES,
   MAX_BENEFITS,
+  MAX_HALF_LIFE,
+  MIN_HALF_LIFE,
   setBenefits,
   undo,
   UNDO_MINUTES,
@@ -149,6 +155,50 @@ const glyph = (name: string) =>
 /** "1 day", "28 days". */
 const daysText = (n: number) => (n === 1 ? '1 day' : `${String(n)} days`)
 
+/** A habit tracked only (#1357): no limit, verdict, pacing or plan. */
+const tracked = (s: StatusData) => s.plan.phase === 'tracking'
+
+/** The day's dose beside the count, "415 mg": while tracking, or when the limit counts uses. */
+const doseOf = (s: StatusData): string | null =>
+  s.amount !== null && s.amountUnit !== null && (tracked(s) || s.limitBy === 'uses')
+    ? `${perDay(s.amount)} ${s.amountUnit}`
+    : null
+
+/** The count column: "3 · 415 mg" with a dose, else today's total. */
+const countText = (s: StatusData) => {
+  const dose = doseOf(s)
+  return dose === null ? perDay(s.total) : `${String(s.count)} · ${dose}`
+}
+
+/** The days the status's 7-day average reads: the 7 before today, last14's 7th to 13th. */
+const WEEK = [6, 13] as const
+const sum = (list: readonly number[]) => list.reduce((a, b) => a + b, 0)
+
+/**
+ * The 7-day average a habit tracked only shows, in its unit ("380 mg"); null under 3 days. With
+ * a unit and a limit that counts uses, `avg7` is in uses, so the dose average comes from
+ * `last14Amount` over the days `avg7` counted: its uses ÷ `avg7` (days before the habit was added
+ * have none and aren't counted).
+ */
+function weekAverage(data: Row): { value: number; unit: string | null } | null {
+  const s = data.status
+  if (s.avg7 === null) return null
+  const unit = s.amountUnit
+  if (unit === null || data.last14Amount === null) return { value: s.avg7, unit: null }
+  if (s.limitBy === 'amount') return { value: s.avg7, unit }
+  const uses = sum(data.last14.slice(...WEEK))
+  const days = s.avg7 === 0 ? 0 : Math.round(uses / s.avg7)
+  const value = days === 0 ? 0 : sum(data.last14Amount.slice(...WEEK)) / days
+  return { value, unit }
+}
+
+/** "7-day average 380 mg", or "No average yet" under 3 days. */
+function averageLine(data: Row): string {
+  const avg = weekAverage(data)
+  if (avg === null) return 'No average yet'
+  return `7-day average ${perDay(avg.value)}${avg.unit === null ? '' : ` ${avg.unit}`}`
+}
+
 /** The row's line under the name: "≤ 2 a day", "Measuring, day 3 of 7". */
 function rowLimit(s: StatusData): string {
   if (s.plan.phase === 'tracking') return 'Tracking only'
@@ -189,20 +239,27 @@ const bars: CSSProperties = {
 /**
  * The last 14 days as small bars on one scale: under or at the limit good, over it bad, today
  * info, a day without a limit neutral. Days before the habit's first entry and its plan are empty.
+ * A habit tracked only (`tracking`) has every past day neutral, and with a unit its bars are each
+ * day's dose total (#1364).
  */
 function DayBars({
   name,
   days,
   planStart,
+  tracking = null,
 }: {
   name: string
   days: readonly HistoryDay[]
   planStart: string
+  /** Tracked only: the unit its bars are in, or null for none; leave out for a plan. */
+  tracking?: { unit: string | null } | null
 }) {
   const last = days.slice(-BARS)
   const firstEntry = last.find((d) => d.had > 0 || d.waited > 0)?.day
   const firstDay = firstEntry !== undefined && firstEntry < planStart ? firstEntry : planStart
-  const scale = Math.max(1, ...last.map((d) => Math.max(d.total, d.limit ?? 0)))
+  const unit = tracking?.unit ?? null
+  const valueOf = (d: HistoryDay) => (unit === null ? d.total : (d.amount ?? 0))
+  const scale = Math.max(1, ...last.map((d) => Math.max(valueOf(d), d.limit ?? 0)))
   const slots: (HistoryDay | null)[] = [
     ...Array.from({ length: BARS - last.length }, () => null),
     ...last.map((d) => (d.day < firstDay ? null : d)),
@@ -216,12 +273,12 @@ function DayBars({
             ? null
             : today
               ? 'info'
-              : d.limit === null
+              : tracking !== null || d.limit === null
                 ? 'neutral'
                 : d.total > d.limit
                   ? 'bad'
                   : 'good'
-        const height = d === null ? 2 : Math.max(2, Math.round((d.total / scale) * BAR_H))
+        const height = d === null ? 2 : Math.max(2, Math.round((valueOf(d) / scale) * BAR_H))
         return (
           <span
             key={i}
@@ -229,7 +286,9 @@ function DayBars({
             title={
               d === null
                 ? undefined
-                : `${shortDay(d.day)}: ${perDay(d.total)}${d.limit === null ? '' : ` of ${String(d.limit)}`}`
+                : unit !== null
+                  ? `${shortDay(d.day)}: ${perDay(valueOf(d))} ${unit}`
+                  : `${shortDay(d.day)}: ${perDay(d.total)}${d.limit === null ? '' : ` of ${String(d.limit)}`}`
             }
             style={{
               width: 4,
@@ -407,7 +466,7 @@ export default function Widget() {
                   settings survive opening another row; only the open one shows. */}
                   {opened.has(r.habit.id) && (
                     <div hidden={open !== r.habit.id} style={{ padding: '0 6px 6px' }}>
-                      <HabitCard data={r} />
+                      <HabitCard data={r} readAt={data?.updatedAt ?? null} />
                     </div>
                   )}
                 </li>
@@ -473,12 +532,17 @@ function HabitRow({
 }) {
   const { habit, status: s } = data
   const diff = change(s)
+  // A habit tracked only reads as a count and a total, with its 7-day average under the name.
+  const track = tracked(s)
+  const line = track ? averageLine(data) : rowLimit(s)
+  const dose = doseOf(s)
+  const today = dose === null ? `${perDay(s.total)} today` : `${String(s.count)} today, ${dose}`
   return (
     <button
       type="button"
       aria-expanded={open}
       aria-current={picked ? 'true' : undefined}
-      aria-label={`${habit.name}: ${perDay(s.total)} today${diff === null ? '' : `, ${diff.label}`}; ${rowLimit(s)}`}
+      aria-label={`${habit.name}: ${today}${diff === null ? '' : `, ${diff.label}`}; ${line}`}
       style={picked ? { ...rowButton, ...pickedRow } : rowButton}
       onClick={onToggle}
     >
@@ -487,9 +551,14 @@ function HabitRow({
       </span>
       <span style={nameCol}>
         <span style={{ ...ellipsis, fontWeight: 600 }}>{habit.name}</span>
-        <span style={{ ...ellipsis, ...muted, margin: 0 }}>{rowLimit(s)}</span>
+        <span style={{ ...ellipsis, ...muted, margin: 0 }}>{line}</span>
       </span>
-      <DayBars name={habit.name} days={days} planStart={habit.planStart} />
+      <DayBars
+        name={habit.name}
+        days={days}
+        planStart={habit.planStart}
+        tracking={track ? { unit: s.amountUnit } : null}
+      />
       <span style={countCol}>
         <span
           style={{
@@ -497,9 +566,10 @@ function HabitRow({
             fontVariantNumeric: 'tabular-nums',
             fontSize: 15,
             fontWeight: 600,
+            whiteSpace: 'nowrap',
           }}
         >
-          {perDay(s.total)}
+          {countText(s)}
         </span>
         {diff !== null && (
           <span
@@ -533,15 +603,56 @@ function planMeta(s: StatusData): string {
   return plan.held ? `${next} (last step held: over too often)` : next
 }
 
-function HabitCard({ data }: { data: Row }) {
+/**
+ * "In you now ~180 mg (estimate)" (#1364): the status's estimate decayed by the owner's half-life
+ * from when it was read to `now`, so it falls between reads; null without a half-life or a unit.
+ */
+function inYouNowLine(
+  s: StatusData,
+  halfLifeMinutes: number | null,
+  readAt: string | null,
+  now: Date,
+): string | null {
+  if (s.inYou === null || s.amountUnit === null || halfLifeMinutes === null) return null
+  const since = readAt === null ? 0 : Math.max(0, (now.getTime() - Date.parse(readAt)) / 60_000)
+  const left = s.inYou * 0.5 ** (since / halfLifeMinutes)
+  return `In you now ~${perDay(left)} ${s.amountUnit} (estimate)`
+}
+
+/** A habit tracked only, in the progress bar's place: today's total and the 7-day average. */
+function TrackStats({ data }: { data: Row }) {
+  const s = data.status
+  const avg = weekAverage(data)
+  const dosed = s.amount !== null && s.amountUnit !== null
+  return (
+    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, margin: '4px 0' }}>
+      <Stat
+        label="Today"
+        value={perDay(dosed ? (s.amount ?? 0) : s.total)}
+        {...(dosed && s.amountUnit !== null ? { unit: s.amountUnit } : {})}
+        {...(dosed ? { sub: `from ${String(s.count)}` } : {})}
+      />
+      <Stat
+        label="7-day average"
+        value={avg === null ? '--' : perDay(avg.value)}
+        {...(avg?.unit == null ? {} : { unit: avg.unit })}
+        sub="a day"
+      />
+    </div>
+  )
+}
+
+function HabitCard({ data, readAt }: { data: Row; readAt: string | null }) {
   const timeZone = useOwner()?.timeZone ?? 'UTC'
   const now = useNow()
   // Grown, the habit's graphs are open beside the rows: no second way to them here.
   const { page } = useWidgetPage()
   const [view, setView] = useState<'card' | 'check-in' | 'settings' | 'graphs'>('card')
   const { habit, status: s } = data
-  // A habit tracked only has no verdict (#1357): a neutral tone.
-  const tone = s.verdict === null ? 'info' : TONE[s.verdict]
+  // A habit tracked only has no verdict (#1357): a neutral tone, and no tone from its amount.
+  const track = tracked(s)
+  const tone = s.verdict === null ? 'neutral' : TONE[s.verdict]
+  const inYou = inYouNowLine(s, habit.halfLifeMinutes, readAt, now)
   const limit = s.plan.limit
   const filled =
     limit === null
@@ -559,22 +670,28 @@ function HabitCard({ data }: { data: Row }) {
       title={habit.name}
       accent={tone}
       aside={
-        <span style={{ fontSize: 11 }}>
-          {verdictEmoji(s.verdict)} {verdictLabel(s.verdict)}
-        </span>
+        track ? undefined : (
+          <span style={{ fontSize: 11 }}>
+            {verdictEmoji(s.verdict)} {verdictLabel(s.verdict)}
+          </span>
+        )
       }
     >
-      <ProgressBar
-        value={filled}
-        label="Today"
-        valueText={
-          limit === null
-            ? `${perDay(s.total)}${unitOf(s)} so far`
-            : `${perDay(s.total)} of ${String(limit)}${unitOf(s)}`
-        }
-        meta={planMeta(s)}
-        tone={tone}
-      />
+      {track ? (
+        <TrackStats data={data} />
+      ) : (
+        <ProgressBar
+          value={filled}
+          label="Today"
+          valueText={
+            limit === null
+              ? `${perDay(s.total)}${unitOf(s)} so far`
+              : `${perDay(s.total)} of ${String(limit)}${unitOf(s)}`
+          }
+          meta={planMeta(s)}
+          tone={tone}
+        />
+      )}
       <div style={{ ...row, justifyContent: 'space-between' }}>
         <p style={muted}>{lastLine(s, timeZone, now)}</p>
         <Sparkline
@@ -585,6 +702,11 @@ function HabitCard({ data }: { data: Row }) {
           height={18}
         />
       </div>
+      {inYou !== null && (
+        <p data-testid="in-you-now" style={muted}>
+          {inYou}
+        </p>
+      )}
       {view === 'check-in' && <CheckInPanel habit={habit} onClose={close} />}
       {view === 'settings' && (
         <Settings habit={habit} usualHours={data.usualHours} onClose={close} />
@@ -845,14 +967,51 @@ function CheckInPanel({ habit, onClose }: { habit: HabitData; onClose: () => voi
   )
 }
 
-/** The plan's fields: measure first or a start limit, the goal, and the steps. */
+/** A plan as Save sends it: tracking only names just its mode (#1364); a plan, all its parts. */
+const planInput = (plan: Plan): Plan | { mode: 'track' } =>
+  plan.mode === 'track' ? { mode: 'track' } : plan
+
+/**
+ * The plan's fields: "Just track it" first (#1364), which hides the rest; else measure first or
+ * a start limit, the goal, and the steps. Switching tracking off again keeps the plan's parts.
+ */
 function PlanFields({ plan, onChange }: { plan: Plan; onChange: (plan: Plan) => void }) {
   const num = (value: string, min: number, max: number) =>
     Math.min(max, Math.max(min, Math.round(Number(value) || 0)))
   const measuring = plan.startLimit === null
+  const track = plan.mode === 'track'
   return (
     <fieldset style={{ border: 'none', padding: 0, margin: '6px 0' }}>
       <legend style={{ ...muted, padding: 0 }}>Step-down plan</legend>
+      <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+        <input
+          type="checkbox"
+          checked={track}
+          onChange={(e) => {
+            onChange({ ...plan, mode: e.currentTarget.checked ? 'track' : 'step-down' })
+          }}
+        />
+        Just track it: no limit and no plan
+      </label>
+      {!track && <StepDownFields plan={plan} measuring={measuring} num={num} onChange={onChange} />}
+    </fieldset>
+  )
+}
+
+/** A step-down plan's own fields. */
+function StepDownFields({
+  plan,
+  measuring,
+  num,
+  onChange,
+}: {
+  plan: Plan
+  measuring: boolean
+  num: (value: string, min: number, max: number) => number
+  onChange: (plan: Plan) => void
+}) {
+  return (
+    <>
       <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
         <input
           type="checkbox"
@@ -932,7 +1091,7 @@ function PlanFields({ plan, onChange }: { plan: Plan; onChange: (plan: Plan) => 
       <p style={muted}>
         A goal of 0 means quitting. A step is held when you go over on more than 2 days of it.
       </p>
-    </fieldset>
+    </>
   )
 }
 
@@ -947,7 +1106,7 @@ function AddHabit({ onDone }: { onDone: () => void }) {
     e.preventDefault()
     if (name.trim() === '') return
     add.mutate(
-      { name, aliases: splitAliases(aliases), plan },
+      { name, aliases: splitAliases(aliases), plan: planInput(plan) },
       {
         onSuccess: (habit) => {
           // Claude drafts the benefits in the background; the card shows them once saved.
@@ -1107,17 +1266,31 @@ function BenefitEditor({
   )
 }
 
-/** What the limit counts and the unit; the products the check-in logs with follow (#1359). */
+/** A half-life typed in hours as minutes (#1364): null when empty, NaN when not a number. */
+const halfLifeOf = (hours: string): number | null =>
+  hours.trim() === '' ? null : Math.round(Number(hours) * 60)
+const halfLifeOk = (minutes: number | null) =>
+  minutes === null || (minutes >= MIN_HALF_LIFE && minutes <= MAX_HALF_LIFE)
+
+/**
+ * What the limit counts, the unit and the half-life "In you now" reads (#1364); the products the
+ * check-in logs with follow (#1359).
+ */
 function AmountFields({
   unit,
   limitBy,
+  halfLife,
   onUnit,
   onLimitBy,
+  onHalfLife,
 }: {
   unit: string
   limitBy: LimitByData
+  /** In hours, as typed. */
+  halfLife: string
   onUnit: (unit: string) => void
   onLimitBy: (limitBy: LimitByData) => void
+  onHalfLife: (hours: string) => void
 }) {
   return (
     <fieldset style={{ border: 'none', padding: 0, margin: '6px 0' }}>
@@ -1151,6 +1324,26 @@ function AmountFields({
           />
         </label>
       </div>
+      <label style={{ ...row, marginTop: 6 }}>
+        Half-life
+        <input
+          aria-label="Half-life in hours"
+          type="number"
+          min={0}
+          step="any"
+          value={halfLife}
+          style={number}
+          onChange={(e) => {
+            onHalfLife(e.currentTarget.value)
+          }}
+        />
+        hours <span style={{ ...muted, margin: 0 }}>optional</span>
+      </label>
+      {!halfLifeOk(halfLifeOf(halfLife)) && (
+        <p role="alert" style={alert}>
+          A half-life is from 10 minutes to a week (168 hours).
+        </p>
+      )}
     </fieldset>
   )
 }
@@ -1183,6 +1376,12 @@ function Settings({
   const [wakeEnd, setWakeEnd] = useState(habit.wakeEnd)
   const [unit, setUnit] = useState(habit.amountUnit ?? '')
   const [limitBy, setLimitBy] = useState<LimitByData>(habit.limitBy)
+  // In hours, as the field shows it: 300 minutes is "5".
+  const savedHalfLife =
+    habit.halfLifeMinutes === null
+      ? ''
+      : String(Math.round((habit.halfLifeMinutes / 60) * 100) / 100)
+  const [halfLife, setHalfLife] = useState(savedHalfLife)
   const [benefits, setList] = useState<BenefitData[]>(habit.benefits)
   const [confirmArchive, setConfirmArchive] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -1191,6 +1390,8 @@ function Settings({
   const planChanged = JSON.stringify(plan) !== JSON.stringify(habit.plan)
   const windowOk = wakeStart < wakeEnd
   const newUnit = unit.trim() === '' ? null : unit.trim()
+  const newHalfLife = halfLifeOf(halfLife)
+  const okHalfLife = halfLifeOk(newHalfLife)
   const busy = save.isPending || saveBenefits.isPending || draft.isPending || remove.isPending
   const failed = (err: CoreError) => {
     setError(err.message)
@@ -1204,13 +1405,15 @@ function Settings({
         habit: habit.id,
         name,
         aliases: splitAliases(aliases),
-        ...(planChanged ? { plan } : {}),
+        ...(planChanged ? { plan: planInput(plan) } : {}),
         // The waking window paces the day; changing it keeps the plan's start.
         ...(wakeStart === habit.wakeStart ? {} : { wakeStart }),
         ...(wakeEnd === habit.wakeEnd ? {} : { wakeEnd }),
         // The unit keeps the plan; what the limit counts restarts it. Products save on their own.
         ...(newUnit === habit.amountUnit ? {} : { amountUnit: newUnit }),
         ...(limitBy === habit.limitBy ? {} : { limitBy }),
+        // The half-life keeps the plan; empty clears it. Saved only when the owner changed it.
+        ...(halfLife === savedHalfLife ? {} : { halfLifeMinutes: newHalfLife }),
       })
       const kept = benefits.filter((b) => b.text.trim() !== '')
       if (JSON.stringify(kept) !== JSON.stringify(habit.benefits)) {
@@ -1256,7 +1459,14 @@ function Settings({
       </label>
       <PlanFields plan={plan} onChange={setPlan} />
       {planChanged && <p style={muted}>Saving a new plan restarts it from today.</p>}
-      <AmountFields unit={unit} limitBy={limitBy} onUnit={setUnit} onLimitBy={setLimitBy} />
+      <AmountFields
+        unit={unit}
+        limitBy={limitBy}
+        halfLife={halfLife}
+        onUnit={setUnit}
+        onLimitBy={setLimitBy}
+        onHalfLife={setHalfLife}
+      />
       {limitBy !== habit.limitBy && (
         <p style={muted}>Changing what the limit counts restarts the plan from today.</p>
       )}
@@ -1384,7 +1594,7 @@ function Settings({
         <Button
           type="submit"
           variant={editingProduct ? 'default' : 'primary'}
-          disabled={busy || name.trim() === '' || !windowOk}
+          disabled={busy || name.trim() === '' || !windowOk || !okHalfLife}
         >
           Save
         </Button>
