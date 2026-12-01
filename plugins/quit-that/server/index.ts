@@ -56,6 +56,7 @@ import { CUE_DAYS, cueCounts, cueKey, dueHours, usualHours, type HourCounts } fr
 import { addDays, daysBetween, minuteOfDay } from './days.ts'
 import { addLine, doseLine, logLine, settleLine, undoLine, updateLine } from './describe.ts'
 import { confirmDose, expireLookups, logDoseFor, settle, waitingOf } from './dose.ts'
+import { runNextLookup } from './lookup.ts'
 import {
   active,
   archive,
@@ -535,12 +536,15 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
       }),
       defineJob({
         name: 'quit-that.lookups',
-        description: "Ends the doses that waited a day for the owner's OK, logging nothing.",
+        description:
+          "Looks up one new product's dose on the web when the AI caps have room, and ends doses that waited a day.",
         schedule: '* * * * *',
+        // One lookup a tick (ADR-0083): a missed tick is caught by the next.
         catchUp: false,
         quiet: true,
         run: async (ctx) => {
           await expireLookups(ctx)
+          await runNextLookup(ctx)
         },
       }),
     ],

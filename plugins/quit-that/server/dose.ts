@@ -364,6 +364,11 @@ async function queueLookup(
       break
     }
     sizeName ??= tidyName(input.size)
+  } else if (!row.byPotency) {
+    // No size said: one of it, so the figure looked up is the dose of one (#1363). A potency
+    // product's serving comes from the owner instead, asked with the figure.
+    size = 1
+    sizeUnit ??= 'piece'
   }
   const open = await ctx.db
     .select()
