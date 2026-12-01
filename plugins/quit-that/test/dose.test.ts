@@ -16,7 +16,7 @@ import {
   products,
   settleDose,
 } from '../contract.ts'
-import { confirmDose, expireLookups } from '../server/dose.ts'
+import { confirmDose, expireLookups, sizeFromText } from '../server/dose.ts'
 import { quitThatPlugin } from '../server/index.ts'
 
 const T0 = new Date('2026-03-04T12:00:00.000Z')
@@ -50,6 +50,37 @@ async function seed(call: ReturnType<typeof setup>['call']) {
   const c = { name: 'Product C', sizeUnit: 'g', sizes: [{ size: 1 }], potencyPercent: 28 }
   await call(addProduct, { habit: 'Habit A', ...c })
 }
+
+describe('a size said as text (#1363)', () => {
+  it('reads a number with or without its unit as a size, and only other text as a name', () => {
+    expect(['12', '12 oz', '12oz', '0.5 g', '1,000', 'session'].map(sizeFromText)).toEqual([
+      { size: 12, unit: null },
+      { size: 12, unit: 'oz' },
+      { size: 12, unit: 'oz' },
+      { size: 0.5, unit: 'g' },
+      { size: 1000, unit: null },
+      null,
+    ])
+  })
+
+  it('logs and looks up by the number, its unit filling sizeUnit, and refuses a unit that disagrees', async () => {
+    const { call } = setup()
+    await seed(call)
+    expect(await call(logDose, { product: 'Product A', size: '500 ml' })).toMatchObject({
+      status: 'logged',
+      dose: 160,
+    })
+    expect(await call(logDose, { product: 'Product A', size: '500' })).toMatchObject({
+      status: 'logged',
+      size: 500,
+    })
+    await expect(call(logDose, { product: 'Product A', size: '12 oz' })).rejects.toMatchObject({
+      code: 'size_unit',
+    })
+    const looking = await call(logDose, { product: 'Product B', habit: 'Habit A', size: '330 ml' })
+    expect(looking).toMatchObject({ status: 'looking', size: 330, sizeUnit: 'ml' })
+  })
+})
 
 describe('logging a product by name and size', () => {
   it('logs a known size at once, two of them as two entries, and a potency size by arithmetic', async () => {

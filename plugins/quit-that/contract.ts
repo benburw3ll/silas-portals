@@ -806,7 +806,7 @@ export const LOOKUP_EXPIRES_HOURS = 24
 const DoseSize = z
   .union([z.number().gt(0).max(100_000), z.string().min(1).max(30)])
   .describe(
-    'The size had: a number in the product\'s size unit (convert other units first), or one of its sizes\' names ("session"); its default size when left out.',
+    'The size had: a number, or text that is a number with its unit ("12", "12 oz", "0.5 g"), in the product\'s size unit (convert other units first); only text that isn\'t a number is one of its sizes\' names ("session"). Its default size when left out.',
   )
 const Uses = z
   .number()
@@ -926,11 +926,11 @@ export const settleDose = defineAction({
     ),
     potencyPercent: Potency.optional(),
     size: z
-      .number()
-      .gt(0)
-      .max(100_000)
+      .union([z.number().gt(0).max(100_000), z.string().min(1).max(30)])
       .optional()
-      .describe("The size had, in the product's size unit, when the waiting dose has none."),
+      .describe(
+        'The size had, when the waiting dose has none: a number, or text that is a number with its unit ("12", "12 oz"), in the product\'s size unit.',
+      ),
   }),
   output: SettleResult,
   mutates: true,

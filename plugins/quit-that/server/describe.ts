@@ -164,8 +164,14 @@ export async function settleLine(
     .from(lookups)
     .where(eq(lookups.id, lookup))
   if (l === undefined) return null
-  const had = size ?? l.size
-  const what = `${l.name}${had === null ? '' : ` ${perDay(had)}${l.sizeUnit === null ? '' : ` ${l.sizeUnit}`}`}`
+  // A size given as text ("12 oz") reads as given; a number in the lookup's unit.
+  const had =
+    typeof size === 'string'
+      ? ` ${size.trim()}`
+      : (size ?? l.size) === null
+        ? ''
+        : ` ${perDay(size ?? l.size ?? 0)}${l.sizeUnit === null ? '' : ` ${l.sizeUnit}`}`
+  const what = `${l.name}${had}`
   if (answer === 'cancel') return `Cancel ${what}, logging nothing`
   if (dose !== undefined) return `Log ${what} at ${perDay(dose)}`
   if (potencyPercent !== undefined) return `Log ${what} at ${perDay(potencyPercent)} %`

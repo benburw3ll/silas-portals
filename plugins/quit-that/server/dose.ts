@@ -125,7 +125,10 @@ export const confirmDose = defineAlert({
         // The owner's figure comes back as a reply: Silas settles it with settleDose.
         return { text: changeText(l, row) }
       }
-      const done = await settle(ctx, id, { answer: m[1] === 'log' ? 'log' : 'cancel' })
+      // Core holds this alert for the press, so the answer ends it (`resolve`), as the check-in
+      // alert's does: a resolve of its own here would wait for the press until it timed out.
+      const answer = m[1] === 'log' ? 'log' : 'cancel'
+      const done = await settle(ctx, id, { answer }, { pressed: true })
       return { text: done.message, resolve: true }
     } catch (err) {
       if (!(err instanceof ActionError)) throw err
@@ -185,6 +188,62 @@ function sizeNamed(
   return undefined
 }
 
+/** The most a size may be, as an amount logged may. */
+const MAX_SIZE = 100_000
+/** A number, with or without a unit after it: "12", "12 oz", "12oz", "0.5 g", "1,000". */
+const SIZE_TEXT = /^\s*(\d{1,3}(?:,\d{3})+|\d*\.?\d+)\s*([^\d\s.,][^\d]{0,19})?\s*$/u
+
+/**
+ * A size said as text that is a number ("12 oz") is that number and its unit; null for text
+ * that isn't one, which is a size's name ("session"). A number out of range is refused.
+ */
+export function sizeFromText(text: string): { size: number; unit: string | null } | null {
+  const m = SIZE_TEXT.exec(text)
+  if (m === null) return null
+  const size = Number((m[1] ?? '').replace(/,/g, ''))
+  if (!(size > 0 && size <= MAX_SIZE)) {
+    throw new ActionError('bad_size', `A size must be above 0 and at most ${String(MAX_SIZE)}.`)
+  }
+  const unit = tidyName(m[2] ?? '')
+  return { size, unit: unit === '' ? null : unit }
+}
+
+/**
+ * The size logDose was given (#1363): text that is a number becomes it, its unit filling
+ * `sizeUnit` when none was given; two units that disagree are refused. A name stays a name.
+ */
+function sizeSaid(
+  size: number | string | undefined,
+  sizeUnit: string | undefined,
+): { size?: number | string; sizeUnit?: string } {
+  const unit = sizeUnit === undefined ? {} : { sizeUnit }
+  if (typeof size !== 'string') return { ...(size === undefined ? {} : { size }), ...unit }
+  const parsed = sizeFromText(size)
+  if (parsed === null) return { size, ...unit }
+  if (
+    parsed.unit !== null &&
+    sizeUnit !== undefined &&
+    normalize(parsed.unit) !== normalize(sizeUnit)
+  ) {
+    throw new ActionError(
+      'size_unit',
+      `"${size.trim()}" and "${sizeUnit}" are two units: give one.`,
+    )
+  }
+  const filled = sizeUnit ?? parsed.unit
+  return { size: parsed.size, ...(filled === null ? {} : { sizeUnit: filled }) }
+}
+
+/** A size settleDose was given: a number, or text that is one ("12 oz"); never a name. */
+function sizeGiven(size: number | string): { size: number; unit: string | null } {
+  if (typeof size === 'number') return { size, unit: null }
+  const parsed = sizeFromText(size)
+  if (parsed === null) {
+    throw new ActionError('bad_size', `"${size.trim()}" isn't a size: give a number, such as 12.`)
+  }
+  return parsed
+}
+
 /** A dose of one, checked as an amount logged is. */
 function checkDose(dose: number): number {
   if (!(dose > 0 && dose <= MAX_DOSE)) {
@@ -212,8 +271,9 @@ async function dayAfter(ctx: PluginContext, row: HabitRow) {
  */
 export async function logDoseFor(
   ctx: PluginContext,
-  input: z.output<typeof logDose.input>,
+  said: z.output<typeof logDose.input>,
 ): Promise<DoseAnswer> {
+  const input = { ...said, ...sizeSaid(said.size, said.sizeUnit) }
   const uses = input.uses ?? 1
   const at = whenOf(ctx, input.at)
   const habit = input.habit === undefined ? undefined : await resolve(ctx, input.habit)
@@ -528,13 +588,18 @@ export function lookupDose(l: LookupRow, unit: string | null): number | null {
  * Answers a waiting dose, for the alert's buttons and quit-that.settleDose alike. "cancel" logs
  * nothing; "log" logs it once, with the figure found or the owner's own (basis `owner`), saves a
  * known product's new size or a new product, and ends the alert. The first write is the guarded
- * status change: whoever loses it changes nothing.
+ * status change: whoever loses it changes nothing. A button press (`pressed`) leaves the alert to
+ * its answer: core holds the alert while the press runs.
  */
 export async function settle(
   ctx: PluginContext,
   id: number,
   input: Omit<z.output<typeof settleDose.input>, 'lookup'>,
+  opts: { pressed?: boolean } = {},
 ): Promise<SettleOut> {
+  const endAlert = async () => {
+    if (opts.pressed !== true) await ctx.alerts.resolve(confirmDose, String(id))
+  }
   const l = await lookupOf(ctx, id)
   const row = (await habitsByIds(ctx, [l.habitId]))[0]
   if (row === undefined) throw new ActionError('unknown_habit', "That dose's habit is gone.", 404)
@@ -559,7 +624,7 @@ export async function settle(
     if (!(await claim(ctx, l.id, WAITING, 'cancelled'))) {
       return await unchanged(answeredText((await lookupOf(ctx, l.id)).status))
     }
-    await ctx.alerts.resolve(confirmDose, String(l.id))
+    await endAlert()
     ctx.log.info({ habit: row.id, lookup: l.id }, 'dose cancelled')
     changed(ctx, row.id)
     return {
@@ -574,7 +639,19 @@ export async function settle(
   if (input.dose !== undefined && input.potencyPercent !== undefined) {
     throw new ActionError('bad_figures', 'Give a dose or a potency, not both.')
   }
-  const size = input.size ?? l.size
+  // A size given as text with its unit ("12 oz") is that number; its unit must be the dose's.
+  const given = input.size === undefined ? undefined : sizeGiven(input.size)
+  if (
+    given?.unit != null &&
+    l.sizeUnit !== null &&
+    normalize(given.unit) !== normalize(l.sizeUnit)
+  ) {
+    throw new ActionError(
+      'size_unit',
+      `${l.name} is sized in ${l.sizeUnit}: give the size in ${l.sizeUnit}.`,
+    )
+  }
+  const size = given?.size ?? l.size
   if (!own && l.status !== 'found') {
     throw new ActionError(
       'figure_needed',
@@ -584,12 +661,12 @@ export async function settle(
   // A new product the habit has saved since (another lookup of it answered first) is logged
   // against that product at this size, the size added as a confirm adds it; any other name
   // another habit or product holds is refused before anything moves.
-  let target = l
+  let target = l.sizeUnit === null && given?.unit != null ? { ...l, sizeUnit: given.unit } : l
   if (l.productId === null) {
     const key = normalize(l.name)
     const saved = (await productsOf(ctx, [row.id])).find((p) => normalize(p.name) === key)
     if (saved === undefined) await checkTaken(ctx, new Set([key]), null)
-    else target = { ...l, productId: saved.id }
+    else target = { ...target, productId: saved.id }
   }
   // Only the call that moves it from waiting logs; the figure is the owner's or the one found.
   if (!(await claim(ctx, l.id, own ? WAITING : ['found'], 'logged'))) {
@@ -601,7 +678,7 @@ export async function settle(
       dose: input.dose,
       potency: input.potencyPercent,
     })
-    await ctx.alerts.resolve(confirmDose, String(l.id))
+    await endAlert()
     ctx.log.info({ habit: row.id, lookup: l.id, uses: logged.entryIds.length, own }, 'dose logged')
     return {
       ...(await dayAfter(ctx, row)),

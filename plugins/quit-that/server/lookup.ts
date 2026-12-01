@@ -47,8 +47,11 @@ const MODEL = 'claude-haiku-5-5'
 const ASK_TOKENS = 800
 const JSON_TOKENS = 300
 const SEARCHES = 1
-/** The worst case of the searching call's prompt: the ask and one search's results. */
-const ASK_PROMPT_TOKENS = 10_000
+/**
+ * The worst case of the searching call's prompt: the ask and one search's results, which a real
+ * lookup measured at about 17,000 tokens.
+ */
+const ASK_PROMPT_TOKENS = 20_000
 /** The structuring call's prompt: the ask, the note and the source links. */
 const JSON_PROMPT_TOKENS = 2_000
 /** A lookup still `running` this long after it started was left behind by a run that died. */
