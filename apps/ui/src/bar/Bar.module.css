@@ -329,7 +329,7 @@
   border-top: 1px solid var(--wb-card-border);
 }
 
-/* Silas's plan (#976): each portal's entries as ticked boxes with their numbers and inputs. Gold
+/* Silas's plan (#976): each portal's entries as ticked boxes with their numbers and inputs. Blue
    is the one Save; amber says the plan waits or is gone; red is a failed entry. */
 .plan {
   flex: 1 1 auto;
@@ -492,7 +492,7 @@
 }
 
 /* Under the list, always in view: what stands (nothing is saved yet) at the left, and the two
-   buttons at the right, the gold Save last. */
+   buttons at the right, the blue Save last. */
 .planFoot {
   flex: none;
   display: flex;

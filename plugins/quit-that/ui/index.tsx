@@ -850,7 +850,7 @@ const PRODUCT_BUTTONS = 4
 
 /**
  * The check-in: where things stand, then the decision. A habit with products (#1365) heads it
- * "Having one" with a button a product, most used first (the first is the view's gold button),
+ * "Having one" with a button a product, most used first (the first is the view's blue button),
  * then "Something else…" (./doses.tsx); one without keeps "Having one" and its presets.
  */
 function CheckInPanel({
@@ -1499,7 +1499,7 @@ function Settings({
   const [benefits, setList] = useState<BenefitData[]>(habit.benefits)
   const [confirmArchive, setConfirmArchive] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  // While a product is open, its Save is the view's one gold button.
+  // While a product is open, its Save is the view's one blue button.
   const [editingProduct, setEditingProduct] = useState(false)
   const planChanged = JSON.stringify(plan) !== JSON.stringify(habit.plan)
   const windowOk = wakeStart < wakeEnd

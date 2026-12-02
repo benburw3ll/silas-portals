@@ -327,7 +327,7 @@ interface FormProps {
   onClose: () => void
 }
 
-/** A product's fields, open in place: Save (the one gold button), Cancel and Archive. */
+/** A product's fields, open in place: Save (the one blue button), Cancel and Archive. */
 function ProductForm({ item, habitId, unit, onClose }: FormProps) {
   const invalidates = [catalog, dashboard]
   const add = useAction(addProduct, { invalidates })
@@ -577,7 +577,7 @@ const holdEnter = (e: KeyboardEvent) => {
 
 /**
  * A habit's products, in its settings after Amounts. `onEditing` says while a product is open or
- * being added, so the settings' own Save steps back: a view has one gold button.
+ * being added, so the settings' own Save steps back: a view has one blue button.
  */
 export function Products({
   habit,

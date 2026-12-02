@@ -9,6 +9,8 @@ export const WARN = 'var(--wb-tone-warn)'
 export const BAD = 'var(--wb-tone-bad)'
 export const INFO = 'var(--wb-tone-info)'
 export const PRIMARY = 'var(--wb-control-primary)'
+export const PRIMARY_GLASS = 'var(--wb-control-primary-glass)'
+export const PRIMARY_INK = 'var(--wb-control-primary-ink)'
 export const TRACK = 'var(--wb-track)'
 export const MUTED = 'var(--wb-text-muted)'
 export const FAINT = 'var(--wb-text-faint)'
@@ -51,6 +53,11 @@ export const pill = (bg = 'var(--wb-control-bg)', color = 'var(--wb-text)'): CSS
   border: '1px solid var(--wb-control-border)',
   background: bg,
   color,
+})
+/** A chosen pill, or the body's main action: the primary's frosted blue glass. */
+export const primaryPill = (): CSSProperties => ({
+  ...pill(PRIMARY_GLASS, PRIMARY_INK),
+  border: '1px solid var(--wb-control-primary-edge)',
 })
 // A one-line text cut with an ellipsis, taking its row's room. Its length never counts in the
 // body's narrowest width (`contain`): in the console's pane that width decides whether the body

@@ -4,7 +4,7 @@
 // line says all they hold (#1117). What is shown as "will be saved" is each
 // item's `input` from core, never Silas's words, and the page only ticks and unticks: it never
 // edits an input. The list is the chat's one open plan, as core answers it after each turn. One
-// gold button saves what is left ticked; nothing is saved before it. The list scrolls by itself
+// blue button saves what is left ticked; nothing is saved before it. The list scrolls by itself
 // when it is taller than its room, and the two buttons under it stay in view. Once saved, each
 // box gives way to a mark for how its item went.
 import { Button } from '@silas/ui'
@@ -242,7 +242,7 @@ export function inputRows(input: unknown, depth = 0): InputRow[] {
 }
 
 /**
- * The gold button's words: "Save" while everything that waits is ticked (and with nothing
+ * The blue button's words: "Save" while everything that waits is ticked (and with nothing
  * ticked, when it is off), "Save 2 of 3" once something is left out.
  */
 export const saveLabel = (kept: number, of: number): string =>

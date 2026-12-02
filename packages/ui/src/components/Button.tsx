@@ -3,7 +3,7 @@ import { cx } from '../cx.ts'
 import styles from './Button.module.css'
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  /** "primary" for the one main action: gold in glass, blue in panel. */
+  /** "primary" for the one main action: frosted blue glass in every family. */
   variant?: 'default' | 'primary'
 }
 

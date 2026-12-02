@@ -199,7 +199,7 @@ function HotkeyForm({
         />
       </label>
       <div className={styles.actions}>
-        {/* Plain: the page's one gold button is the profile's Save (#820). */}
+        {/* Plain: the page's one blue button is the profile's Save (#820). */}
         <Button type="submit" disabled={save.isPending}>
           Use these keys
         </Button>

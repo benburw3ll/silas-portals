@@ -439,7 +439,7 @@ describe('the Board view', () => {
     expect(key('Escape')).toBe(true)
   })
 
-  it('marks what waits on the owner in amber and a milestone past its due day in red, green only when complete, and no gold', async () => {
+  it('marks what waits on the owner in amber and a milestone past its due day in red, green only when complete, and no primary glass', async () => {
     show(boardCore())
     await lanes()
     expect(row(102).getAttribute('aria-label')).toBe(

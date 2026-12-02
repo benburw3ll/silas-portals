@@ -34,7 +34,7 @@ describe('the token’s set-up', () => {
       .getAllByRole('listitem')
       .map((li) => li.querySelector('p')?.textContent)
     expect(titles).toEqual(['Make a classic token', 'Store it', 'Check again'])
-    // One button a step, and Check again the one gold one.
+    // One button a step, and Check again the one blue one.
     const buttons = within(steps()).getAllByRole('button')
     expect(buttons.map((b) => b.textContent)).toEqual([
       'Open GitHub',

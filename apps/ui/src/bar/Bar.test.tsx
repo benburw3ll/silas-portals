@@ -594,7 +594,7 @@ describe("Silas's plan in the chat (#976, #1001)", () => {
       '2:',
       'title:Feed the blorp',
     ])
-    // One gold Save, plainly named while every box is ticked, last in the row after Cancel; what
+    // One blue Save, plainly named while every box is ticked, last in the row after Cancel; what
     // stands and until when is beside them. The turn's cost is under Silas's answer, not here.
     const save = screen.getByRole('button', { name: 'Save' })
     expect(save.title).toBe('Save (Ctrl+Enter)')

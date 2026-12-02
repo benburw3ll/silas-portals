@@ -25,6 +25,7 @@ import {
   pill,
   plain,
   PRIMARY,
+  primaryPill,
   TRACK,
   WARN,
 } from './styles.tsx'
@@ -174,7 +175,7 @@ export function TrainingChips(props: {
           onClick={() => {
             flip(name)
           }}
-          style={on.has(name) ? pill(PRIMARY, 'var(--wb-control-primary-text)') : pill()}
+          style={on.has(name) ? primaryPill() : pill()}
         >
           {name}
         </button>

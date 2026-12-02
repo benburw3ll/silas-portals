@@ -78,6 +78,7 @@ import {
   pill,
   plain,
   PRIMARY,
+  primaryPill,
   Quiet,
   TEXT,
   WARN,
@@ -1302,7 +1303,7 @@ function AiBox({ data }: { data: Dashboard }) {
               onClick={() => {
                 go('change')
               }}
-              style={pill(PRIMARY, 'var(--wb-control-primary-text)')}
+              style={primaryPill()}
             >
               Change
             </button>

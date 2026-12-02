@@ -22,8 +22,12 @@
   --wb-control-bg: rgb(255 255 255 / 0.19);
   --wb-control-border: rgb(255 255 255 / 0.19);
   --wb-control-hover-bg: rgb(255 255 255 / 0.33);
-  --wb-control-primary: #ffd27a;
+  --wb-control-primary: #5b8cff;
   --wb-control-primary-text: #1a1a1e;
+  --wb-control-primary-glass: rgb(59 130 246 / 0.26);
+  --wb-control-primary-glass-hover: rgb(59 130 246 / 0.38);
+  --wb-control-primary-edge: rgb(147 197 253 / 0.5);
+  --wb-control-primary-ink: #e0edff;
   --wb-track: rgb(0 0 0 / 0.22);
   --wb-track-border: rgb(255 255 255 / 0.15);
   --wb-fill: rgb(255 255 255 / 0.85);
@@ -74,6 +78,10 @@
   --wb-control-hover-bg: #2a2d35;
   --wb-control-primary: #3d71d9;
   --wb-control-primary-text: #ffffff;
+  --wb-control-primary-glass: rgb(61 113 217 / 0.22);
+  --wb-control-primary-glass-hover: rgb(61 113 217 / 0.34);
+  --wb-control-primary-edge: rgb(87 148 242 / 0.55);
+  --wb-control-primary-ink: #dbe7ff;
   --wb-track: #22252b;
   --wb-track-border: #2a2d35;
   --wb-fill: #5794f2;
@@ -122,8 +130,12 @@
   --wb-control-bg: rgb(255 255 255 / 0.06);
   --wb-control-border: rgb(255 255 255 / 0.1);
   --wb-control-hover-bg: rgb(255 255 255 / 0.11);
-  --wb-control-primary: #ffd27a;
+  --wb-control-primary: #5b8cff;
   --wb-control-primary-text: #17130a;
+  --wb-control-primary-glass: rgb(59 130 246 / 0.18);
+  --wb-control-primary-glass-hover: rgb(59 130 246 / 0.28);
+  --wb-control-primary-edge: rgb(96 165 250 / 0.45);
+  --wb-control-primary-ink: #dbeafe;
   --wb-track: rgb(255 255 255 / 0.1);
   --wb-track-border: rgb(255 255 255 / 0.06);
   --wb-fill: #ececf1;

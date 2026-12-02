@@ -138,7 +138,7 @@
   box-shadow: var(--wb-focus);
 }
 
-/* Keep open (#700): pressed, the near-white fill of the console's on-switch; never gold, which
+/* Keep open (#700): pressed, the near-white fill of the console's on-switch; never blue, which
    is the one primary action's. */
 .keep[aria-pressed='true'],
 [data-wb-family='console'] .keep[aria-pressed='true'] {
