@@ -286,7 +286,7 @@
 }
 
 /* A choice of a few (the concept's segmented control): the chosen one white at 0.1 in the text
-   colour, never the primary's gold. */
+   colour, never the primary's blue. */
 .seg {
   display: inline-flex;
   padding: 2px;

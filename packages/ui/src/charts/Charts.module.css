@@ -131,8 +131,9 @@
 }
 
 .range button[aria-pressed='true'] {
-  background: var(--wb-control-primary);
-  color: var(--wb-control-primary-text);
+  background: var(--wb-control-primary-glass);
+  box-shadow: inset 0 0 0 1px var(--wb-control-primary-edge);
+  color: var(--wb-control-primary-ink);
 }
 
 /* ComboChart (v0.1's WHOOP 7 days): zone-coloured bars with their value inside, a line on its own

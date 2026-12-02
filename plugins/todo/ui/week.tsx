@@ -38,7 +38,7 @@ const WEEK = 7
 /** The Monday that starts the week holding `day`. */
 export const weekOf = (day: string): string => weekStart(day)
 
-/** The narrowest a day's column reads well: a title over its start, today's gold on one line. */
+/** The narrowest a day's column reads well: a title over its start, today's blue on one line. */
 const DAY_MIN = 160
 /** The Backlog's column beside the days, at its widest. */
 const BACKLOG_MAX = 240
@@ -87,7 +87,7 @@ const column = (today: boolean): CSSProperties => ({
   minWidth: 0,
   padding: '8px 6px 10px',
   borderRadius: 8,
-  // Today: the card's surface and hairline, a calm mark; gold stays the one primary action.
+  // Today: the card's surface and hairline, a calm mark; blue stays the one primary action.
   border: `1px solid ${today ? 'var(--wb-card-border)' : 'transparent'}`,
   background: today ? 'var(--wb-card-bg)' : 'transparent',
 })

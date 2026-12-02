@@ -841,7 +841,7 @@ function LogBox({ data }: { data: Data }) {
         }}
       />
       <span style={{ color: 'var(--wb-text-muted)', fontSize: 11 }}>{unit}</span>
-      {/* While the replace question is open, Replace is the one gold button (#893). */}
+      {/* While the replace question is open, Replace is the one blue button (#893). */}
       <Button
         type="submit"
         {...(asking ? {} : { variant: 'primary' as const })}

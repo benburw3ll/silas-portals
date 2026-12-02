@@ -10,7 +10,7 @@
 // and moves (drags too) are off while one is out. The keys stay out of a field, and Escape is the
 // frame's while the panel is shut. Colour carries state: a card's state on its bar and edge (good
 // complete, info started, neutral untouched, bad past due), amber for what waits on the owner, red
-// for a failure and a bug, violet for the pick and where a drop lands; no gold. A lane's own colour
+// for a failure and a bug, violet for the pick and where a drop lands; no primary glass. A lane's own colour
 // (its heading's square and its cards' codes) only tells the columns apart. The picked issue's row
 // carries Delete issue and the panel's foot Delete milestone, each behind an in-place Are you sure?
 // (#1309): only a press of its Yes deletes, and no key does.

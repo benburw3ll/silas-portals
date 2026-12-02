@@ -535,7 +535,7 @@ describe('the To-do widget at the pane width', () => {
 })
 
 describe('the timer strip', () => {
-  it('counts a running timer down, stops it or marks it done, and the gold is its Done', async () => {
+  it('counts a running timer down, stops it or marks it done, and the blue is its Done', async () => {
     const core = coreWith({ running: RUNNING, next: ['t2'] }).handle(stop, ({ outcome }) => ({
       ended: { ...RUNNING, outcome },
       next: null,

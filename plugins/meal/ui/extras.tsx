@@ -25,7 +25,7 @@ import {
   label,
   MUTED,
   pill,
-  PRIMARY,
+  primaryPill,
   Quiet,
   WARN,
   WEEKDAY,
@@ -168,7 +168,7 @@ export function Extras(props: {
                 // Back to the box, so Enter adds the food instead of pressing the chip again.
                 box.current?.focus()
               }}
-              style={reason === r ? pill(PRIMARY, 'var(--wb-control-primary-text)') : pill()}
+              style={reason === r ? primaryPill() : pill()}
             >
               {REASON[r]}
             </button>

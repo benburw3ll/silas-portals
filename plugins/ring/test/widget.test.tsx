@@ -304,7 +304,7 @@ describe('the Ring widget', () => {
     const { container } = show(new MockCore().handle(dashboard, () => out))
     await screen.findByText('Ring needs you to sign in again')
     expect(screen.queryByText('Snapshot 2:55 PM')).toBeNull()
-    // The card is the one action: no second gold button and no dead ones under it (#856).
+    // The card is the one action: no second blue button and no dead ones under it (#856).
     for (const name of ['Live view', 'Snapshot', 'History']) {
       expect(screen.queryByRole('button', { name })).toBeNull()
     }

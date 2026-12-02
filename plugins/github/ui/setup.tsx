@@ -3,7 +3,7 @@
 // opens GitHub's new-token page with the project and repo scopes ticked; "Store it" is the one
 // line that stores it with the installed app's command line, which reads it from a prompt that
 // hides it (core has no path for a body to store a secret, and a secret never goes on a command
-// line); "Check again", the one gold button, asks GitHub again and reads the boards again. The
+// line); "Check again", the one blue button, asks GitHub again and reads the boards again. The
 // steps clear once the token has both scopes. A step is done once its button was pressed, or once
 // the token shows it done; nothing is green.
 import { NOT_SET_UP } from '@silas/sdk'

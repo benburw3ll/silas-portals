@@ -1,19 +1,24 @@
-/* Glass: v0.1's Hue "Tile" button. */
+/* Frosted glass (the owner's pick, 2026-12-02): a see-through fill, a hairline edge and a blur of
+   what lies behind. The primary is the same glass tinted blue; no family paints a solid fill. */
 .button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 6px 12px;
+  padding: 6px 14px;
   border: 1px solid var(--wb-control-border);
   border-radius: var(--wb-control-radius);
   background: var(--wb-control-bg);
+  backdrop-filter: blur(10px);
   color: var(--wb-text);
   font: inherit;
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
-  transition: background-color var(--wb-motion-fast);
+  transition:
+    background-color var(--wb-motion-fast),
+    border-color var(--wb-motion-fast),
+    transform var(--wb-motion-fast);
 }
 
 .button:hover {
@@ -21,7 +26,7 @@
 }
 
 .button:active {
-  opacity: 0.75;
+  transform: scale(0.97);
 }
 
 .button:focus-visible {
@@ -32,27 +37,26 @@
 .button:disabled {
   opacity: 0.35;
   cursor: default;
+  transform: none;
 }
 
 .primary {
-  border-color: rgb(255 255 255 / 0.5);
-  background: var(--wb-control-primary);
-  color: var(--wb-control-primary-text);
+  border-color: var(--wb-control-primary-edge);
+  background: var(--wb-control-primary-glass);
+  color: var(--wb-control-primary-ink);
 }
 
 .primary:hover {
-  background: var(--wb-control-primary);
-  filter: brightness(1.08);
+  background: var(--wb-control-primary-glass-hover);
 }
 
-/* Panel and console: compact, and the primary edged in its own colour (no white rim). */
+/* Panel and console: compact. The console's corners are softer than its other controls. */
 [data-wb-family='panel'] .button,
 [data-wb-family='console'] .button {
-  padding: 5px 12px;
+  padding: 5px 13px;
   font-size: 12px;
 }
 
-[data-wb-family='panel'] .primary,
-[data-wb-family='console'] .primary {
-  border-color: var(--wb-control-primary);
+[data-wb-family='console'] .button {
+  border-radius: 8px;
 }

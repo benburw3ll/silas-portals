@@ -1,5 +1,5 @@
 /* The owner's own alerts on the Alerts page (#937). The rows are the Automations page's
-   (AutomationsPage.module.css); colour is state only: the one gold action, red errors. */
+   (AutomationsPage.module.css); colour is state only: the one blue action, red errors. */
 .section {
   display: grid;
   gap: 10px;

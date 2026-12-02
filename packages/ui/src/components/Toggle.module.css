@@ -84,7 +84,7 @@
 }
 
 /* Console: a flat switch from the tokens, small corners, no glow; on is the fill with a dark knob
-   (gold is only the one primary action: docs/design/desktop-console.md, section 3, decision 2). */
+   (blue is only the one primary action: docs/design/desktop-console.md, section 3, decision 2). */
 [data-wb-family='console'] .toggle {
   width: 30px;
   height: 16px;

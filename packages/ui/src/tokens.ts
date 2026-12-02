@@ -31,9 +31,15 @@ interface FamilyTokens {
     background: string
     border: string
     hoverBackground: string
-    /** The emphasised button. */
+    /** The primary colour, solid: an on-state, today's mark, a focus outline, text in that colour. */
     primary: string
+    /** Dark ink for a light fill (the console switch's knob, a QR code, a tick on green). */
     primaryText: string
+    /** The primary button's frosted glass: a see-through blue fill, its hover, its edge, its text. */
+    primaryGlass: string
+    primaryGlassHover: string
+    primaryEdge: string
+    primaryInk: string
     track: string
     trackBorder: string
     fill: string
@@ -92,8 +98,12 @@ export const tokens: Readonly<Record<Family, FamilyTokens>> = {
       background: 'rgb(255 255 255 / 0.19)',
       border: 'rgb(255 255 255 / 0.19)',
       hoverBackground: 'rgb(255 255 255 / 0.33)',
-      primary: '#ffd27a',
+      primary: '#5b8cff',
       primaryText: '#1a1a1e',
+      primaryGlass: 'rgb(59 130 246 / 0.26)',
+      primaryGlassHover: 'rgb(59 130 246 / 0.38)',
+      primaryEdge: 'rgb(147 197 253 / 0.5)',
+      primaryInk: '#e0edff',
       track: 'rgb(0 0 0 / 0.22)',
       trackBorder: 'rgb(255 255 255 / 0.15)',
       fill: 'rgb(255 255 255 / 0.85)',
@@ -138,6 +148,10 @@ export const tokens: Readonly<Record<Family, FamilyTokens>> = {
       hoverBackground: '#2a2d35',
       primary: '#3d71d9',
       primaryText: '#ffffff',
+      primaryGlass: 'rgb(61 113 217 / 0.22)',
+      primaryGlassHover: 'rgb(61 113 217 / 0.34)',
+      primaryEdge: 'rgb(87 148 242 / 0.55)',
+      primaryInk: '#dbe7ff',
       track: '#22252b',
       trackBorder: '#2a2d35',
       fill: '#5794f2',
@@ -195,8 +209,12 @@ export const tokens: Readonly<Record<Family, FamilyTokens>> = {
       background: 'rgb(255 255 255 / 0.06)',
       border: 'rgb(255 255 255 / 0.1)',
       hoverBackground: 'rgb(255 255 255 / 0.11)',
-      primary: '#ffd27a',
+      primary: '#5b8cff',
       primaryText: '#17130a',
+      primaryGlass: 'rgb(59 130 246 / 0.18)',
+      primaryGlassHover: 'rgb(59 130 246 / 0.28)',
+      primaryEdge: 'rgb(96 165 250 / 0.45)',
+      primaryInk: '#dbeafe',
       track: 'rgb(255 255 255 / 0.1)',
       trackBorder: 'rgb(255 255 255 / 0.06)',
       fill: '#ececf1',
@@ -261,6 +279,10 @@ export function cssVariables(family: Family): Record<string, string> {
     '--wb-control-hover-bg': t.control.hoverBackground,
     '--wb-control-primary': t.control.primary,
     '--wb-control-primary-text': t.control.primaryText,
+    '--wb-control-primary-glass': t.control.primaryGlass,
+    '--wb-control-primary-glass-hover': t.control.primaryGlassHover,
+    '--wb-control-primary-edge': t.control.primaryEdge,
+    '--wb-control-primary-ink': t.control.primaryInk,
     '--wb-track': t.control.track,
     '--wb-track-border': t.control.trackBorder,
     '--wb-fill': t.control.fill,

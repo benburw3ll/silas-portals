@@ -500,7 +500,7 @@ export function Picker(props: {
         </Button>
       </div>
       {hasColour && hasWhite && (
-        // Which of the two is showing is a pressed neutral button: gold is the main action's.
+        // Which of the two is showing is a pressed neutral button: blue is the main action's.
         <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
           {(['color', 'white'] as const).map((t) => (
             <Button
