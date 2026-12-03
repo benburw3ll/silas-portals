@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { PORTAL_LOADED_TOOLS } from '../../apps/core/src/assistant/budget.ts'
+import todoPlugin from '../../plugins/todo/server/index.ts'
 import {
   browserActHostsCheck,
   browserDrawnHostsCheck,
@@ -13,6 +15,7 @@ import {
   createdNames,
   dataCatalogProblems,
   eventLabelProblems,
+  everydayProblems,
   experimentalProblems,
   importsOf,
   internalUses,
@@ -322,6 +325,45 @@ describe('keepPhotoProblems', () => {
     expect(keepPhotoProblems({ manifest: { id: 'zorbulon' }, keepPhoto })).toEqual([
       expect.stringMatching(/^definePlugin\(\) has a `keepPhoto`, but "zorbulon"/),
     ])
+  })
+})
+
+describe('everydayProblems (ADR-0085, #1176)', () => {
+  const act = (i: number, everyday: boolean) => ({
+    contract: {
+      name: `zorbulon.dial${String(i)}`,
+      description: 'An invented dial.',
+      tool: true,
+      everyday,
+    },
+  })
+  const marking = (count: number) => ({
+    actions: Array.from({ length: PORTAL_LOADED_TOOLS + 5 }, (_, i) => act(i, i < count)),
+  })
+  const refused: unknown = expect.stringMatching(
+    /^21 actions are marked everyday, past the limit of 20 \(PORTAL_LOADED_TOOLS, ADR-0085\)/,
+  )
+
+  it('pnpm check refuses a synthetic portal that marks more everyday tools than the limit', async () => {
+    expect(PORTAL_LOADED_TOOLS).toBe(20)
+    expect(everydayProblems(marking(PORTAL_LOADED_TOOLS + 1), PORTAL_LOADED_TOOLS)).toEqual([
+      refused,
+    ])
+    expect(everydayProblems(marking(PORTAL_LOADED_TOOLS), PORTAL_LOADED_TOOLS)).toEqual([])
+    expect(everydayProblems(marking(0), PORTAL_LOADED_TOOLS)).toEqual([])
+    // The definition check runs it with core's limit, on a fixture portal's server entry.
+    const actions = Array.from(
+      { length: PORTAL_LOADED_TOOLS + 1 },
+      (_, i) =>
+        `{ contract: { name: 'zorbulon.dial${String(i)}', description: 'An invented dial.', tool: true, everyday: true } }`,
+    )
+    await write(
+      'server/index.ts',
+      `export default { manifest: { id: 'zorbulon' }, status: () => ({ state: 'ready' }), actions: [${actions.join(', ')}] }`,
+    )
+    expect(await checkDefinition(dir, 'zorbulon')).toContainEqual(refused)
+    // To-do marks exactly the limit.
+    expect(everydayProblems(todoPlugin, PORTAL_LOADED_TOOLS)).toEqual([])
   })
 })
 

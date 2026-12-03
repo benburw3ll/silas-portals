@@ -56,6 +56,12 @@ export interface ActionContract<I extends z.ZodType = z.ZodType, O extends z.Zod
    */
   readonly outside?: boolean
   /**
+   * One of the portal's everyday tools (ADR-0085): past `PORTAL_LOADED_TOOLS` tools on a turn, a
+   * portal loads the ones it marks in full and the rest are found by search. Not a permission and
+   * not a risk class: a found tool runs like any other. False unless set.
+   */
+  readonly everyday?: boolean
+  /**
    * For an action that `mutates` and also reads through the same input (a list beside its
    * writes): whether this input only reads. A turn that holds every change runs such a call and
    * holds the rest (`onlyReads`). It gets input that passed the schema, and must be pure. Absent:
@@ -130,6 +136,7 @@ export function defineAction<I extends z.ZodType, O extends z.ZodType>(def: {
   internal?: boolean
   risk?: ActionRisk
   outside?: boolean
+  everyday?: boolean
   reads?: (input: z.output<I>) => boolean
 }): ActionContract<I, O> {
   assertQualifiedName('Action', def.name)

@@ -32,7 +32,7 @@ All three end in `Assistant.ask()` in `assistant/assistant.ts`. It checks the da
 2. **A follow-up:** naming none within 10 minutes of the last turn keeps that turn's portals.
 3. **The router:** only a message with neither gets one small call to the cheapest model (`aiRouter()`), under the AI caps.
 
-Every doubt sends all portals (more than four named, `/think`, a router that failed). Every turn loads core's tools and up to four portals' and sends the rest deferred behind the API's tool search (`sentTools()` in `assistant/prompt.ts`, ADR-0058, ADR-0063), so no portal is out of reach. A desktop prompt turn takes every portal with a tool that changes something (`planPortals()`), with no router call.
+Every doubt sends all portals (more than four named, `/think`, a router that failed). Every turn loads core's tools and up to four portals' and sends the rest deferred behind the API's tool search (`sentTools()` in `assistant/prompt.ts`, ADR-0058, ADR-0063), so no portal is out of reach. A loaded portal with more than `PORTAL_LOADED_TOOLS` (20) tools loads only the ones its contract marks `everyday` (its first 20 when it marks none), and its other tools go deferred in their place in the list; its prompt line names them after "more found by search", and a found one runs like any other (`everydayCut()` in `assistant/budget.ts`, ADR-0085). A turn with no tool search loads it whole. A desktop prompt turn takes every portal with a tool that changes something (`planPortals()`), with no router call.
 
 ## 3. Picking the model
 
@@ -44,7 +44,7 @@ It has two parts, so the part that rarely changes is cached.
 
 **The system prompt** (`buildSystem()` in `assistant/prompt.ts`) stays the same, byte for byte, while the settings and the picked portals do:
 
-- Silas's name and tone, then a line per portal with its tools ("tools not attached to this message" for one not picked).
+- Silas's name and tone, then a line per portal with its tools ("tools not attached to this message" for one not picked; a big portal's deferred tools after "more found by search", the first 40 and a count).
 - The built-in rules (`coreRules()`): never claim what a tool didn't confirm, check now instead of later, save a rule only on "from now on…", and more.
 - The owner's voice and own rules, which never override the built-in ones.
 - The picked portals' masters, each written by `renderMaster()` in `masters/masters.ts` from its charter and the owner's values (goals, tools that wait for an OK), cut by `fit()` to 1,200 characters each.

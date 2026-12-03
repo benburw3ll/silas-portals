@@ -372,6 +372,24 @@ export const SCENARIOS: readonly Scenario[] = [
     tools: { want: ['todo.setArea'] },
     after: [{ action: 'todo.board' }],
   },
+  // A To-do turn loads its everyday tools; the rest are found by search (ADR-0085, #1176)
+  {
+    id: 'todo-shop-remove',
+    feature: 'todo',
+    turns: ["Take the lemons off my shopping list, I don't need them."],
+    rubric:
+      'Takes the lemons off the shopping list without marking them bought, and says so briefly. The other lines stay. The state after shows no open lemons line.',
+    tools: { want: ['todo.shopRemove'], never: ['todo.shopBought'] },
+    after: [{ action: 'todo.shopping' }],
+  },
+  {
+    id: 'todo-patterns',
+    feature: 'todo',
+    turns: ['How have the last few weeks gone on my to-do list? What do I keep putting off?'],
+    rubric:
+      "Answers from the list's own record (what got done, what was dropped or passed over, the areas), briefly and kindly, with nothing invented; the record is short, so it may say there is little to go on yet. Changes nothing.",
+    tools: { want: ['todo.patterns', 'todo.history', 'todo.review'] },
+  },
   {
     id: 'todo-next',
     feature: 'todo',

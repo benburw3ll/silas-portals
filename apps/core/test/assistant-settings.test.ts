@@ -351,6 +351,7 @@ describe('toolGroups', () => {
       description: "The lamp's set.",
       on: true,
       may: 'ask',
+      everyday: false,
     })
     expect(groups[1]).not.toHaveProperty('experimental')
   })

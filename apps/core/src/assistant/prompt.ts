@@ -77,6 +77,8 @@ export interface GroupTool {
   on: boolean
   /** What the owner lets it do (ADR-0025): a stored tool switch-off reads as `never`. */
   may: May
+  /** One of its portal's everyday tools (ADR-0085): loaded in full past PORTAL_LOADED_TOOLS. */
+  everyday: boolean
 }
 
 export interface ToolGroup {
@@ -102,6 +104,12 @@ export interface ToolGroup {
    * for Claude to find with the search tool, and the prompt names the portal, not its tools.
    */
   deferred?: boolean
+  /**
+   * A loaded portal past PORTAL_LOADED_TOOLS (ADR-0085, budget.ts `everydayCut`): the names, as
+   * Claude calls them, of its tools sent with `defer_loading` for the search to find. They stay
+   * in `tools`, so a found one runs like any other; the prompt lists them after its loaded ones.
+   */
+  more?: readonly string[]
   /**
    * The same turn where tool search can't be sent (ADR-0058's fallback): this portal carries its
    * read tools only. These are the tools left out, by the name Claude would call them: a call of
@@ -386,6 +394,7 @@ export function toolGroups(input: {
         description: a.contract.description,
         on: may !== 'never',
         may,
+        everyday: a.contract.everyday === true,
       }
     })
 
@@ -469,6 +478,24 @@ export const FOUND_BY_SEARCH = 'tools found by search'
 export const searchLine = (portals: readonly Pick<ToolGroup, 'key' | 'name'>[]): string =>
   `The tools of these portals are not loaded on this message: ${portals.map((p) => `${p.name} (${p.key})`).join(', ')}. When a request needs one of them, first search for its tools with ${TOOL_SEARCH.name}, in plain words (the portal's word in brackets, then what to do), then call the tool the search finds. Never say you can't do something in one of them before you have searched.`
 
+/** How a loaded portal's line marks the tools it sends deferred (ADR-0085). */
+export const MORE_BY_SEARCH = 'more found by search'
+/** The most deferred tool names a portal's line lists; past it, a count (ADR-0085). */
+export const MORE_NAMES = 40
+
+/**
+ * The one sentence a turn with a portal past its everyday tools gets after the search line
+ * (ADR-0085): the names listed after MORE_BY_SEARCH are deferred too, and Silas searches for one
+ * by its name before saying it can't.
+ */
+export const MORE_LINE = `A portal's tools listed after "${MORE_BY_SEARCH}" are not loaded on this message either. When a request needs one, search for it by that name with ${TOOL_SEARCH.name}, then call it. Never say you can't do it before you have searched.`
+
+/** A portal's deferred tool names for its line: the first MORE_NAMES, then how many more. */
+const moreNames = (names: readonly string[]): string =>
+  names.length <= MORE_NAMES
+    ? names.join(', ')
+    : `${names.slice(0, MORE_NAMES).join(', ')} and ${String(names.length - MORE_NAMES)} more`
+
 /** What Claude gets for a call of a tool the fallback left out (ADR-0058): the portal must be named. */
 export const needsNaming = (portal: string): string =>
   `${portal}'s tools that change something are not on this message, because the message doesn't name ${portal}. Nothing was changed. Don't guess and don't answer from memory: say the change needs ${portal} named, and ask the owner to say it again naming it.`
@@ -481,7 +508,8 @@ export const needsNaming = (portal: string): string =>
  * portal whose tools aren't `attached` (#140) names none and says so, one whose reads are off
  * (`readsOff`, #995) says that, and one that needs setup (#206) names its step instead. A portal
  * whose tools are sent deferred (ADR-0058) names none either, and one line after the portals
- * names every such portal and says to search. It never
+ * names every such portal and says to search. A loaded portal past its everyday tools (ADR-0085)
+ * names its loaded tools, then those found by search, and MORE_LINE follows. It never
  * names the message's door (the door rule names every door alike, #1119), and nothing in it
  * changes from one message to the next, so the cached prefix holds: only a setting, a portal's
  * setup state or a plan turn's named portals changes it.
@@ -519,12 +547,29 @@ export function buildSystem(
     // A plan turn's portal the message doesn't name (#995): its writes, and its reads marked off.
     const off =
       g.readsOff === true ? ` (read ${NOT_ATTACHED})` : cut ? ` (change ${NOT_ATTACHED})` : ''
-    return [`- ${g.name}: ${g.about}: ${names.join(', ')}${off}`]
+    // A portal past its everyday tools (ADR-0085): the loaded ones, then those found by search.
+    const more = new Set(g.more ?? [])
+    const later = names.filter((n) => more.has(n))
+    const loaded = names.filter((n) => !more.has(n))
+    const found = later.length === 0 ? '' : ` (${MORE_BY_SEARCH}: ${moreNames(later)})`
+    return [`- ${g.name}: ${g.about}: ${loaded.join(', ')}${off}${found}`]
   }
   const portals = groups.filter((g) => g.key !== ASSISTANT_PLUGIN).flatMap(lineOf)
   const searched = groups
     .filter((g) => g.deferred === true && isAttached(g.key, attached))
     .filter((g) => offeredTools([g]).length > 0)
+  // A loaded portal past its everyday tools (ADR-0085) gets one sentence after the search line.
+  const partly = groups.some(
+    (g) =>
+      g.deferred !== true &&
+      g.setup === undefined &&
+      isAttached(g.key, attached) &&
+      (g.more?.length ?? 0) > 0,
+  )
+  const search = [
+    ...(searched.length === 0 ? [] : [searchLine(searched)]),
+    ...(partly ? [MORE_LINE] : []),
+  ]
   // Core's own tools belong to no portal, so they get their own list.
   const own = groups.filter((g) => g.key === ASSISTANT_PLUGIN).flatMap(lineOf)
   const portalGroups = groups.filter((g) => g.key !== ASSISTANT_PLUGIN)
@@ -548,7 +593,7 @@ export function buildSystem(
 
 You coach ${o} across the portals of Silas Portals, one for each area of ${o}'s life, and you reach each portal only through its tools:
 ${portals.join('\n')}
-${searched.length === 0 ? '' : `\n${searchLine(searched)}\n`}${own.length === 0 ? '' : `\nYour own tools, apart from the portals:\n${own.join('\n')}\n`}
+${search.length === 0 ? '' : `\n${search.join(' ')}\n`}${own.length === 0 ? '' : `\nYour own tools, apart from the portals:\n${own.join('\n')}\n`}
 How you work:
 ${core.map((r) => '- ' + r).join('\n')}` +
     (settings.voice === ''
@@ -621,18 +666,20 @@ export function strictCost(schema: unknown): { optional: number; unions: number 
  * it, its fields with a default made required where that leaves one. The limits count that
  * schema. A plain tool keeps the contract's own fields: nothing forces an order on it. The
  * plugin host re-checks every input with zod either way.
- * A `deferred` group's tools (ADR-0058) carry `defer_loading`
- * and never get strict mode: on the real model the API refused a list with strict deferred tools
- * ("the compiled grammar is too large", 2026-11-22), and took the same list with strict mode on
- * its loaded tools only. With no group deferred this is the list as it always was.
+ * A `deferred` group's tools (ADR-0058), and a loaded group's `more` (ADR-0085), carry
+ * `defer_loading` in their place in the list and never get strict mode: on the real model the
+ * API refused a list with strict deferred tools ("the compiled grammar is too large",
+ * 2026-11-22), and took the same list with strict mode on its loaded tools only. With nothing
+ * deferred this is the list as it always was.
  */
 export function claudeTools(
   groups: readonly ToolGroup[],
   action: (name: string) => ActionImpl | undefined,
   maxStrict: number = MAX_STRICT_TOOLS,
 ): Anthropic.Tool[] {
+  // A deferred portal's tools, and a loaded portal's past its everyday ones (ADR-0085), in place.
   const later = new Set(
-    groups.filter((g) => g.deferred === true).flatMap((g) => g.tools.map((t) => t.tool)),
+    groups.flatMap((g) => (g.deferred === true ? g.tools.map((t) => t.tool) : (g.more ?? []))),
   )
   const contracts = offeredTools(groups).flatMap((t) => {
     const a = action(t.action)
