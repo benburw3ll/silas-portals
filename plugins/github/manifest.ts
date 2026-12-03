@@ -30,8 +30,6 @@ export const manifest = defineManifest({
   // Kept open on the desktop it may be larger than the console's pane (ADR-0046): a wide list,
   // 760 wide inside the frame's 60 of padding, and tall.
   kept: { width: 820, height: 880 },
-  // One press from the console to the board (#1249): the row's key opens the body on Board.
-  railKey: { label: 'Board', view: 'board' },
   // The portal master (ADR-0025): what it knows, and reads that run without asking. A move on a
   // board asks (ADR-0067). No wants, nudges or automations: it watches and moves what the owner
   // says, and the owner decides what to do about it.

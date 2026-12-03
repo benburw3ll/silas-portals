@@ -4,7 +4,7 @@ import {
   browserHostProblem,
 } from './browser.ts'
 import { isNamedEvent } from './event.ts'
-import { GLANCE_VIEW_ID, sceneProblems, type SceneDeclaration } from './glance.ts'
+import { sceneProblems, type SceneDeclaration } from './glance.ts'
 import type { PortalMaster } from './master.ts'
 import { MAX_NAME_LENGTH, ownerOf, PLUGIN_ID, QUALIFIED_NAME } from './names.ts'
 
@@ -111,14 +111,6 @@ export interface PluginManifest {
    * declares it: `pnpm check` refuses one without.
    */
   sizes?: PortalSizes
-  /**
-   * One key on the portal's row in the console's rail (#1249), the first quick control there
-   * (ADR-0040 point 11): `label` is the key's word, one to twelve characters, and `view` the
-   * view of its body the key opens, an id as a glance view's. A press keeps `view` as the body's
-   * remembered view (`bodyViewKey`) and opens the body, as the row itself does. A body with such
-   * views reads and keeps its view under that key. One key per portal; left out, the row has none.
-   */
-  railKey?: { label: string; view: string }
 }
 
 /** A portal's sizes on the desktop, in logical pixels (ADR-0069, decision 6). */
@@ -176,23 +168,9 @@ export function sizesProblems(sizes: PluginManifest['sizes']): string[] {
 
 /**
  * Where a portal's body keeps the view it last showed (localStorage, one origin for every
- * window): the console's rail key writes it before it opens the body.
+ * window), so a change of view in one window follows in the others.
  */
 export const bodyViewKey = (pluginId: string): string => `silas.${pluginId}.view`
-
-/** Problems with a manifest's `railKey`: a short one-line label and a view id. */
-export function railKeyProblems(railKey: PluginManifest['railKey']): string[] {
-  if (railKey === undefined) return []
-  const problems: string[] = []
-  const { label, view } = railKey
-  if (label.trim() !== label || label.length < 1 || label.length > 12 || /[\r\n]/.test(label)) {
-    problems.push('railKey.label must be one to twelve characters on one line')
-  }
-  if (!GLANCE_VIEW_ID.test(view)) {
-    problems.push(`railKey.view "${view}" must be a view id like "board"`)
-  }
-  return problems
-}
 
 /** A kept body's largest size unless its manifest says more: the console's pane (ADR-0046). */
 export const KEPT_DEFAULT = { width: 656, height: 632 } as const
@@ -286,7 +264,6 @@ export function defineManifest(manifest: PluginManifest): PluginManifest {
     ...sceneProblems(manifest.scene),
     ...keptProblems(manifest.kept),
     ...sizesProblems(manifest.sizes),
-    ...railKeyProblems(manifest.railKey),
     ...browserHostsProblems(manifest.browserHosts ?? []),
     ...browserDrawnHostsProblems(manifest.browserDrawnHosts ?? [], manifest.browserHosts ?? []),
     ...browserActHostsProblems(manifest.browserActHosts ?? [], manifest.browserDrawnHosts ?? []),
