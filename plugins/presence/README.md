@@ -135,7 +135,20 @@ One is a tool for Silas: `presence.status` (#1083), which holds no place, coordi
 
 ## Widget
 
-`ui/index.tsx` (glass): home or away in the header and since when, the pause switch, the away time, "What is kept" (from `presence.kept`: the counts and times, and the newest arrivals and departures) and "Delete everything" behind a confirmation. Its Places card lists the owner's places (label, radius, home) with Change and Delete, and a form to add one: a label, a latitude and longitude, a radius and whether it counts as home. No device address or shared location is ever on screen. It has no daily line yet, so the daily summary holds nothing of it.
+`ui/index.tsx` (glass): home or away in the header and since when, the pause switch, the away time, "What is kept" (from `presence.kept`: the counts and times, the items' reports and moves among them, and the newest arrivals and departures) and "Delete everything" behind a confirmation. Its Places card lists the owner's places (label, radius, home) with Change and Delete, and a form to add one: a label, a latitude and longitude, a radius and whether it counts as home. No device address, shared location or coordinate is ever on screen, and no map link. It has no daily line yet, so the daily summary holds nothing of it.
+
+Find My has two cards ([`docs/design/v1-screens.md`](../../docs/design/v1-screens.md), section 10). Neither polls: each reads its actions on open and on `presence.updated`, and neither offers an automation, nudge or reminder.
+
+- **Items** (`ui/items.tsx`), after Now:
+  - **The phone's line:** where it is by the named places ("At Place A since 14:05", "Left Place A at 09:10" or "Not at a place you named") and "seen 12 min ago". Until it can be followed, the one step it needs with one button: sign in, sign in again, choose the phone, or add a place.
+  - **A row per item:** where it is in the same words and "reported 2 h ago", with Rename in place and Remove, which asks first and says the item's key goes too.
+  - **Steps for blanks:** while the items' sign-in needs a new code, that step with one button stands in place of the list; with no item and no key, "Add items from your export".
+- **Add items** (`ui/add-items.tsx`), the Items card's fold: the exporter's zip or item plists are read in the body (`ui/export-file.ts`: 5 MB a file, 64 KB an entry, 400 entries, XML plists only). It lists the names found, ticked, and sends only the ticked items' names and keys to `presence.importItems`. The file is never sent or kept, and the keys leave the body once added or closed.
+- **Apple** (`ui/apple.tsx`), after Places: a row per sign-in, the phone's and the items', with its state.
+  - Off: Sign in, with the Apple ID and password, then the code, held only in the form.
+  - Signed in: Sign out, which asks first. Under the phone, Choose the phone, which asks Apple for the devices on that press only, and the minutes between pulls; under the items, theirs.
+  - New code needed: Sign in again.
+  - It says when a sign-in waits on a fix to the pinned library, and when the build has no helper.
 
 ## Data
 

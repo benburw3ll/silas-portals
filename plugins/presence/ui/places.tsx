@@ -82,6 +82,9 @@ function inputOf(d: Draft) {
   return parsed.success ? parsed.data : null
 }
 
+/** The add form's Label field: the Items card's "Add a place" step puts the keyboard there. */
+export const PLACE_LABEL_ID = 'presence-place-label'
+
 export function PlacesCard({ offline }: { offline: boolean }) {
   const list = useQuery(places, {})
   const refresh = { invalidates: [places, status, kept] }
@@ -192,6 +195,7 @@ export function PlacesCard({ offline }: { offline: boolean }) {
         }}
       >
         <input
+          id={PLACE_LABEL_ID}
           aria-label="Label"
           placeholder="Label"
           maxLength={40}

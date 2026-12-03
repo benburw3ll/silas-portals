@@ -1,8 +1,9 @@
 // Presence's widget (#508): home or away and since when, the pause switch, the owner's places
 // (#509), what is kept (counts and times from presence.kept, and the arrivals and departures, a
 // place's by its label from presence.places) and "Delete everything" behind a confirmation. Find
-// My (O45): the Apple card (the two sign-ins, ./apple.tsx). No device address, shared location or
-// coordinate is ever here: the portal's answers hold none.
+// My (O45): the Items card (the phone and the items, ./items.tsx) and the Apple card (the two
+// sign-ins, ./apple.tsx), whose steps open each other's parts. No device address, shared
+// location or coordinate is ever here: the portal's answers hold none.
 import { useAction, useConnection, useOwner, useQuery } from '@silas/sdk/react'
 import {
   Button,
@@ -27,6 +28,7 @@ import {
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { AppleCard, useAppleSteps } from './apple.tsx'
+import { ItemsCard } from './items.tsx'
 import { PlacesCard } from './places.tsx'
 
 const line: CSSProperties = { margin: '0 0 8px', color: 'var(--wb-text-secondary)' }
@@ -158,6 +160,7 @@ export default function PresenceWidget() {
           That didn&apos;t work: {failed.message}
         </p>
       )}
+      <ItemsCard offline={offline} steps={steps} />
       <PlacesCard offline={offline} />
       <AppleCard offline={offline} steps={steps} />
       <Card title="What is kept">
@@ -169,6 +172,12 @@ export default function PresenceWidget() {
             <p style={line}>{heldLine('Arrivals and departures', held.data.changes, time)}</p>
             <p style={line}>
               {heldLine('Last shared location (a day at most)', held.data.fix, time)}
+            </p>
+            <p style={line}>
+              {heldLine("Items' last reports (a day at most)", held.data.itemReports, time)}
+            </p>
+            <p style={line}>
+              {heldLine("Items' arrivals and departures", held.data.itemChanges, time)}
             </p>
             {held.data.recent.length === 0 ? null : (
               <ul data-testid="presence-recent" style={{ ...line, paddingLeft: 18 }}>
