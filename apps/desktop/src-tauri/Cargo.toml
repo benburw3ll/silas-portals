@@ -6,7 +6,7 @@ edition = "2024"
 publish = false
 
 [build-dependencies]
-tauri-build = { version = "=2.7.4", features = [] }
+tauri-build = { version = "=2.7.6", features = [] }
 
 [dependencies]
 # The finding box's capture (#505, win/capture.rs): already built here through Tauri.
