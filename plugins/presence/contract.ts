@@ -283,7 +283,8 @@ export const fix = defineAction({
 /** A named event (ADR-0026): the owner entered a named place. Its id only, never its label. */
 export const atPlace = defineEvent({
   topic: 'presence.atPlace',
-  description: 'Sent when a shared location enters one of the named places: its id and when.',
+  description:
+    'Sent when a shared or pulled location enters one of the named places: its id and when.',
   payload: z.object({ placeId: EventId, at: z.iso.datetime() }),
   retain: false,
 })
@@ -291,7 +292,8 @@ export const atPlace = defineEvent({
 /** A named event (ADR-0026): the owner left a named place. */
 export const leftPlace = defineEvent({
   topic: 'presence.leftPlace',
-  description: 'Sent when a shared location leaves one of the named places: its id and when.',
+  description:
+    'Sent when a shared or pulled location leaves one of the named places: its id and when.',
   payload: z.object({ placeId: EventId, at: z.iso.datetime() }),
   retain: false,
 })
