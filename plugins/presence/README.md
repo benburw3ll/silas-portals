@@ -73,6 +73,20 @@ Two Apple sign-ins, `phone` and `items`, each off until the owner signs in from 
 - **Dropped.** A location older than 24 hours, one older than the fix already kept, a device with no location, or a picked device Apple no longer lists.
 - **When it fails.** A session Apple refuses reads `reauth_needed` (above). Any other failure puts the portal in `failing`, naming only its kind, until a pull works, the portal is paused or the account signs out.
 
+### The items
+
+Presence keeps each of the owner's Find My items: its label, its last report, and when it reached or left a named place (`server/items.ts`), for the body and for automations the owner asks Silas for. It keeps them as ADR-0036 says: the last report a day, the arrivals and departures 400 days, never a track.
+
+- **A report** is taken only while the portal is on and not paused (read again before the write), for an item that is there, when it is newer than the one kept and under a day old. It replaces the item's last report.
+- **One report is enough to move an item.** Its place is the one whose radius holds it (the nearest centre when two overlap); a report less sure than that place's radius moves nothing. The report and the move land together, then `presence.itemAtPlace` or `presence.itemLeftPlace` goes out, dated at the report.
+- `presence.items` lists each item's id, label, newest arrival or departure (by the place's id), its last report's time while under a day old, and whether a key is held. Never a coordinate.
+- `presence.renameItem { id, label }` changes the owner's name for it (1 to 40 characters). `presence.removeItem { id }` removes the item, its last report and its arrivals and departures.
+- "Delete everything" empties the reports and the moves, and keeps the items and their labels, which are settings.
+
+No reminder or nudge comes with them: the owner can make an automation from `presence.itemLeftPlace` by asking Silas.
+
+### What the body reads
+
 `presence.findMy` is what the body's Apple card reads: whether the helper is there; for each account its state and whether the pinned library can sign it in; for the phone the picked device's id, the minutes, the newest arrival at or departure from a place (by id), when the last location was taken (under a day old) and pulled, and the last failure's kind; for the items the minutes, the keys held, when the network was last asked and the last failure's kind. Never an Apple ID, a name or a coordinate.
 
 ## Events
@@ -80,21 +94,23 @@ Two Apple sign-ins, `phone` and `items`, each off until the owner signs in from 
 - `presence.state` (retained) `{ home, since }`: home or away and since when. It goes on the bus at the first check after core starts (from the stored arrivals and departures) and on every change. While the portal is paused it stays as it was. An automation reads it as a condition: `{ "latest": "presence.state", "path": "home", "op": "eq", "value": true }`.
 - `presence.arrived` `{ at }` and `presence.left` `{ at }` (not retained): named events for automations and other portals. `presence.state` is sent first, so a condition on it already sees the change.
 - `presence.atPlace` `{ placeId, at }` and `presence.leftPlace` `{ placeId, at }` (not retained): a shared or pulled location entered or left a named place, by its id.
+- `presence.itemAtPlace` `{ itemId, placeId, at }` and `presence.itemLeftPlace` `{ itemId, placeId, at }` (not retained): a Find My item was reported inside a named place, or outside the one it was in, by ids, dated at the report.
 - `presence.updated` `{ at }` (not retained): for the widget, when the state or what is kept changes.
 
-No event, log line or answer holds a device's address, a coordinate or a place's label, only ids, counts, switches and times.
+No event, log line or answer holds a device's address, a coordinate, a place's label or an item's label, only ids, counts, switches and times.
 
 ## Actions
 
 One is a tool for Silas: `presence.status` (#1083), which holds no place, coordinate or device. Every other action is the widget's.
 
 - `presence.status`: home or away, since when, the pause, the away time, the setup step while there is one, and each Apple sign-in's state.
-- `presence.kept`: what is kept: the sightings and the last location fix as a count and their oldest and newest times, never their values; the arrivals and departures, home and places', as a count with their times, and the newest 20 of them (kind, time and place id).
-- `presence.forget`: deletes every sighting, every arrival and departure and the last location fix, and drops `presence.state` from the bus; the devices, the places and the settings stay. The next sighting starts afresh with an arrival.
+- `presence.kept`: what is kept: the sightings, the last location fix and the items' last reports as a count and their oldest and newest times, never their values; the arrivals and departures, home and places' and the items', as a count with their times, and the newest 20 of the owner's (kind, time and place id).
+- `presence.forget`: deletes every sighting, every arrival and departure, the last location fix and the items' reports and moves, and drops `presence.state` from the bus; the devices, the places, the items, the sign-ins and the settings stay. The next sighting starts afresh with an arrival.
 - `presence.setPaused { paused }`, and `presence.setSettings { awayAfterMinutes?, findMyMinutes?, itemsMinutes?, phoneDeviceId? }`, which writes only the settings it is given.
 - `presence.places`, `presence.savePlace { id?, label, lat, lon, radiusM?, home? }` and `presence.deletePlace { id }`.
 - `presence.fix { lat, lon, accuracyM?, live, at }`: internal, above.
 - `presence.appleSignIn { account, appleId, password, code? }`, `presence.appleSignOut { account }`, `presence.appleDevices` and `presence.findMy`: Find My, above. `presence.appleDevices` answers 409 while paused or signed out.
+- `presence.items`, `presence.renameItem { id, label }` and `presence.removeItem { id }`: the items, above.
 
 `presence.kept`, `presence.forget`, `presence.setPaused`, `presence.setSettings`, the three place actions and every Find My action are the owner's alone: not tools, `automatable: false`, and shipped as Never in the portal master, so no automation, nudge or other portal can call them. The widget can.
 
@@ -102,7 +118,7 @@ One is a tool for Silas: `presence.status` (#1083), which holds no place, coordi
 
 - `presence.check`: every minute, above.
 - `presence.findmy`: every minute, pulls the phone when it is due (Find My, above).
-- `presence.prune`: every hour, deletes sightings and the last fix older than 24 hours and arrivals and departures older than 400 days. A prune that fails puts the portal in `failing` until one works, and the check ignores sightings older than 24 hours either way.
+- `presence.prune`: every hour, deletes sightings, the last fix and the items' reports older than 24 hours, and arrivals and departures, the owner's and the items', older than 400 days. A prune that fails puts the portal in `failing` until one works, and the check ignores sightings older than 24 hours either way.
 
 ## Widget
 
@@ -116,6 +132,9 @@ Every table is class `activity` (ADR-0036), with UUIDv7 ids and ISO times (ADR-0
 - `presence_changes`: derived, each arrival and departure, home or a place's (`kind`, `at`, `day`, `place_id`); pruned after 400 days.
 - `presence_fixes`: raw, the last location fix, shared or pulled, one row (`lat`, `lon`, `accuracy_m`, `live`, `place_id`, `taken_at`); pruned 24 hours after it was taken.
 - `presence_places`: the owner's places (`label`, `lat`, `lon`, `radius_m`, `home`), settings kept until deleted.
+- `presence_items`: the owner's Find My items (`label`, `added_at`), settings kept until removed.
+- `presence_item_reports`: raw, each item's last report, one row per item (`item_id`, `lat`, `lon`, `accuracy_m`, `reported_at`, `place_id`); pruned 24 hours after it was reported.
+- `presence_item_changes`: derived, each item's arrival at and departure from a named place (`item_id`, `kind`, `place_id`, `at`, `day`); pruned after 400 days.
 - `presence_settings`: one row, `away_after_minutes` and `paused`; Find My's `find_my_minutes`, `phone_device_id` and `phone_pulled_at`; and whether Apple refused a sign-in (`apple_phone_reauth`, `apple_items_reauth`).
 
 The devices' addresses live only in the secret `presence.devices`, and the Apple sessions only in `presence.apple-phone` and `presence.apple-items`.

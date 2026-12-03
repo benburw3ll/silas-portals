@@ -64,7 +64,7 @@ export const manifest = defineManifest({
           about: "The owner's Find My items: the owner's label for each and when it was added",
           granularity: 'latest',
           class: 'activity',
-          readBy: [],
+          readBy: ['presence.items'],
         },
         {
           name: 'presence_item_reports',
@@ -73,7 +73,7 @@ export const manifest = defineManifest({
             "Each item's last report: coordinates, accuracy and the place it is in, kept a day",
           granularity: 'latest',
           class: 'activity',
-          readBy: ['presence.kept'],
+          readBy: ['presence.kept', 'presence.items'],
         },
         {
           name: 'presence_item_changes',
@@ -81,7 +81,7 @@ export const manifest = defineManifest({
           about: "Each item's arrival at and departure from a named place, with its time and day",
           granularity: 'moment',
           class: 'activity',
-          readBy: ['presence.kept'],
+          readBy: ['presence.kept', 'presence.items'],
         },
       ],
     },
@@ -103,6 +103,9 @@ export const manifest = defineManifest({
       'presence.appleSignOut': 'never',
       'presence.appleDevices': 'never',
       'presence.findMy': 'never',
+      'presence.items': 'never',
+      'presence.renameItem': 'never',
+      'presence.removeItem': 'never',
     },
   }),
   // Off in every home until the owner switches it on (ADR-0036 decision 1).

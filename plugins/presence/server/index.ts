@@ -37,7 +37,10 @@ import {
   forget,
   itemAtPlace,
   itemLeftPlace,
+  items,
   kept,
+  removeItem,
+  renameItem,
   left,
   leftPlace,
   atPlace,
@@ -58,6 +61,7 @@ import { FindMyAsks } from './apple/find-my.ts'
 import { missingHelper, type FindMyHelper } from './apple/helper.ts'
 import { ACCOUNTS, AppleSignIns, REAUTH_STEPS } from './apple/sign-in.ts'
 import { takeFix } from './fixes.ts'
+import * as itemRows from './items.ts'
 import { parseDevices, windowsProbe, type Device, type Probe } from './probe.ts'
 import { changes, fixes, itemChanges, itemReports, places, sightings } from './schema.ts'
 import {
@@ -331,6 +335,8 @@ export function presencePlugin(options: PresenceOptions = {}) {
         ctx.db.delete(sightings).where(lt(sightings.seenAt, iso(now - RAW_KEEP_MS))),
         ctx.db.delete(changes).where(lt(changes.at, iso(now - DERIVED_KEEP_MS))),
         ctx.db.delete(fixes).where(lt(fixes.takenAt, iso(now - RAW_KEEP_MS))),
+        ctx.db.delete(itemReports).where(lt(itemReports.reportedAt, iso(now - RAW_KEEP_MS))),
+        ctx.db.delete(itemChanges).where(lt(itemChanges.at, iso(now - DERIVED_KEEP_MS))),
       ])
       pruneFailed = false
     } catch (err) {
@@ -384,6 +390,9 @@ export function presencePlugin(options: PresenceOptions = {}) {
             ctx.db.delete(sightings),
             ctx.db.delete(changes),
             ctx.db.delete(fixes),
+            // The items are the owner's settings, like the places: only their reports and moves go.
+            ctx.db.delete(itemReports),
+            ctx.db.delete(itemChanges),
           ])
           // The rows are gone first: the retained state goes after them.
           ctx.dropRetained(state)
@@ -492,6 +501,20 @@ export function presencePlugin(options: PresenceOptions = {}) {
       }),
       implement(appleDevices, (_input, ctx) => asks.devices(ctx)),
       implement(findMy, (_input, ctx) => asks.view(ctx, 0)),
+      implement(items, (_input, ctx) => itemRows.itemList(ctx, new Set())),
+      implement(renameItem, ({ id, label }, ctx) =>
+        serial(async () => {
+          await itemRows.renameItem(ctx, id, label)
+          return itemRows.itemList(ctx, new Set())
+        }),
+      ),
+      implement(removeItem, ({ id }, ctx) =>
+        serial(async () => {
+          await itemRows.removeItem(ctx, id)
+          if (!(await paused(ctx))) ctx.emit(updated, { at: ctx.now().toISOString() })
+          return itemRows.itemList(ctx, new Set())
+        }),
+      ),
     ],
     events: [updated, arrived, left, state, atPlace, leftPlace, itemAtPlace, itemLeftPlace],
     jobs: [
@@ -519,7 +542,7 @@ export function presencePlugin(options: PresenceOptions = {}) {
       defineJob({
         name: 'presence.prune',
         description:
-          'Every hour, deletes sightings older than 24 hours and arrivals and departures older than 400 days.',
+          "Every hour, deletes sightings, the last fix and the items' reports older than 24 hours, and arrivals and departures older than 400 days.",
         schedule: '17 * * * *',
         timeoutMs: 60_000,
         run: prune,

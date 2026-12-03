@@ -147,9 +147,9 @@ What each portal keeps, one entry per table (#106, [ADR-0020](adr/0020-data-and-
 | `presence_fixes`        | table | The last location the owner shared or Find My pulled: coordinates, accuracy and the place it is in      |      | latest      | activity | `presence.kept`, `presence.findMy`                    |
 | `presence_places`       | table | The owner's named places: label, centre, radius and whether it counts as home                           |      | latest      | activity | `presence.places`                                     |
 | `presence_settings`     | table | The minutes with no sighting that count as away, whether the portal is paused, and the Find My settings |      | latest      | activity | `presence.status`, `presence.findMy`                  |
-| `presence_items`        | table | The owner's Find My items: the owner's label for each and when it was added                             |      | latest      | activity |                                                       |
-| `presence_item_reports` | table | Each item's last report: coordinates, accuracy and the place it is in, kept a day                       |      | latest      | activity | `presence.kept`                                       |
-| `presence_item_changes` | table | Each item's arrival at and departure from a named place, with its time and day                          |      | moment      | activity | `presence.kept`                                       |
+| `presence_items`        | table | The owner's Find My items: the owner's label for each and when it was added                             |      | latest      | activity | `presence.items`                                      |
+| `presence_item_reports` | table | Each item's last report: coordinates, accuracy and the place it is in, kept a day                       |      | latest      | activity | `presence.kept`, `presence.items`                     |
+| `presence_item_changes` | table | Each item's arrival at and departure from a named place, with its time and day                          |      | moment      | activity | `presence.kept`, `presence.items`                     |
 
 ## Quit That (`quit-that`)
 
