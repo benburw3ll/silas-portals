@@ -198,7 +198,9 @@ export class AppleSignIns {
   /**
    * One helper call inside `ctx.secrets.rotate`: the session `sessionOf` finds in its answer is
    * saved the moment it returns. An answer with no session, or one that comes after a sign-in or
-   * sign-out moved the epoch on, saves nothing. Null when there is no answer to give.
+   * sign-out moved the epoch on, saves nothing. Null when there is no answer to give. A replace
+   * rotation: every answer's session takes the place of the one before it, so the log scrubber
+   * masks only the newest rather than growing with every poll.
    */
   async #rotate<T>(
     ctx: PluginContext,
@@ -209,14 +211,18 @@ export class AppleSignIns {
   ): Promise<T | null> {
     const got: { answer?: T } = {}
     try {
-      await ctx.secrets.rotate(SESSION_SECRETS[account], async (current) => {
-        const answer = await call(current)
-        if (this.#epoch[account] !== epoch) throw new NoSave()
-        got.answer = answer
-        const session = sessionOf(answer)
-        if (session === null) throw new NoSave()
-        return session
-      })
+      await ctx.secrets.rotate(
+        SESSION_SECRETS[account],
+        async (current) => {
+          const answer = await call(current)
+          if (this.#epoch[account] !== epoch) throw new NoSave()
+          got.answer = answer
+          const session = sessionOf(answer)
+          if (session === null) throw new NoSave()
+          return session
+        },
+        { replace: true },
+      )
     } catch (err) {
       if (!(err instanceof NoSave)) throw err
     }
