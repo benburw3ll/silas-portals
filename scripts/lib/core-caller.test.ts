@@ -22,7 +22,7 @@ describe('scanCoreCaller', () => {
     expect(scanCoreCaller('apps/core/test/helpers.ts', "{ kind: 'core' }")).toHaveLength(1)
   })
 
-  it('passes other kinds, comparisons, comments, readonly fields, tests and the allow-list', () => {
+  it('passes other kinds, comparisons, comments, readonly fields and tests', () => {
     const text = [
       "if (caller?.kind === 'core') return",
       "const c = { kind: 'plugin', id: 'core' }",
@@ -35,7 +35,6 @@ describe('scanCoreCaller', () => {
     expect(scanCoreCaller('apps/core/src/zorbulon.ts', text)).toEqual([])
     const caller = "{ kind: 'core', id: 'shell' }"
     for (const file of [
-      'apps/core/src/telegram/location.ts',
       'apps/core/test/zorbulon.test.ts',
       'plugins/zorbulon/test/zorbulon.test.ts',
       'docs/zorbulon.md',
@@ -43,5 +42,7 @@ describe('scanCoreCaller', () => {
       expect(scanCoreCaller(file, caller)).toEqual([])
     }
     expect(scanCoreCaller('apps/core/src/http/routes/actions.ts', caller)).toHaveLength(1)
+    // The Telegram location's hand-off to Presence is gone (#1409): its old file has no pass.
+    expect(scanCoreCaller('apps/core/src/telegram/location.ts', caller)).toHaveLength(1)
   })
 })

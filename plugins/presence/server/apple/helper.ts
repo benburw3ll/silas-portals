@@ -8,13 +8,13 @@
 // text only the helper reads, a device's name is outside text (ADR-0059), a location is a raw
 // reading (ADR-0036 decision 2).
 import { z } from 'zod'
-import { Latitude, Longitude, type ItemKey } from '../../contract.ts'
+import { Latitude, Longitude } from '../../contract.ts'
 
 /**
- * The sign-in a helper request is for, in the helper's own protocol: `phone` is the one Apple
- * sign-in (ADR-0086 decision 6); `items` stays for the items until they are removed (#1409).
+ * The sign-in a helper request is for, in the helper's own protocol: `phone`, the one Apple
+ * sign-in (ADR-0086 decision 6). The helper refuses any other.
  */
-export type AppleAccount = 'phone' | 'items'
+export type AppleAccount = 'phone'
 
 /**
  * Why a request failed:
@@ -71,24 +71,14 @@ const OutsideName = z
       .slice(0, 100),
   )
 
-/** Where something was and when: a raw reading. */
-export const HelperLocation = z.object({
-  lat: Latitude,
-  lon: Longitude,
-  accuracyM: z.number().min(0).max(1_000_000).nullable(),
-  at: z.iso.datetime(),
-})
-export type HelperLocation = z.output<typeof HelperLocation>
-
 export const VersionAnswer = z.object({
   /** The helper's own version. */
   helper: z.string().max(40),
   python: z.string().max(40),
-  /** The pinned libraries' versions; null when one didn't import. */
+  /** The pinned library's version; null when it didn't import. */
   pyicloud: z.string().max(40).nullable(),
-  findmy: z.string().max(40).nullable(),
-  /** Which accounts the pinned libraries can sign in today (ADR-0084 decision 10). */
-  canSignIn: z.object({ phone: z.boolean(), items: z.boolean() }),
+  /** Whether the pinned library can sign in today (ADR-0084 decision 10). */
+  canSignIn: z.object({ phone: z.boolean() }),
 })
 export type VersionAnswer = z.output<typeof VersionAnswer>
 
@@ -137,31 +127,6 @@ export type DevicesAnswer = z.output<typeof DevicesAnswer>
 export const SessionAnswer = z.object({ session: Session })
 export type SessionAnswer = z.output<typeof SessionAnswer>
 
-export const HelperItemReport = z.object({
-  /** The item's id, as the request named it. */
-  id: z.string().min(1).max(64),
-  /** Its newest report; null when the network has none for it. */
-  report: HelperLocation.nullable(),
-  /** Where its key index stands now, when the helper learned it: saved with its key. */
-  aligned: z
-    .object({ at: z.iso.datetime(), index: z.int().min(0).max(10_000_000) })
-    .nullable()
-    .default(null),
-})
-export type HelperItemReport = z.output<typeof HelperItemReport>
-
-export const ItemReportsAnswer = z.object({
-  session: Session,
-  reports: z.array(HelperItemReport).max(64),
-})
-export type ItemReportsAnswer = z.output<typeof ItemReportsAnswer>
-
-/** One item to ask the network about: its id here and its key material. */
-export interface HelperItem {
-  id: string
-  key: ItemKey
-}
-
 /**
  * The helper's requests. Each one rejects with a HelperError and nothing else. A request that
  * holds a session answers the session's new state, which the caller saves with
@@ -199,11 +164,6 @@ export interface FindMyHelper {
   ): Promise<SessionAnswer>
   /** Restores the session and answers it refreshed; reads no device and no location. */
   touch(input: { session: string }, signal?: AbortSignal): Promise<SessionAnswer>
-  /** Each item's newest report from the Find My network, asked with the items account. */
-  itemReports(
-    input: { session: string; items: readonly HelperItem[] },
-    signal?: AbortSignal,
-  ): Promise<ItemReportsAnswer>
   /** Stops the helper if it runs: on a pause and when core stops. Safe to call twice. */
   stop(): Promise<void>
 }
@@ -218,7 +178,6 @@ export function missingHelper(): FindMyHelper {
     devices: missing,
     playSound: missing,
     touch: missing,
-    itemReports: missing,
     stop: () => Promise.resolve(),
   }
 }

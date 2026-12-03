@@ -218,7 +218,7 @@ export async function stageFindMy(out: string): Promise<number> {
     { op: 'selfTest' },
   ])
   // Both answered ok (askStaged fails otherwise); version also says what imported.
-  if (typeof version?.pyicloud !== 'string' || typeof version.findmy !== 'string') {
+  if (typeof version?.pyicloud !== 'string') {
     throw new Error(`The staged helper's libraries didn't load: ${JSON.stringify(version)}`)
   }
   if (selfTest === undefined) throw new Error("The staged helper didn't answer selfTest.")

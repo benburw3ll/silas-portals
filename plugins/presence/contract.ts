@@ -5,7 +5,7 @@
 // from a named device on the home Wi-Fi, found by a search the owner starts, and the Apple
 // sign-in is for one thing: the owner's own devices, listed when the owner looks, each with Play
 // sound. Every action but presence.status is the owner's alone.
-import { defineAction, defineEvent, EventId } from '@silas/sdk'
+import { defineAction, defineEvent } from '@silas/sdk'
 import { z } from 'zod'
 
 /** Minutes with no sighting before the owner counts as away: rides out a sleeping phone. */
@@ -81,22 +81,14 @@ export const MAX_RECENT = 20
 export const Kept = z.object({
   sightings: Held,
   changes: Held,
-  /** The last location fix (#509): one at most. */
-  fix: Held,
-  /** The items' last reports (ADR-0084): one per item at most, a day at most. */
-  itemReports: Held,
-  /** The items' arrivals at and departures from named places, kept 400 days. */
-  itemChanges: Held,
   /**
-   * The newest arrivals and departures themselves (ADR-0036 decision 4), newest first: home and
-   * away, and a named place's (with its id).
+   * The newest arrivals and departures themselves (ADR-0036 decision 4), newest first.
    */
   recent: z
     .array(
       z.object({
-        kind: z.enum(['arrived', 'left', 'atPlace', 'leftPlace']),
+        kind: z.enum(['arrived', 'left']),
         at: z.iso.datetime(),
-        placeId: z.string().nullable(),
       }),
     )
     .max(MAX_RECENT),
@@ -128,7 +120,7 @@ export const forget = defineAction({
   risk: 'delete',
   label: 'Delete everything',
   description:
-    "Deletes every sighting, every arrival and departure, the last location fix and the items' reports and moves, and drops the home state from the bus. Keeps the devices, the places, the items, the sign-ins and the settings. The owner's only.",
+    "Deletes every sighting and every arrival and departure, and drops the home state from the bus. Keeps the named devices, the Apple sign-in and the settings. The owner's only.",
   input: z.object({}),
   output: Kept,
   mutates: true,
@@ -148,9 +140,6 @@ export const setPaused = defineAction({
   automatable: false,
 })
 
-/** Minutes between two asks for the items' reports: never under 15 (ADR-0084 decision 9). */
-export const ItemsMinutes = z.int().min(15).max(60)
-export const DEFAULT_ITEMS_MINUTES = 20
 export const setSettings = defineAction({
   name: 'presence.setSettings',
   label: 'Change the settings',
@@ -160,9 +149,6 @@ export const setSettings = defineAction({
   input: z.object({
     awayAfterMinutes: AwayAfterMinutes.optional().describe(
       'Minutes with no sighting before away, 1 to 180.',
-    ),
-    itemsMinutes: ItemsMinutes.optional().describe(
-      "Minutes between asks for the items' reports, 15 to 60.",
     ),
   }),
   output: Status,
@@ -206,118 +192,9 @@ export const state = defineEvent({
   payload: z.object({ home: z.boolean(), since: z.iso.datetime() }),
 })
 
-/** A place's radius in metres: 50 to 5000, 150 by default. */
-export const RadiusM = z.int().min(50).max(5000)
-export const DEFAULT_RADIUS_M = 150
-export const MAX_PLACES = 50
+/** A latitude and a longitude in degrees, as Apple answers a device's location. */
 export const Latitude = z.number().min(-90).max(90)
 export const Longitude = z.number().min(-180).max(180)
-
-/** One of the owner's named places (#509): the owner's settings, shown only to the owner. */
-export const Place = z.object({
-  id: z.string(),
-  label: z.string().min(1).max(40),
-  lat: Latitude,
-  lon: Longitude,
-  radiusM: RadiusM,
-  home: z.boolean(),
-})
-export type Place = z.output<typeof Place>
-
-export const Places = z.object({ places: z.array(Place).max(MAX_PLACES) })
-
-export const places = defineAction({
-  name: 'presence.places',
-  label: 'Show the places',
-  description:
-    "The owner's named places, each with its label, centre, radius and whether it counts as home. The owner's view only.",
-  input: z.object({}),
-  output: Places,
-  tool: false,
-  automatable: false,
-})
-
-export const savePlace = defineAction({
-  name: 'presence.savePlace',
-  label: 'Save a place',
-  description:
-    "Adds a named place, or changes one by its id: a label, a centre and a radius in metres, and whether it counts as home. The owner's only.",
-  input: z.object({
-    id: z.string().max(64).nullable().default(null).describe('The place to change; null to add.'),
-    label: z
-      .string()
-      .trim()
-      .min(1)
-      .max(40)
-      .describe('What the owner calls it, 1 to 40 characters.'),
-    lat: Latitude.describe('The centre: latitude in degrees.'),
-    lon: Longitude.describe('The centre: longitude in degrees.'),
-    radiusM: RadiusM.default(DEFAULT_RADIUS_M).describe('The radius in metres, 50 to 5000.'),
-    home: z.boolean().default(false).describe('Being there counts as home.'),
-  }),
-  output: Places,
-  mutates: true,
-  tool: false,
-  automatable: false,
-})
-
-export const deletePlace = defineAction({
-  name: 'presence.deletePlace',
-  risk: 'delete',
-  label: 'Delete a place',
-  description:
-    "Deletes one of the owner's named places; its arrivals and departures stay until they age out or everything is deleted. The owner's only.",
-  input: z.object({ id: z.string().max(64).describe('The place to delete.') }),
-  output: Places,
-  mutates: true,
-  tool: false,
-  automatable: false,
-})
-
-/**
- * A location fix the owner shared over Telegram (#509), handed over by core's own code alone
- * (internal, ADR-0036 decision 6). Answers whether it was kept (not while paused or with no
- * place named) and the place it fell in: an id only, never a label or a coordinate.
- */
-export const fix = defineAction({
-  name: 'presence.fix',
-  label: 'Take a location fix',
-  description:
-    "Takes a location the owner shared and answers the named place it is in, if any. Core's own code calls it.",
-  input: z.object({
-    lat: Latitude.describe('Latitude in degrees.'),
-    lon: Longitude.describe('Longitude in degrees.'),
-    accuracyM: z
-      .number()
-      .min(0)
-      .max(100_000)
-      .optional()
-      .describe('How far off it may be, in metres.'),
-    live: z.boolean().describe('A live share (its updates follow), not a single one.'),
-    at: z.iso.datetime().describe('When it was taken.'),
-  }),
-  output: z.object({ kept: z.boolean(), placeId: z.string().nullable() }),
-  mutates: true,
-  internal: true,
-})
-
-/** A named event (ADR-0026): the owner entered a named place. Its id only, never its label. */
-export const atPlace = defineEvent({
-  topic: 'presence.atPlace',
-  description:
-    'Sent when a shared or pulled location enters one of the named places: its id and when.',
-  payload: z.object({ placeId: EventId, at: z.iso.datetime() }),
-  retain: false,
-})
-
-/** A named event (ADR-0026): the owner left a named place. */
-export const leftPlace = defineEvent({
-  topic: 'presence.leftPlace',
-  description:
-    'Sent when a shared or pulled location leaves one of the named places: its id and when.',
-  payload: z.object({ placeId: EventId, at: z.iso.datetime() }),
-  retain: false,
-})
 
 // The search (O46, ADR-0086 decision 2): the owner presses "Find my phone", switches the phone's
 // Wi-Fi off and on, and the device that left and came back is the phone. The other devices'
@@ -503,8 +380,8 @@ export const AppleDevice = z.object({
   /** Within HERE_M of the owner profile's location; null without a location or a profile location. */
   here: z.boolean().nullable(),
   /** For the body's Map link only. */
-  lat: z.number().min(-90).max(90).nullable(),
-  lon: z.number().min(-180).max(180).nullable(),
+  lat: Latitude.nullable(),
+  lon: Longitude.nullable(),
   canSound: z.boolean(),
 })
 export type AppleDevice = z.output<typeof AppleDevice>
@@ -555,164 +432,4 @@ export const playSound = defineAction({
   tool: false,
   automatable: false,
   timeoutMs: 120_000,
-})
-
-/** An arrival at or a departure from a named place, by the place's id. */
-export const PlaceChange = z.object({
-  kind: z.enum(['at', 'left']),
-  placeId: z.string(),
-  at: z.iso.datetime(),
-})
-export type PlaceChange = z.output<typeof PlaceChange>
-
-/** Apple allows 32 items an account; Presence keeps as many. */
-export const MAX_ITEMS = 32
-/** The owner's name for an item, 1 to 40 characters. */
-export const ItemLabel = z.string().trim().min(1).max(40)
-
-export const Item = z.object({
-  id: z.string(),
-  label: z.string(),
-  /** Its newest arrival at or departure from a named place; null before the first. */
-  last: PlaceChange.nullable(),
-  /** When its last report was made, while that is under a day old. */
-  reportedAt: z.iso.datetime().nullable(),
-  /** Whether a key is held for it, so the network is asked about it. */
-  hasKey: z.boolean(),
-})
-export type Item = z.output<typeof Item>
-
-export const Items = z.object({ items: z.array(Item).max(MAX_ITEMS) })
-export type Items = z.output<typeof Items>
-
-export const items = defineAction({
-  name: 'presence.items',
-  label: 'Show the items',
-  description:
-    "The owner's Find My items, each with its label, its last arrival at or departure from a named place by the place's id, and when it last reported. Never a coordinate. The owner's view only.",
-  input: z.object({}),
-  output: Items,
-  tool: false,
-  automatable: false,
-})
-
-export const renameItem = defineAction({
-  name: 'presence.renameItem',
-  label: 'Rename an item',
-  description: "Changes what the owner calls one item. The owner's only.",
-  input: z.object({
-    id: z.string().max(64).describe('The item to rename.'),
-    label: ItemLabel.describe('What the owner calls it, 1 to 40 characters.'),
-  }),
-  output: Items,
-  mutates: true,
-  tool: false,
-  automatable: false,
-})
-
-export const removeItem = defineAction({
-  name: 'presence.removeItem',
-  risk: 'delete',
-  label: 'Remove an item',
-  description:
-    "Removes one item: its row, its last report, its arrivals and departures, and its key. The owner's only.",
-  input: z.object({ id: z.string().max(64).describe('The item to remove.') }),
-  output: Items,
-  mutates: true,
-  tool: false,
-  automatable: false,
-})
-
-/** Standard base64 of `min` to `max` bytes. Checked without Buffer: the body builds these too. */
-const base64Of = (min: number, max: number) =>
-  z
-    .string()
-    .max(Math.ceil(max / 3) * 4)
-    .regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/)
-    .refine((s) => {
-      const bytes = (s.length / 4) * 3 - (s.endsWith('==') ? 2 : s.endsWith('=') ? 1 : 0)
-      return bytes >= min && bytes <= max
-    })
-
-/**
- * One item's key material, as the body reads it from the exporter's item plist (ADR-0084
- * decision 8) and as the secret `presence.item-keys` holds it. Every field is checked: this is
- * the only way a key gets in.
- */
-export const ItemKey = z.object({
-  /** The P-224 private key: the last 28 bytes of the plist's `privateKey.key.data`. */
-  privateKey: base64Of(28, 28).describe('The private key: base64 of 28 bytes.'),
-  /** The plist's `sharedSecret.key.data`. */
-  sharedSecret: base64Of(16, 64).describe('The primary shared secret, base64.'),
-  /** The plist's `secondarySharedSecret.key.data` (or `secureLocationsSharedSecret`). */
-  secondarySharedSecret: base64Of(16, 64).describe('The secondary shared secret, base64.'),
-  /** The plist's `pairingDate`. */
-  pairedAt: z.iso.datetime().describe('When the item was paired.'),
-  /** The plist's `identifier`: the beacon's own id, which tells a second import it is the same. */
-  identifier: z
-    .string()
-    .regex(/^[A-Za-z0-9-]{1,64}$/)
-    .nullable()
-    .describe("The beacon's own id from the export, or null."),
-  /** The plist's `model`, as text the helper passes on; never shown or followed. */
-  model: z
-    .string()
-    .regex(/^[A-Za-z0-9 ,._-]{0,40}$/)
-    .nullable()
-    .describe("The export's model text, or null."),
-  /** The key alignment record, when the export has one: where the item's key index stood. */
-  alignedAt: z.iso.datetime().nullable().describe('When its key index was last seen, or null.'),
-  alignedIndex: z.int().min(0).max(10_000_000).nullable().describe('Its key index then, or null.'),
-})
-export type ItemKey = z.output<typeof ItemKey>
-
-export const importItems = defineAction({
-  name: 'presence.importItems',
-  label: 'Add items from an export',
-  description:
-    "Adds Find My items from the keys the body read out of the owner's export file: the keys go into the portal's encrypted secret and each name becomes an item. An item already held is updated, by its identifier. Answers counts only. The owner's only.",
-  input: z.object({
-    items: z
-      .array(
-        z.object({
-          name: z
-            .string()
-            .max(200)
-            .describe("The item's name from the export: outside text, cut to a label."),
-          key: ItemKey.describe("The item's key material."),
-        }),
-      )
-      .min(1)
-      .max(MAX_ITEMS)
-      .describe('The ticked items, at most 32.'),
-  }),
-  output: z.object({
-    /** Items that are new. */
-    added: z.int().min(0),
-    /** Items already held, whose key was replaced. */
-    updated: z.int().min(0),
-    /** Items with a key held after this import. */
-    held: z.int().min(0),
-  }),
-  mutates: true,
-  tool: false,
-  automatable: false,
-})
-
-/** A named event (ADR-0026): an item's report entered a named place. Ids and a time only. */
-export const itemAtPlace = defineEvent({
-  topic: 'presence.itemAtPlace',
-  description:
-    "Sent when one of the owner's Find My items is reported inside a named place: the item's id, the place's id and when.",
-  payload: z.object({ itemId: EventId, placeId: EventId, at: z.iso.datetime() }),
-  retain: false,
-})
-
-/** A named event (ADR-0026): an item's report left a named place. */
-export const itemLeftPlace = defineEvent({
-  topic: 'presence.itemLeftPlace',
-  description:
-    "Sent when one of the owner's Find My items is reported outside the named place it was in: the item's id, that place's id and when.",
-  payload: z.object({ itemId: EventId, placeId: EventId, at: z.iso.datetime() }),
-  retain: false,
 })

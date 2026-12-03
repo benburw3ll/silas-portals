@@ -51,12 +51,9 @@ const held = (count: number) => ({
 export const KEPT: Kept = {
   sightings: held(4),
   changes: held(2),
-  fix: held(0),
-  itemReports: held(0),
-  itemChanges: held(0),
   recent: [
-    { kind: 'arrived', at: ago(HOUR), placeId: null },
-    { kind: 'left', at: ago(3 * HOUR), placeId: null },
+    { kind: 'arrived', at: ago(HOUR) },
+    { kind: 'left', at: ago(3 * HOUR) },
   ],
 }
 

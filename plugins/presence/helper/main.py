@@ -7,7 +7,7 @@ answers' shapes and the error kinds are plugins/presence/server/apple/helper.ts'
 
 - stdout carries protocol lines only: anything a library prints goes to stderr, and core drops
   stderr unread. Logging is off, so nothing writes an Apple ID, a password, a code, a session, a
-  key, a name or a place there on purpose either.
+  name or a place there on purpose either.
 - The owner's own devices only (ADR-0086 decision 4): the account is asked without its family
   (`with_family=False`), so a family member's device is never listed or played. `devices` asks
   Apple to locate the devices once, when the owner looks; `playSound` plays Apple's sound on one
@@ -84,21 +84,9 @@ from typing import Any  # noqa: E402
 logging.disable(logging.CRITICAL)
 warnings.simplefilter("ignore")
 
-HELPER_VERSION = "1.1.0"
-
-# FindMy.py 0.10.2 can't sign a new account in: its issue 286 is open and the fix (its PR 279)
-# isn't released (ADR-0084 decision 10). Until a release with the fix is pinned, the items'
-# sign-in answers `unsupported` before anything is sent to Apple. Everything below that uses
-# FindMy.py's account is written to its documented API and has never run against Apple.
-ITEMS_SIGN_IN = False
-
-# The items' sign-in also needs Apple's own libraries for the device identity ("anisette"),
-# staged by the build and pinned by hash (ADR-0084 decision 4), never fetched at run time and
-# never from someone else's server. No build stages them yet, so the items answer `unsupported`.
-ANISETTE_LIBS = Path(__file__).resolve().parent.parent / "anisette" / "libs.bin"
+HELPER_VERSION = "1.2.0"
 
 PENDING_SECONDS = 600
-MAX_ITEMS = 64
 MAX_DEVICES = 200
 
 
@@ -127,14 +115,6 @@ def _pyicloud() -> Any:
 
         _imported["pyicloud"] = (pyicloud, exceptions)
     return _imported["pyicloud"]
-
-
-def _findmy() -> Any:
-    if "findmy" not in _imported:
-        import findmy  # noqa: PLC0415
-
-        _imported["findmy"] = findmy
-    return _imported["findmy"]
 
 
 def _version_of(dist: str, load: Any) -> str | None:
@@ -226,8 +206,6 @@ def _let_go(ref: str) -> None:
         return
     if entry.folder is not None:
         _remove(entry.folder)
-    if "account" in entry.state:
-        _close(entry.state["account"])
 
 
 def _refused(ref: str) -> Failure:
@@ -320,23 +298,6 @@ def _phone_kind(err: Exception) -> str:
     return "apple-failed"
 
 
-def _items_kind(err: Exception) -> str:
-    if isinstance(err, Failure):
-        return err.kind
-    if _unreachable(err):
-        return "apple-failed"
-    try:
-        fm = _findmy()
-    except Exception:  # noqa: BLE001
-        return "unsupported"
-    if isinstance(err, (fm.InvalidCredentialsError, fm.UnauthorizedError)):
-        return "apple-refused"
-    # A stored session without a password can't log in again by itself: sign in anew.
-    if isinstance(err, ValueError) and "password" in str(err):
-        return "apple-refused"
-    return "apple-failed"
-
-
 # ---------------------------------------------------------------------------------------------
 # Small checks on what core sent.
 
@@ -350,23 +311,13 @@ def _text(req: dict[str, Any], key: str, low: int, high: int) -> str:
 
 def _account(req: dict[str, Any]) -> str:
     value = req.get("account")
-    if value not in ("phone", "items"):
+    if value != "phone":
         raise _bad()
     return str(value)
 
 
 def _iso(dt: datetime) -> str:
     return dt.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-
-
-def _when(value: Any) -> datetime:
-    if not isinstance(value, str):
-        raise _bad()
-    try:
-        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError as err:
-        raise _bad() from err
-    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
 
 
 def _location(lat: Any, lon: Any, accuracy: Any, at: datetime | None) -> dict[str, Any] | None:
@@ -635,152 +586,6 @@ def phone_touch(session: Any) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------------------------
-# The items account: the Find My network, through FindMy.py. Never run against Apple yet.
-
-
-def _anisette() -> Any:
-    if not ITEMS_SIGN_IN or not ANISETTE_LIBS.is_file():
-        raise Failure("unsupported")
-    return _findmy().LocalAnisetteProvider(libs_path=ANISETTE_LIBS)
-
-
-def _items_session(account: Any) -> str:
-    state = account.to_json()
-    state["account"]["password"] = None  # never kept: the session is the tokens alone
-    return _pack({"v": 1, "kind": "items", "state": state})
-
-
-def _close(account: Any) -> None:
-    try:
-        account._evt_loop.run_until_complete(account.close())  # noqa: SLF001
-    except Exception:  # noqa: BLE001 - closing is best effort
-        pass
-
-
-def items_sign_in(apple_id: str, password: str) -> dict[str, Any]:
-    fm = _findmy()
-    account = fm.AppleAccount(_anisette())
-    state = account.login(apple_id, password)
-    if state == fm.LoginState.REQUIRE_2FA:
-        methods = account.get_2fa_methods()
-        device = [m for m in methods if isinstance(m, fm.SyncTrustedDeviceSecondFactor)]
-        sms = [m for m in methods if isinstance(m, fm.SyncSmsSecondFactor)]
-        method = (device or sms or [None])[0]
-        if method is None:
-            _close(account)
-            raise Failure("unsupported")
-        method.request()
-        # FindMy.py logs in again with the password after the code: it stays for this sign-in.
-        pending = _hold("items", None, account=account, method=method)
-        return {"status": "code_needed", "pending": pending, "sentTo": "device" if device else "sms"}
-    try:
-        if state != fm.LoginState.LOGGED_IN:
-            raise Failure("apple-refused")
-        return {"status": "signed_in", "session": _items_session(account)}
-    finally:
-        _close(account)
-
-
-def items_submit_code(pending: Any, code: str) -> dict[str, Any]:
-    """The same three tries as the phone's. Never run against Apple: the items answer
-    `unsupported` before this while ITEMS_SIGN_IN is off."""
-    ref, entry = _held(pending, "items")
-    fm = _findmy()
-    try:
-        state = entry.state["method"].submit(code)
-    except Exception as err:
-        if _items_kind(err) == "apple-refused":
-            raise _refused(ref) from err
-        raise
-    if state != fm.LoginState.LOGGED_IN:
-        raise _refused(ref)
-    try:
-        return {"session": _items_session(entry.state["account"])}
-    finally:
-        _let_go(ref)
-
-
-def _b64(value: Any, low: int, high: int) -> bytes:
-    if not isinstance(value, str):
-        raise _bad()
-    try:
-        raw = base64.b64decode(value, validate=True)
-    except binascii.Error as err:
-        raise _bad() from err
-    if not low <= len(raw) <= high:
-        raise _bad()
-    return raw
-
-
-def accessory_from_key(key: Any) -> Any:
-    """One item's FindMyAccessory from its key material (contract.ts's ItemKey)."""
-    if not isinstance(key, dict):
-        raise _bad()
-    aligned_at = key.get("alignedAt")
-    aligned_index = key.get("alignedIndex")
-    return _findmy().FindMyAccessory(
-        master_key=_b64(key.get("privateKey"), 28, 28),
-        skn=_b64(key.get("sharedSecret"), 16, 64),
-        sks=_b64(key.get("secondarySharedSecret"), 16, 64),
-        paired_at=_when(key.get("pairedAt")),
-        name=None,
-        model=key.get("model") if isinstance(key.get("model"), str) else None,
-        identifier=key.get("identifier") if isinstance(key.get("identifier"), str) else None,
-        alignment_date=_when(aligned_at) if aligned_at is not None else None,
-        alignment_index=aligned_index if isinstance(aligned_index, int) else None,
-    )
-
-
-def _aligned(accessory: Any, key: dict[str, Any]) -> dict[str, Any] | None:
-    """Where the item's key index stands now, when the fetch moved it; None otherwise."""
-    state = accessory.to_json()
-    date, index = state.get("alignment_date"), state.get("alignment_index")
-    if not isinstance(date, str) or not isinstance(index, int) or not 0 <= index <= 10_000_000:
-        return None
-    at = _iso(datetime.fromisoformat(date))
-    if index == key.get("alignedIndex") and at == key.get("alignedAt"):
-        return None
-    return {"at": at, "index": index}
-
-
-def item_reports(session: Any, items: Any) -> dict[str, Any]:
-    if not isinstance(items, list) or len(items) > MAX_ITEMS:
-        raise _bad()
-    state = _unpack(session, "items").get("state")
-    if not isinstance(state, dict):
-        raise Failure("apple-refused")
-    fm = _findmy()
-    _anisette()  # `unsupported` while the items are off or Apple's libraries aren't staged
-    account = fm.AppleAccount.from_json(state, anisette_libs_path=ANISETTE_LIBS)
-    try:
-        reports: list[dict[str, Any]] = []
-        # One item at a time, never concurrently: the account that polls is the one Apple may lock.
-        for item in items:
-            if not isinstance(item, dict):
-                raise _bad()
-            item_id = item.get("id")
-            if not isinstance(item_id, str) or not 1 <= len(item_id) <= 64:
-                raise _bad()
-            key = item.get("key")
-            try:
-                accessory = accessory_from_key(key)
-            except (ValueError, TypeError):
-                # A key FindMy.py can't use (a shared secret of another length) has no report.
-                reports.append({"id": item_id, "report": None, "aligned": None})
-                continue
-            report = account.fetch_location(accessory)
-            location = None
-            if report is not None:
-                location = _location(
-                    report.latitude, report.longitude, report.horizontal_accuracy, report.timestamp
-                )
-            reports.append({"id": item_id, "report": location, "aligned": _aligned(accessory, key)})
-        return {"session": _items_session(account), "reports": reports}
-    finally:
-        _close(account)
-
-
-# ---------------------------------------------------------------------------------------------
 # version and selfTest: what the helper is made of, offline.
 
 
@@ -789,8 +594,7 @@ def version() -> dict[str, Any]:
         "helper": HELPER_VERSION,
         "python": ".".join(str(part) for part in sys.version_info[:3]),
         "pyicloud": _version_of("pyicloud", _pyicloud),
-        "findmy": _version_of("FindMy", _findmy),
-        "canSignIn": {"phone": True, "items": ITEMS_SIGN_IN},
+        "canSignIn": {"phone": True},
     }
 
 
@@ -999,10 +803,10 @@ def _own_devices_hold() -> bool:
 
 
 def self_test() -> dict[str, Any]:
-    """Proves both libraries load, the phone's error kinds hold, a mistyped code can be typed
-    again, an outage on every phone request reads as one, the list and the sound keep to the
-    account's own devices, and the items' key path works, with synthetic material only. Only with
-    the network off: it sends synthetic sessions down the real paths."""
+    """Proves the library loads, the phone's error kinds hold, a mistyped code can be typed
+    again, an outage on every phone request reads as one, and the list and the sound keep to the
+    account's own devices, with synthetic material only. Only with the network off: it sends
+    synthetic sessions down the real paths."""
     if not OFFLINE:
         raise Failure("unsupported")
     _pyicloud()
@@ -1010,21 +814,7 @@ def self_test() -> dict[str, Any]:
         raise Failure("unsupported")
     if not _outage_holds() or not _own_devices_hold():
         raise Failure("unsupported")
-    key = {
-        "privateKey": base64.b64encode(bytes(range(1, 29))).decode("ascii"),
-        "sharedSecret": base64.b64encode(bytes([2]) * 32).decode("ascii"),
-        "secondarySharedSecret": base64.b64encode(bytes([3]) * 32).decode("ascii"),
-        "pairedAt": "2026-01-01T00:00:00.000Z",
-        "identifier": "00000000-0000-4000-8000-000000000001",
-        "model": None,
-        "alignedAt": None,
-        "alignedIndex": None,
-    }
-    accessory = accessory_from_key(key)
-    derived = accessory.keys_at(1)
-    if len(derived) != 3 or not all(len(k.hashed_adv_key_bytes) == 32 for k in derived):
-        raise Failure("unsupported")
-    return {"pyicloud": True, "findmy": True, "keysDerived": len(derived)}
+    return {"pyicloud": True}
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1041,20 +831,12 @@ def handle(req: dict[str, Any]) -> dict[str, Any]:
         account = _account(req)
         apple_id = _text(req, "appleId", 3, 200)
         password = _text(req, "password", 1, 200)
-        if account == "items":
-            if not ITEMS_SIGN_IN:
-                raise Failure("unsupported")
-            return items_sign_in(apple_id, password)
         return phone_sign_in(apple_id, password)
     if op == "submitCode":
         account = _account(req)
         code = _text(req, "code", 6, 6)
         if not code.isascii() or not code.isdigit():
             raise _bad()
-        if account == "items":
-            if not ITEMS_SIGN_IN:
-                raise Failure("unsupported")
-            return items_submit_code(req.get("pending"), code)
         return phone_submit_code(req.get("pending"), code)
     if op == "devices":
         return phone_devices(req.get("session"))
@@ -1062,8 +844,6 @@ def handle(req: dict[str, Any]) -> dict[str, Any]:
         return phone_play_sound(req.get("session"), req.get("deviceId"))
     if op == "touch":
         return phone_touch(req.get("session"))
-    if op == "itemReports":
-        return item_reports(req.get("session"), req.get("items"))
     raise _bad()
 
 
@@ -1078,8 +858,7 @@ def answer(line: str) -> dict[str, Any]:
     try:
         return {"id": req["id"], "ok": True, "answer": handle(req)}
     except Exception as err:  # noqa: BLE001 - every failure answers its kind, and nothing else
-        items = req.get("op") == "itemReports" or req.get("account") == "items"
-        return {"id": req["id"], "ok": False, "error": (_items_kind if items else _phone_kind)(err)}
+        return {"id": req["id"], "ok": False, "error": _phone_kind(err)}
 
 
 def _sweep() -> None:

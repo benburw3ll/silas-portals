@@ -11,7 +11,6 @@ import type { Plans } from '../confirm/plan.ts'
 import { ConfirmService } from '../confirm/service.ts'
 import type { Consent } from '../consent/consent.ts'
 import type { Db } from '../db/client.ts'
-import type { EventBus } from '../events/bus.ts'
 import type { Logger } from '../log.ts'
 import type { MemoryStore } from '../memory/store.ts'
 import type { PluginHost } from '../plugins/host.ts'
@@ -23,7 +22,6 @@ import type { PluginCommands } from './commands.ts'
 import { TelegramDispatch, type AlertButtons } from './dispatch.ts'
 import { FakeTelegramClient } from './fake-client.ts'
 import { TelegramJournal } from './journal.ts'
-import { TelegramLocations } from './location.ts'
 import { TelegramService } from './service.ts'
 import { TelegramStore } from './store.ts'
 import { ProposalTelegram } from './proposals.ts'
@@ -69,8 +67,6 @@ export function createTelegram(deps: {
   automations?: { door: AutomationsDoor; timeZone: () => string }
   /** The owner's findings (#505), which "Clunky:" and /finding save. */
   findings?: FindingsStore
-  /** Core's bus, for `core.locationShared` (#509); none in a test that doesn't need it. */
-  bus?: EventBus
   /** Counts the owner's Run and Cancel on held calls per action (#515). */
   trust?: Pick<MayTrust, 'answered'>
   /** The chats' open plans (ADR-0050, #1002): a Telegram chat's list, its Save and its Cancel. */
@@ -123,13 +119,6 @@ export function createTelegram(deps: {
     // Every update and how far it got, with the action calls it made (#202).
     journal: new TelegramJournal(deps.db),
     host: deps.host,
-    // The owner's own location goes to the presence portal's internal action (#509).
-    locations: new TelegramLocations({
-      host: deps.host,
-      bus: deps.bus ?? null,
-      log: deps.log,
-      ...now,
-    }),
     dispatch: new TelegramDispatch({
       client,
       assistant: deps.assistant,

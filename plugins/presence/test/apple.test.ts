@@ -205,10 +205,7 @@ describe('the Apple sign-in', () => {
     // The phone pull is gone: no job, no setting and no read of it.
     expect(plugin.jobs.map((j) => j.name)).not.toContain('presence.phonePull')
     expect(plugin.actions.map((a) => a.contract.name)).not.toContain('presence.findMy')
-    expect(Object.keys(setSettings.input.shape).sort()).toEqual([
-      'awayAfterMinutes',
-      'itemsMinutes',
-    ])
+    expect(Object.keys(setSettings.input.shape)).toEqual(['awayAfterMinutes'])
     expect(plugin.jobs.find((j) => j.name === 'presence.appleTouch')).toMatchObject({
       schedule: '23 4 * * *',
     })

@@ -1,8 +1,6 @@
 # The Find My helper's direct pins (ADR-0084 decision 4). After changing one, run
 # `node scripts/findmy-lock.ts` to write requirements.lock, every package with its hash.
-# Phone account: Find Devices through pyicloud.
+# The owner's Apple devices: Find Devices through pyicloud.
 pyicloud==2026.11.2
-# Items account: the Find My network through FindMy.py (its new sign-in waits on a release).
-FindMy==0.10.2
 # 51.0.0 was under 3 days old on 2026-12-02.
 cryptography==50.0.2

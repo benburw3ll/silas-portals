@@ -136,9 +136,6 @@ describe('the Presence portal', () => {
     expect(left).toEqual({
       sightings: empty,
       changes: empty,
-      fix: empty,
-      itemReports: empty,
-      itemChanges: empty,
       recent: [],
     })
     expect(h.dropped).toEqual(['presence.state'])

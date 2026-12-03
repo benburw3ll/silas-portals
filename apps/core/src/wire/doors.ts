@@ -134,7 +134,6 @@ export function wireDoors(
         findings: brain.findings,
         // /memory and "forget …" (#152).
         memory: brain.memory,
-        bus,
         trust,
         plans,
         turns,

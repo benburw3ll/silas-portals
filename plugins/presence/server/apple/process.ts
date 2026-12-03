@@ -22,7 +22,6 @@ import {
   CodeAnswer,
   DevicesAnswer,
   HelperError,
-  ItemReportsAnswer,
   SessionAnswer,
   SignInAnswer,
   VersionAnswer,
@@ -53,8 +52,7 @@ export interface HelperPaths {
   script: string
 }
 
-export type HelperOp =
-  'version' | 'signIn' | 'submitCode' | 'devices' | 'playSound' | 'touch' | 'itemReports'
+export type HelperOp = 'version' | 'signIn' | 'submitCode' | 'devices' | 'playSound' | 'touch'
 
 /** Python's switches: isolated (no user site, no PYTHON* variables), no bytecode, UTF-8 pipes. */
 export const PYTHON_FLAGS: readonly string[] = ['-I', '-B', '-X', 'utf8']
@@ -71,10 +69,7 @@ export const HELPER_TIMEOUTS: Readonly<Record<HelperOp, number>> = {
   devices: 90_000,
   playSound: 60_000,
   touch: 60_000,
-  itemReports: 60_000,
 }
-/** itemReports asks for one item at a time: each one adds this much to its timeout. */
-export const PER_ITEM_MS = 20_000
 export const IDLE_MS = 10 * 60_000
 /** How long `stop()` waits for the helper to end and its temp folder to go. */
 const STOP_WAIT_MS = 5_000
@@ -248,21 +243,6 @@ class ProcessHelper implements FindMyHelper {
   touch(input: Parameters<FindMyHelper['touch']>[0], signal?: AbortSignal): Promise<SessionAnswer> {
     const { session } = input
     return this.#request('touch', { session }, SessionAnswer, signal)
-  }
-
-  itemReports(
-    input: Parameters<FindMyHelper['itemReports']>[0],
-    signal?: AbortSignal,
-  ): Promise<ItemReportsAnswer> {
-    const items = input.items.map(({ id, key }) => ({ id, key }))
-    const timeout = this.#timeouts.itemReports + PER_ITEM_MS * items.length
-    return this.#request(
-      'itemReports',
-      { session: input.session, items },
-      ItemReportsAnswer,
-      signal,
-      timeout,
-    )
   }
 
   /** Kills the helper, then waits a little for it to end and its temp folder to go. */

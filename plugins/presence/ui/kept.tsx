@@ -64,8 +64,7 @@ export function KeptCard({ data, offline }: { data: Status | undefined; offline:
         {what}: <Num>{h.count}</Num>, <Num>{when(h.oldest)}</Num> to <Num>{when(h.newest)}</Num>.
       </>
     )
-  // Home's arrivals and departures; a named place's went with the places.
-  const recent = (held.data?.recent ?? []).filter((r) => r.kind === 'arrived' || r.kind === 'left')
+  const recent = held.data?.recent ?? []
   const devices = data?.devices ?? []
 
   return (

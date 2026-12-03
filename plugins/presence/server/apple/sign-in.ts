@@ -4,10 +4,9 @@
 // minutes, three codes at most, while the half-done sign-in waits in memory. Only the session is
 // kept: the secret `presence.apple-phone`, saved inside `ctx.secrets.rotate` the moment the helper
 // returns it, so a call that throws saves nothing. A session Apple refuses later is deleted, and
-// the sign-in reads `reauth` with the time it ended until the owner signs in again. The items'
-// session (`presence.apple-items`) stays readable here for their poll until #1409 removes them; no
-// action signs it in any more. A log line names the account kind and the outcome, never the Apple
-// ID, the password, the code or the session.
+// the sign-in reads `reauth` with the time it ended until the owner signs in again. A log line
+// names the account kind and the outcome, never the Apple ID, the password, the code or the
+// session.
 import { ActionError, type PluginContext } from '@silas/sdk'
 import type { z } from 'zod'
 import {
@@ -27,10 +26,9 @@ import {
   type VersionAnswer,
 } from './helper.ts'
 
-/** Each account's session, a secret (short name): `presence.apple-phone`, `presence.apple-items`. */
+/** The sign-in's session, a secret (short name): `presence.apple-phone`. */
 export const SESSION_SECRETS = {
   phone: 'apple-phone',
-  items: 'apple-items',
 } as const satisfies Record<AppleAccount, string>
 
 /** How long a sign-in waits for its code. */
@@ -55,17 +53,14 @@ function stepOf(input: Input): Step {
 }
 
 /**
- * What a sign-in, a sign-out or Apple's refusal writes for an account: whether Apple refused its
- * session and, for the phone's, since when it has been held and when Apple ended it.
+ * What a sign-in, a sign-out or Apple's refusal writes: whether Apple refused the session, since
+ * when it has been held and when Apple ended it.
  */
-const reauth = (account: AppleAccount, on: boolean, at: string | null): Partial<Settings> =>
-  account === 'phone'
-    ? {
-        applePhoneReauth: on,
-        appleSince: on || at === null ? null : at,
-        appleEndedAt: on ? at : null,
-      }
-    : { appleItemsReauth: on }
+const reauth = (on: boolean, at: string | null): Partial<Settings> => ({
+  applePhoneReauth: on,
+  appleSince: on || at === null ? null : at,
+  appleEndedAt: on ? at : null,
+})
 
 /** What the owner is told when the helper failed: its kind, cut to the answer's few words. */
 const failureOf = (kind: HelperErrorKind): SignInFailure =>
@@ -83,7 +78,7 @@ export class AppleSignIns {
     { pending: string; sentTo: 'device' | 'sms'; expires: number; refused: number }
   >()
   /** Moved on by each sign-in, sign-out and refusal: a call that began before one saves nothing. */
-  readonly #epoch: Record<AppleAccount, number> = { phone: 0, items: 0 }
+  readonly #epoch: Record<AppleAccount, number> = { phone: 0 }
   /** Sign-in steps and session calls running now. */
   #running = 0
   /** A sign-out asked for the helper to stop, and it hasn't yet: something waited on it. */
@@ -112,8 +107,7 @@ export class AppleSignIns {
   /** An account's state: signed in while its session is held; else whether Apple refused it. */
   async state(ctx: PluginContext, account: AppleAccount, s: Settings): Promise<AppleState> {
     if (await ctx.secrets.has(SESSION_SECRETS[account])) return 'signed-in'
-    const refused = account === 'phone' ? s.applePhoneReauth : s.appleItemsReauth
-    return refused ? 'reauth' : 'off'
+    return s.applePhoneReauth ? 'reauth' : 'off'
   }
 
   /**
@@ -242,7 +236,7 @@ export class AppleSignIns {
     this.#epoch[account]++
     this.#attempts.delete(account)
     await ctx.secrets.delete(SESSION_SECRETS[account])
-    await saveSettings(ctx, reauth(account, false, null))
+    await saveSettings(ctx, reauth(false, null))
     ctx.log.info({ account, outcome: 'signed_out' }, 'presence Apple signed out')
     this.#stopWanted = true
     await this.#stopWhenIdle(ctx)
@@ -343,7 +337,7 @@ export class AppleSignIns {
 
   async #signedIn(ctx: PluginContext, account: AppleAccount): Promise<void> {
     this.#epoch[account]++
-    await saveSettings(ctx, reauth(account, false, ctx.now().toISOString()))
+    await saveSettings(ctx, reauth(false, ctx.now().toISOString()))
     ctx.log.info({ account, outcome: 'signed_in' }, 'presence Apple signed in')
   }
 
@@ -353,7 +347,7 @@ export class AppleSignIns {
     this.#epoch[account]++
     await ctx.secrets.delete(SESSION_SECRETS[account])
     const at = ctx.now().toISOString()
-    await saveSettings(ctx, reauth(account, true, at))
+    await saveSettings(ctx, reauth(true, at))
     ctx.log.warn({ account, outcome: 'refused' }, 'presence Apple session refused')
     // The body's Apple row reads it again: unless paused, when nothing is sent.
     if (!(await isPaused(ctx))) ctx.emit(updated, { at })

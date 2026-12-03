@@ -25,8 +25,7 @@ const VERSION = {
   helper: '1.0.0',
   python: '3.13.0',
   pyicloud: '0.0.0',
-  findmy: '0.0.0',
-  canSignIn: { phone: true, items: false },
+  canSignIn: { phone: true },
 }
 const DEVICES = {
   session: 'session-2',
