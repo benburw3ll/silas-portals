@@ -554,8 +554,10 @@ export function presencePlugin(options: PresenceOptions = {}) {
         schedule: '* * * * *',
         catchUp: false,
         quiet: true,
-        // The helper's own timeouts end a request first.
-        timeoutMs: 3 * MINUTE_MS,
+        // The helper's own timeouts end a request first, also when the pull waits behind a
+        // sign-in in the helper's queue. Behind a long ask for many items it fails once as
+        // `timeout` and is asked again a minute later.
+        timeoutMs: 5 * MINUTE_MS,
         run: (ctx) => asks.pullPhone(ctx),
       }),
       defineJob({
@@ -566,8 +568,9 @@ export function presencePlugin(options: PresenceOptions = {}) {
         catchUp: false,
         quiet: true,
         // Longer than the helper's own limit for the most items (its minute, plus PER_ITEM_MS
-        // for each), with a minute to spare, so the helper ends a slow ask first.
-        timeoutMs: 60_000 + PER_ITEM_MS * MAX_ITEMS + 60_000,
+        // for each), with four minutes to spare for a sign-in or a pull ahead of it in the
+        // helper's queue, so the helper ends a slow ask first.
+        timeoutMs: 60_000 + PER_ITEM_MS * MAX_ITEMS + 4 * MINUTE_MS,
         run: (ctx) => asks.pollItems(ctx),
       }),
       defineJob({
