@@ -226,6 +226,22 @@ describe('meal.check with a date', () => {
   })
 })
 
+describe('meal.check with a date and several foods (#1389)', () => {
+  it('ticks them all on the day already ended, in its one record', async () => {
+    const s = await setup()
+    await s.run('meal.end_day')
+    const input = { items: ['oats', 'eggs', 'pizza'], date: WED }
+    expect(await s.run('meal.check', input)).toEqual({
+      ok: true,
+      result:
+        "Ticked for Wed 2026-03-04: Oats (1 cup) ('oats'), Eggs (3) ('eggs'). Nothing due on Wed 2026-03-04 matches 'pizza'.",
+    })
+    const done = (await s.day(WED)).foods.filter((x) => x.done).map((x) => x.item)
+    expect(done).toEqual(expect.arrayContaining(['Oats (1 cup)', 'Eggs (3)']))
+    expect(await s.records(WED)).toHaveLength(1)
+  })
+})
+
 describe('a record as a list', () => {
   const record = {
     perfect: false,

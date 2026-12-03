@@ -40,18 +40,26 @@ export function listOfRecord(record: unknown) {
   }
 }
 
+/** An item of a day's list: `full` is "Folder: text" for a food in a folder, else its text. */
+interface DayItem {
+  id: string
+  text: string
+  full: string
+  done: boolean
+}
+
 /**
- * The item of a day's list some words name, as /check finds one: named exactly (a folder's food
- * also as "Folder: text"), else the first that contains the words.
+ * The items of a day's list some words may name: the one named exactly (a folder's food also as
+ * "Folder: text"), else those with that text, else those that contain the words.
  */
-export function findInDay(
+export function matchesInDay(
   list: {
     foods: readonly { id: string; item: string; folder: string | null; done: boolean }[]
     pins: readonly { id: string; item: string; done: boolean }[]
   },
   words: string,
-): { id: string; text: string; done: boolean } | undefined {
-  const entries = [
+): DayItem[] {
+  const entries: DayItem[] = [
     ...list.foods.map((f) => ({
       id: f.id,
       text: f.item,
@@ -64,5 +72,13 @@ export function findInDay(
     e.full === e.text ? [e.text] : [e.text, e.full],
   )
   const q = words.toLowerCase()
-  return exact.find((e) => e.full.toLowerCase() === q) ?? exact[0] ?? part[0]
+  const named = exact.find((e) => e.full.toLowerCase() === q)
+  if (named !== undefined) return [named]
+  return exact.length > 0 ? exact : part
 }
+
+/** The item of a day's list some words name, as /check finds one: the first they may name. */
+export const findInDay = (
+  list: Parameters<typeof matchesInDay>[0],
+  words: string,
+): DayItem | undefined => matchesInDay(list, words)[0]

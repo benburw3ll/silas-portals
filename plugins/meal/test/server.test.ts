@@ -732,6 +732,45 @@ describe('writing', () => {
     })
   })
 
+  it('ticks several foods in one call, and names what it could not tick (#1389)', async () => {
+    const s = await setup()
+    const f = s.make()
+    const a = s.action('meal.check')
+    const run = async (input: object) => await a.run(a.contract.input.parse(input), f.ctx)
+    const ticked = () => f.emitted.filter((e) => e.topic === 'meal.checked')
+    expect(await run({ items: ['oats', 'eggs', 'chick'] })).toEqual({
+      ok: true,
+      result:
+        "Ticked for Wed 2026-03-04: Oats (1 cup) ('oats'), Eggs (3) ('eggs'), Chicken (6 oz) ('chick').",
+    })
+    expect(ticked()).toHaveLength(3)
+    const d = await s.dash()
+    for (const text of ['Oats (1 cup)', 'Eggs (3)', 'Chicken (6 oz)'])
+      expect(cell(d, text, 'Wed')?.done).toBe(true)
+
+    // One of three matches nothing, one more than one food: the rest still goes.
+    await s.run('meal.change_plan', {
+      changes: [
+        { op: 'add_item', text: 'Toast (2)' },
+        { op: 'add_item', text: 'Toast with jam' },
+        { op: 'add_item', text: 'Water (2 l)' },
+      ],
+    })
+    expect(await run({ items: ['water', 'pizza', 'toast', 'eggs'] })).toEqual({
+      ok: true,
+      result:
+        "Ticked for Wed 2026-03-04: Water (2 l) ('water'). Already ticked for Wed 2026-03-04: Eggs (3). " +
+        "Nothing due on Wed 2026-03-04 matches 'pizza'. " +
+        "'toast' matches more than one food, so none was ticked: Toast (2), Toast with jam.",
+    })
+    expect(ticked()).toHaveLength(4)
+    await expect(run({ items: ['pizza'] })).rejects.toMatchObject({ code: 'no_match' })
+    expect(a.contract.input.safeParse({}).success).toBe(false)
+    expect(await a.describe?.({ items: ['eggs', 'water'] }, f.ctx)).toBe(
+      'Tick Meal 1: Eggs (3), Water (2 l)',
+    )
+  })
+
   it('toggles any cell of the week from the widget, keeping unticked cells as v0.1', async () => {
     const s = await setup()
     const eggs = row(await s.dash(), 'Eggs (3)').id

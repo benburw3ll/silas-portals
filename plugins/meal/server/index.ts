@@ -64,7 +64,7 @@ import {
 import { failDaysWords, MEAL_NEXT_VIEW, nextFood } from '../glance.ts'
 import { manifest } from '../manifest.ts'
 import { active, dailyLine } from './daily.ts'
-import { findInDay, listOfRecord, recordIndex } from './day.ts'
+import { findInDay, listOfRecord, matchesInDay, recordIndex } from './day.ts'
 import { applyChanges, changesLine } from './change.ts'
 import {
   HISTORY_FILE,
@@ -260,6 +260,12 @@ const withIds = (plan: Plan): PlanWithIds => ({
     start: p.start ?? null,
   })),
 })
+
+/** The foods a meal.check names, by the words given: its item, its items, or both. */
+const foodsOf = (i: { item?: string | undefined; items?: string[] | undefined }): string[] => [
+  ...(i.item === undefined ? [] : [i.item]),
+  ...(i.items ?? []),
+]
 
 /** The want that names the cheat meal's weekday: a setting, never a goal to meet. */
 const CHEAT_DAY = 'cheatDay'
@@ -523,27 +529,44 @@ export function mealPlugin() {
         .map((r) => [r.item, { done: r.done, checkedAt: r.checkedAt }]),
     )
 
-  /**
-   * Ticks or unticks an item, and sends meal.checked when it's one of the plan's and its tick
-   * changed (ticking a ticked item again sends nothing).
-   */
-  const setTick = async (ctx: PluginContext, day: Day, item: string, done: boolean) => {
-    const [before] = await ctx.db
-      .select({ done: checks.done })
-      .from(checks)
-      .where(and(eq(checks.day, day), eq(checks.item, item)))
-    const checkedAt = done ? localSeconds(ctx.now(), ctx.owner().timeZone) : null
-    await ctx.db
+  /** The write of an item's tick in the week, built so it can go in a batch. */
+  const tickWrite = (
+    ctx: PluginContext,
+    tick: { day: Day; item: string; done: boolean; checkedAt: string | null },
+  ) =>
+    ctx.db
       .insert(checks)
-      .values({ day, item, done, checkedAt })
-      .onConflictDoUpdate({ target: [checks.day, checks.item], set: { done, checkedAt } })
-    if ((before?.done === true) === done) return
+      .values(tick)
+      .onConflictDoUpdate({
+        target: [checks.day, checks.item],
+        set: { done: tick.done, checkedAt: tick.checkedAt },
+      })
+
+  /**
+   * Ticks or unticks items, all in one write, and sends meal.checked for each that is one of the
+   * plan's and whose tick changed (ticking a ticked item again sends nothing).
+   */
+  const setTicks = async (
+    ctx: PluginContext,
+    day: Day,
+    items: readonly string[],
+    done: boolean,
+  ) => {
+    const before = tickMap(await readTicks(ctx), day)
+    const checkedAt = done ? localSeconds(ctx.now(), ctx.owner().timeZone) : null
+    await ctx.db.batch(items.map((item) => tickWrite(ctx, { day, item, done, checkedAt })))
+    const turned = items.filter((item) => (before.get(item)?.done === true) !== done)
+    if (turned.length === 0) return
     const plan = await readPlan(ctx)
-    const pinned = plan.pins.some((p) => p.id === item)
-    if (pinned || plan.foods.some((f) => f.id === item)) {
-      ctx.emit(checked, { itemId: item, day, done, pinned, at: ctx.now().toISOString() })
+    for (const item of turned) {
+      const pinned = plan.pins.some((p) => p.id === item)
+      if (pinned || plan.foods.some((f) => f.id === item)) {
+        ctx.emit(checked, { itemId: item, day, done, pinned, at: ctx.now().toISOString() })
+      }
     }
   }
+  const setTick = (ctx: PluginContext, day: Day, item: string, done: boolean) =>
+    setTicks(ctx, day, [item], done)
 
   const readPerfect = async (ctx: PluginContext): Promise<string[]> =>
     (await ctx.db.select().from(perfect).orderBy(asc(perfect.date))).map((r) => r.date)
@@ -835,35 +858,47 @@ export function mealPlugin() {
   }
 
   /**
-   * Ticks or unticks one item on a meal day (meal.tick, meal.check with a date). The day in
+   * Ticks or unticks items on a meal day (meal.tick, meal.check with a date or a list). The day in
    * progress: the week's tick, as the list's circle sets it. A day already ended: its record, with
    * the counts and the perfect day worked out again, and the perfect days with it, in one batch;
    * a day nobody logged gets its record here, and its meal_training row moves into it. A day of
    * the week in progress keeps the week's tick in step, so the week's export says the same.
    */
-  async function tickDayNow(ctx: PluginContext, date: string, id: string, done: boolean) {
+  async function tickDayNow(
+    ctx: PluginContext,
+    date: string,
+    ids: readonly string[],
+    done: boolean,
+  ) {
     const s = await readState(ctx)
     const today = dayDate(s.week, s.cur)
     reachable(date, today, s.cur)
     if (date === today) {
-      await setTick(ctx, s.cur, id, done)
+      await setTicks(ctx, s.cur, ids, done)
       await saveState(ctx, s)
       return
     }
     const { ended, record, kept } = await pastRecord(ctx, s, date)
-    const index = recordIndex(id)
     const at = localSeconds(ctx.now(), ctx.owner().timeZone)
-    const next = index === null ? null : recordWithTick(record, index, done, at)
-    const item = index === null ? undefined : itemsIn(record)[index]
-    if (next === null || item === undefined) {
-      throw new ActionError('not_found', `No such item on ${weekdayOf(date)} ${date}.`, 404)
-    }
-    // The same food on the plan now, for the week's own tick.
     const plan = mondayOf(date) === s.week ? await readPlan(ctx) : EMPTY_PLAN
-    const now =
-      item.group === PINS
-        ? plan.pins.find((p) => p.name === item.item)?.id
-        : plan.foods.find((x) => (x.folder ?? '') === item.group && x.text === item.item)?.id
+    let next: Record<string, unknown> = {}
+    /** The same foods on the plan now, for the week's own ticks. */
+    const now: string[] = []
+    for (const [n, id] of ids.entries()) {
+      const index = recordIndex(id)
+      const ticked =
+        index === null ? null : recordWithTick(n === 0 ? record : next, index, done, at)
+      const item = index === null ? undefined : itemsIn(record)[index]
+      if (ticked === null || item === undefined) {
+        throw new ActionError('not_found', `No such item on ${weekdayOf(date)} ${date}.`, 404)
+      }
+      next = ticked
+      const same =
+        item.group === PINS
+          ? plan.pins.find((p) => p.name === item.item)
+          : plan.foods.find((x) => (x.folder ?? '') === item.group && x.text === item.item)
+      if (same !== undefined) now.push(same.id)
+    }
     const checkedAt = done ? at : null
     await ctx.db.batch([
       ended === undefined
@@ -873,16 +908,9 @@ export function mealPlugin() {
         ? ctx.db.insert(perfect).values({ date }).onConflictDoNothing()
         : ctx.db.delete(perfect).where(eq(perfect.date, date)),
       ...(kept === undefined ? [] : [ctx.db.delete(training).where(eq(training.date, date))]),
-      ...(now === undefined
-        ? []
-        : [
-            ctx.db
-              .insert(checks)
-              .values({ day: weekdayOf(date), item: now, done, checkedAt })
-              .onConflictDoUpdate({ target: [checks.day, checks.item], set: { done, checkedAt } }),
-          ]),
+      ...now.map((item) => tickWrite(ctx, { day: weekdayOf(date), item, done, checkedAt })),
     ])
-    ctx.log.info({ done, late: ended === undefined }, 'past day ticked')
+    ctx.log.info({ done, items: ids.length, late: ended === undefined }, 'past day ticked')
   }
 
   // Per core process: a day's ticks one at a time. A past day's tick is worked out from the
@@ -890,8 +918,13 @@ export function mealPlugin() {
   // build on the same record and the later write would undo the earlier tick, or a day nobody
   // logged would get two records.
   let ticking: Promise<unknown> = Promise.resolve()
-  const tickDay = (ctx: PluginContext, date: string, id: string, done: boolean): Promise<void> => {
-    const run = ticking.then(() => tickDayNow(ctx, date, id, done))
+  const tickDay = (
+    ctx: PluginContext,
+    date: string,
+    ids: readonly string[],
+    done: boolean,
+  ): Promise<void> => {
+    const run = ticking.then(() => tickDayNow(ctx, date, ids, done))
     ticking = run.catch(() => undefined)
     return run
   }
@@ -906,8 +939,46 @@ export function mealPlugin() {
       throw new ActionError('no_match', `No item matching '${words}' due on ${on}.`, 404)
     }
     if (hit.done) return `${hit.text} was already ticked for ${on}; nothing changed.`
-    await tickDay(ctx, date, hit.id, true)
+    await tickDay(ctx, date, [hit.id], true)
     return `Ticked ${hit.text} for ${on}.`
+  }
+
+  /**
+   * Several foods at once (meal.check with `items`, #1389), on the day in progress or `date`: each
+   * food whose words fit it alone is ticked, all in one write, and the rest are named by the
+   * words given, so a miss never stops the others. Refused when no words fit a food.
+   */
+  async function checkMany(
+    ctx: PluginContext,
+    words: readonly string[],
+    date: string | undefined,
+  ): Promise<string> {
+    const view = await dayView(ctx, date)
+    const on = `${view.day} ${view.date}`
+    const ticked = new Map<string, string>()
+    const already: string[] = []
+    const missed: string[] = []
+    for (const said of words) {
+      const hits = matchesInDay(view, said)
+      const [hit] = hits
+      if (hit === undefined) missed.push(`Nothing due on ${on} matches '${said}'.`)
+      else if (hits.length > 1) {
+        missed.push(
+          `'${said}' matches more than one food, so none was ticked: ${hits.map((h) => h.full).join(', ')}.`,
+        )
+      } else if (hit.done) already.push(hit.text)
+      else ticked.set(hit.id, `${hit.text} ('${said}')`)
+    }
+    if (ticked.size === 0 && already.length === 0) {
+      throw new ActionError('no_match', missed.join(' '), 404)
+    }
+    if (ticked.size > 0) await tickDay(ctx, view.date, [...ticked.keys()], true)
+    ctx.log.info({ ticked: ticked.size, missed: missed.length }, 'items checked')
+    return [
+      ...(ticked.size > 0 ? [`Ticked for ${on}: ${[...ticked.values()].join(', ')}.`] : []),
+      ...(already.length > 0 ? [`Already ticked for ${on}: ${already.join(', ')}.`] : []),
+      ...missed,
+    ].join(' ')
   }
 
   async function endTheDay(ctx: PluginContext): Promise<string> {
@@ -1356,9 +1427,13 @@ export function mealPlugin() {
 
       implement(
         check,
-        async ({ item, date }, ctx) => {
+        async ({ item, items, date }, ctx) => {
           const result =
-            date === undefined ? await checkText(ctx, item) : await checkOn(ctx, date, item)
+            item === undefined || items !== undefined
+              ? await checkMany(ctx, foodsOf({ item, items }), date)
+              : date === undefined
+                ? await checkText(ctx, item)
+                : await checkOn(ctx, date, item)
           await changed(ctx)
           // The training question is about today: a tick put on a past day doesn't raise it.
           const ask = date === undefined ? await trainingAsk(ctx) : null
@@ -1367,10 +1442,12 @@ export function mealPlugin() {
         // A held tick in words (#1117): "Tick Meal 2: Rice (1 cup)", as /check would find it; one
         // on a past day names the day and keeps the owner's words (its list isn't read here).
         {
-          describe: async ({ item, date }, ctx) =>
-            date === undefined
-              ? `Tick ${await dueName(ctx, item)}`
-              : `Tick ${item} on ${weekdayOf(date)} ${date}`,
+          describe: async ({ item, items, date }, ctx) => {
+            const words = foodsOf({ item, items })
+            if (date !== undefined) return `Tick ${words.join(', ')} on ${weekdayOf(date)} ${date}`
+            const names = await Promise.all(words.map((w) => dueName(ctx, w)))
+            return `Tick ${names.join(', ')}`
+          },
         },
       ),
 
@@ -1641,7 +1718,7 @@ export function mealPlugin() {
       implement(dayAction, async ({ date }, ctx) => await dayView(ctx, date)),
 
       implement(tickAction, async ({ date, id, done }, ctx) => {
-        await tickDay(ctx, date, id, done)
+        await tickDay(ctx, date, [id], done)
         await changed(ctx)
         return await dayView(ctx, date)
       }),
