@@ -306,7 +306,9 @@ export function presencePlugin(options: PresenceOptions = {}) {
     sweptMinute = minute
     let found: { seen: string[]; moved: Device[] }
     try {
-      found = namedAmong(await probe.sweep(ctx.signal), devices)
+      // The named devices' stored addresses say which adapter is the home network's.
+      const stored = devices.flatMap((d) => (d.ip === null ? [] : [d.ip]))
+      found = namedAmong(await probe.sweep(ctx.signal, stored), devices)
     } catch (err) {
       // The usual look worked: a sweep that didn't is no failed check.
       ctx.log.warn({ error: errorName(err) }, 'presence sweep failed')

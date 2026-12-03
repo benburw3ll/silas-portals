@@ -2,7 +2,7 @@
 // for a minute, Play sound only for an id from that list, and the daily touch that keeps the
 // session. Nothing of a device reaches a log line or an event. Devices A, B and C at latitude 0
 // and longitude 0 or near it; the fake helper only.
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   appleDevices,
   appleSignIn,
@@ -12,6 +12,7 @@ import {
   setSettings,
   status,
 } from '../contract.ts'
+import { REUSE_MS } from '../server/apple/devices.ts'
 import { SESSION_SECRETS } from '../server/apple/sign-in.ts'
 import { settings } from '../server/schema.ts'
 import { fakeDevice } from './fake-helper.ts'
@@ -68,6 +69,24 @@ describe("the owner's Apple devices", () => {
     const bare = await signedIn({ point: null })
     const list = await bare.call(appleDevices, {})
     expect(list.devices.map((d) => d.here)).toEqual([null, null, null])
+  })
+
+  it('drops the held list when its minute is up, and Play sound still takes a listed id', async () => {
+    const h = await signedIn()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await h.call(appleDevices, {}, T0)
+      expect(reads(h)).toBe(1)
+      // The names and coordinates don't outstay the minute in core's memory: the same clock
+      // reading asks the helper again once the timer has run.
+      vi.advanceTimersByTime(REUSE_MS)
+      await h.call(appleDevices, {}, T0)
+      expect(reads(h)).toBe(2)
+      vi.advanceTimersByTime(REUSE_MS)
+      expect(await h.call(playSound, { deviceId: 'device-a' }, T0)).toEqual({ ok: true })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('answers the empty list, asking nothing, while signed out or paused, and a failure by its kind', async () => {

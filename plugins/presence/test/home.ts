@@ -38,8 +38,11 @@ export class FakeProbe implements Probe {
     if (this.fail) throw new Error(`Command failed: ping -n 1 -w 500 ${IP} (${MAC})`)
     return this.here ? devices.map((d) => d.id) : []
   }
-  sweep(): Promise<Neighbour[]> {
+  /** What each sweep was told to prefer: the check's sweep names the stored addresses. */
+  readonly preferred: (readonly string[] | undefined)[] = []
+  sweep(_signal?: AbortSignal, prefer?: readonly string[]): Promise<Neighbour[]> {
     this.sweeps++
+    this.preferred.push(prefer)
     if (this.sweepFail) {
       return Promise.reject(new Error(`Command failed: arp -a -N ${IP} (${MAC})`))
     }

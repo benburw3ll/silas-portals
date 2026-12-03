@@ -1,9 +1,10 @@
 // The owner's Apple devices (#1406, ADR-0086 decisions 4 to 6): the list read only when the
 // owner looks, Play sound only on the owner's press, and the daily touch that keeps the sign-in's
 // session fresh. Nothing of a device is kept: not in the database, a log line or an event. The
-// last good list is held in memory for a minute so a second look asks Apple nothing, and dropped
-// on a pause, a sign-out, a new sign-in and when Apple ends the session. The ids of the last list
-// stay (no name, no coordinate) so Play sound refuses any other id before the helper is asked.
+// last good list is held in memory for a minute so a second look asks Apple nothing: a timer
+// drops it when the minute is up, and a pause, a sign-out, a new sign-in or Apple ending the
+// session drops it sooner. The ids of the last list stay (no name, no coordinate) so Play sound
+// refuses any other id before the helper is asked.
 import { ActionError, type PluginContext } from '@silas/sdk'
 import {
   HERE_M,
@@ -69,6 +70,8 @@ export class AppleDeviceReads {
   readonly #d: AppleDevicesDeps
   /** The last good list and when it was read; in memory only, for REUSE_MS. */
   #last: { at: number; answer: AppleDevices } | null = null
+  /** Drops #last when its minute is up, so names and coordinates never outstay it. */
+  #expiry: ReturnType<typeof setTimeout> | null = null
   /** The ids in the last list this process read: the only ones Play sound takes. */
   #ids: ReadonlySet<string> = new Set()
   #sounding = false
@@ -79,8 +82,26 @@ export class AppleDeviceReads {
 
   /** Drops the held list and its ids: on a pause, a sign-out, a sign-in and Apple's refusal. */
   clear(): void {
-    this.#last = null
+    this.#drop()
     this.#ids = new Set()
+  }
+
+  /** Drops the held list (not the ids Play sound checks) and its timer. */
+  #drop(): void {
+    this.#last = null
+    if (this.#expiry !== null) clearTimeout(this.#expiry)
+    this.#expiry = null
+  }
+
+  /** Holds a list for REUSE_MS: a timer that never keeps core running drops it after. */
+  #hold(last: { at: number; answer: AppleDevices }): void {
+    this.#drop()
+    this.#last = last
+    const timer = setTimeout(() => {
+      if (this.#last === last) this.#drop()
+    }, REUSE_MS)
+    timer.unref()
+    this.#expiry = timer
   }
 
   /** `presence.appleDevices`: the account's own devices, asked only when called. */
@@ -93,7 +114,7 @@ export class AppleDeviceReads {
     const now = ctx.now().getTime()
     const last = this.#last
     if (!fresh && last !== null && now >= last.at && now - last.at < REUSE_MS) return last.answer
-    this.#last = null
+    this.#drop()
     let answer
     try {
       answer = await this.#d.signIns.useSession(ctx, 'phone', (session) =>
@@ -117,7 +138,7 @@ export class AppleDeviceReads {
       .slice(0, MAX_APPLE_DEVICES)
       .map((d) => ({ ...d, here: hereOf(d, home) }))
     const result: AppleDevices = { devices, readAt: ctx.now().toISOString(), failed: null }
-    this.#last = { at: now, answer: result }
+    this.#hold({ at: now, answer: result })
     this.#ids = new Set(devices.map((d) => d.id))
     // A count only: never a name, an id or a coordinate.
     ctx.log.info({ outcome: 'listed', devices: devices.length }, 'presence Apple devices listed')

@@ -97,28 +97,61 @@ describe('the probe', () => {
     await expect(probe.look([], new AbortController().signal)).rejects.toThrow(ProbeError)
   })
 
+  // The hub's home network must be a private range (RFC 1918), so these adapters use made-up
+  // private addresses; the public ones are documentation ranges (RFC 5737).
+  const v4 = (address: string, netmask: string, internal = false): NetworkInterfaceInfo => ({
+    address,
+    netmask,
+    family: 'IPv4',
+    mac: '00:00:00:00:00:00',
+    internal,
+    cidr: null,
+  })
+
   it("sweeps the home adapter's network, never wider than its /24, and skips virtual and link-local ones", () => {
-    const v4 = (address: string, netmask: string, internal = false): NetworkInterfaceInfo => ({
-      address,
-      netmask,
-      family: 'IPv4',
-      mac: '00:00:00:00:00:00',
-      internal,
-      cidr: null,
-    })
     const net = hubNetwork({
       'Loopback Pseudo-Interface 1': [v4('127.0.0.1', '255.0.0.0', true)],
-      'vEthernet (WSL)': [v4('198.51.100.1', '255.255.255.0')],
+      'vEthernet (WSL)': [v4('172.20.0.1', '255.255.255.0')],
       'Ethernet 2': [v4('169.254.0.9', '255.255.0.0')],
-      'Wi-Fi': [v4('192.0.2.2', '255.255.0.0')],
+      'Wi-Fi': [v4('10.20.0.2', '255.255.0.0')],
     })
-    expect(net?.own).toBe('192.0.2.2')
+    expect(net?.own).toBe('10.20.0.2')
     // The /16 narrowed to the /24: 254 hosts but the hub's own; no network or broadcast address.
     expect(net?.targets).toHaveLength(253)
-    expect(net?.targets).not.toContain('192.0.2.2')
-    expect(net?.targets[0]).toBe('192.0.2.1')
-    expect(net?.targets.at(-1)).toBe('192.0.2.254')
-    expect(hubNetwork({ 'vEthernet (WSL)': [v4('198.51.100.1', '255.255.255.0')] })).toBeNull()
+    expect(net?.targets).not.toContain('10.20.0.2')
+    expect(net?.targets[0]).toBe('10.20.0.1')
+    expect(net?.targets.at(-1)).toBe('10.20.0.254')
+    expect(hubNetwork({ 'vEthernet (WSL)': [v4('172.20.0.1', '255.255.255.0')] })).toBeNull()
+  })
+
+  it('skips a one-address VPN adapter listed first, and sweeps the home adapter', () => {
+    // A plain-named VPN link that would rank first: skipped, not the end of the pick.
+    const net = hubNetwork({
+      'Ethernet 3': [v4('192.168.200.7', '255.255.255.255')],
+      'Wi-Fi': [v4('10.20.0.2', '255.255.255.0')],
+    })
+    expect(net?.own).toBe('10.20.0.2')
+  })
+
+  it('sweeps nothing on a machine with only public or shared addresses', () => {
+    expect(
+      hubNetwork({
+        Ethernet: [v4('203.0.113.5', '255.255.255.0')],
+        Cellular: [v4('100.64.1.2', '255.192.0.0')],
+      }),
+    ).toBeNull()
+  })
+
+  it("prefers the adapter whose /24 holds a named device's stored address over the order", () => {
+    const adapters = {
+      'Ethernet 3': [v4('192.168.200.7', '255.255.255.0')],
+      'Wi-Fi': [v4('10.20.0.2', '255.255.255.0')],
+    }
+    // The owner's first search has no stored address: the range's rank decides.
+    expect(hubNetwork(adapters)?.own).toBe('192.168.200.7')
+    expect(hubNetwork(adapters, ['10.20.0.40'])?.own).toBe('10.20.0.2')
+    // An address that isn't a plain one is no preference.
+    expect(hubNetwork(adapters, ['10.20.0.040'])?.own).toBe('192.168.200.7')
   })
 
   it('sweeps with one send and one table read, and keeps only devices on that network', async () => {
@@ -137,27 +170,25 @@ describe('the probe', () => {
       ran.push({ file, args })
       return Promise.resolve({ code: 0, stdout: table })
     }
+    // The table's documentation addresses, as the hub's network (hubNetwork picks it above).
+    const targets = Array.from({ length: 254 }, (_, i) => `192.0.2.${String(i + 1)}`).filter(
+      (ip) => ip !== '192.0.2.2',
+    )
+    const preferred: (readonly string[])[] = []
     const probe = windowsProbe(run, () => 'SYS', {
-      network: () =>
-        hubNetwork({
-          'Wi-Fi': [
-            {
-              address: '192.0.2.2',
-              netmask: '255.255.255.0',
-              family: 'IPv4',
-              mac: '00:00:00:00:00:00',
-              internal: false,
-              cidr: null,
-            },
-          ],
-        }),
+      network: (prefer) => {
+        preferred.push(prefer)
+        return { own: '192.0.2.2', targets }
+      },
       send: (from, targets) => {
         sent.push({ from, count: targets.length })
         return Promise.resolve()
       },
       settleMs: 0,
     })
-    const neighbours = (await probe.sweep?.(new AbortController().signal)) ?? []
+    const neighbours = (await probe.sweep?.(new AbortController().signal, ['192.0.2.10'])) ?? []
+    // The addresses the check named reach the adapter pick.
+    expect(preferred).toEqual([['192.0.2.10']])
     expect(sent).toEqual([{ from: '192.0.2.2', count: 253 }])
     expect(ran.map((r) => [r.file.replaceAll('\\', '/'), r.args])).toEqual([
       ['SYS/ARP.EXE', ['-a', '-N', '192.0.2.2']],

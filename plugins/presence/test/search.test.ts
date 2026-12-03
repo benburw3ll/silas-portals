@@ -126,6 +126,8 @@ describe("the check's sweep", () => {
     h.probe.neighbours = [ROUTER, { mac: MAC, ip: NEW_IP }, TV]
     await h.run('presence.check', T0)
     expect(h.probe.sweeps).toBe(1)
+    // It tells the sweep the stored address, so the home network's adapter is the one asked.
+    expect(h.probe.preferred).toEqual([[IP]])
     expect(await h.call(status, {})).toMatchObject({
       home: true,
       devices: [{ id: 'Device A', seenAt: T0.toISOString() }],

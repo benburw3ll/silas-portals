@@ -43,9 +43,10 @@ export interface Probe {
    * Makes every address of the hub's own network answer once, then reads that network's table:
    * each device there, in memory only, the hub's own, broadcast and multicast entries left out.
    * Empty when the hub is on no such network. A probe without one never sweeps. Throws a
-   * ProbeError when it can't look.
+   * ProbeError when it can't look. `prefer`: the named devices' stored addresses; an adapter
+   * whose /24 holds one is the home network, ahead of any other (hubNetwork).
    */
-  sweep?(signal: AbortSignal): Promise<Neighbour[]>
+  sweep?(signal: AbortSignal, prefer?: readonly string[]): Promise<Neighbour[]>
 }
 
 /** The probe couldn't look. Its message names no address or command line. */
@@ -151,38 +152,50 @@ const maskBits = (mask: string): number =>
   mask
     .split('.')
     .reduce((bits, octet) => bits + Number(octet).toString(2).replaceAll('0', '').length, 0)
-/** Home networks first: 192.168/16, then 10/8, then 172.16/12, then any other. */
-const rank = (ip: string): number => {
+/**
+ * A private range's rank (RFC 1918), home networks first: 192.168/16, then 10/8, then 172.16/12.
+ * Null for any other address: a public one, a carrier's shared range (100.64/10), link-local.
+ */
+const rank = (ip: string): number | null => {
   const [a = 0, b = 0] = ip.split('.').map(Number)
   if (a === 192 && b === 168) return 0
   if (a === 10) return 1
   if (a === 172 && b >= 16 && b <= 31) return 2
-  return 3
+  return null
 }
 
+/** The /24 an address is in, as a number. */
+const slash24 = (ip: string): number => Math.floor(asNumber(ip) / 256)
+
 /**
- * The network the sweep asks: the hub's first IPv4 adapter that is no loopback, link-local or
- * virtual one (a home network's range first), narrowed to the /24 its address is in when the
- * adapter's own network is wider. Null when there is none.
+ * The network the sweep asks (ADR-0086 decision 3): the hub's own home network only. An adapter
+ * is skipped, never picked, when it is a loopback, virtual or tunnel one by its name, or its
+ * address isn't in a private range, or its mask is longer than /30 (a VPN's one-address link has
+ * no other host). Of the rest, one whose /24 holds a `prefer` address (a named device's stored
+ * one) comes first, then by the private range's rank, then in the adapters' order. The pick is
+ * narrowed to the /24 its address is in when the adapter's own network is wider. Null when no
+ * adapter is left.
  */
 export function hubNetwork(
   interfaces: NodeJS.Dict<NetworkInterfaceInfo[]> = networkInterfaces(),
+  prefer: readonly string[] = [],
 ): HubNetwork | null {
-  const candidates: NetworkInterfaceInfo[] = []
+  const home = new Set(prefer.filter((ip) => IPV4.test(ip)).map(slash24))
+  const candidates: { info: NetworkInterfaceInfo; order: number }[] = []
   for (const [name, infos] of Object.entries(interfaces)) {
     if (infos === undefined || VIRTUAL.test(name)) continue
     for (const info of infos) {
       if (info.family !== 'IPv4' || info.internal) continue
       if (!IPV4.test(info.address) || !IPV4.test(info.netmask)) continue
-      if (info.address.startsWith('169.254.')) continue
-      candidates.push(info)
+      const ranked = rank(info.address)
+      if (ranked === null || maskBits(info.netmask) > 30) continue
+      candidates.push({ info, order: (home.has(slash24(info.address)) ? 0 : 3) + ranked })
     }
   }
-  const pick = candidates.sort((a, b) => rank(a.address) - rank(b.address))[0]
+  // A stable sort: candidates of the same order keep the adapters' order.
+  const pick = candidates.sort((a, b) => a.order - b.order)[0]?.info
   if (pick === undefined) return null
   const bits = Math.max(maskBits(pick.netmask), 24)
-  // A /31 or /32 has no other host to ask.
-  if (bits > 30) return null
   const size = 2 ** (32 - bits)
   const own = asNumber(pick.address)
   const first = own - (own % size)
@@ -327,7 +340,7 @@ export const SETTLE_MS = 2_000
 
 /** What the Windows probe's sweep is made of; tests pass fakes, so nothing is sent. */
 export interface SweepParts {
-  network?: () => HubNetwork | null
+  network?: (prefer: readonly string[]) => HubNetwork | null
   send?: Send
   settleMs?: number
 }
@@ -338,13 +351,13 @@ export function windowsProbe(
   systemDir: () => string = system32,
   parts: SweepParts = {},
 ): Probe {
-  const network = parts.network ?? (() => hubNetwork())
+  const network = parts.network ?? ((prefer) => hubNetwork(networkInterfaces(), prefer))
   const send = parts.send ?? sendEmpty
   const settleMs = parts.settleMs ?? SETTLE_MS
   return {
-    sweep: async (signal) => {
+    sweep: async (signal, prefer = []) => {
       const dir = systemDir()
-      const net = network()
+      const net = network(prefer)
       if (net === null) return []
       await send(net.own, net.targets, signal)
       await delay(settleMs, undefined, { signal })
