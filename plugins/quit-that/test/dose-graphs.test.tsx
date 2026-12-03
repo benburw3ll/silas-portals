@@ -162,7 +162,7 @@ function show(names: string[], page: WidgetPage = { page: false }) {
 
 const openGraphs = async (name: string) => {
   await userEvent.click(await screen.findByRole('button', { name: new RegExp(`^${name}: `) }))
-  await userEvent.click(screen.getByRole('button', { name: `Graphs for ${name}` }))
+  await userEvent.click(await screen.findByRole('button', { name: `Graphs for ${name}` }))
   const view = await screen.findByRole('region', { name: `Graphs for ${name}` })
   await within(view).findByTestId('graph-bars')
   return view

@@ -898,8 +898,8 @@ export const logDose = defineAction({
 export const SettleResult = z.object({
   ...DayAfter,
   lookupId: z.number().int(),
-  /** What the answer did: logged, cancelled, or nothing (it was answered or expired before). */
-  outcome: z.enum(['logged', 'cancelled', 'unchanged']),
+  /** What the answer did: logged, cancelled, looking it up again, or nothing (answered before). */
+  outcome: z.enum(['logged', 'cancelled', 'looking', 'unchanged']),
   /** One sentence on it. */
   message: z.string(),
   product: z.string(),
@@ -913,14 +913,16 @@ export const settleDose = defineAction({
   name: 'quit-that.settleDose',
   label: 'Answer a waiting dose',
   description:
-    'Quit That: answers a dose that waits for the owner\'s OK (from quit-that.logDose or the lookups in quit-that.habits): "log" logs it once, with the figure found or the owner\'s own figure; "cancel" logs nothing. For the owner\'s typed "yes", "no" or figure after a confirm message; a figure is only ever the owner\'s.',
+    'Quit That: answers a dose that waits for the owner\'s OK (from quit-that.logDose or the lookups in quit-that.habits): "log" logs it once, with the figure found or the owner\'s own figure; "cancel" logs nothing; "again" looks a failed one up again, when the owner asks. For the owner\'s typed "yes", "no" or figure after a confirm message; a figure is only ever the owner\'s.',
   input: z.object({
     lookup: z
       .number()
       .int()
       .min(1)
       .describe('The waiting dose, by its id (quit-that.logDose or quit-that.habits).'),
-    answer: z.enum(['log', 'cancel']).describe('"log" to log it, "cancel" to log nothing.'),
+    answer: z
+      .enum(['log', 'cancel', 'again'])
+      .describe('"log" to log it, "cancel" to log nothing, "again" to look a failed one up again.'),
     dose: DoseValue.optional().describe(
       "The owner's own dose for one, in the habit's unit, instead of the figure found.",
     ),

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Quit That in the grown console (#469, #1303): the rows on the left and the picked habit's graphs
-// open beside them, and the pane's "Graphs" control that grows the console. A mock core with three
-// invented habits; Habit C has no entries.
+// open beside them, and the pane, which the frame's Expand grows and a card's chart opens. A mock
+// core with three invented habits; Habit C has no entries.
 import { cleanup, render, screen, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { CoreClient } from '@silas/sdk/client'
@@ -112,8 +112,6 @@ describe('the graphs beside the habits in the grown console', () => {
       within(list).getByRole('button', { name: new RegExp(`^${name}:`) })
     expect(row('Habit A').getAttribute('aria-current')).toBe('true')
     expect(row('Habit B').getAttribute('aria-current')).toBeNull()
-    // The graphs are open already: no "Graphs" control in the grown console.
-    expect(screen.queryByRole('button', { name: 'Graphs for every habit' })).toBeNull()
 
     const a = await within(board).findByRole('region', { name: 'Habit A' })
     expect(await within(a).findByTestId('graph-bars')).toBeTruthy()
@@ -126,7 +124,7 @@ describe('the graphs beside the habits in the grown console', () => {
       [...compare.querySelectorAll('path[data-habit]')].map((p) => p.getAttribute('data-habit')),
     ).toEqual(['Habit A', 'Habit B', 'Habit C'])
 
-    // A row's click picks its habit and opens its card, with no Graphs button in it.
+    // A row's click picks its habit and opens its card, with no second way to its graphs in it.
     await userEvent.click(row('Habit B'))
     const b = await within(board).findByRole('region', { name: 'Habit B' })
     expect(await within(b).findByTestId('graph-bars')).toBeTruthy()
@@ -157,18 +155,23 @@ describe('the graphs beside the habits in the grown console', () => {
 })
 
 describe('the ring body', () => {
-  it('has a "Graphs" control that asks for the page', async () => {
+  it('grows with the frame’s own Expand, and has no graphs button over the rows', async () => {
     const popOut = vi.fn()
     show({ page: false, popOut })
     await screen.findByRole('list', { name: 'Habits' })
-    await userEvent.click(screen.getByRole('button', { name: 'Graphs for every habit' }))
+    expect(screen.queryByRole('button', { name: /graphs/i })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Expand' }))
     expect(popOut).toHaveBeenCalledOnce()
     expect(screen.queryByTestId('graphs-board')).toBeNull()
   })
 
-  it('leaves the control out when the frame offers no page (window mode)', async () => {
+  it('shows the last 30 days on a habit’s card, and nothing for one with no entries', async () => {
     show({ page: false })
-    await screen.findByRole('list', { name: 'Habits' })
-    expect(screen.queryByRole('button', { name: 'Graphs for every habit' })).toBeNull()
+    await userEvent.click(await screen.findByRole('button', { name: /^Habit A:/ }))
+    const chart = await screen.findByRole('button', { name: 'Graphs for Habit A' })
+    expect(within(chart).getByTestId('graph-strip').children).toHaveLength(30)
+    await userEvent.click(screen.getByRole('button', { name: /^Habit C:/ }))
+    expect(await screen.findAllByRole('button', { name: 'I want one' })).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: 'Graphs for Habit C' })).toBeNull()
   })
 })
