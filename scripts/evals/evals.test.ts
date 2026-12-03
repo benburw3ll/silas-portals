@@ -35,6 +35,8 @@ describe('scenarios', () => {
   it('picks by id or feature, and refuses a name that is neither', () => {
     expect(pick([]).length).toBe(SCENARIOS.length)
     expect(pick(['weight-log']).map((s) => s.id)).toEqual(['weight-log'])
+    // A portal scenario loads with the rest: the rule on leaving home (#1410).
+    expect(pick(['automation-away-lights-off']).map((s) => s.feature)).toEqual(['automations'])
     expect(pick(['refusal']).every((s) => s.feature === 'refusal')).toBe(true)
     expect(() => pick(['no-such-thing'])).toThrow(/no-such-thing/)
   })

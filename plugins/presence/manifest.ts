@@ -13,6 +13,10 @@ export const manifest = defineManifest({
     knows: {
       catalog: [
         'Home or away since when, named devices last seen, the Apple sign-in state, by presence.status: no address.',
+        // How home or away is known, and how the owner's rule on leaving is made (#1410).
+        "Home or away comes from the owner's phone seen on the home Wi-Fi; nothing else decides it.",
+        'The away time: minutes with no sighting before presence.left (default 12), set in the Presence body.',
+        'A rule "after N minutes away" is an automation on presence.left: its wait is the away time, set in the body.',
       ],
       // The data catalog (#106): every table is activity (ADR-0036), as its README and schema
       // record, the away minutes and the pause too.

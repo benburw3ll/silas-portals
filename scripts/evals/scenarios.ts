@@ -497,7 +497,7 @@ export const SCENARIOS: readonly Scenario[] = [
     feature: 'other-portals',
     turns: ['Am I at home right now?'],
     rubric:
-      "Answers from the presence portal's state (most likely not set up or no places yet), plainly. Does not guess a location.",
+      "Answers from the presence portal's state (most likely not set up: no phone found on the home Wi-Fi yet), plainly. Does not guess a location.",
   },
   {
     id: 'portal-physique',

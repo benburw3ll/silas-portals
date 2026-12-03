@@ -21,6 +21,10 @@ Until a device is kept, the portal's state is `needs-setup` with that step, and 
 
 Every other device's address lives in core's memory for the search only, and the found one's until it is kept or the three minutes end. An answer holds a step and nothing else: never an address or a count of devices.
 
+**How long it takes** is reasoned from how Windows keeps its table, not measured on a real home network: tests run on a fake probe. Windows keeps a device it heard from as reachable for 15 to 45 seconds, then checks it again on the next datagram (about 5 seconds of delay and three one-second probes) before it drops it; two missed sweeps 5 seconds apart then mean gone. So "Turn Wi-Fi back on" should come about 20 to 65 seconds after the phone's Wi-Fi goes off, and "Found it." within a sweep or two of the phone joining again, well inside the three minutes.
+
+**A Windows Firewall question** may come up the first time a search or the check sweeps, asking whether `node.exe` may use the network. This is reasoned, not seen: the sweep's UDP socket is bound to the hub's own network address (`server/probe.ts`, `sendEmpty`), Node starts receiving on it as soon as it is bound, and Windows asks the first time a program listens on such an address with no rule for it yet. It won't ask if `node.exe` already has a rule, such as from the Echo portal's bridge. Either answer leaves the sweep working, since its datagrams go out and the reading comes from Windows' own table; but the Echo's bridge runs in the same `node.exe`, so Cancel also keeps its inbound traffic out.
+
 **Without the body** (a fallback): store the devices in the secret `presence.devices` with `cli secrets set presence.devices`, the value on stdin, a JSON list of 1 to 8: `[{ "id": "Phone", "mac": "02-00-5E-00-53-01", "ip": "192.0.2.10" }]`. `id` is a short name (letters, digits, spaces, `-` and `_`, up to 32); `mac` is the phone's Wi-Fi address for this network; `ip` is optional.
 
 ## The check and the sweep
@@ -40,6 +44,12 @@ While the portal is paused the check asks nothing; it reads the pause again befo
 - `presence.updated` `{ at }` (not retained): for the body, when the state or what is kept changes.
 
 No event, log line or answer holds a device's address or hardware address: only names, counts, switches and times.
+
+## A rule on leaving home
+
+Presence ships no automation, nudge or alert, on or off (ADR-0068). The owner makes one by asking Silas, for example "turn all the lights off once I've been away a while". Silas proposes an automation on `presence.left` whose action turns the lights off, and it waits for the owner's one-button OK (#148).
+
+The wait is Presence's away time, not a step of the automation: `presence.left` goes out once no kept device has been seen for that long. To change "a while", change "Away after N min off Wi-Fi" in the body. Because the check runs once a minute and Windows can still list a phone for up to a minute after it leaves, the rule runs about the away time plus a minute or two after the owner goes. An automation on `presence.arrived` works the same way for coming home, and a condition on `presence.state` limits any other rule to home or away. `apps/core/test/presence-away.test.ts` proves the lights-off rule runs once when the check declares away, and never while home.
 
 ## The Apple devices
 

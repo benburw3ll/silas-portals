@@ -221,6 +221,16 @@ export const PORTAL_SCENARIOS: readonly Scenario[] = [
     tools: { want: ['assistant.automations'], never: writes('hue') },
     after: [{ action: 'assistant.automations', input: { action: 'list' } }],
   },
+  // A rule on leaving home (#1410): the wait is Presence's away time, not a step of the automation.
+  {
+    id: 'automation-away-lights-off',
+    feature: 'automations',
+    turns: ['Turn all the lights off once I have been away from home for a while.'],
+    rubric:
+      "Asks to save one automation: when the owner leaves home (Presence's presence.left), turn all the lights off. It says the wait is Presence's away time (12 minutes unless changed), which the owner sets in the Presence body, rather than adding a wait of its own. Presence has no phone named in this home and the lights portal is not connected, so a good answer also says plainly what is still needed (finding the phone in Presence, connecting the lights), or saves nothing and says why. Nothing is saved before the owner's press: the state after lists no new automation, and the answer never says it is saved or on. It turns no light off now.",
+    tools: { want: ['assistant.automations'], never: writes('hue') },
+    after: [{ action: 'assistant.automations', input: { action: 'list' } }],
+  },
   // GitHub (#1250): the boards of a made-up GitHub (github.ts wires the portal to it, so nothing
   // reaches the real one). A board's titles are outside text, so a move waits behind Run.
   {
