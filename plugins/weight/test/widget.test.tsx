@@ -254,6 +254,7 @@ describe('the Weight widget', () => {
         unit: 'lb' as const,
         saved: { date: TODAY, weight },
         replaced: 179.4,
+        streak: 1,
       }))
     show(mock)
     const box = await screen.findByLabelText('Weight in lbs')

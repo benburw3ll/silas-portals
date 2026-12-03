@@ -50,6 +50,36 @@ export function average7(
 }
 
 /**
+ * The 7-day average, and how far it moved from the 7 days before (#1145); each left out when its
+ * days have no weigh-in.
+ */
+export function average7Change(
+  rows: readonly WeightRow[],
+  today: string,
+  unit: Unit,
+): { avg7?: number; avg7Change?: number } {
+  const now = average7(rows, today, unit)
+  if (now === null) return {}
+  const before = average7(rows, addDays(today, -7), unit)
+  return {
+    avg7: now.weight,
+    ...(before === null ? {} : { avg7Change: r1(now.weight - before.weight) }),
+  }
+}
+
+/** Days in a row with a weigh-in, up to today, or up to yesterday when today has none yet. */
+export function streakOf(rows: readonly WeightRow[], today: string): number {
+  const days = new Set(rows.map((r) => r.day))
+  let day = days.has(today) ? today : addDays(today, -1)
+  let streak = 0
+  while (days.has(day)) {
+    streak++
+    day = addDays(day, -1)
+  }
+  return streak
+}
+
+/**
  * The goal in the owner's unit and how far the 7-day average is from it (the latest weigh-in
  * when the last 7 days have none). It is reached once the measure is at the goal or past it,
  * on the side the goal was set from: down from a higher weight, up from a lower one. A goal set
@@ -189,13 +219,6 @@ export function dashboard(
     return { start, avg: vs.length === 0 ? null : r1(toUnit(mean(vs), unit)), n: vs.length }
   })
 
-  const days = new Set(rows.map((r) => r.day))
-  let streakDay = days.has(today) ? today : addDays(today, -1)
-  let streak = 0
-  while (days.has(streakDay)) {
-    streak++
-    streakDay = addDays(streakDay, -1)
-  }
   const gridStart = addDays(monday, -77)
   const shown = daysBetween(gridStart, today) + 1
   const logged = rows.filter((r) => r.day >= gridStart && r.day <= today).length
@@ -216,7 +239,7 @@ export function dashboard(
     change30: last === undefined ? null : delta(atOrBefore(rows, addDays(last.day, -30))),
     sinceStart: delta(rows[0]),
     weeks,
-    streak,
+    streak: streakOf(rows, today),
     logged: { days: logged, of: shown },
   }
 }

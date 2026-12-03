@@ -46,8 +46,9 @@ catalog:
 overrides:
   ffmpeg-for-homebridge: link:./plugins/ring/vendor/no-ffmpeg
   # GHSA-g3hv-75wg-m249 (pattern amplification) is fixed only in minimatch 11; eslint and
-  # typescript-eslint still ask for ^10. Drop this once they move to 11.
-  'minimatch@>=7.0.0 <11.0.1': 11.0.4
+  # typescript-eslint still ask for ^10. 11.0.8 closes the rest (cache growth, escape()). Drop this
+  # once they move to 11.
+  'minimatch@>=7.0.0 <11.0.8': 11.0.9
 
 engineStrict: true
 savePrefix: ''

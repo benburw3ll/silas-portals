@@ -61,7 +61,7 @@ export const log = defineAction({
   name: 'weight.log',
   label: 'Log a weigh-in',
   description:
-    'Weight log: record a weigh-in in the owner\'s unit ("weighed 182.4 this morning", "log 181"). Defaults to today; an existing entry for that date is replaced and its old value returned. A new reading for a day that has one replaces it without asking; say in the answer what it replaced.',
+    'Weight log: record a weigh-in in the owner\'s unit ("weighed 182.4 this morning", "log 181"). Defaults to today; an existing entry for that date is replaced and its old value returned. A new reading for a day that has one replaces it without asking; say in the answer what it replaced. For any run of days or 7-day trend in the answer, use the result\'s `streak`, `avg7` and `avg7Change`: never count or work one out yourself. `avg7Change` is against the week before, so say that with it ("down 0.5 from the week before").',
   input: z.object({
     weight: z.number().describe("The weight, in the owner's unit."),
     date: Day.optional().describe('Day of the weigh-in (YYYY-MM-DD), default today.'),
@@ -70,6 +70,12 @@ export const log = defineAction({
     unit: Unit,
     saved: WeightPoint,
     replaced: z.number().optional(),
+    streak: z.int().describe('Days in a row with a weigh-in, up to now.'),
+    avg7: z.number().optional().describe('The average of the last 7 days, today included.'),
+    avg7Change: z
+      .number()
+      .optional()
+      .describe('avg7 less the average of the 7 days before it: the change from the week before.'),
   }),
   mutates: true,
 })

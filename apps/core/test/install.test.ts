@@ -647,6 +647,17 @@ describe('a core-only install (#198)', () => {
     expect(buildId(opts.install)).toBe(OLD)
   })
 
+  it('says Healthy before it clears the older previous install (#1114)', async () => {
+    await shareShell()
+    await makeBuild(`${opts.install}.prev`, 'cccccccccc')
+    await writeFile(join(`${opts.install}.prev`, 'core', 'keyring.node'), 'module')
+    const { sys, said } = runningShell()
+    sys.unlink = holding(() => true)
+    expect(await install(opts, sys)).toBe(0)
+    expect(said.at(-2)).toBe(`Healthy: build ${NEW} answers.`)
+    expect(said.at(-1)).toContain('.prev.old is still in use')
+  })
+
   it("swaps core\\ back when the new core isn't healthy, and keeps the .prev it had", async () => {
     await shareShell()
     await makeBuild(`${opts.install}.prev`, 'cccccccccc')

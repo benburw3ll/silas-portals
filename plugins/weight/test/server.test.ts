@@ -47,10 +47,14 @@ describe('the weight plugin', () => {
     expect(await t.action('weight.log').run({ weight: 179.6, date: '2026-03-02' }, f.ctx)).toEqual({
       unit: 'lb',
       saved: { date: '2026-03-02', weight: 179.6 },
+      streak: 0,
+      avg7: 179.6,
     })
     expect(await t.action('weight.log').run({ weight: 178.84 }, f.ctx)).toEqual({
       unit: 'lb',
       saved: { date: '2026-03-05', weight: 178.8 },
+      streak: 1,
+      avg7: 179.2,
     })
     expect(text(t.files.get(FILE))).toBe(
       [
@@ -72,6 +76,8 @@ describe('the weight plugin', () => {
       unit: 'lb',
       saved: { date: '2026-03-02', weight: 178.5 },
       replaced: 179.6,
+      streak: 1,
+      avg7: 178.7,
     })
     const d = Dashboard.parse(await t.action('weight.dashboard').run({}, f.ctx))
     expect(d.todayEntry).toEqual({ weight: 178.8, loggedAt: NOW.toISOString() })
@@ -84,6 +90,24 @@ describe('the weight plugin', () => {
       unit: 'lb',
       count: 0,
       message: 'No weigh-ins logged yet.',
+    })
+  })
+
+  it('answers a weigh-in with the run of days, the 7-day average and its change (#1145)', async () => {
+    const t = setup()
+    const log = (date: string, weight: number) =>
+      t.action('weight.log').run({ weight, date }, t.make().ctx)
+    // The 7 days before, then a run of three days up to yesterday.
+    await log('2026-02-24', 184)
+    await log('2026-03-02', 182)
+    await log('2026-03-03', 181)
+    await log('2026-03-04', 181)
+    expect(await log('2026-03-05', 180)).toMatchObject({ streak: 4, avg7: 181, avg7Change: -3 })
+    const after = setup()
+    await after.action('weight.log').run({ weight: 181, date: '2026-03-03' }, after.make().ctx)
+    // Yesterday was missed: the run starts again.
+    expect(await after.action('weight.log').run({ weight: 180 }, after.make().ctx)).toMatchObject({
+      streak: 1,
     })
   })
 
@@ -104,6 +128,8 @@ describe('the weight plugin', () => {
     expect(await t.action('weight.log').run({ weight: 80 }, f.ctx)).toEqual({
       unit: 'kg',
       saved: { date: '2026-03-05', weight: 80 },
+      streak: 1,
+      avg7: 80,
     })
     expect(text(t.files.get(FILE))).toMatch(/^date,weight_lbs,logged_at\n2026-03-05,176\.4,/)
     await expect(t.action('weight.log').run({ weight: 20 }, f.ctx)).rejects.toThrow(

@@ -23,6 +23,8 @@ const EFFORT = 'low'
 const MAX_SOURCES = 80
 /** The most avoided hosts the searches are told to skip. */
 const MAX_BLOCKED = 20
+/** Stop reasons of a search that ended before it was done: no tokens left, or a pause not resumed. */
+const CUT_OFF: ReadonlySet<string> = new Set(['max_tokens', 'pause_turn'])
 
 // What the structuring call writes. Loose on purpose (structured outputs only describe limits):
 // the code below checks and clamps every value.
@@ -37,6 +39,10 @@ const Found = z.object({
   coupon: z.string().nullable(),
   couponOff: z.number().nullable().describe('What the coupon takes off, in the main unit.'),
   couponPct: z.number().nullable().describe('What the coupon takes off, as a percent.'),
+  couponMin: z.number().nullable().describe('The smallest order it works on, in the main unit.'),
+  couponCap: z.number().nullable().describe('The most it takes off, in the main unit.'),
+  couponFirstOrder: z.boolean().describe('It is for a first order or a new customer only.'),
+  priceIncludesCoupon: z.boolean().describe('The price above already has it taken off.'),
   size: z.string().nullable().describe('The pack size as listed, such as "24 oz".'),
   quality: Quality,
   why: z.string(),
@@ -71,6 +77,32 @@ export const noLinks = (s: string): string =>
     .replace(/\s{2,}/g, ' ')
     .trim()
 
+/** The verbs the model puts after "the owner", as they follow "you". */
+const AS_YOU: Readonly<Record<string, string>> = {
+  is: 'are',
+  was: 'were',
+  has: 'have',
+  does: 'do',
+  pays: 'pay',
+  buys: 'buy',
+  gets: 'get',
+  saves: 'save',
+  needs: 'need',
+  uses: 'use',
+}
+const THE_OWNER = new RegExp(
+  `\\b(t)he owner\\b(?:(['’]s)\\b|\\s+(${Object.keys(AS_YOU).join('|')})(?=\\b|n['’]t))?`,
+  'gi',
+)
+
+/** Text the owner reads, with "the owner" as "you" (#1160): the model may still write about them. */
+export const toYou = (s: string): string =>
+  s.replace(THE_OWNER, (_m, t: string, own?: string, verb?: string) => {
+    const you = t === 'T' ? 'You' : 'you'
+    if (own !== undefined) return `${you}r`
+    return verb === undefined ? you : `${you} ${AS_YOU[verb.toLowerCase()] ?? verb}`
+  })
+
 /** "Walmart", "walmart.com" and "www.walmart.com" all to "walmart", for matching stores. */
 const storeKey = (s: string): string => {
   const t = norm(s)
@@ -92,6 +124,21 @@ const avoidHosts = (avoid: readonly string[]): string[] => [
 
 /** Whether `host` is `site` or one of its subdomains. */
 const within = (host: string, site: string): boolean => host === site || host.endsWith(`.${site}`)
+
+/**
+ * What a find's coupon takes off its price, in minor units (#1186), or null when it takes nothing
+ * off: the price has it off already, the order is under its minimum, or it is for a first order,
+ * which the owner's may not be. The offer still shows the coupon.
+ */
+const couponMinor = (f: Found, price: Money): number | null => {
+  if (f.priceIncludesCoupon || f.couponFirstOrder) return null
+  const minor = (n: number | null): number | null =>
+    n === null || n <= 0 ? null : toMinor(n, price.currency)
+  if ((minor(f.couponMin) ?? 0) > price.minor) return null
+  const pct = f.couponPct !== null && f.couponPct > 0 && f.couponPct < 100 ? f.couponPct : null
+  const off = minor(f.couponOff) ?? (pct === null ? null : Math.round((price.minor * pct) / 100))
+  return off === null ? null : Math.min(off, minor(f.couponCap) ?? off, price.minor)
+}
 
 interface Rules {
   generics: boolean
@@ -127,11 +174,7 @@ const toDraft = (f: Found, rules: Rules): OfferDraft | null => {
     f.shipping === null || !Number.isFinite(f.shipping) || f.shipping < 0
       ? null
       : { minor: toMinor(f.shipping, currency), currency }
-  let off: number | null = null
-  if (f.couponOff !== null && f.couponOff > 0) off = toMinor(f.couponOff, currency)
-  else if (f.couponPct !== null && f.couponPct > 0 && f.couponPct < 100) {
-    off = Math.round((price.minor * f.couponPct) / 100)
-  }
+  const coupon = text(f.coupon === null ? null : noLinks(f.coupon))
   const sure = Number.isFinite(f.confidence) ? Math.round(f.confidence) : 0
   const confidence = Math.min(Math.max(sure, 0), linked ? 100 : UNLINKED_CONFIDENCE)
   return {
@@ -141,11 +184,12 @@ const toDraft = (f: Found, rules: Rules): OfferDraft | null => {
     url: linked ? url : null,
     price,
     shipping,
-    coupon: text(f.coupon === null ? null : noLinks(f.coupon)),
-    couponMinor: off === null || !Number.isFinite(off) ? null : Math.min(off, price.minor),
+    // Said, so nobody takes it off again.
+    coupon: coupon !== null && f.priceIncludesCoupon ? `${coupon} (already in the price)` : coupon,
+    couponMinor: couponMinor(f, price),
     size: text(f.size),
     quality: f.quality,
-    why: noLinks(f.why),
+    why: toYou(noLinks(f.why)),
     confidence,
   }
 }
@@ -164,7 +208,8 @@ export async function runHunt(req: HuntRequest, ctx: PluginContext): Promise<Hun
     costUsd += reply.usd
   }
 
-  let stopped = ''
+  /** What the hunt missed, in words. */
+  const gaps: string[] = []
   for (const [i, angle] of anglesFor(req.depth, req.generics).entries()) {
     let reply: AiReply
     try {
@@ -184,15 +229,20 @@ export async function runHunt(req: HuntRequest, ctx: PluginContext): Promise<Hun
       // A cap or a missing key on the first call fails the hunt; later, keep what was found.
       if (i === 0 || !(err instanceof ActionError)) throw err
       ctx.log.warn({ angle, code: err.code }, 'a hunt angle failed; keeping what was found')
-      stopped = ` The ${angle} search and any after it did not run (${err.message}), so this hunt is partial.`
+      gaps.push(`the ${angle} search and any after it did not run (${err.message})`)
       break
     }
     count(reply)
+    if (CUT_OFF.has(reply.stopReason)) {
+      ctx.log.warn({ angle, stop: reply.stopReason }, 'a hunt angle was cut off')
+      gaps.push(`the ${angle} search was cut off`)
+    }
     for (const s of reply.web?.sources ?? []) sources.add(s.url)
     if (reply.text.trim() !== '') notes.push({ angle, text: reply.text })
   }
+  const partial = gaps.length === 0 ? '' : ` This hunt is partial: ${gaps.join('; ')}.`
   if (notes.length === 0) {
-    const summary = `The hunt found nothing it could check.${stopped}`
+    const summary = `The hunt found nothing it could check.${partial}`
     return { summary, offers: [], product: null, searches, costUsd }
   }
 
@@ -230,7 +280,7 @@ export async function runHunt(req: HuntRequest, ctx: PluginContext): Promise<Hun
   const p = reply.output.product
   const name = p?.name.trim() ?? ''
   return {
-    summary: `${noLinks(reply.output.summary)}${stopped}`.trim(),
+    summary: `${toYou(noLinks(reply.output.summary))}${partial}`.trim(),
     offers,
     product: p === null || name === '' ? null : { name, brand: text(p.brand), size: text(p.size) },
     searches,
