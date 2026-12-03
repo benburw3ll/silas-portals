@@ -373,6 +373,8 @@ export interface LoadedPlugin {
     sizes?: unknown
   }
   knows?: { dailyLine?: unknown } | null
+  /** The timeline's backfill hook (#105, ADR-0086); definePlugin() leaves null without one. */
+  timeline?: { backfill?: unknown } | null
   status?: unknown
   glance?: unknown
   service?: unknown
@@ -767,7 +769,8 @@ export function dataCatalogProblems(def: LoadedPlugin, tables: readonly string[]
       )
     }
   }
-  // Timeline metrics and event kinds (#105) are not built: nothing to check their entries against.
+  // Timeline metrics and event kinds (#105) are checked against the server code's timeline writes
+  // (timelineNameProblems()) and the backfill hook (timelineHookProblems()).
   const readBy = new Set<unknown>(
     entries.flatMap((e): unknown[] => (Array.isArray(e.readBy) ? (e.readBy as unknown[]) : [])),
   )
@@ -778,6 +781,131 @@ export function dataCatalogProblems(def: LoadedPlugin, tables: readonly string[]
     )
   }
   return problems
+}
+
+/** A metric or an event kind a server file writes to the timeline by a string literal. */
+export interface TimelineWrite {
+  kind: 'metric' | 'event'
+  name: string
+}
+
+/** The text between the "(" at `open` and its ")", or to the end when it never closes. */
+function argsAt(code: string, open: number): string {
+  let depth = 0
+  for (let i = open; i < code.length; i++) {
+    const c = code[i]
+    if (c === '(' || c === '[' || c === '{') depth++
+    else if ((c === ')' || c === ']' || c === '}') && --depth === 0) return code.slice(open + 1, i)
+  }
+  return code.slice(open + 1)
+}
+
+/** What follows the first comma outside brackets in `args`, or null with only one argument. */
+function secondArg(args: string): string | null {
+  let depth = 0
+  for (let i = 0; i < args.length; i++) {
+    const c = args[i]
+    if (c === '(' || c === '[' || c === '{') depth++
+    else if (c === ')' || c === ']' || c === '}') depth--
+    else if (c === ',' && depth === 0) return args.slice(i + 1)
+  }
+  return null
+}
+
+/**
+ * The timeline writes a server file names with a string literal (#105, ADR-0086): each
+ * `.metric('<name>'` and `.event('<name>'` called on a timeline (`ctx.timeline`, any chain ending
+ * in `timeline`) or on a day writer (the parameter of a `rewriteDay(day, (w) => …)` callback, or
+ * a name typed `TimelineDayWriter`). A computed name, or a timeline or writer kept under another
+ * name, isn't seen here: core and fakeContext() refuse it when it runs.
+ */
+export function timelineWrites(source: string): TimelineWrite[] {
+  const code = withoutComments(source)
+  const writers = new Set<string>()
+  for (const m of code.matchAll(/\brewriteDay\s*\(/g)) {
+    const callback = secondArg(argsAt(code, m.index + m[0].length - 1))
+    const param =
+      callback === null
+        ? undefined
+        : /^\s*(?:async\s+)?(?:function\s*[\w$]*\s*)?\(?\s*([A-Za-z_$][\w$]*)/.exec(callback)?.[1]
+    if (param !== undefined) writers.add(param)
+  }
+  for (const m of code.matchAll(/([A-Za-z_$][\w$]*)\s*\??\s*:\s*TimelineDayWriter\b/g)) {
+    writers.add(m[1] ?? '')
+  }
+  const found: TimelineWrite[] = []
+  for (const m of code.matchAll(/\.\s*(metric|event)\s*\(\s*(['"`])([^'"`$]*)\2/g)) {
+    const chain = chainBefore(code, m.index).replace(/\s+/g, '')
+    if (!/(?:^|[.?])timeline$/.test(chain) && !writers.has(chain)) continue
+    found.push({ kind: m[1] === 'event' ? 'event' : 'metric', name: m[3] ?? '' })
+  }
+  return found
+}
+
+/** The metric and event entries of a plugin's data catalog (#105, #106). */
+function timelineEntriesOf(def: LoadedPlugin): { name?: unknown; kind?: unknown }[] {
+  return dataEntriesOf(def).filter((e) => e.kind === 'metric' || e.kind === 'event')
+}
+
+/**
+ * The timeline writes with no entry (#105, ADR-0086): each name a server file writes, by `file`,
+ * needs a data catalog entry `<id>.<name>` of its kind in the master's `knows.data`, the entry
+ * core checks every write against when it runs.
+ */
+export function timelineNameProblems(
+  def: LoadedPlugin,
+  writes: readonly (TimelineWrite & { file: string })[],
+): string[] {
+  const id = String(def.manifest?.id)
+  const entries = timelineEntriesOf(def)
+  const problems = new Set<string>()
+  for (const { kind, name, file } of writes) {
+    const full = name.startsWith(`${id}.`) ? name : `${id}.${name}`
+    if (name === full) {
+      problems.add(
+        `${id}: ${file} writes the timeline ${kind} "${name}" by its full name; write "${name.slice(id.length + 1)}", the short name of its entry (#105)`,
+      )
+    } else if (!entries.some((e) => e.name === full && e.kind === kind)) {
+      problems.add(
+        `${id}: ${file} writes the timeline ${kind} "${name}", which has no data catalog entry "${full}" of kind '${kind}'; declare it in the master's knows.data, with its unit (#105)`,
+      )
+    }
+  }
+  return [...problems]
+}
+
+/**
+ * The backfill hook and the entries go together (#105, ADR-0086): a portal whose catalog declares
+ * a metric or an event gives `timeline.backfill`, so core can fill the timeline from its own
+ * tables, and a portal with the hook declares what it writes.
+ */
+export function timelineHookProblems(def: LoadedPlugin): string[] {
+  const id = String(def.manifest?.id)
+  const declared = timelineEntriesOf(def).length > 0
+  const hook = typeof def.timeline?.backfill === 'function'
+  if (declared && !hook) {
+    return [
+      `${id}: its data catalog declares timeline metrics or events, but it gives no timeline.backfill; add definePlugin({ timeline: { backfill } }), which rewrites each day from its own tables (#105, ADR-0086)`,
+    ]
+  }
+  if (hook && !declared) {
+    return [
+      `${id}: it gives timeline.backfill, but its data catalog declares no metric or event; declare each one it writes in the master's knows.data (#105, ADR-0086)`,
+    ]
+  }
+  return []
+}
+
+/** Every timeline write in a plugin's server code, by file (server/…, tests left out). */
+async function serverTimelineWrites(dir: string): Promise<(TimelineWrite & { file: string })[]> {
+  const server = join(dir, 'server')
+  const writes: (TimelineWrite & { file: string })[] = []
+  for (const file of await filesIn(server)) {
+    if (!/\.tsx?$/.test(file) || /\.test\.tsx?$/.test(file)) continue
+    const source = await readFile(join(server, file), 'utf8')
+    for (const w of timelineWrites(source)) writes.push({ ...w, file: `server/${file}` })
+  }
+  return writes
 }
 
 /**
@@ -825,6 +953,8 @@ export async function checkDefinition(dir: string, id: string): Promise<string[]
   problems.push(
     ...dataCatalogProblems(def, liveTables(await migrationSql(join(dir, 'migrations')))),
   )
+  problems.push(...timelineNameProblems(def, await serverTimelineWrites(dir)))
+  problems.push(...timelineHookProblems(def))
   if (def.migrations instanceof URL && !(await exists(def.migrations))) {
     problems.push('the migrations folder it names does not exist')
   }
