@@ -768,6 +768,11 @@ describe('/v1/assistant and assistant.rules', () => {
       ['assistant_setTiles', undefined],
       // Reading back the days (#1000).
       ['assistant_days', undefined],
+      // The timeline's query tools (#107): whole, with no search on this turn to defer them to.
+      ['assistant_timeline', undefined],
+      ['assistant_trend', undefined],
+      ['assistant_compare', undefined],
+      ['assistant_correlate', undefined],
     ])
     // With strict mode on, the tiles' write alone would be strict: a tool that takes no input
     // gains nothing from it, and one with two or more optional fields never gets it

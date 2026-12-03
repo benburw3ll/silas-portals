@@ -204,6 +204,7 @@ export function coreActions(): readonly ActionImpl[] {
     desktop: { store: notRun, portals: notRun, views: notRun, publish: notRun, log },
     days: { daily: notRun, off: notRun, log },
     memory: { store: {} as MemoryStore, confirms, log },
+    timeline: { timeline: notRun, today: notRun, log },
   }).actions
 }
 

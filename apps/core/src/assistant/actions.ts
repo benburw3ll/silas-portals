@@ -26,6 +26,7 @@ import type { ProposalRow } from '../proposals/store.ts'
 import { toolName } from '../plugins/tools.ts'
 import type { Assistant } from './assistant.ts'
 import { daysTool, type DaysReads } from './days.ts'
+import { queryTools, type QueryTools } from './query.ts'
 import { desktopActions, type DesktopTools } from './desktop.ts'
 import { TURN_STOPS } from './loop.ts'
 import { MAX_PLAN_ITEMS, PlanShape, type PlanChat } from '../confirm/plan.ts'
@@ -829,6 +830,8 @@ export class AssistantActions implements ActionSource {
     days?: DaysReads
     /** Silas's memory (#152): with it, Silas lists, adds and asks to forget facts. */
     memory?: MemoryTools
+    /** The shared timeline (#107): with it, Silas reads it and works out trends and links. */
+    timeline?: QueryTools
   }) {
     const { store, assistant, proposals } = deps
     const rules = implement(rulesAction, async ({ action, text, id }) => {
@@ -927,6 +930,7 @@ export class AssistantActions implements ActionSource {
     const desktop = deps.desktop === undefined ? [] : desktopActions(deps.desktop)
     const days = deps.days === undefined ? [] : [daysTool(deps.days)]
     const memory = deps.memory === undefined ? [] : [memoryTool(deps.memory)]
+    const queries = deps.timeline === undefined ? [] : queryTools(deps.timeline)
     this.#actions = new Map<string, ActionImpl>(
       [
         rules,
@@ -941,6 +945,7 @@ export class AssistantActions implements ActionSource {
         ...autos,
         ...desktop,
         ...days,
+        ...queries,
       ].map((a) => [a.contract.name, a]),
     )
   }

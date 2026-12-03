@@ -480,6 +480,13 @@ export async function testApp(
         ruleChanges: { confirms, log },
         // Silas's memory tool (#152), as core wires it.
         memory: { store: memory, confirms, log },
+        // Silas's query tools over the shared timeline (#107), as core wires them.
+        timeline: {
+          timeline: () => timeline,
+          today: () => dayKey((opts.now ?? (() => new Date()))(), timeZone()),
+          consent,
+          log,
+        },
         // Read at call time: the engine is made below, when the test asks for it (#292).
         automations: {
           engine: () => automations,

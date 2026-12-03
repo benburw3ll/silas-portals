@@ -50,7 +50,8 @@ import {
 } from '../proposals/appliers.ts'
 import { ProposalService } from '../proposals/service.ts'
 import { ProposalStore } from '../proposals/store.ts'
-import { clockTime } from '../time.ts'
+import { clockTime, dayKey } from '../time.ts'
+import type { Timeline } from '../timeline/timeline.ts'
 import type { LightReads } from './automations.ts'
 import type { DoorsWiring } from './doors.ts'
 import type { PluginsWiring } from './plugins.ts'
@@ -105,6 +106,8 @@ export function wireAssistant(
     daily: () => DailySummary
     automations: () => AutomationEngine
     assistant: () => Assistant
+    /** The shared timeline (#105), for Silas's query tools (#107). */
+    timeline: () => Timeline
   },
 ): AssistantWiring {
   const { paths, db, log, bus, scrubber } = base
@@ -214,6 +217,14 @@ export function wireAssistant(
     ruleChanges: { confirms, log },
     // Lists, adds on the owner's "remember …" and asks to forget (#152).
     memory: { store: memory, confirms, log },
+    // Reads the shared timeline and works out trends and links, no AI (#107), only for the
+    // classes the owner lets reach the AI and the turn's door (#112).
+    timeline: {
+      timeline: deps.timeline,
+      today: () => dayKey(new Date(), timeZone()),
+      consent,
+      log,
+    },
     nudgeStats: new NudgeStatsReader({ db, timeZone }),
     // Read and switched by asking Silas (#292).
     automations: {

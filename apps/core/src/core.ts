@@ -134,6 +134,7 @@ interface Late {
   automations: AutomationEngine
   nudges: NudgeEngine
   assistant: Assistant
+  timeline: Timeline
 }
 
 export async function startCore(config: Config, opts: StartOptions = {}): Promise<RunningCore> {
@@ -189,6 +190,7 @@ async function wireAll(base: CoreBase, compiled: readonly PluginDef[]) {
     daily: () => late.daily,
     automations: () => late.automations,
     assistant: () => late.assistant,
+    timeline: () => late.timeline,
   })
   const { proposals } = brain
   const { host, daily, timeline, backfill } = portals.host({
@@ -211,6 +213,7 @@ async function wireAll(base: CoreBase, compiled: readonly PluginDef[]) {
   })
   late.host = host
   late.daily = daily
+  late.timeline = timeline
   const engines = auto.engines({ host, alerts, proposals, audit })
   late.automations = engines.automations
   late.nudges = engines.nudges
