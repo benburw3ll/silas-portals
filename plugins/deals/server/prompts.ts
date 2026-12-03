@@ -105,12 +105,14 @@ For each find:
 - url: the product's page exactly as the notes give it, only when it is among the sources; otherwise null.
 - price: the listed price of the pack before any coupon, in the main unit (23.99), with its currency code.
 - shipping: delivery, service fees and the usual tip together, in the main unit; 0 when free; null when unknown.
-- coupon: the code, or what to clip or join, with its terms; null when none. couponOff: the amount it takes off, or couponPct: the percent it takes off, when the notes say; else null.
+- coupon: the code, or what to clip or join, with its terms; null when none. couponOff: the amount it takes off, or couponPct: the percent it takes off, when the notes say; else null. couponMin: the smallest order it works on, and couponCap: the most it takes off; null when none. couponFirstOrder: true when it is for a first order, a first subscription or a new customer.
+- priceIncludesCoupon: true when the price already has the coupon or the subscribe discount taken off, as a search result's subscribe price does. Never take a discount off twice.
+- A first-order price and the price after it are two finds, each with its own price, never one conflict: say which in the title, and set couponFirstOrder on the first.
 - quality: same, equal (the same ingredients or specs, shown), comparable (reviews or tests rate it as good) or unsure.
 - why: one or two short sentences: why it holds up, and what to check before buying (a doubtful seller, a code that ends soon, a membership).
 - confidence: 0 to 100, how sure the notes make the price and the match; under 50 when neither the price nor the link came from the store's own page.
 Merge a find reported twice. Leave out a find with no price, and one that costs more than the owner pays now per unit. List the best deals first.
-summary: two or three plain sentences to the owner, as "you" and never "the owner": the best find and what it saves against what you pay now, or that nothing beat it. Write why to them the same way. No markdown.
+summary: two or three plain sentences to the owner, as "you" and never "the owner": the best find and what it saves against what you pay now, or that nothing beat it. Never work out a price with a coupon the order can't use. Write why to them the same way. No markdown.
 product: the product's name, brand and size, when the notes make them clear; else null.`
 
 /** The structuring call's input: the facts, every angle's notes and the sources searched. */

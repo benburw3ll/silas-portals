@@ -30,7 +30,11 @@ export function offerLine(o: Offer): string {
   const parts = [storeLink(o), formatMoney(o.landed)]
   if (o.savingsPct !== null && o.savingsPct > 0)
     parts.push(`${String(Math.round(o.savingsPct))}% less`)
-  if (o.coupon !== null) parts.push(`with ${o.coupon}`)
+  // "with" only when the price has it taken off (#1186); else it is a coupon to look at.
+  if (o.coupon !== null) {
+    const used = o.landed.minor < o.price.minor + (o.shipping?.minor ?? 0)
+    parts.push(used ? `with ${o.coupon}` : `coupon: ${o.coupon}`)
+  }
   return `- ${parts.join(', ')}`
 }
 

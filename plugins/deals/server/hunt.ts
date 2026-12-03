@@ -39,6 +39,10 @@ const Found = z.object({
   coupon: z.string().nullable(),
   couponOff: z.number().nullable().describe('What the coupon takes off, in the main unit.'),
   couponPct: z.number().nullable().describe('What the coupon takes off, as a percent.'),
+  couponMin: z.number().nullable().describe('The smallest order it works on, in the main unit.'),
+  couponCap: z.number().nullable().describe('The most it takes off, in the main unit.'),
+  couponFirstOrder: z.boolean().describe('It is for a first order or a new customer only.'),
+  priceIncludesCoupon: z.boolean().describe('The price above already has it taken off.'),
   size: z.string().nullable().describe('The pack size as listed, such as "24 oz".'),
   quality: Quality,
   why: z.string(),
@@ -121,6 +125,21 @@ const avoidHosts = (avoid: readonly string[]): string[] => [
 /** Whether `host` is `site` or one of its subdomains. */
 const within = (host: string, site: string): boolean => host === site || host.endsWith(`.${site}`)
 
+/**
+ * What a find's coupon takes off its price, in minor units (#1186), or null when it takes nothing
+ * off: the price has it off already, the order is under its minimum, or it is for a first order,
+ * which the owner's may not be. The offer still shows the coupon.
+ */
+const couponMinor = (f: Found, price: Money): number | null => {
+  if (f.priceIncludesCoupon || f.couponFirstOrder) return null
+  const minor = (n: number | null): number | null =>
+    n === null || n <= 0 ? null : toMinor(n, price.currency)
+  if ((minor(f.couponMin) ?? 0) > price.minor) return null
+  const pct = f.couponPct !== null && f.couponPct > 0 && f.couponPct < 100 ? f.couponPct : null
+  const off = minor(f.couponOff) ?? (pct === null ? null : Math.round((price.minor * pct) / 100))
+  return off === null ? null : Math.min(off, minor(f.couponCap) ?? off, price.minor)
+}
+
 interface Rules {
   generics: boolean
   /** The hosts the searches returned: a link elsewhere was not seen. */
@@ -155,11 +174,6 @@ const toDraft = (f: Found, rules: Rules): OfferDraft | null => {
     f.shipping === null || !Number.isFinite(f.shipping) || f.shipping < 0
       ? null
       : { minor: toMinor(f.shipping, currency), currency }
-  let off: number | null = null
-  if (f.couponOff !== null && f.couponOff > 0) off = toMinor(f.couponOff, currency)
-  else if (f.couponPct !== null && f.couponPct > 0 && f.couponPct < 100) {
-    off = Math.round((price.minor * f.couponPct) / 100)
-  }
   const sure = Number.isFinite(f.confidence) ? Math.round(f.confidence) : 0
   const confidence = Math.min(Math.max(sure, 0), linked ? 100 : UNLINKED_CONFIDENCE)
   return {
@@ -170,7 +184,7 @@ const toDraft = (f: Found, rules: Rules): OfferDraft | null => {
     price,
     shipping,
     coupon: text(f.coupon === null ? null : noLinks(f.coupon)),
-    couponMinor: off === null || !Number.isFinite(off) ? null : Math.min(off, price.minor),
+    couponMinor: couponMinor(f, price),
     size: text(f.size),
     quality: f.quality,
     why: toYou(noLinks(f.why)),
