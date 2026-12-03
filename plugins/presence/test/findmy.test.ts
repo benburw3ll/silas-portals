@@ -48,7 +48,7 @@ async function ready(opts: { place?: boolean } = {}) {
 const located = (h: Home, when: Date, lat = 0) => {
   h.helper.deviceList = [{ id: 'device-a', name: 'Device A', location: fakeLocation(when, lat) }]
 }
-const pull = (h: Home, n: number) => h.run('presence.findmy', minutes(n))
+const pull = (h: Home, n: number) => h.run('presence.phonePull', minutes(n))
 const pulls = (h: Home) => h.helper.count('devices')
 
 describe('Find My for the phone', () => {

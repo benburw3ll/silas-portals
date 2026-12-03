@@ -548,7 +548,7 @@ export function presencePlugin(options: PresenceOptions = {}) {
         run: (ctx) => serial(() => check(ctx)),
       }),
       defineJob({
-        name: 'presence.findmy',
+        name: 'presence.phonePull',
         description:
           "Every minute, pulls the phone's last location from Find My when its minutes have passed: only while signed in, with a device picked and a place named.",
         schedule: '* * * * *',

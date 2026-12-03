@@ -1,8 +1,9 @@
 // Find My's asks (#1375, ADR-0084 decision 9), and what the body reads of them. Every minute the
-// job `presence.findmy` pulls the phone's last location from Find Devices when the owner's minutes
-// between pulls have passed, and only while the portal is on and not paused, the phone account is
-// signed in, a device is picked and a place is named. The pull goes through the fix path as a live
-// update, so one stray location changes nothing. It never asks the phone to locate itself.
+// job `presence.phonePull` pulls the phone's last location from Find Devices when the owner's
+// minutes between pulls have passed, and only while the portal is on and not paused, the phone
+// account is signed in, a device is picked and a place is named. The pull goes through the fix
+// path as a live update, so one stray location changes nothing. It never asks the phone to locate
+// itself.
 //
 // Every minute the job `presence.itemsPoll` asks the Find My network for the items' newest reports
 // (#1377) when their minutes (15 at least) have passed, only while on and not paused, the items
