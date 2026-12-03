@@ -55,7 +55,7 @@ The wait is Presence's away time, not a step of the automation: `presence.left` 
 
 One Apple sign-in, the owner's own Apple Account, from the body's Apple row (`presence.appleSignIn`): the Apple ID and password first, then the six-digit code Apple sent. Only the session is kept, in the secret `presence.apple-phone`; the password is used for that step only. `presence.appleSignOut` deletes it. When Apple ends the session, the row reads that a new sign-in is needed; home and away never depend on it.
 
-- **The list** (`presence.appleDevices`): the account's own devices, never a family member's, each with its name, battery, when Apple last located it and whether that is near home. Asked only when the body opens or on Refresh, never on a timer. It asks Apple to locate the devices once each time. The last answer is reused for a minute; nothing of a device is kept, logged or sent anywhere but the body.
+- **The list** (`presence.appleDevices`): the account's own devices, never a family member's, each with its name, battery, and when Apple last located it. Whether that is near home is not shown yet: a portal has no home point (ADR-0087 decision 4), so every located row has a Map link. Asked only when the body opens or on Refresh, never on a timer. It asks Apple to locate the devices once each time. The last answer is reused for a minute; nothing of a device is kept, logged or sent anywhere but the body.
 - **Play sound** (`presence.playSound`): Apple's Find My sound on one device, by the id the last list gave, one at a time, on the owner's press.
 - **The daily touch** (`presence.appleTouch`, once a day: `23 4 * * *`): restores the session so it stays fresh. It reads no device and no location.
 
