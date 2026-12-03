@@ -8,6 +8,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it } from 'vitest'
 import { importItems } from '../contract.ts'
 import { AddItems } from '../ui/add-items.tsx'
+import { TOO_BIG } from '../ui/export-file.ts'
 import { itemPlist, namingPlist, privateKeyOf, zip, type Beacon } from './export-zip.ts'
 
 afterEach(() => {
@@ -80,5 +81,27 @@ describe('adding items from the export', () => {
     expect(document.body.innerHTML).not.toContain(privateKeyOf(ITEM_A))
     expect(picker.value).toBe('')
     expect(localStorage.length + sessionStorage.length).toBe(0)
+  })
+
+  it('refuses a pick of more than 64 files before reading any of them', async () => {
+    const core = new MockCore()
+    render(
+      <CoreProvider client={core.client({ plugin: 'presence' })}>
+        <AddItems offline={false} onAdded={() => undefined} onClose={() => undefined} />
+      </CoreProvider>,
+    )
+    let reads = 0
+    const files = Array.from({ length: 65 }, (_, i) => {
+      const f = new File(['<plist/>'], `${String(i)}.plist`)
+      f.arrayBuffer = () => {
+        reads++
+        return Promise.resolve(new ArrayBuffer(0))
+      }
+      return f
+    })
+    fireEvent.change(screen.getByLabelText('Export file'), { target: { files } })
+    expect((await screen.findByRole('alert')).textContent).toBe(TOO_BIG)
+    expect(reads).toBe(0)
+    expect(core.calls).toEqual([])
   })
 })

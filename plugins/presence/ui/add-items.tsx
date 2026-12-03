@@ -7,7 +7,7 @@ import { Button, Num } from '@silas/ui'
 import { useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { importItems, MAX_ITEMS } from '../contract.ts'
 import { alertLine, line, muted, quiet, row } from './apple.tsx'
-import { MAX_FILE_BYTES, readExport, TOO_BIG, type FoundItem } from './export-file.ts'
+import { pickTooBig, plainName, readExport, TOO_BIG, type FoundItem } from './export-file.ts'
 
 const name: CSSProperties = {
   minWidth: 0,
@@ -47,7 +47,8 @@ export function AddItems(props: { offline: boolean; onAdded: () => void; onClose
 
   async function read(files: File[]) {
     setFound(null)
-    if (files.some((f) => f.size > MAX_FILE_BYTES)) {
+    // Too many files, or too many bytes in all, is refused before any of them is read.
+    if (pickTooBig(files.map((f) => f.size))) {
       setNote({ kind: 'error', text: TOO_BIG })
       return
     }
@@ -174,7 +175,7 @@ export function AddItems(props: { offline: boolean; onAdded: () => void; onClose
                     }}
                     style={{ margin: 0, accentColor: 'var(--wb-tone-info)' }}
                   />
-                  <span style={{ ...name, flex: 1 }}>{it.name}</span>
+                  <span style={{ ...name, flex: 1 }}>{plainName(it.name)}</span>
                 </label>
               </li>
             ))}

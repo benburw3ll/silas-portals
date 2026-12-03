@@ -5,8 +5,10 @@
 // through the browser's DecompressionStream), and each plist with DOMParser: no dependency.
 import { ItemKey } from '../contract.ts'
 
-/** The largest file read: an export of item keys is a few kilobytes. */
+/** The most bytes one pick may hold, its files together: an export is a few kilobytes. */
 export const MAX_FILE_BYTES = 5 * 1024 * 1024
+/** The most files one pick may hold. */
+export const MAX_FILES = 64
 /** The largest zip entry read, before and while it is inflated. */
 export const MAX_ENTRY_BYTES = 64 * 1024
 /** The most entries a zip may list. */
@@ -35,11 +37,22 @@ class Refused extends Error {}
 /** One file or entry that doesn't read: counted, and the rest go on. */
 class Unreadable extends Error {}
 
-export const TOO_BIG = 'That file is over 5 MB: an export of item keys is far smaller.'
+export const TOO_BIG = 'That pick is over 64 files or 5 MB: an export of item keys is far smaller.'
 export const BINARY = "This export holds binary plists, which can't be read here yet."
 const TOO_MANY = 'That zip lists more than 400 files: an export of item keys holds fewer.'
 const BIG_ENTRY = "A file in that zip is over 64 KB: an item's keys are far smaller."
 const NOT_AN_EXPORT = "That file couldn't be read as an export."
+
+/** Whether a pick, by its files' sizes, is too big to read: checked before anything is read. */
+export const pickTooBig = (sizes: readonly number[]): boolean =>
+  sizes.length > MAX_FILES || sizes.reduce((sum, size) => sum + size, 0) > MAX_FILE_BYTES
+
+/**
+ * An item's name from the export without control or direction characters, so a name (outside
+ * text) can't reverse how it or the list reads.
+ */
+export const plainName = (name: string): string =>
+  name.replaceAll(/[\p{Cc}\u202A-\u202E\u2066-\u2069]/gu, '')
 
 type Plist = string | number | boolean | Date | Uint8Array | Plist[] | { [key: string]: Plist }
 type PlistDict = Record<string, Plist>
@@ -355,7 +368,7 @@ function looseItem(file: PickedFile): Raw {
  */
 export async function readExport(files: readonly PickedFile[]): Promise<ExportRead> {
   try {
-    if (files.some((f) => f.bytes.length > MAX_FILE_BYTES)) throw new Refused(TOO_BIG)
+    if (pickTooBig(files.map((f) => f.bytes.length))) throw new Refused(TOO_BIG)
     const raw: Raw[] = []
     for (const file of files) {
       if (isZip(file.bytes)) raw.push(...(await zipItems(file.bytes)))
@@ -371,7 +384,9 @@ export async function readExport(files: readonly PickedFile[]): Promise<ExportRe
         if (seen.has(r.key.identifier)) continue
         seen.add(r.key.identifier)
       }
-      const name = r.name?.trim().slice(0, 200) ?? ''
+      const name = plainName(r.name ?? '')
+        .trim()
+        .slice(0, 200)
       items.push({ name: name === '' ? `Item ${String(++unnamed)}` : name, key: r.key })
     }
     return { ok: true, items, unread: raw.filter((r) => r.key === null).length }

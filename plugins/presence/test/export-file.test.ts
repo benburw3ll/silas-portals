@@ -3,7 +3,7 @@
 // stored and deflated entries, the names and alignments, and what it refuses. Synthetic bytes
 // only: Item A and Item B with made-up keys.
 import { describe, expect, it } from 'vitest'
-import { BINARY, readExport } from '../ui/export-file.ts'
+import { BINARY, readExport, TOO_BIG } from '../ui/export-file.ts'
 import {
   alignmentPlist,
   itemPlist,
@@ -50,9 +50,10 @@ describe('reading the Find My export', () => {
     expect(b?.key).toMatchObject({ privateKey: privateKeyOf(ITEM_B), alignedIndex: null })
   })
 
-  it('names a loose plist after its file, and refuses binary plists and declared entities', async () => {
+  it('names a loose plist after its file, and refuses binary plists, declared entities and big picks', async () => {
+    // A name that would read backwards (U+202E) comes out without the character that does it.
     const loose = await readExport([
-      { name: 'Item B.plist', bytes: enc.encode(itemPlist(ITEM_B)) },
+      { name: 'Item \u202EB.plist', bytes: enc.encode(itemPlist(ITEM_B)) },
       {
         name: 'odd.plist',
         bytes: enc.encode('<!DOCTYPE plist [<!ENTITY x "y">]><plist><string>&x;</string></plist>'),
@@ -63,5 +64,10 @@ describe('reading the Find My export', () => {
       { name: 'Item A.plist', bytes: enc.encode('bplist00 and the rest of it') },
     ])
     expect(binary).toEqual({ ok: false, why: BINARY })
+    const many = Array.from({ length: 65 }, (_, i) => ({
+      name: `${String(i)}.plist`,
+      bytes: enc.encode(''),
+    }))
+    expect(await readExport(many)).toEqual({ ok: false, why: TOO_BIG })
   })
 })
