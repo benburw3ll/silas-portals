@@ -2,7 +2,7 @@
 // kept, an attempt that ends after 10 minutes, a session Apple refuses deleted, and nothing of the
 // sign-in in a log line, an error or an answer. The fake helper only; no Apple call.
 import { describe, expect, it } from 'vitest'
-import { appleSignIn, appleSignOut, setPaused, status } from '../contract.ts'
+import { appleDevices, appleSignIn, appleSignOut, findMy, setPaused, status } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { AppleSignIns, REAUTH_STEPS, SESSION_SECRETS } from '../server/apple/sign-in.ts'
 import plugin, { DEVICES_SECRET } from '../server/index.ts'
@@ -123,7 +123,7 @@ describe('the Apple sign-ins', () => {
   })
 
   it('keeps the Apple actions to the owner: no Silas tool, automation or other caller', () => {
-    for (const action of [appleSignIn, appleSignOut]) {
+    for (const action of [appleSignIn, appleSignOut, appleDevices, findMy]) {
       expect(action.tool, action.name).toBe(false)
       expect(action.automatable, action.name).toBe(false)
       expect(manifest.master?.may?.[action.name], action.name).toBe('never')
