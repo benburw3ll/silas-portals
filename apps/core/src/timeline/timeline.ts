@@ -1,10 +1,11 @@
 // The shared timeline (#105, ADR-0086): core's two tables behind every portal's ctx.timeline, and
 // core's own reads across portals. A portal reaches only its own rows (`forPlugin`, which the
 // host builds into each context, with the id the context's, never the caller's to choose).
-// `series`, `events` and `kinds` read every running portal's rows and are core's alone: the query
-// tools (#107), the daily summary (#108) and the rest of O6 read through them. Every write is
-// checked against the portal's catalog entries with @silas/sdk's timeline checks, the ones
-// fakeContext() runs too. Logs carry the portal, the kinds and counts, never a value.
+// `series`, `events`, `eventCounts`, `subjects` and `kinds` read every running portal's rows and
+// are core's alone: the query tools (#107), the daily summary (#108) and the rest of O6 read
+// through them. Every write is checked against the portal's catalog entries with @silas/sdk's
+// timeline checks, the ones fakeContext() runs too. Logs carry the portal, the kinds and counts,
+// never a value.
 import {
   checkTimelineAt,
   checkTimelineDay,
@@ -339,6 +340,71 @@ export class Timeline {
       )
       .orderBy(asc(e.at), asc(e.id))
     return q.limit === undefined ? await query : await query.limit(q.limit)
+  }
+
+  /**
+   * How many of one portal's events of a kind fall on each owner day from `from` to `to`, oldest
+   * day first, a day with none left out: every subject unless one is given. Counts only, for the
+   * query tools (#107), which read an event kind as its count per day. Core's own read.
+   */
+  async eventCounts(q: {
+    portal: string
+    kind: string
+    subject?: string
+    from: string
+    to: string
+  }): Promise<TimelinePoint[]> {
+    const e = timelineEvents
+    return await this.#db.orm
+      .select({ day: e.day, value: count() })
+      .from(e)
+      .where(
+        and(
+          eq(e.portal, q.portal),
+          eq(e.kind, q.kind),
+          gte(e.day, dayOrThrow(q.from, 'start')),
+          lte(e.day, dayOrThrow(q.to, 'end')),
+          q.subject === undefined ? undefined : eq(e.subject, q.subject),
+        ),
+      )
+      .groupBy(e.day)
+      .orderBy(asc(e.day))
+  }
+
+  /**
+   * The subjects one portal's metric or event kind has rows for from `from` to `to`, each once in
+   * order (`''` is the portal's own), at most `limit`. Ids only: core's query tools (#107) ask
+   * which subject a question means. Core's own read, across portals: never a portal's.
+   */
+  async subjects(q: {
+    portal: string
+    type: 'metric' | 'event'
+    name: string
+    from: string
+    to: string
+    limit?: number
+  }): Promise<string[]> {
+    const from = dayOrThrow(q.from, 'start')
+    const to = dayOrThrow(q.to, 'end')
+    const limit = q.limit ?? 50
+    if (q.type === 'metric') {
+      const m = timelineMetrics
+      const rows = await this.#db.orm
+        .selectDistinct({ subject: m.subject })
+        .from(m)
+        .where(and(eq(m.portal, q.portal), eq(m.metric, q.name), gte(m.day, from), lte(m.day, to)))
+        .orderBy(asc(m.subject))
+        .limit(limit)
+      return rows.map((r) => r.subject)
+    }
+    const e = timelineEvents
+    const rows = await this.#db.orm
+      .selectDistinct({ subject: e.subject })
+      .from(e)
+      .where(and(eq(e.portal, q.portal), eq(e.kind, q.name), gte(e.day, from), lte(e.day, to)))
+      .orderBy(asc(e.subject))
+      .limit(limit)
+    return rows.map((r) => r.subject)
   }
 
   /**
