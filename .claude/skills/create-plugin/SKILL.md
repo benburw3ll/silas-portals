@@ -134,7 +134,7 @@ The contract is what the widget, the assistant (as Claude tools) and HTTP caller
   - `useAction(action, { invalidates })` for changes.
 - **Status and owner:** always show a `StaleBadge` driven by the data's time and `useConnection() === 'offline'`. Use `useOwner()` to show times and units the owner's way.
 - **Imports:** never Node modules or `server/` (`pnpm check` refuses them).
-- **A body with views or tabs:** `Tabs` and `useRememberedTab` from `@silas/ui` (the chosen tab is kept in localStorage and follows another window's change). A view the console's rail should open with one press is declared as the manifest's `railKey: { label, view }`, and the body keeps its view under `bodyViewKey('<id>')` from `@silas/sdk` (`plugins/github/ui`). Set-up a body can't do itself is shown as steps with one button each (`plugins/github/ui`, the token's steps).
+- **A body with views or tabs:** `Tabs` and `useRememberedTab` from `@silas/ui` (the chosen tab is kept in localStorage and follows another window's change). A body that remembers its view keeps it under `bodyViewKey('<id>')` from `@silas/sdk` (`plugins/github/ui`). Set-up a body can't do itself is shown as steps with one button each (`plugins/github/ui`, the token's steps).
 
 ## 6. Tests (`test/`)
 - **Synthetic data only:** never copy real data into fixtures.

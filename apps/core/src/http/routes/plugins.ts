@@ -12,8 +12,7 @@ const Switch = z.strictObject({ on: z.boolean() })
  * /v1/plugins: the loaded plugins this token may use, and whether each has a widget window.
  * The shell opens one widget window per plugin with `widget: true`. A plugin that depends on
  * something unofficial also has its `experimental` sentence. Each carries its `scene`: the orb's
- * glyph and its glance views (#388); a `scene` token sees every portal's entry (ADR-0030). One
- * whose manifest declares a `railKey` carries it, the one key on its console row (#1249).
+ * glyph and its glance views (#388); a `scene` token sees every portal's entry (ADR-0030).
  *
  * Synthetic stand-ins (#395, dev homes only) follow, listed with the example's widget; they have
  * no switch, so /switches never lists them.
@@ -68,18 +67,15 @@ export function pluginRoutes(
           .filter(
             ({ manifest }) => hasScope(scopes, pluginScope(manifest.id)) || hasScope(scopes, SCENE),
           )
-          .map(
-            ({ manifest: { id, name, version, description, experimental, scene, railKey } }) => ({
-              id,
-              name,
-              version,
-              description,
-              widget: widgets.has(id),
-              scene: sceneOf(scene, widgets.has(id)),
-              ...(experimental === undefined ? {} : { experimental }),
-              ...(railKey === undefined ? {} : { railKey }),
-            }),
-          ),
+          .map(({ manifest: { id, name, version, description, experimental, scene } }) => ({
+            id,
+            name,
+            version,
+            description,
+            widget: widgets.has(id),
+            scene: sceneOf(scene, widgets.has(id)),
+            ...(experimental === undefined ? {} : { experimental }),
+          })),
         ...standIns
           .filter(({ id }) => hasScope(scopes, pluginScope(id)) || hasScope(scopes, SCENE))
           .map((s) => ({

@@ -1,6 +1,6 @@
 // GitHub's body (#948, #1246; docs/design/desktop-console.md sections 3 and 4, v1-screens.md
 // section 9): three views, Pulls, Board and Runners, the one shown last kept under the portal's
-// body-view key, which the console's rail key also writes from its own window. Pulls: the open
+// body-view key, which another window's body follows. Pulls: the open
 // pull requests by repository with their links, each with its number, age, checks and one line of
 // what it does, the day's merged ones folded under them, and the repositories to watch folded at
 // the foot. Board: board.tsx. Runners (runners.tsx): each runner and what it is doing, its tab
