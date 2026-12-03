@@ -31,6 +31,8 @@ What each portal keeps, one entry per table (#106, [ADR-0020](adr/0020-data-and-
 | `findings`           | table | The owner's findings about the app, each with a capture of its windows                    |      | moment      | media            |                         |
 | `may_answers`        | table | The owner's Run or Cancel on Silas's held calls, by action name                           |      | moment      | general          |                         |
 | `memory_facts`       | table | Silas's long-term memory: facts filed under a portal or general, each with its class      |      | moment      | media, per row   | `assistant.memory`      |
+| `timeline_metrics`   | table | Each portal's numbers per owner day, by metric and subject id: numbers only               |      | day         | media, per row   |                         |
+| `timeline_events`    | table | Each portal's moments: kind, subject id, time and an optional number, kept 400 days       |      | moment      | media, per row   |                         |
 
 ## Amazon (`amazon`)
 

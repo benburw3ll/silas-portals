@@ -204,4 +204,24 @@ export const CORE_DATA: readonly CoreDataEntry[] = [
     perRow: true,
     readBy: ['assistant.memory'],
   },
+  // A timeline row's class is its catalog entry's (#105, ADR-0086): every class a portal may
+  // declare, so the most sensitive a row may carry is media.
+  {
+    name: 'timeline_metrics',
+    kind: 'table',
+    about: "Each portal's numbers per owner day, by metric and subject id: numbers only",
+    granularity: 'day',
+    class: 'media',
+    perRow: true,
+    readBy: [],
+  },
+  {
+    name: 'timeline_events',
+    kind: 'table',
+    about: "Each portal's moments: kind, subject id, time and an optional number, kept 400 days",
+    granularity: 'moment',
+    class: 'media',
+    perRow: true,
+    readBy: [],
+  },
 ]

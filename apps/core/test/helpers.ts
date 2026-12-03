@@ -77,6 +77,7 @@ import { PluginHost } from '../src/plugins/host.ts'
 import { PluginRegistry } from '../src/plugins/registry.ts'
 import { PortalSwitches } from '../src/plugins/switches.ts'
 import { Scrubber } from '../src/secrets/scrubber.ts'
+import { Timeline } from '../src/timeline/timeline.ts'
 import { SecretStore } from '../src/secrets/store.ts'
 import { PluginCommands } from '../src/telegram/commands.ts'
 import { FakeTelegramClient } from '../src/telegram/fake-client.ts'
@@ -239,6 +240,8 @@ export interface TestApp {
   assistant: Assistant
   /** The daily summary (#108), in the profile's time zone (UTC). */
   daily: DailySummary
+  /** The shared timeline (#105): what each portal's ctx.timeline writes, and core's reads. */
+  timeline: Timeline
   telegram: TelegramService
   telegramStore: TelegramStore
   alerts: AlertService
@@ -425,6 +428,13 @@ export async function testApp(
   })
   // Portals' and automations' calls audited as in core (#157), and the owner's OK (ADR-0082).
   const audit = new CallAudit(db)
+  // The shared timeline (#105), as core wires it: each portal's ctx.timeline, core's reads across.
+  const timeline = new Timeline({
+    db,
+    log,
+    plugins: () => registry.plugins,
+    ...(opts.now === undefined ? {} : { now: opts.now }),
+  })
   const host = new PluginHost(registry, {
     bus,
     log,
@@ -435,6 +445,7 @@ export async function testApp(
     alerts,
     proposals,
     audit,
+    timeline,
     // An automation's OK (ADR-0082), read from the engine at each call, as core wires it.
     automationOk: async (id, run) =>
       automations === undefined ? false : await automations.okHolds(id, run),
@@ -713,6 +724,7 @@ export async function testApp(
     layout,
     assistant,
     daily,
+    timeline,
     telegram,
     telegramStore,
     alerts,

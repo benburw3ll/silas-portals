@@ -64,6 +64,7 @@ import {
 import { CliError } from './ops/database.ts'
 import { checkRecoveryKey, exportRecoveryKey, importRecoveryKey } from './ops/recovery-key.ts'
 import { backfillDaily, parseBackfillArgs } from './ops/daily.ts'
+import { backfillTimeline, parseTimelineBackfillArgs } from './ops/timeline.ts'
 import { doctor, type CheckLevel } from './ops/doctor.ts'
 import { dbStatsCommand, formatDbStats } from './ops/db-stats.ts'
 import { installCommand } from './ops/install-run.ts'
@@ -171,7 +172,11 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
   daily backfill [--days N]            Build the daily summary for the N days before today
                                        (30 by default) from the portals' own data, each
                                        day replacing its row. Safe while core runs.
-  coach quiet [on|off]                 The quiet check (off by default): with it on, a portal
+  timeline backfill <id> [--from YYYY-MM-DD] [--to YYYY-MM-DD]
+                                       Rewrite a portal's timeline rows from its own data, for
+                                       the days in the range (all its days by default), each
+                                       day replacing its rows. Safe while core runs.
+  coach quiet [on|off]               The quiet check (off by default): with it on, a portal
                                        used most days that goes quiet gets one question.
   ai caps                              The home's AI caps: daily, monthly, total, per caller
                                        and the warning percent.
@@ -527,6 +532,16 @@ async function run(args: readonly string[]): Promise<number> {
   if (command === 'daily' && sub === 'backfill') {
     const days = await backfillDaily(config, parseBackfillArgs(rest))
     console.log(`Built ${String(days.length)} days, ${days[0] ?? ''} to ${days.at(-1) ?? ''}.`)
+    return 0
+  }
+
+  if (command === 'timeline' && sub === 'backfill') {
+    const { id, range } = parseTimelineBackfillArgs(rest)
+    const held = await backfillTimeline(config, id, range)
+    console.log(
+      `Rewrote ${id}'s timeline: ${String(held.metrics)} metric rows and ` +
+        `${String(held.events)} events.`,
+    )
     return 0
   }
 

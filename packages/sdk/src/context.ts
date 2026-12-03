@@ -13,6 +13,7 @@ import type { PluginNudges } from './nudge.ts'
 import type { OwnerInfo } from './profile.ts'
 import type { PluginProposals } from './proposals.ts'
 import type { PluginSecrets } from './secrets.ts'
+import type { PluginTimeline } from './timeline.ts'
 
 /**
  * Core's SQLite database, through Drizzle. A plugin uses only its own tables, named "<id>_..."
@@ -142,6 +143,12 @@ export interface PluginContext {
   readonly memory: PluginMemory
   /** Starts the portal's own nudges when something happens (#525, ADR-0033). */
   readonly nudges: PluginNudges
+  /**
+   * The portal's own rows on the shared timeline (#105, ADR-0086): numbers per owner day and
+   * moments, each declared in the master's `knows.data`. Rewrite a day whole from your own tables
+   * in the action or job that changed them (`rewriteDay`); reads see only the portal's own rows.
+   */
+  readonly timeline: PluginTimeline
   /**
    * Core's data home, for files a plugin writes outside its tables, like the Amazon portal's
    * skeleton files under logs\; null only in tests that don't give one. Keep the plugin's own

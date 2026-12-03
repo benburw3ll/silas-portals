@@ -16,6 +16,8 @@ export function coreJobs(deps: {
   daily: DailySummary
   /** The call audit (#157), trimmed daily; no trim job without it. */
   audit?: CallAudit
+  /** The shared timeline (#105): its events past 400 days go with the call audit. */
+  timeline?: { trim(): Promise<number> }
   /**
    * The automations engine (#109), ticked every minute; no job without it. Its run log (#158) is
    * pruned with the call audit.
@@ -73,7 +75,7 @@ export function coreJobs(deps: {
         await deps.daily.nightly(scheduledFor, signal)
       },
     },
-    ...auditJobs(deps.audit, deps.automations, deps.nudges, deps.log, deps.trust),
+    ...auditJobs(deps.audit, deps.automations, deps.nudges, deps.log, deps.trust, deps.timeline),
     ...automationJobs(deps.automations),
     ...logJobs(deps.logs),
     ...proposalJobs(deps.proposals, deps.log),
@@ -173,8 +175,8 @@ function logJobs(logs: { run(): Promise<unknown> } | undefined): ScheduledJob[] 
 
 /**
  * Core's prune: drops call audit rows older than 30 days (#157, ADR-0026), automation runs older
- * than 30 days or past each automation's newest 500 (#158), and tracked nudge runs older than 400
- * days (#146). One failing doesn't stop the others.
+ * than 30 days or past each automation's newest 500 (#158), and tracked nudge runs (#146) and
+ * timeline events (#105) older than 400 days. One failing doesn't stop the others.
  */
 function auditJobs(
   audit: CallAudit | undefined,
@@ -182,24 +184,33 @@ function auditJobs(
   nudges: { trimOutcomes(): Promise<number> } | undefined,
   log: Logger,
   trust?: { trim(): Promise<number> },
+  timeline?: { trim(): Promise<number> },
 ): ScheduledJob[] {
-  if (audit === undefined && automations === undefined && nudges === undefined) return []
+  if (
+    audit === undefined &&
+    automations === undefined &&
+    nudges === undefined &&
+    timeline === undefined
+  ) {
+    return []
+  }
   return [
     {
       name: 'core.auditTrim',
       description:
         'Drops call audit rows and automation runs older than 30 days, all but the newest 500 ' +
-        'runs of each automation, and tracked nudge runs older than 400 days.',
+        'runs of each automation, and tracked nudge runs and timeline events older than 400 days.',
       schedule: '25 0 * * *',
       catchUp: true,
       timeoutMs: 60_000,
       quiet: true,
       run: async () => {
-        const [audited, runs, outcomes, answers] = await Promise.allSettled([
+        const [audited, runs, outcomes, answers, events] = await Promise.allSettled([
           audit?.trim(new Date()) ?? Promise.resolve(0),
           automations?.trimRuns() ?? Promise.resolve(0),
           nudges?.trimOutcomes() ?? Promise.resolve(0),
           trust?.trim() ?? Promise.resolve(0),
+          timeline?.trim() ?? Promise.resolve(0),
         ])
         if (audited.status === 'fulfilled' && audited.value > 0) {
           log.info({ gone: audited.value }, 'call audit trimmed')
@@ -213,7 +224,12 @@ function auditJobs(
         if (answers.status === 'fulfilled' && answers.value > 0) {
           log.info({ gone: answers.value }, 'held-call answers trimmed')
         }
-        const failed = [audited, runs, outcomes, answers].find((r) => r.status === 'rejected')
+        if (events.status === 'fulfilled' && events.value > 0) {
+          log.info({ gone: events.value }, 'timeline events trimmed')
+        }
+        const failed = [audited, runs, outcomes, answers, events].find(
+          (r) => r.status === 'rejected',
+        )
         if (failed !== undefined) throw failed.reason
       },
     },

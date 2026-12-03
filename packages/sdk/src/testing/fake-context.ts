@@ -1,5 +1,15 @@
 // A PluginContext for plugin server tests: a fixed clock, a UTC owner, no logging, and records
 // of what the code emitted, called and asked Claude.
+//
+// ctx.timeline (#105, ADR-0086) is core's in memory: the same rules and the same refusals, read
+// from the portal's own `knows.data`, so a portal's timeline tests need nothing of core's. Pass
+// the manifest (`fakeContext({ manifest, db })`; without one every ctx.timeline call rejects),
+// then read back what the portal holds now with `fake.timeline.metrics` and `fake.timeline.events`
+// (sorted copies). A write whose `<id>.<name>` entry is missing or of the wrong kind, a value
+// that isn't a finite number, a malformed day, subject or time, and a metric written twice in one
+// `rewriteDay` throw as core's do. `rewriteDay` replaces the day whole; `read` sees only the
+// portal's own rows. Run a backfill twice on one fake and compare `fake.timeline` to prove it
+// leaves the same rows. Its event rows carry no id.
 import type { z } from 'zod'
 import { ActionError } from '../action.ts'
 import type { AiEstimate, AiModel, AiReply, AiRequest, AiUsageStatus, PluginAi } from '../ai.ts'
@@ -35,14 +45,26 @@ import { checkPayload, PayloadError } from '../event.ts'
 import { exportPathSegments, type PluginExports } from '../exports.ts'
 import type { ListenerEvent } from '../listener.ts'
 import type { PluginLoopback } from '../loopback.ts'
+import type { PluginManifest } from '../manifest.ts'
 import type { PortalFact } from '../memory.ts'
 import { MAX_NUDGE_KEY_CHARS, type NudgeStartAnswer } from '../nudge.ts'
 import type { OwnerInfo } from '../profile.ts'
 import type { ProposalInput } from '../proposals.ts'
 import { SECRET_NAME, type PluginSecrets } from '../secrets.ts'
+import { fakeTimeline, type FakeTimeline } from './fake-timeline.ts'
 
 export interface FakeContextOptions {
   now?: Date
+  /**
+   * The portal's manifest: ctx.timeline (#105) writes as its id and refuses what its master's
+   * `knows.data` doesn't declare, as core does. Without it every ctx.timeline call rejects.
+   */
+  manifest?: Pick<PluginManifest, 'id' | 'master'>
+  /**
+   * The portal's own timeline rows, from another fakeContext's `timeline`: a second context (a
+   * job's after an action's) then sees and changes the same rows. A new, empty store by default.
+   */
+  timeline?: FakeTimeline
   owner?: Partial<OwnerInfo>
   /** What ctx.wants() answers (#683): the portal's wants as the owner set them. `{}` by default. */
   wants?: Record<string, unknown>
@@ -203,6 +225,11 @@ export interface FakeContext {
   wakes: { count: number }
   /** The work ctx.after handed over and `runAfter` hasn't run yet, with its time limit. */
   handed: { timeoutMs: number | null }[]
+  /**
+   * The portal's rows on the timeline now (#105), as core would hold them: `metrics` and
+   * `events`, sorted copies. Pass it as another fakeContext's `timeline` option to share them.
+   */
+  timeline: FakeTimeline
   /**
    * Runs the work ctx.after handed over, in order, as core does once the action answered: each
    * with a context of its own whose browser may act and may never place. Call it after the
@@ -626,13 +653,22 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
   const handed: { run: (ctx: PluginContext) => Promise<void>; timeoutMs: number | null }[] = []
   const browserState: { state: BrowserState | null } = { state: null }
   const browserDone = { acts, places, releases, switchOpens, wakes }
+  const dayOf = (at = now) =>
+    new Intl.DateTimeFormat('en-CA', { timeZone: owner.timeZone }).format(at)
+  const timeline = fakeTimeline({
+    id: opts.manifest?.id ?? null,
+    entries: opts.manifest?.master?.knows?.data ?? [],
+    dayOf,
+    now: () => now,
+    ...(opts.timeline === undefined ? {} : { shared: opts.timeline }),
+  })
   const ctx: PluginContext = {
     log: opts.log ?? { debug: noop, info: noop, warn: noop, error: noop },
     startedBy: opts.startedBy ?? 'other',
     signal: opts.signal ?? new AbortController().signal,
     now: () => now,
     owner: () => owner,
-    dayOf: (at = now) => new Intl.DateTimeFormat('en-CA', { timeZone: owner.timeZone }).format(at),
+    dayOf,
     wants: () => Promise.resolve({ ...opts.wants }),
     // Checked as core checks it. Core logs and drops a payload outside its schema; this throws, so
     // the plugin's tests catch it.
@@ -699,6 +735,7 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
         )
       },
     },
+    timeline: timeline.timeline,
     dataHome: opts.dataHome ?? null,
     automation: opts.automation ?? null,
   }
@@ -725,6 +762,7 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
     switchOpens,
     wakes,
     handed,
+    timeline: timeline.rows,
     runAfter: async () => {
       // As core runs it: a context of its own that may act and may never place, a fresh signal.
       const later: PluginContext = {

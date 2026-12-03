@@ -34,6 +34,7 @@ import { readAlive, type sayBack, writeAlive } from './telegram/back.ts'
 import type { TelegramClient } from './telegram/client.ts'
 import type { MenuSync } from './telegram/menu.ts'
 import type { TelegramService } from './telegram/service.ts'
+import type { Timeline } from './timeline/timeline.ts'
 import { API_VERSION, APP_VERSION, BUILD, type BuildInfo } from './version.ts'
 import { wireAi } from './wire/ai.ts'
 import { wireAssistant } from './wire/assistant.ts'
@@ -71,6 +72,13 @@ export interface RunningCore {
   menu: Promise<MenuSync>
   /** Every portal service's start (ADR-0034), once each has settled; it never rejects. */
   servicesStarted: Promise<void>
+  /** The shared timeline (#105): core's reads across the portals' rows. */
+  timeline: Timeline
+  /**
+   * The ids of the portals whose timeline backfill this start ran (#105), once every pending one
+   * has settled; it never rejects. A failed one is left for the next start.
+   */
+  backfilled: Promise<string[]>
   /** Stops listening, closes the database and removes core.json. Safe to call more than once. */
   stop: (reason: string) => Promise<void>
 }
@@ -183,7 +191,7 @@ async function wireAll(base: CoreBase, compiled: readonly PluginDef[]) {
     assistant: () => late.assistant,
   })
   const { proposals } = brain
-  const { host, daily } = portals.host({
+  const { host, daily, timeline, backfill } = portals.host({
     stores,
     ai,
     browser: browser.source,
@@ -212,6 +220,7 @@ async function wireAll(base: CoreBase, compiled: readonly PluginDef[]) {
   const scheduler = await portals.jobs({
     host,
     daily,
+    timeline,
     stores,
     engines,
     proposals,
@@ -228,6 +237,8 @@ async function wireAll(base: CoreBase, compiled: readonly PluginDef[]) {
     brain,
     host,
     daily,
+    timeline,
+    backfill,
     engines,
     silas,
     tg,
@@ -313,6 +324,15 @@ async function startLocked(
   // leaves its portal failing.
   const servicesStarted = host.startServices(portals.switchedOn)
 
+  // The timeline's backfill (#105): each running portal's hook that hasn't run in this home, one
+  // after another, once core is up. Not awaited, so a first start stays fast; a failure is tried
+  // again at the next start, and a stop ends it.
+  const backfillStop = new AbortController()
+  const backfilled = parts.backfill.pending(backfillStop.signal).catch((err: unknown) => {
+    log.warn({ err: err instanceof Error ? err.name : 'unknown' }, 'timeline backfill stopped')
+    return []
+  })
+
   let stopping: Promise<void> | undefined
   const stop = (reason: string): Promise<void> => {
     stopping ??= (async () => {
@@ -324,6 +344,7 @@ async function startLocked(
       // A clean stop ends no nudge and no lock: the rows stay and the next start picks them up.
       engines.nudges.stop()
       delivery.stop()
+      backfillStop.abort()
       said.abort()
       // The services stop alongside Telegram and the jobs, two seconds at most, and are awaited
       // before the database closes, so their last state write lands (ADR-0034).
@@ -353,6 +374,16 @@ async function startLocked(
       await http.close()
       await servicesStopped
       if (!(await handedStopped)) log.warn({ limitMs: AFTER_STOP_MS }, 'handed-over work left')
+      // A backfill was told to stop with the rest; its write under way lands first, two seconds
+      // at most.
+      let backfillTimer: NodeJS.Timeout | undefined
+      await Promise.race([
+        backfilled,
+        new Promise((resolve) => {
+          backfillTimer = setTimeout(resolve, AFTER_STOP_MS)
+        }),
+      ])
+      clearTimeout(backfillTimer)
       db.close()
       await removeCoreFile(paths.coreFile, process.pid)
       homeLock.release()
@@ -381,6 +412,8 @@ async function startLocked(
     back: said.back,
     menu: said.menu,
     servicesStarted,
+    timeline: parts.timeline,
+    backfilled,
     stop,
   }
 }

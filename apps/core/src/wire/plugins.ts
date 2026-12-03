@@ -26,6 +26,8 @@ import { listensTargets, PluginRegistry, usesTargets } from '../plugins/registry
 import { PortalSwitches, watchSwitches } from '../plugins/switches.ts'
 import type { ProposalService } from '../proposals/service.ts'
 import { aliveJob } from '../telegram/back.ts'
+import { TimelineBackfill } from '../timeline/backfill.ts'
+import { Timeline } from '../timeline/timeline.ts'
 import type { Engines } from './automations.ts'
 import type { Stores } from './storage.ts'
 
@@ -51,6 +53,8 @@ export interface HostDeps {
 export interface JobsDeps {
   host: PluginHost
   daily: DailySummary
+  /** The timeline (#105): its events past 400 days go with core's prune. */
+  timeline: Pick<Timeline, 'trim'>
   stores: Pick<Stores, 'timeZone' | 'masterKey' | 'logs'>
   engines: Pick<Engines, 'automations' | 'nudges' | 'quiet'>
   proposals: ProposalService
@@ -73,8 +77,11 @@ export interface PluginsWiring {
   audit: CallAudit
   /** The portals with a widget UI. */
   widgets: ReadonlySet<string>
-  /** The host, then the daily summary it is asked for. */
-  host: (deps: HostDeps) => { host: PluginHost; daily: DailySummary }
+  /**
+   * The host, the daily summary it is asked for, the shared timeline (#105) it hands portals and
+   * the timeline's backfill, which core.ts starts once core is up.
+   */
+  host: (deps: HostDeps) => HostWiring
   /** The scheduler, with core's own jobs and then the portals' added to it. */
   jobs: (deps: JobsDeps) => Promise<Scheduler>
   /** Logs what loaded, then starts the delivery of events to the portals' listeners. */
@@ -83,6 +90,13 @@ export interface PluginsWiring {
   warnAbsent: () => void
   /** Once core listens: a portal switched on or off asks for a restart. Returns the stop. */
   watch: () => () => void
+}
+
+export interface HostWiring {
+  host: PluginHost
+  daily: DailySummary
+  timeline: Timeline
+  backfill: TimelineBackfill
 }
 
 /**
@@ -140,13 +154,11 @@ export async function wirePlugins(
 
 type Parts = Pick<PluginsWiring, 'compiled' | 'registry' | 'pluginIds' | 'audit'>
 
-function wireHost(
-  base: CoreBase,
-  { registry, audit }: Parts,
-  deps: HostDeps,
-): { host: PluginHost; daily: DailySummary } {
+function wireHost(base: CoreBase, { registry, audit }: Parts, deps: HostDeps): HostWiring {
   const { config, opts, paths, db, log, bus } = base
   const { profile, secrets, masters, timeZone, consent } = deps.stores
+  // The shared timeline (#105): each portal's own rows through ctx.timeline, core's reads across.
+  const timeline = new Timeline({ db, log, plugins: () => registry.plugins })
   const host = new PluginHost(registry, {
     bus,
     log,
@@ -169,6 +181,7 @@ function wireHost(
     proposals: deps.proposals,
     memory: deps.memory,
     nudges: deps.nudges,
+    timeline,
     extraActions: deps.extraActions,
     audit,
     automationOk: deps.automationOk,
@@ -193,7 +206,8 @@ function wireHost(
   })
   // A line goes to the model only while the owner's consent lets its class go (#112).
   const daily = new DailySummary({ db, host, log, timeZone, bus, consent })
-  return { host, daily }
+  const backfill = new TimelineBackfill({ db, host, timeline, log })
+  return { host, daily, timeline, backfill }
 }
 
 async function wireJobs(
@@ -202,7 +216,7 @@ async function wireJobs(
   deps: JobsDeps,
 ): Promise<Scheduler> {
   const { paths, db, log, scrubber } = base
-  const { host, daily, proposals, trust, alerts } = deps
+  const { host, daily, timeline, proposals, trust, alerts } = deps
   const { automations, nudges, quiet } = deps.engines
   const scheduler = new Scheduler({ db, log, scrubber, timeZone: deps.stores.timeZone })
   const own = [
@@ -213,6 +227,7 @@ async function wireJobs(
       log,
       daily,
       audit,
+      timeline,
       automations,
       logs: deps.stores.logs,
       proposals,
