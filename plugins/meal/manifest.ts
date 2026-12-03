@@ -60,9 +60,55 @@ export const manifest = defineManifest({
   // One question when a portal used most days goes quiet (#513).
   master: defineMaster({
     // The data catalog (#106): the plan, its ticks and the days' records are food, supplements
-    // and training: all health.
+    // and training: all health. The metrics and the moment are the shared timeline's copy of the
+    // ended days (#105), by the meal day's date.
     knows: {
       data: [
+        {
+          name: 'meal.items_due',
+          kind: 'metric',
+          about: 'Foods and pins due on an ended meal day, optional foods left out',
+          unit: 'count',
+          granularity: 'day',
+          class: 'health',
+          readBy: [],
+        },
+        {
+          name: 'meal.items_done',
+          kind: 'metric',
+          about: 'Of the foods and pins due on an ended meal day, how many were ticked',
+          unit: 'count',
+          granularity: 'day',
+          class: 'health',
+          readBy: [],
+        },
+        {
+          name: 'meal.perfect',
+          kind: 'metric',
+          about: 'Whether an ended meal day was perfect: 1 or 0',
+          unit: 'count',
+          granularity: 'day',
+          class: 'health',
+          readBy: [],
+        },
+        {
+          name: 'meal.fail_day',
+          kind: 'metric',
+          about: 'Whether the meal day was counted as a fail day, off the plan: 1 or 0',
+          unit: 'count',
+          granularity: 'day',
+          class: 'health',
+          readBy: [],
+        },
+        {
+          name: 'meal.day_ended',
+          kind: 'event',
+          about: 'A meal day ended, at the time it was ended; no value',
+          unit: 'count',
+          granularity: 'moment',
+          class: 'health',
+          readBy: [],
+        },
         {
           name: 'meal_plan_versions',
           kind: 'table',
