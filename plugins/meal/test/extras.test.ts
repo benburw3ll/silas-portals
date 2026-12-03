@@ -293,6 +293,108 @@ describe('/extra', () => {
   })
 })
 
+describe('the cheat meal', () => {
+  const ON_WED = { wants: { cheatDay: 'Wed' } }
+
+  it('on its weekday never makes the day a fail day, and the day can still be perfect', async () => {
+    const s = await setup()
+    for (const item of ['oats', 'eggs', 'chicken', 'vitamin', 'fish']) {
+      await s.run('meal.check', { item }).catch(() => undefined)
+    }
+    expect(await s.add({ food: 'Zorbulon stew' }, ON_WED)).toMatchObject({
+      result:
+        "Logged Zorbulon stew as the cheat meal for Wed 2026-03-04. It doesn't count against Wed 2026-03-04.",
+      failed: false,
+      cheat: true,
+    })
+    expect(await s.run('meal.end_day')).toMatchObject({
+      result: 'Ended Wed (2026-03-04). Perfect day: True. Streak: 3. Now on Thu.',
+    })
+    expect(await s.db.select().from(failDays)).toEqual([])
+    expect((await s.db.select().from(history)).at(-1)?.record).toMatchObject({
+      perfect: true,
+      extras: [{ food: 'Zorbulon stew', cheat: true }],
+    })
+    expect(await s.plugin.knows?.dailyLine('2026-03-04', s.f.ctx)).toBe(
+      '5 of 5 meal items checked off. A cheat meal.',
+    )
+    // Said by the owner, whatever the weekday: cheat wins over the setting both ways.
+    expect(await s.add({ food: 'Frobnut bar', cheat: false }, ON_WED)).toMatchObject({
+      cheat: false,
+    })
+  })
+
+  it('a past extra turned into the cheat meal takes the fail day back, and turned back puts it on', async () => {
+    const s = await setup()
+    const { id } = await s.add({ food: 'Wibble cake', date: '2026-03-02' })
+    expect((await s.db.select().from(failDays)).map((r) => r.date)).toEqual(['2026-03-02'])
+    expect(await s.run('meal.mark_cheat', { id, cheat: true })).toMatchObject({
+      result: "Wibble cake is the cheat meal now. Mon 2026-03-02 isn't a fail day.",
+      failed: false,
+    })
+    expect(await s.db.select().from(failDays)).toEqual([])
+    expect((await s.db.select().from(history))[0]?.record).toMatchObject({
+      perfect: true,
+      extras: [{ food: 'Wibble cake', cheat: true }],
+    })
+    expect(await s.run('meal.mark_cheat', { id, cheat: false })).toMatchObject({ failed: true })
+    expect((await s.db.select().from(failDays)).map((r) => r.date)).toEqual(['2026-03-02'])
+  })
+})
+
+describe('the estimate', () => {
+  const cookies = { name: 'zorbulon cookie', amount: 2, kcalEach: 200 }
+
+  it('splits the words into foods with calories, and the same words again need no AI', async () => {
+    const s = await setup()
+    await s.add({ food: '2 zorbulon cookies' })
+    await s.add({ food: 'skipped the wibble class' })
+    const asked: unknown[] = []
+    const json = (request: { messages: readonly { content: unknown }[] }) => {
+      asked.push(JSON.parse(String(request.messages[0]?.content)))
+      // Newest first: the one that names no food gets none.
+      return {
+        entries: [
+          { n: 0, foods: [] },
+          { n: 1, foods: [cookies] },
+        ],
+      }
+    }
+    expect(await s.run('meal.estimate_extras', {}, { json })).toEqual({ ok: true, estimated: 2 })
+    await s.add({ food: '2 Zorbulon Cookies' })
+    expect(await s.run('meal.estimate_extras', {}, { json })).toEqual({ ok: true, estimated: 1 })
+    expect(asked).toEqual([
+      [
+        { n: 0, text: 'skipped the wibble class' },
+        { n: 1, text: '2 zorbulon cookies' },
+      ],
+    ])
+    const read = extrasRead.output.parse(await s.run('meal.extras', { days: 30 }))
+    expect(read.extras.map((e) => e.kcal)).toEqual([400, 0, 400])
+    expect(read.foods).toEqual([{ name: 'zorbulon cookie', count: 2, kcal: 800 }])
+    expect(read.weeks.at(-1)).toMatchObject({
+      week: '2026-03-02',
+      extraKcal: 800,
+      cheatKcal: 0,
+      unestimated: 0,
+    })
+    expect(await s.plugin.knows?.dailyLine('2026-03-04', s.f.ctx)).toMatch(
+      /3 extra foods, about 800 calories\.$/,
+    )
+  })
+
+  it('that fails leaves the words as they were, for the next one', async () => {
+    const s = await setup()
+    await s.add({ food: '2 zorbulon cookies' })
+    await expect(s.run('meal.estimate_extras')).rejects.toThrow()
+    expect(await s.db.select().from(extras)).toMatchObject([
+      { food: '2 zorbulon cookies', foods: null },
+    ])
+    const json = () => ({ entries: [{ n: 0, foods: [cookies] }] })
+    expect(await s.run('meal.estimate_extras', {}, { json })).toEqual({ ok: true, estimated: 1 })
+  })
+})
+
 describe('the times and the record', () => {
   it('a time is taken on the owner’s clock, and before 04:00 on the next calendar day', () => {
     const zone = 'America/New_York'

@@ -114,12 +114,13 @@ export interface PortalKnows {
   /**
    * Whether the owner's goal for one of the master's `wants` is met on `day`: `want` names the
    * field and carries the owner's value for it (never "no goal": core asks only about set goals).
+   * Null for a want that is a setting and not a goal, so Silas hears neither "met" nor "not yet".
    */
   met?: (
     want: { name: string; value: unknown },
     day: string,
     ctx: PluginContext,
-  ) => Promise<boolean> | boolean
+  ) => Promise<boolean | null> | boolean | null
   /**
    * Whether the owner used the portal on `day` (#513): any entry, check or log the portal keeps
    * for that day, from its own tables. Core asks it only for a master with `learns.quiet`, to

@@ -261,7 +261,13 @@ function Body(props: {
         <Today data={data} moving={moving} busy={busy} />
       ) : (
         // Keyed by the day, so each day starts with its own folders open and no stale error.
-        <Past key={date} date={date} split={split} failDays={data.failDays} />
+        <Past
+          key={date}
+          date={date}
+          split={split}
+          failDays={data.failDays}
+          cheatDay={data.cheatDay}
+        />
       )}
     </>
   )
@@ -393,6 +399,7 @@ function Today(props: { data: Dashboard; moving: MoveAction; busy: boolean }) {
       }}
       split={data.split.map((s) => s.name)}
       failDays={data.failDays}
+      cheatDay={data.cheatDay}
       onTick={(id, done) => tick.mutateAsync({ day: data.cur, id, done })}
       error={tick.error ?? props.moving.error}
       onMove={
@@ -411,7 +418,12 @@ function Today(props: { data: Dashboard; moving: MoveAction; busy: boolean }) {
  * had with no record), each tick saved at once through meal.tick, which puts the day's record,
  * the perfect days and the streak right.
  */
-function Past(props: { date: string; split: readonly string[]; failDays: number }) {
+function Past(props: {
+  date: string
+  split: readonly string[]
+  failDays: number
+  cheatDay: Day | null
+}) {
   const { date } = props
   const query = useQuery(dayAction, { date }, { refreshOn: [updated] })
   const tick = useAction(tickAction, { invalidates: [dayAction, recent, dashboard] })
@@ -439,6 +451,7 @@ function Past(props: { date: string; split: readonly string[]; failDays: number 
       }}
       split={props.split}
       failDays={props.failDays}
+      cheatDay={props.cheatDay}
       onTick={(id, done) => tick.mutateAsync({ date, id, done })}
       error={tick.error}
       onMove={undefined}
@@ -471,6 +484,8 @@ function DayPane(props: {
   view: DayShown
   split: readonly string[]
   failDays: number
+  /** The weekday the cheat meal is on, when the owner set one. */
+  cheatDay: Day | null
   onTick: (id: string, done: boolean) => Promise<unknown>
   error: Error | null
   onMove: ((id: string, to: string | null) => void) | undefined
@@ -601,6 +616,7 @@ function DayPane(props: {
         today={view.today}
         extras={view.extras}
         failed={view.failed}
+        cheatDay={props.cheatDay === day}
       />
       {error !== null && (
         <p role="alert" style={{ ...label, color: WARN, margin: '8px 2px 0' }}>
