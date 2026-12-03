@@ -250,6 +250,10 @@ export const usd = (n: number): string => `$${n.toFixed(n > 0 && n < 0.01 ? 4 : 
 export const COACH_TONES = ['gentle', 'steady', 'direct'] as const
 export type CoachTone = (typeof COACH_TONES)[number]
 
+/** The weekly brief's days (#147), as core's `BRIEF_DAYS` in settings.ts has them. */
+export const BRIEF_DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const
+export type BriefDay = (typeof BRIEF_DAYS)[number]
+
 /** The assistant's settings (core's apps/core/src/assistant/settings.ts). */
 export const AssistantSettings = z.object({
   name: z.string(),
@@ -281,6 +285,11 @@ export const AssistantSettings = z.object({
     sticky: z.boolean(),
   }),
   aboutMe: z.boolean(),
+  // The weekly brief (#147): off until the owner turns it on, on a day at a time (HH:MM, the
+  // owner's zone). An older core sends none, read as the default.
+  brief: z
+    .object({ on: z.boolean(), day: z.enum(BRIEF_DAYS), at: z.string() })
+    .default({ on: false, day: 'sun', at: '18:00' }),
 })
 export type AssistantSettings = z.output<typeof AssistantSettings>
 

@@ -76,7 +76,12 @@ describe("core's entries", () => {
     }
     expect(CORE_DATA.filter((e) => e.class === 'secret').map((e) => e.name)).toEqual(['secrets'])
     const perRow = CORE_DATA.filter((e) => e.perRow === true).map((e) => e.name)
-    expect(perRow.sort()).toEqual(['daily_summary', 'memory_facts'])
+    expect(perRow.sort()).toEqual([
+      'daily_summary',
+      'memory_facts',
+      'timeline_events',
+      'timeline_metrics',
+    ])
   })
 })
 

@@ -293,6 +293,7 @@ describe('the running core', () => {
       'core.proposals',
       'core.nudges',
       'core.quietCheck',
+      'core.coach',
       'core.alive',
       'core.alerts',
       ...expected,

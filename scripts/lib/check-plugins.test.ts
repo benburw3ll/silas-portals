@@ -31,6 +31,8 @@ import {
   sizesPresenceProblems,
   snapshotChainProblems,
   syncDbCalls,
+  timelineNameProblems,
+  timelineWrites,
   toolProblems,
 } from './check-plugins.ts'
 
@@ -654,5 +656,90 @@ describe('the data catalog (#106)', () => {
     expect(problems).toContainEqual(
       expect.stringMatching(/master "knows\.data" entry "zorbulon_moods" is secret/),
     )
+  })
+})
+
+describe('the timeline (#105, ADR-0086)', () => {
+  const entry = (name: string, kind: 'metric' | 'event') => ({
+    name,
+    kind,
+    about: 'Synthetic numbers',
+    unit: 'count',
+    granularity: kind === 'metric' ? 'day' : 'moment',
+    class: 'general',
+    readBy: [],
+  })
+  /** Server code that writes a day through a writer and one metric straight to ctx.timeline. */
+  const days = [
+    'export const writeDay = (ctx, day) =>',
+    '  ctx.timeline.rewriteDay(day, (w) => {',
+    "    w.metric('hums', 1)",
+    "    w.event('hummed', { at: day })",
+    '  })',
+    "export const one = (ctx) => ctx.timeline.metric('buzzes', '2030-01-01', 1)",
+    "// ctx.timeline.metric('commented', '2030-01-01', 1)",
+  ].join('\n')
+  /** A fixture portal with these entries and server/days.ts, with the backfill hook or without. */
+  const fixture = async (data: object[], hook: boolean, server = days) => {
+    const def = {
+      manifest: { id: 'zorbulon', name: 'Zorbulon', apiVersion: 1, master: { knows: { data } } },
+      ...Object.fromEntries(
+        ['actions', 'events', 'jobs', 'commands', 'alerts', 'listeners', 'automations'].map((k) => [
+          k,
+          [],
+        ]),
+      ),
+    }
+    const timeline = hook ? ', timeline: { backfill: async () => {} }' : ''
+    await write(
+      'server/index.ts',
+      `export default { ...${JSON.stringify(def)}, status: () => ({ state: 'ready' })${timeline} }`,
+    )
+    await write('server/days.ts', server)
+    return (await checkDefinition(dir, 'zorbulon')).filter((p) => p.includes('#105'))
+  }
+
+  it('finds the string-literal writes on a timeline or a day writer, and nothing else', () => {
+    const more = [
+      "const s = schema.metric('other')",
+      "function typed(d: TimelineDayWriter) { d.event('typed', { at }) }",
+      'ctx.timeline.metric(`computed${String(n)}`, day, 1)',
+    ]
+    expect(timelineWrites([days, ...more].join('\n'))).toEqual([
+      { kind: 'metric', name: 'hums' },
+      { kind: 'event', name: 'hummed' },
+      { kind: 'metric', name: 'buzzes' },
+      { kind: 'event', name: 'typed' },
+    ])
+  })
+
+  it('refuses a write with no entry of its kind, and entries without the hook', async () => {
+    expect(
+      await fixture([entry('zorbulon.hums', 'metric'), entry('zorbulon.hummed', 'metric')], false),
+    ).toEqual([
+      `zorbulon: server/days.ts writes the timeline event "hummed", which has no data catalog entry "zorbulon.hummed" of kind 'event'; declare it in the master's knows.data, with its unit (#105)`,
+      `zorbulon: server/days.ts writes the timeline metric "buzzes", which has no data catalog entry "zorbulon.buzzes" of kind 'metric'; declare it in the master's knows.data, with its unit (#105)`,
+      'zorbulon: its data catalog declares timeline metrics or events, but it gives no timeline.backfill; add definePlugin({ timeline: { backfill } }), which rewrites each day from its own tables (#105, ADR-0086)',
+    ])
+    expect(
+      timelineNameProblems({ manifest: { id: 'zorbulon' } }, [
+        { kind: 'metric', name: 'zorbulon.hums', file: 'server/a.ts' },
+      ]),
+    ).toEqual([expect.stringMatching(/by its full name; write "hums"/)])
+  })
+
+  it('refuses the hook when the catalog declares no metric or event', async () => {
+    expect(await fixture([], true, '')).toEqual([
+      expect.stringMatching(/gives timeline\.backfill, but its data catalog declares no metric/),
+    ])
+  })
+
+  it('passes once every write has its entry and the portal gives the hook', async () => {
+    const data = [
+      entry('zorbulon.hums', 'metric'),
+      entry('zorbulon.hummed', 'event'),
+      entry('zorbulon.buzzes', 'metric'),
+    ]
+    expect(await fixture(data, true)).toEqual([])
   })
 })

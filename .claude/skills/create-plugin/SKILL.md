@@ -170,6 +170,21 @@ What other portals, automations and Silas can rely on, one line each; the steps 
 - **`may`** (`defineMaster`, ADR-0025): `auto`, `ask` or `never` (`MAY_LEVELS`) per own action; unlisted, a read is `auto` and a write `ask` (`defaultMay`), and a write never ships as `auto`.
 - **`knows.catalog`** (`defineMaster`, ADR-0025): what the portal knows besides its daily line, as catalog entries (#106) of one line each, at most `MAX_MASTER_ITEMS` (20) of at most `MAX_MASTER_TEXT_CHARS` (120) characters.
 
+## The shared timeline (#105, ADR-0086)
+A portal whose numbers or moments Silas should compare across portals copies them into core's timeline, one owner day at a time, from its own tables.
+1. **Declare each one** in the master's `knows.data`: `{ name: '<id>.<name>', kind: 'metric' | 'event', unit, granularity, class, about, readBy }`. The unit is the row's unit (`DATA_UNITS`; `score` for a source's own scale). Rows hold numbers, ids and kinds only.
+2. **Write a day whole** with one function of your tables and a day, so every edit, delete and backfill takes the same path:
+   ```ts
+   export const writeDay = (ctx: PluginContext, day: string) =>
+     ctx.timeline.rewriteDay(day, (w) => {
+       w.metric('weight', kg) // '<id>.weight', kind 'metric'
+       for (const e of entries) w.event('logged', { at: e.at, subject: e.id, value: e.kg })
+     })
+   ```
+   Call it after each write that changes a day (its old day too when a row moves). `subject` is `''` or an id, never a name. Use string-literal names: `pnpm check` refuses one with no entry of its kind; a computed name is refused only when it runs.
+3. **Give the backfill:** `definePlugin({ timeline: { backfill: async (ctx, range) => { for (const day of await myDays(ctx, range)) await writeDay(ctx, day) } } })`. Core runs it once per home after start (and after the portal is switched on), `cli timeline backfill <id>` runs it again, and `pnpm check` wants it whenever the catalog has a metric or an event.
+4. **Test with the fake:** `fakeContext({ manifest, db })` refuses as core does; read every row back from `fake.timeline.metrics` and `fake.timeline.events`, and check a backfill run twice leaves the same rows.
+
 ## Built for one, ready for two (`AGENTS.md`)
 The app is for one owner now, and a second person later should mean packaging, not a rewrite. These are the twelve rules in `AGENTS.md`, as they apply to a plugin. Each says what `pnpm check` does about it today; "review" means nothing automatic does.
 1. **One owner per data home:** no user ids anywhere (data rule 1). Review.
@@ -188,9 +203,9 @@ The app is for one owner now, and a second person later should mean packaging, n
 ## Data rules (ADR-0020)
 Every new table and column follows these twelve rules. Some older plugins break a few (the ADR lists them as known exceptions), so copy the rules, not an old table.
 1. **One owner per data home:** no `user_id` columns or tenant keys.
-2. **Own tables only:** your `<id>_…` tables and your own migrations (`pnpm check` refuses other names). Never read or write another plugin's tables: use its actions and events, or the shared timeline once it exists (#105).
+2. **Own tables only:** your `<id>_…` tables and your own migrations (`pnpm check` refuses other names). Never read or write another plugin's tables: use its actions and events, or the shared timeline (#105, ADR-0086).
 3. **Findable by id:** keep everything in your tables, `ctx.blobs` and `ctx.secrets`, so all of the plugin's data can be exported or deleted as one.
-4. **Ids:** a UUIDv7 as text for rows created over time. The SDK gets one id helper with the first table that needs it: add it there, not in the plugin. A natural key (one row per day, an outside id, a single settings row) is fine. No new autoincrement keys.
+4. **Ids:** a UUIDv7 as text for rows created over time, from the SDK's `uuidv7()`, never a helper of the plugin's own. A natural key (one row per day, an outside id, a single settings row) is fine. No new autoincrement keys.
 5. **Times:** UTC ISO text, `ctx.now().toISOString()`. Every table has `created_at` and `updated_at`; other moments are `<what>_at`. Per-day data also stores `day` from `ctx.dayOf()`.
 6. **Units:** standard units (kg, cm, °C, ms, percent as 0 to 100; money as whole minor units plus a currency code, never a float). Put the unit in the column name (`weight_kg`), or in a column beside the value when it can differ by row. Convert only for display, with the owner's units.
 7. **Files in blobs:** rows hold blob ids. A JSON column is only for a small value that is always read whole.

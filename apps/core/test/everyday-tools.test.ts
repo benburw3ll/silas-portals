@@ -19,9 +19,11 @@ import {
   MORE_LINE,
   MORE_NAMES,
   PLAN_EDIT_ACTION,
+  QUERY_ACTIONS,
   TOOL_SEARCH,
   toolGroups,
 } from '../src/assistant/prompt.ts'
+import { toolName } from '../src/plugins/tools.ts'
 import { silentLogger, testApp, type TestApp } from './helpers.ts'
 
 type Request = Anthropic.MessageCreateParamsNonStreaming
@@ -129,12 +131,14 @@ describe('a big portal loads its everyday tools (ADR-0085, #1176)', () => {
     const later = names('zorbulon', 200, (i) => !marked(i))
     expect(zorb.deferred).toEqual(later)
     expect(zorb.all).toEqual(names('zorbulon', 200))
-    // Core's own tools stay loaded, and the search tool goes last.
+    // Core's own tools stay loaded, but for its query tools (#107), which ride with the search on
+    // a message that asks no pattern question; the search tool goes last.
     const own = (sent?.tools ?? []).filter(
       (x): x is Anthropic.Tool => 'name' in x && x.name.startsWith(`${ASSISTANT_PLUGIN}_`),
     )
-    expect(own.length).toBeGreaterThan(0)
-    expect(own.every((x) => !isDeferred(x))).toBe(true)
+    const queries = QUERY_ACTIONS.map(toolName)
+    expect(own.length).toBeGreaterThan(queries.length)
+    expect(own.filter(isDeferred).map((x) => x.name)).toEqual(queries)
     expect(sent?.tools?.at(-1)).toEqual(TOOL_SEARCH)
     // The prompt lists the loaded ones, then the first 40 found by search and a count.
     const system = systemOf(sent)

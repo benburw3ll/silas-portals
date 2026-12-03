@@ -49,11 +49,11 @@ describe('the data catalog (#106)', () => {
       at('zorbulon_a', 'has the kind "view"; use table, metric, event'),
       at(
         'zorbulon.mood',
-        'needs a unit, as a metric: one of kg, cm, celsius, ms, percent, count, minor, millionths',
+        'needs a unit, as a metric: one of kg, cm, celsius, ms, percent, count, score, minor, millionths',
       ),
       at(
         'zorbulon_b',
-        'has the unit "lb"; use kg, cm, celsius, ms, percent, count, minor, millionths',
+        'has the unit "lb"; use kg, cm, celsius, ms, percent, count, score, minor, millionths',
       ),
       at('zorbulon_b', 'has the granularity "hourly"; use day, moment, latest'),
       at('zorbulon_c', 'is secret; a plugin keeps keys only in ctx.secrets, never in its own data'),

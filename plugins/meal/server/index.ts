@@ -109,6 +109,7 @@ import { met, nudgeText } from './remind.ts'
 import { checks, extras, failDays, history, perfect, state, training } from './schema.ts'
 import { recentFrom, recentOf, weighInsOf, whoopDaysOf } from './recent.ts'
 import { historyStats, MAX_STATS_CHARS } from './stats.ts'
+import { afterChange, backfill } from './timeline.ts'
 import {
   isRest,
   pastTime,
@@ -365,6 +366,7 @@ export function mealPlugin() {
           ...(rolled ? [ctx.db.delete(checks)] : []),
           next,
         ])
+        await afterChange(ctx, date)
         if (failed && !marked) {
           ctx.emit(dayFailed, { date, day: s.cur, failed: true, at: ctx.now().toISOString() })
         }
@@ -482,6 +484,7 @@ export function mealPlugin() {
         .update(history)
         .set({ record: recordWithTraining(ended.record, next) })
         .where(eq(history.id, ended.id))
+      await afterChange(ctx, date)
       return trainedIn(ended.record)
     }
     const [kept] = await ctx.db.select().from(training).where(eq(training.date, date))
@@ -729,6 +732,7 @@ export function mealPlugin() {
             : ctx.db.delete(perfect).where(eq(perfect.date, date)),
         ])
       }
+      await afterChange(ctx, date)
       ctx.emit(dayFailed, { date, day, failed, at })
       ctx.log.info({ failed, past: date < today }, 'fail day marked')
       await changed(ctx)
@@ -910,6 +914,7 @@ export function mealPlugin() {
       ...(kept === undefined ? [] : [ctx.db.delete(training).where(eq(training.date, date))]),
       ...now.map((item) => tickWrite(ctx, { day: weekdayOf(date), item, done, checkedAt })),
     ])
+    await afterChange(ctx, date)
     ctx.log.info({ done, items: ids.length, late: ended === undefined }, 'past day ticked')
   }
 
@@ -1012,6 +1017,7 @@ export function mealPlugin() {
       ...(next.rolled ? [ctx.db.delete(checks)] : []),
       stateWrite(ctx, { ...s, week: next.week, cur: next.cur, trained: [] }),
     ])
+    await afterChange(ctx, record.date)
     const n = await streakOf(ctx, next.week, next.cur)
     ctx.log.info(
       { perfect: isPerfect, streak: n, rolled: next.rolled, extras: eaten.length },
@@ -1153,6 +1159,7 @@ export function mealPlugin() {
       // together, or not at all.
       const rows = [...(await extrasOn(ctx, date)), row]
       await ctx.db.batch([insert, ...(await endedWrites(ctx, date, rows, was, failed))])
+      await afterChange(ctx, date)
     } else {
       await insert
     }
@@ -1253,8 +1260,12 @@ export function mealPlugin() {
     const past = date < today
     const [mark] = await ctx.db.select().from(failDays).where(eq(failDays.date, date))
     const failed = !past ? was : cheat ? was && (against || mark?.byExtras === false) : true
-    if (past) await ctx.db.batch([write, ...(await endedWrites(ctx, date, rows, was, failed))])
-    else await write
+    if (past) {
+      await ctx.db.batch([write, ...(await endedWrites(ctx, date, rows, was, failed))])
+      await afterChange(ctx, date)
+    } else {
+      await write
+    }
     if (failed !== was) ctx.emit(dayFailed, { date, day: weekdayOf(date), failed, at })
     ctx.log.info({ past, cheat, failed }, 'extra food marked')
     await changed(ctx)
@@ -1308,6 +1319,7 @@ export function mealPlugin() {
           .set({ record: recordWithExtras(ended.record, list) })
           .where(eq(history.id, ended.id)),
       ])
+      await afterChange(ctx, date)
     }
     ctx.emit(extraLogged, {
       extraId: id,
@@ -1913,6 +1925,10 @@ export function mealPlugin() {
       }),
     ],
     events: [updated, checked, trainingLogged, dayFailed, extraLogged, dayEnded],
+    // Each ended meal day and fail day on the shared timeline (#105, server/timeline.ts), from
+    // meal_history and meal_fail_days. Every write above that changes a day's record or its fail
+    // day rewrites that day after it lands.
+    timeline: { backfill },
     jobs: [
       defineJob({
         name: 'meal.turn_day',

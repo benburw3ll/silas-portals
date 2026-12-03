@@ -11,7 +11,8 @@
 // turns from chat memory and its open plan, and POST /chat/reset forgets that chat and cancels its
 // plan. It is the desktop chat only: never Telegram's or the hub's turns, and never another
 // chat's plan. GET /plan/progress (#1070) is this scope's other read: while a plan turn runs, the
-// names of the portals its tools are in, and nothing else of the turn.
+// names of the portals its tools are in, and nothing else of the turn. GET /brief (#147) is the
+// last weekly brief in that same chat and whether it is unread; POST /brief/read marks it read.
 // None of them reads a portal's data by itself or changes a setting. There is no route that
 // asks Silas and lets a write run at once (#504's /ask is gone): from this scope every change
 // waits for the owner's Save.
@@ -24,6 +25,7 @@ import { z } from 'zod'
 import { DESKTOP_CHAT, DESKTOP_PLAN_CHAT, MAX_PLAN_TEXT } from '../../assistant/actions.ts'
 import type { Assistant } from '../../assistant/assistant.ts'
 import { COMMANDS } from '../../auth/scopes.ts'
+import type { BriefMark } from '../../coach/brief.ts'
 import { MAX_PLAN_ITEMS, PlanError, type Plan, type Plans } from '../../confirm/plan.ts'
 import { errFields, type Logger } from '../../log.ts'
 import type { Caller, PluginHost } from '../../plugins/host.ts'
@@ -112,8 +114,10 @@ export function commandRoutes(deps: {
   /** The desktop chat's own turns, and forgetting them (ADR-0050); no other chat is asked for. */
   assistant: Pick<Assistant, 'thread' | 'reset' | 'planTurn'>
   log: Logger
+  /** The weekly brief's mark (#147); without it, no brief is ever unread. */
+  brief?: Pick<BriefMark, 'get' | 'read'>
 }): Hono<{ Variables: AuthVariables }> {
-  const { commands, host, plans, assistant } = deps
+  const { commands, host, plans, assistant, brief } = deps
   const log = deps.log.child({ component: 'commands' })
   const r = new Hono<{ Variables: AuthVariables }>()
   r.use(requireScope(COMMANDS))
@@ -196,12 +200,24 @@ export function commandRoutes(deps: {
   })
 
   // "New chat": the desktop chat is forgotten, and its waiting plan ends with it. Nothing runs.
+  // A brief still unread goes with the chat it was in.
   r.post('/chat/reset', async (c) => {
     const cancelled = await plans.end(DESKTOP_PLAN_CHAT)
     await assistant.reset('desktop', DESKTOP_CHAT)
+    await brief?.read()
     log.info({ cancelled }, 'the prompt started a new chat')
     return c.json({ cleared: true, cancelled })
   })
+
+  // The weekly brief (#147): the last one Silas sent to the desktop chat, and whether the chat
+  // has been opened since. The row reads it, and adds it to a thread it read before it came.
+  r.get('/brief', async (c) => {
+    const mark = await brief?.get()
+    return c.json({ unread: mark?.unread ?? false, at: mark?.at ?? null, text: mark?.text ?? null })
+  })
+
+  // The chat was opened with the brief in it: the row and the strip stop naming it.
+  r.post('/brief/read', async (c) => c.json({ read: (await brief?.read()) ?? false }))
 
   /** A plan's id from the path; null for anything that can't be one. */
   const planId = (raw: string | undefined): number | null => {

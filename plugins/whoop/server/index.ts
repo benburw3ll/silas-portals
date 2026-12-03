@@ -46,9 +46,10 @@ import {
   type Fetch,
 } from './api.ts'
 import { dataOf, ringsOf, RINGS_VIEW } from '../scores.ts'
-import { dayWrites, readDays } from './days.ts'
+import { daysOf, dayWrites, readDays } from './days.ts'
 import { snapshots } from './schema.ts'
 import { snapshot } from './snapshot.ts'
+import { backfill, heldDays, rewriteChanged } from './timeline.ts'
 
 /** v0.1 fetched every 15 minutes; a snapshot older than that is fetched again on read. */
 const STALE_MS = 15 * 60_000
@@ -75,7 +76,8 @@ async function readStored(ctx: PluginContext): Promise<Stored | null> {
 
 /**
  * Stores a snapshot, and with it the days it holds (whoop.days): its own, or the last good data a
- * failing fetch keeps, so the days already stored land on the next save too.
+ * failing fetch keeps, so the days already stored land on the next save too. The days it changed
+ * are copied onto the shared timeline (#105) before whoop.updated goes out.
  */
 async function store(ctx: PluginContext, snap: Snapshot): Promise<void> {
   const row = {
@@ -85,6 +87,8 @@ async function store(ctx: PluginContext, snap: Snapshot): Promise<void> {
     legacyHash: null,
   }
   const good = dataOf(snap)
+  const held = good === null ? [] : daysOf(good).map((d) => d.date)
+  const before = await heldDays(ctx, held)
   await ctx.db.batch([
     ctx.db
       .insert(snapshots)
@@ -92,6 +96,7 @@ async function store(ctx: PluginContext, snap: Snapshot): Promise<void> {
       .onConflictDoUpdate({ target: snapshots.id, set: row }),
     ...(good === null ? [] : dayWrites(ctx, good)),
   ])
+  await rewriteChanged(ctx, held, before)
   ctx.emit(updated, { at: row.savedAt, status: snap.status })
 }
 
@@ -241,6 +246,8 @@ export function whoopPlugin(opts: { fetch?: Fetch } = {}) {
   return definePlugin({
     manifest,
     knows: { dailyLine },
+    // The shared timeline (#105, ADR-0086): every day whoop_days keeps, from the table alone.
+    timeline: { backfill },
     // The console tile's rings (ADR-0048), from the stored snapshot only: whoop.fetch keeps it
     // every 15 minutes and its whoop.updated redraws the tile, so the tile asks WHOOP nothing.
     glance: async (viewId, ctx) =>

@@ -680,8 +680,9 @@ describe('the coach prompt (#144)', () => {
   it('says a plain report is logged without asking first, whatever the settings (#1144)', () => {
     const report =
       "that report is Sam asking in this message for it to be logged: log it with the portal's tool straight away"
+    // A past day's reading is replaced only when the message names that day (#1398).
     const replace =
-      'A new reading for a day that has one (a second weigh-in today, or one for yesterday) replaces it: log it, then say what it replaced.'
+      "A new reading for a day that has one (a second weigh-in today, or one for a past day Sam's message names) replaces it: log it, then say what it replaced. A report that names no day is today's, even just after midnight."
     const patches: Partial<AssistantSettings>[] = [
       {},
       { coach: { tone: 'direct' } },
@@ -767,6 +768,11 @@ describe('/v1/assistant and assistant.rules', () => {
       ['assistant_setTiles', undefined],
       // Reading back the days (#1000).
       ['assistant_days', undefined],
+      // The timeline's query tools (#107): whole, with no search on this turn to defer them to.
+      ['assistant_timeline', undefined],
+      ['assistant_trend', undefined],
+      ['assistant_compare', undefined],
+      ['assistant_correlate', undefined],
     ])
     // With strict mode on, the tiles' write alone would be strict: a tool that takes no input
     // gains nothing from it, and one with two or more optional fields never gets it

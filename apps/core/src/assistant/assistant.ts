@@ -8,6 +8,7 @@
 // channel (ADR-0049): its turn plans, so every change is held for the owner's Save.
 import type { AiImageType, AiModel, May, OwnerProfile, PluginDef, PortalStatus } from '@silas/sdk'
 import type { AiService } from '../ai/service.ts'
+import { BRIEF_ASK } from '../coach/brief.ts'
 import type { Plan, PlanChat, PlanEdit, Plans } from '../confirm/plan.ts'
 import type { Consent } from '../consent/consent.ts'
 import type { ConsentDestination } from '../consent/grid.ts'
@@ -31,6 +32,7 @@ import { PortalStatuses } from '../plugins/status.ts'
 import { clockTime, dayKey } from '../time.ts'
 import type { AlbumSender, PhotoSender } from './chat-photo.ts'
 import { everydayCut } from './budget.ts'
+import { deferQueries, looksLikePattern, searches } from './query-load.ts'
 import { endedEarly, runTurn, type HeldCall, type TurnResult } from './loop.ts'
 import type { ChatMemory } from './memory.ts'
 import { noteLine, withNotes, type SentNote } from './notes.ts'
@@ -595,7 +597,9 @@ export class Assistant {
    * portal's deferred, beside the API's search tool (ADR-0058); where tool search is off, those
    * portals send their read tools only. A message that names its portals sends what it always
    * did. Where tool search is on, a portal the turn loads that offers more than
-   * PORTAL_LOADED_TOOLS loads its everyday tools in full and sends the rest deferred (ADR-0085).
+   * PORTAL_LOADED_TOOLS loads its everyday tools in full and sends the rest deferred (ADR-0085),
+   * and where a turn sends the search anyway, core's four query tools go deferred too unless the
+   * message looks like a pattern question (`patterns`, #107).
    */
   prompt(
     settings: AssistantSettings = this.store.get(),
@@ -605,6 +609,8 @@ export class Assistant {
     plan = false,
     /** The turn's chat door (#112): its answer goes there, so its tools keep to that door too. */
     door: ConsentDestination | null = null,
+    /** The message looks like a pattern question (#107, `looksLikePattern`): the query tools load. */
+    patterns = false,
   ): AssistantPrompt {
     // A turn that loads only some portals sends every other one deferred (#1184): nothing is ever
     // out of reach. Where tool search is off it carries its picked portals only, as before.
@@ -628,13 +634,19 @@ export class Assistant {
     // A loaded portal past PORTAL_LOADED_TOOLS sends the rest of its tools deferred (ADR-0085),
     // only where the turn can search: in the fallback it loads whole, as before.
     const loaded = (g: ToolGroup): ToolGroup => (this.#toolSearch ? everydayCut(g) : g)
-    const all = ready.map((g) =>
+    const sent = ready.map((g) =>
       !beyond.has(g.key)
         ? loaded(carried(g))
         : this.#toolSearch
           ? { ...carried(g), deferred: true }
           : this.#readsOnly(g),
     )
+    // Core's query tools (#107) ride with the search where the turn sends it anyway, unless the
+    // message looks like a pattern question: a turn with no search loads them whole.
+    const all =
+      patterns || !searches(sent.filter((g) => isAttached(g.key, attached)))
+        ? sent
+        : sent.map((g) => (g.key === ASSISTANT_PLUGIN ? deferQueries(g) : g))
     // In the picked order: the plugins' own, but for a plan turn that puts the named ones first
     // (only while tools are sent strict, `planPortals`).
     // A reaching turn's deferred portals come after its picked ones.
@@ -1054,7 +1066,7 @@ export class Assistant {
     const image = photoKept ? undefined : opts.image
     // Built once: every round, and a retry, send these same tools and system prompt.
     const input = {
-      prompt: this.prompt(settings, picked, statuses, planning, door),
+      prompt: this.prompt(settings, picked, statuses, planning, door, looksLikePattern(text)),
       // Where its tools' results go (#112): checked again as each call runs.
       doors: door === null ? (['ai'] as const) : (['ai', door] as const),
       settings,
@@ -1490,14 +1502,15 @@ ${result.text}`,
   /**
    * A chat as its own door shows it (ADR-0050, #1001): the questions and answers chat memory
    * still holds, oldest first, with core's notes of a plan saved or cancelled between them. What
-   * Silas no longer has in mind is not in it. No AI call.
+   * Silas no longer has in mind is not in it. A weekly brief (#147) is Silas's alone: the question
+   * it is kept under is no one's words. No AI call.
    */
   async thread(channel: Channel, chat: string): Promise<ThreadEntry[]> {
     const turns = this.store.get().limits.memoryTurns
     const rows = await this.#memory.recent(channel, chat, turns, this.#now())
     return rows.flatMap((r): ThreadEntry[] => {
       const at = r.at.toISOString()
-      if (r.role === 'user') return [{ who: 'owner', at, text: r.text }]
+      if (r.role === 'user') return r.text === BRIEF_ASK ? [] : [{ who: 'owner', at, text: r.text }]
       if (r.role === 'assistant') return [{ who: 'silas', at, text: r.text }]
       // Only a plan's note is the chat's own; any other is something sent elsewhere.
       if (r.text.startsWith(PLAN_SAVED_HEAD)) {

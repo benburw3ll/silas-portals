@@ -1,6 +1,7 @@
 // Core's own tables. Plugins keep theirs in plugins/<id>/ with a "<plugin>_" prefix (ADR-0003).
 // After changing this file run `pnpm --filter @silas/core db:generate` and commit the
 // new folder under migrations/core/. Never edit a migration that has been merged.
+import type { DataUnit } from '@silas/sdk'
 import {
   blob,
   index,
@@ -725,4 +726,57 @@ export const memoryFacts = sqliteTable(
     finding: text('finding'),
   },
   (t) => [index('memory_facts_portal').on(t.portal), index('memory_facts_pinned').on(t.pinned)],
+)
+
+/**
+ * The shared timeline's numbers (#105, ADR-0086): one value per portal, metric, subject and owner
+ * day, in the unit of the metric's catalog entry (`<portal>.<metric>` in its master's
+ * `knows.data`). A copy, never the source of truth: a portal rewrites a day whole from its own
+ * tables (timeline/timeline.ts). `subject` is '' or an id, never a name; no row holds text. Kept
+ * as long as the database. `updated_at` is when core last wrote the row.
+ */
+export const timelineMetrics = sqliteTable(
+  'timeline_metrics',
+  {
+    portal: text('portal').notNull(),
+    /** The short name: `weight` for the entry `weight.weight`. */
+    metric: text('metric').notNull(),
+    subject: text('subject').notNull().default(''),
+    /** The owner's day, YYYY-MM-DD, as the portal keys it. */
+    day: text('day').notNull(),
+    value: real('value').notNull(),
+    unit: text('unit').$type<DataUnit>().notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.portal, t.metric, t.subject, t.day] }),
+    index('timeline_metrics_portal_day').on(t.portal, t.day),
+  ],
+)
+
+/**
+ * The shared timeline's moments (#105, ADR-0086): one row per thing that happened, with a
+ * UUIDv7 id made from `at` (so ids sort by when it happened), the owner's day it counts on and an
+ * optional value in its entry's unit. Rows go 400 days after `at` (`core.auditTrim`).
+ */
+export const timelineEvents = sqliteTable(
+  'timeline_events',
+  {
+    id: text('id').primaryKey(),
+    portal: text('portal').notNull(),
+    /** The short name: `logged` for the entry `weight.logged`. */
+    kind: text('kind').notNull(),
+    subject: text('subject').notNull().default(''),
+    /** When it happened, UTC. */
+    at: text('at').notNull(),
+    day: text('day').notNull(),
+    value: real('value'),
+    unit: text('unit').$type<DataUnit>(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (t) => [
+    index('timeline_events_portal_kind_day').on(t.portal, t.kind, t.day),
+    index('timeline_events_portal_day').on(t.portal, t.day),
+    index('timeline_events_at').on(t.at),
+  ],
 )

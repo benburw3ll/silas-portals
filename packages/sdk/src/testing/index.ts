@@ -7,4 +7,5 @@ export {
   type FakeContextOptions,
   type FakeRaise,
 } from './fake-context.ts'
+export type { FakeTimeline } from './fake-timeline.ts'
 export { MockActionError, MockCore } from './mock-core.ts'

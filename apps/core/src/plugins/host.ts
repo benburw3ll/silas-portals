@@ -51,6 +51,7 @@ import type { NudgeEngine } from '../nudges/engine.ts'
 import { ProposalError, type ProposalService } from '../proposals/service.ts'
 import type { SecretStore } from '../secrets/store.ts'
 import { dayKey } from '../time.ts'
+import type { Timeline } from '../timeline/timeline.ts'
 import type { AuditRow, CallAudit } from './audit.ts'
 import type { BlobService } from './blobs.ts'
 import type { ActGrant, BrowserSource } from './browser.ts'
@@ -481,6 +482,7 @@ export class PluginHost {
   readonly #proposals: Pick<ProposalService, 'propose'> | null
   readonly #memory: ((portal: string) => PluginMemory) | null
   readonly #nudges: (() => Pick<NudgeEngine, 'startRun' | 'switchedOn'> | undefined) | null
+  readonly #timeline: Pick<Timeline, 'forPlugin'> | null
   readonly #extra: readonly ActionSource[]
   readonly #audit: CallAudit | null
   readonly #automationOk: (id: string, run: string | undefined) => Promise<boolean>
@@ -529,6 +531,8 @@ export class PluginHost {
       memory?: (portal: string) => PluginMemory
       /** The nudge engine (#525), made after the host; ctx.nudges is unavailable when not given. */
       nudges?: () => Pick<NudgeEngine, 'startRun' | 'switchedOn'> | undefined
+      /** The shared timeline (#105): ctx.timeline is unavailable when not given. */
+      timeline?: Pick<Timeline, 'forPlugin'>
       /** Actions from outside the compiled-in plugins: the v0.1 bridge and the assistant. */
       extraActions?: readonly ActionSource[]
       /** Where portals' and automations' calls are audited (#157); nowhere when not given. */
@@ -572,6 +576,7 @@ export class PluginHost {
     this.#proposals = deps.proposals ?? null
     this.#memory = deps.memory ?? null
     this.#nudges = deps.nudges ?? null
+    this.#timeline = deps.timeline ?? null
     this.#extra = deps.extraActions ?? []
     this.#audit = deps.audit ?? null
     this.#automationOk = deps.automationOk ?? (() => Promise.resolve(false))
@@ -751,6 +756,16 @@ export class PluginHost {
       memory: this.#memory?.(pluginId) ?? NO_MEMORY,
       nudges:
         this.#nudges === null ? unavailable('nudges') : portalNudges(this.#nudges, pluginId, chain),
+      // Its own rows only, checked against its own catalog entries: the id is the context's.
+      timeline:
+        this.#timeline === null
+          ? unavailable('timeline')
+          : this.#timeline.forPlugin(pluginId, {
+              entries: manifest?.master?.knows?.data ?? [],
+              dayOf: (at) => dayKey(at, this.#profile().timeZone),
+              now: this.#now,
+              signal,
+            }),
       dataHome: this.#home,
       // Only an automation's own call says which automation (servedBy(), ADR-0068 decision 2).
       automation: null,

@@ -1,12 +1,14 @@
 // Weight's reads and its writes: the weigh-in, shared by weight.log and /weight (#680), so one
-// saved either way gets the same checks, the same row, the same export and the same two events;
-// and the goal weight. Logs carry counts and states only, never weights.
+// saved either way gets the same checks, the same row, the same timeline day (#105), the same
+// export and the same two events; and the goal weight. Logs carry counts and states only, never
+// weights.
 import { ActionError, type PluginContext } from '@silas/sdk'
 import { asc, eq } from 'drizzle-orm'
 import { logged, updated } from '../contract.ts'
 import { LOG_FILE, renderLog, type WeightRow } from './csv.ts'
 import { entries, goal } from './schema.ts'
 import * as stats from './stats.ts'
+import { afterSave } from './timeline.ts'
 
 const MIN_LBS = 50
 const MAX_LBS = 700
@@ -138,32 +140,53 @@ export async function saveGoal(
   }
 }
 
+/** What weight.log and /weight are given: the weight in the owner's unit, and its day. */
+interface WeighIn {
+  weight: number
+  /** Its day; today when absent. */
+  date?: string | undefined
+  /** Replace the weigh-in a past day already has (#1398); today's is replaced without it. */
+  replace?: boolean | undefined
+}
+
+/**
+ * Whether a weigh-in for `day` keeps the one that day has (#1398): a past day's stays unless the
+ * call says to replace it, so a reading meant for today can't overwrite the day before's. Today's
+ * is replaced without asking (#1144).
+ */
+const keepsPast = (day: string, today: string, replace: boolean | undefined) =>
+  day < today && replace !== true
+
 /**
  * A held weigh-in in words (#1117): "Log 180.4 lb for today", or "for 2026-03-02", and what it
- * replaces when that day has one. The weight is said as given, so the line says all the input
- * holds.
+ * replaces when that day has one, or that it saves nothing when a past day's stays (#1398). The
+ * weight is said as given, so the line says all the input holds.
  */
 export async function weighInLine(
   ctx: PluginContext,
-  { weight, date }: { weight: number; date?: string | undefined },
+  { weight, date, replace }: WeighIn,
 ): Promise<string> {
   const unit = unitOf(ctx)
   const today = ctx.dayOf()
   const day = date ?? today
   const on = date === undefined ? 'today' : date === today ? `today, ${date}` : date
+  const line = `Log ${String(weight)} ${unit} for ${on}`
   const prev = (await readRows(ctx)).find((r) => r.day === day)
-  const was =
-    prev === undefined ? '' : `, in place of ${String(stats.toUnit(prev.lbs, unit))} ${unit}`
-  return `Log ${String(weight)} ${unit} for ${on}${was}`
+  if (prev === undefined) return line
+  const was = `${String(stats.toUnit(prev.lbs, unit))} ${unit}`
+  return keepsPast(day, today, replace)
+    ? `${line}: it already has ${was}, so this saves nothing`
+    : `${line}, in place of ${was}`
 }
 
 /**
- * Saves a weigh-in in the owner's unit, for `date` or today, replacing that day's: weight.log's
- * body, and /weight's. Throws `out_of_range` or `future_date` before it writes anything.
+ * Saves a weigh-in in the owner's unit, for `date` or today: weight.log's body, and /weight's.
+ * It replaces today's; a past day's only with `replace` (#1398). Throws `out_of_range`,
+ * `future_date` or `day_has_weigh_in` before it writes anything.
  */
 export async function saveWeighIn(
   ctx: PluginContext,
-  { weight, date }: { weight: number; date?: string | undefined },
+  { weight, date, replace }: WeighIn,
 ): Promise<{
   unit: 'kg' | 'lb'
   saved: { date: string; weight: number }
@@ -182,6 +205,15 @@ export async function saveWeighIn(
   }
   const rows = await readRows(ctx)
   const prev = rows.find((r) => r.day === day)
+  if (prev !== undefined && keepsPast(day, today, replace)) {
+    // Its weigh-in goes back to Silas, so it can ask; the log line carries none (host.ts).
+    throw new ActionError(
+      'day_has_weigh_in',
+      `${day} already has a weigh-in, ${String(stats.toUnit(prev.lbs, unit))} ${unit}, so nothing was saved. A past day's weigh-in is replaced only with replace: true, when the owner's message named that day or the owner said yes.`,
+      409,
+      `To change it, tell Silas to replace ${day}'s weigh-in.`,
+    )
+  }
   const now = ctx.now()
   const loggedAt = localIso(now, ctx.owner().timeZone)
   await ctx.db
@@ -192,6 +224,8 @@ export async function saveWeighIn(
       set: { lbs, loggedAt: now.toISOString(), loggedAtText: loggedAt },
     })
   ctx.log.info({ replaced: prev !== undefined }, 'weigh-in saved')
+  // The day's rows on the shared timeline (#105), rewritten from the row just saved.
+  await afterSave(ctx, day)
   await exportLog(ctx)
   ctx.emit(updated, {
     at: now.toISOString(),

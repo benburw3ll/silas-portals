@@ -61,10 +61,18 @@ export const log = defineAction({
   name: 'weight.log',
   label: 'Log a weigh-in',
   description:
-    'Weight log: record a weigh-in in the owner\'s unit ("weighed 182.4 this morning", "log 181"). Defaults to today; an existing entry for that date is replaced and its old value returned. A new reading for a day that has one replaces it without asking; say in the answer what it replaced. For any run of days or 7-day trend in the answer, use the result\'s `streak`, `avg7` and `avg7Change`: never count or work one out yourself. `avg7Change` is against the week before, so say that with it ("down 0.5 from the week before").',
+    'Weight log: record a weigh-in in the owner\'s unit ("weighed 182.4 this morning", "180.2 this am", "log 181"). It is for today unless the owner\'s message names another day: "this morning" and "this am" are today, even just after midnight. A new reading for today replaces today\'s without asking; say in the answer what it replaced (the result\'s `replaced`). A past day that already has a weigh-in keeps it unless `replace` is true: without it nothing is saved and the call answers with the weigh-in that day has, so ask the owner before calling again. For any run of days or 7-day trend in the answer, use the result\'s `streak`, `avg7` and `avg7Change`: never count or work one out yourself. `avg7Change` is against the week before, so say that with it ("down 0.5 from the week before").',
   input: z.object({
     weight: z.number().describe("The weight, in the owner's unit."),
-    date: Day.optional().describe('Day of the weigh-in (YYYY-MM-DD), default today.'),
+    date: Day.optional().describe(
+      'Day of the weigh-in (YYYY-MM-DD). Leave it out for today; set it only when the owner\'s message names another day ("yesterday", "on Monday"). "This morning" and "this am" are today.',
+    ),
+    replace: z
+      .boolean()
+      .optional()
+      .describe(
+        "True to replace the weigh-in a past day already has. Set it only when the owner's message named that day or the owner said yes to replacing it. Today's is replaced without it.",
+      ),
   }),
   output: z.object({
     unit: Unit,

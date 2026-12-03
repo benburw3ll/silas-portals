@@ -382,3 +382,30 @@ export {
   type PortalStatusHook,
 } from './status.ts'
 export { clamp, oneLine, squash } from './text.ts'
+export {
+  checkTimelineAt,
+  checkTimelineDay,
+  checkTimelineRange,
+  checkTimelineSubject,
+  collectTimelineDay,
+  inTimelineRange,
+  isTimelineDay,
+  TIMELINE_EVENT_KEEP_DAYS,
+  TIMELINE_NAME,
+  TIMELINE_SUBJECT,
+  timelineEntry,
+  timelineEventRow,
+  timelineKinds,
+  timelineMetricRow,
+  type PluginTimeline,
+  type PortalTimeline,
+  type TimelineCount,
+  type TimelineDay,
+  type TimelineDayWriter,
+  type TimelineEventQuery,
+  type TimelineEventRow,
+  type TimelineMetricQuery,
+  type TimelineMetricRow,
+  type TimelineRange,
+} from './timeline.ts'
+export { uuidv7 } from './uuid.ts'

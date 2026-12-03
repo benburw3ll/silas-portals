@@ -3,6 +3,7 @@
 import type { PortalStatus } from '../../packages/sdk/src/index.ts'
 import { DAYS, HABIT, MEAL_ITEMS, PLAN, TODAY } from '../../apps/core/test/fixtures/brain-home.ts'
 import { portalFacts } from './facts-portals.ts'
+import { timelineFacts } from './timeline-seed.ts'
 
 const DAY_MS = 86_400_000
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
@@ -56,6 +57,8 @@ export function factsText(
     ...rows,
     '',
     ...portalFacts(today),
+    '',
+    ...timelineFacts(today),
     '',
     'Portals in this home:',
     ...portals,

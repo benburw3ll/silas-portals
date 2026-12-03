@@ -24,9 +24,27 @@ export const manifest = defineManifest({
   // ADR-0033), shipped off; reads are auto and writes ask, until the owner says otherwise.
   master: defineMaster({
     // The data catalog (#106). Its weights are in pounds, a known exception to ADR-0020's units,
-    // so the entry names no unit.
+    // so the table's entry names no unit; its copy on the shared timeline (#105) is in kg.
     knows: {
       data: [
+        {
+          name: 'weight.weight',
+          kind: 'metric',
+          about: "The day's weigh-in, in kg",
+          unit: 'kg',
+          granularity: 'day',
+          class: 'health',
+          readBy: [],
+        },
+        {
+          name: 'weight.logged',
+          kind: 'event',
+          about: 'A weigh-in saved, at the time it was saved; no value',
+          unit: 'count',
+          granularity: 'moment',
+          class: 'health',
+          readBy: [],
+        },
         {
           name: 'weight_entries',
           kind: 'table',
