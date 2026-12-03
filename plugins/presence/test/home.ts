@@ -5,6 +5,7 @@ import type { PluginContext, PluginDb, PluginLogger } from '@silas/sdk'
 import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import type { z } from 'zod'
+import type { HomePoint } from '../server/apple/devices.ts'
 import plugin, { DEVICES_SECRET, presencePlugin } from '../server/index.ts'
 import type { Device, Probe } from '../server/probe.ts'
 import { FakeHelper } from './fake-helper.ts'
@@ -34,7 +35,14 @@ export class FakeProbe implements Probe {
 
 /** One home: a database, the secret, a fake probe, and every emit and log line it makes. */
 export function home(
-  opts: { named?: string | null; db?: PluginDb; probe?: FakeProbe; helper?: FakeHelper } = {},
+  opts: {
+    named?: string | null
+    db?: PluginDb
+    probe?: FakeProbe
+    helper?: FakeHelper
+    /** The point an Apple device's `here` is judged from; none by default, as in core. */
+    point?: HomePoint
+  } = {},
 ) {
   const db = opts.db ?? testDb(plugin.migrations)
   const stored = new Map<string, string>()
@@ -42,7 +50,12 @@ export function home(
   if (named !== null) stored.set(DEVICES_SECRET, named)
   const probe = opts.probe ?? new FakeProbe()
   const helper = opts.helper ?? new FakeHelper()
-  const def = presencePlugin({ probe, helper })
+  const point = opts.point
+  const def = presencePlugin({
+    probe,
+    helper,
+    ...(point === undefined ? {} : { home: () => point }),
+  })
   const emitted: { topic: string; payload: unknown }[] = []
   const dropped: string[] = []
   const lines: string[] = []

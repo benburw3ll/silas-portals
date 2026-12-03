@@ -23,6 +23,7 @@ import {
   DevicesAnswer,
   HelperError,
   ItemReportsAnswer,
+  SessionAnswer,
   SignInAnswer,
   VersionAnswer,
   type FindMyHelper,
@@ -52,7 +53,8 @@ export interface HelperPaths {
   script: string
 }
 
-export type HelperOp = 'version' | 'signIn' | 'submitCode' | 'devices' | 'itemReports'
+export type HelperOp =
+  'version' | 'signIn' | 'submitCode' | 'devices' | 'playSound' | 'touch' | 'itemReports'
 
 /** Python's switches: isolated (no user site, no PYTHON* variables), no bytecode, UTF-8 pipes. */
 export const PYTHON_FLAGS: readonly string[] = ['-I', '-B', '-X', 'utf8']
@@ -65,7 +67,10 @@ export const HELPER_TIMEOUTS: Readonly<Record<HelperOp, number>> = {
   version: 30_000,
   signIn: 90_000,
   submitCode: 90_000,
+  // The list asks Apple to locate the devices once.
   devices: 90_000,
+  playSound: 60_000,
+  touch: 60_000,
   itemReports: 60_000,
 }
 /** itemReports asks for one item at a time: each one adds this much to its timeout. */
@@ -228,8 +233,21 @@ class ProcessHelper implements FindMyHelper {
     input: Parameters<FindMyHelper['devices']>[0],
     signal?: AbortSignal,
   ): Promise<DevicesAnswer> {
+    const { session } = input
+    return this.#request('devices', { session }, DevicesAnswer, signal)
+  }
+
+  playSound(
+    input: Parameters<FindMyHelper['playSound']>[0],
+    signal?: AbortSignal,
+  ): Promise<SessionAnswer> {
     const { session, deviceId } = input
-    return this.#request('devices', { session, deviceId }, DevicesAnswer, signal)
+    return this.#request('playSound', { session, deviceId }, SessionAnswer, signal)
+  }
+
+  touch(input: Parameters<FindMyHelper['touch']>[0], signal?: AbortSignal): Promise<SessionAnswer> {
+    const { session } = input
+    return this.#request('touch', { session }, SessionAnswer, signal)
   }
 
   itemReports(

@@ -3,20 +3,10 @@
 // minutes alone, never while paused, signed out or with no key; a report for Item A reaches
 // takeItemReport(); and no key leaves the secret. Synthetic keys (fakeKey) and Place A only.
 import { describe, expect, it } from 'vitest'
-import {
-  appleSignIn,
-  appleSignOut,
-  findMy,
-  importItems,
-  items,
-  kept,
-  removeItem,
-  savePlace,
-  setPaused,
-  status,
-} from '../contract.ts'
+import { importItems, items, kept, removeItem, savePlace, setPaused, status } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { ITEM_KEYS_SECRET } from '../server/apple/item-keys.ts'
+import { SESSION_SECRETS } from '../server/apple/sign-in.ts'
 import {
   changes,
   fixes,
@@ -29,21 +19,18 @@ import {
 import { fakeKey, fakeLocation } from './fake-helper.ts'
 import { home, minutes } from './home.ts'
 
-// Made up, and put together at run time so no scanner takes them for real ones.
-const APPLE_ID = ['someone', 'example.com'].join('@')
-const PASSWORD = ['not', 'a', 'real', 'one'].join('-')
-
 type Home = ReturnType<typeof home>
 
-const signIn = (h: Home) =>
-  h.call(appleSignIn, { account: 'items', appleId: APPLE_ID, password: PASSWORD })
+// No action signs the items in since the one Apple sign-in (ADR-0086 decision 6): a session held
+// from before stands in, until #1409 removes the items.
+const signIn = (h: Home) => h.stored.set(SESSION_SECRETS.items, 'fake-items-session-0')
+const signOut = (h: Home) => h.stored.delete(SESSION_SECRETS.items)
 
 /** Place A and the items account signed in; no key yet. */
 async function ready() {
   const h = home({ named: null })
   const placed = await h.call(savePlace, { label: 'Place A', lat: 0, lon: 0, radiusM: 150 })
-  h.helper.needsCode = false
-  await signIn(h)
+  signIn(h)
   return { h, a: placed.places[0]?.id ?? '' }
 }
 
@@ -103,9 +90,9 @@ describe('Find My items from their keys', () => {
     await poll(h, 0)
     expect(asks(h)).toBe(0)
     await h.call(importItems, { items: [{ name: 'Item A', key: fakeKey(1) }] })
-    await h.call(appleSignOut, { account: 'items' })
+    signOut(h)
     await poll(h, 1)
-    await signIn(h)
+    signIn(h)
     await h.call(setPaused, { paused: true })
     await poll(h, 2)
     expect(asks(h)).toBe(0)
@@ -133,12 +120,9 @@ describe('Find My items from their keys', () => {
     })
     // Where its key index stands is saved with its key.
     expect(keysOf(h)[id]).toMatchObject({ alignedIndex: 7 })
-    expect((await h.call(findMy, {}, minutes(1))).items).toMatchObject({
-      state: 'signed_in',
-      keys: 1,
-      askedAt: minutes(0).toISOString(),
-      error: null,
-    })
+    const [row] = await h.db.select().from(settings)
+    expect(row?.itemsAskedAt).toBe(minutes(0).toISOString())
+    expect(await h.statusOf(minutes(1))).toEqual({ state: 'ready' })
   })
 
   it('lets no key reach a log line, an event or an answer', async () => {
@@ -163,7 +147,6 @@ describe('Find My items from their keys', () => {
     h.helper.fail = null
     answers.push(
       await h.call(items, {}, minutes(21)),
-      await h.call(findMy, {}, minutes(21)),
       await h.call(kept, {}, minutes(21)),
       await h.call(status, {}, minutes(21)),
       await h.call(removeItem, { id }, minutes(21)),

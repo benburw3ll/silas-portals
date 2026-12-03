@@ -43,6 +43,39 @@ describe('the Presence sense', () => {
     }
   })
 
+  it("keeps Play sound and the Apple devices to the owner's press: no Silas tool, no other caller", async () => {
+    const t = await testApp({ plugins: [examplePlugin, presence] })
+    const input = { deviceId: 'device-a' }
+    for (const caller of [
+      { kind: 'automation', id: 'auto-test' },
+      { kind: 'nudge', id: 'example.zorbulon' },
+      { kind: 'plugin', id: 'example' },
+    ] as const) {
+      const outcome = await t.host.call('presence.playSound', input, {
+        caller,
+        cause: freshCause('http'),
+      })
+      expect(outcome, caller.kind).toMatchObject({ ok: false, error: 'not_allowed' })
+    }
+    // Silas never gets it as a tool, and its may is never.
+    expect(t.host.action('presence.playSound')?.contract.tool).toBe(false)
+    expect(await t.host.mayFor('presence.playSound')).toBe('never')
+    // The owner's press, signed out: refused before any helper is asked; the list is empty.
+    expect(await t.host.call('presence.playSound', input)).toMatchObject({
+      ok: false,
+      error: 'signed_out',
+    })
+    expect(await t.host.call('presence.appleDevices', {})).toMatchObject({
+      ok: true,
+      output: { devices: [], readAt: null, failed: null },
+    })
+    await t.host.call('presence.setPaused', { paused: true })
+    expect(await t.host.call('presence.playSound', input)).toMatchObject({
+      ok: false,
+      error: 'paused',
+    })
+  })
+
   it('takes a condition on presence.state, as the registry and the hub check it', async () => {
     const spec = {
       trigger: { event: 'presence.arrived' },

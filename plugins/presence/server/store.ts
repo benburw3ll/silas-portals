@@ -3,12 +3,7 @@
 // state and the place the owner is at, the named places, and how long each kind of row is kept.
 import type { PluginContext } from '@silas/sdk'
 import { asc, desc, inArray } from 'drizzle-orm'
-import {
-  DEFAULT_AWAY_AFTER_MINUTES,
-  DEFAULT_FIND_MY_MINUTES,
-  DEFAULT_ITEMS_MINUTES,
-  type Place,
-} from '../contract.ts'
+import { DEFAULT_AWAY_AFTER_MINUTES, DEFAULT_ITEMS_MINUTES, type Place } from '../contract.ts'
 import { changes, HOME_KINDS, places, settings, SETTINGS_ROW } from './schema.ts'
 
 export const MINUTE_MS = 60_000
@@ -24,29 +19,28 @@ export const iso = (ms: number) => new Date(ms).toISOString()
 export interface Settings {
   awayAfterMinutes: number
   paused: boolean
-  /** Find My (ADR-0084): the minutes between pulls of the phone and asks for the items. */
-  findMyMinutes: number
+  /** The minutes between asks for the items' reports (ADR-0084), until #1409 removes them. */
   itemsMinutes: number
-  /** Apple's id of the device that is the phone; null until the owner picks one. */
-  phoneDeviceId: string | null
-  /** When Find Devices and the network were last asked: kept, so a restart never asks early. */
-  phonePulledAt: string | null
+  /** When the Find My network was last asked: kept, so a restart never asks early. */
   itemsAskedAt: string | null
   /** Apple refused that account's session: the owner signs in again. */
   applePhoneReauth: boolean
   appleItemsReauth: boolean
+  /** Since when the Apple sign-in's session has held (ADR-0086 decision 6); null while none is. */
+  appleSince: string | null
+  /** When Apple ended the last session; null unless it wants a new sign-in. */
+  appleEndedAt: string | null
 }
 
 const DEFAULTS: Readonly<Settings> = {
   awayAfterMinutes: DEFAULT_AWAY_AFTER_MINUTES,
   paused: false,
-  findMyMinutes: DEFAULT_FIND_MY_MINUTES,
   itemsMinutes: DEFAULT_ITEMS_MINUTES,
-  phoneDeviceId: null,
-  phonePulledAt: null,
   itemsAskedAt: null,
   applePhoneReauth: false,
   appleItemsReauth: false,
+  appleSince: null,
+  appleEndedAt: null,
 }
 
 /** The settings row, or the defaults before the owner changed one. */
@@ -55,13 +49,12 @@ export async function readSettings(ctx: PluginContext): Promise<Settings> {
     .select({
       awayAfterMinutes: settings.awayAfterMinutes,
       paused: settings.paused,
-      findMyMinutes: settings.findMyMinutes,
       itemsMinutes: settings.itemsMinutes,
-      phoneDeviceId: settings.phoneDeviceId,
-      phonePulledAt: settings.phonePulledAt,
       itemsAskedAt: settings.itemsAskedAt,
       applePhoneReauth: settings.applePhoneReauth,
       appleItemsReauth: settings.appleItemsReauth,
+      appleSince: settings.appleSince,
+      appleEndedAt: settings.appleEndedAt,
     })
     .from(settings)
   return row ?? { ...DEFAULTS }

@@ -11,7 +11,9 @@ export const manifest = defineManifest({
   scene: { glyph: 'house' },
   master: defineMaster({
     knows: {
-      catalog: ['Home or away and since when, read with presence.status: no place or device.'],
+      catalog: [
+        'Home or away since when, named devices last seen, the Apple sign-in state, by presence.status: no place or address.',
+      ],
       // The data catalog (#106): every table is activity (ADR-0036), as its README and schema
       // record, the away minutes and the pause too.
       data: [
@@ -21,7 +23,7 @@ export const manifest = defineManifest({
           about: 'Each arrival and departure, home or a named place, with its time and day',
           granularity: 'moment',
           class: 'activity',
-          readBy: ['presence.status', 'presence.kept', 'presence.findMy'],
+          readBy: ['presence.status', 'presence.kept'],
         },
         {
           name: 'presence_sightings',
@@ -29,7 +31,7 @@ export const manifest = defineManifest({
           about: 'When each named device was last seen on the home network, kept a day',
           granularity: 'latest',
           class: 'activity',
-          readBy: ['presence.kept'],
+          readBy: ['presence.status', 'presence.kept'],
         },
         {
           name: 'presence_fixes',
@@ -38,7 +40,7 @@ export const manifest = defineManifest({
             'The last location the owner shared or Find My pulled: coordinates, accuracy and the place it is in',
           granularity: 'latest',
           class: 'activity',
-          readBy: ['presence.kept', 'presence.findMy'],
+          readBy: ['presence.kept'],
         },
         {
           name: 'presence_places',
@@ -52,10 +54,10 @@ export const manifest = defineManifest({
           name: 'presence_settings',
           kind: 'table',
           about:
-            'The minutes with no sighting that count as away, whether the portal is paused, and the Find My settings',
+            'The minutes with no sighting that count as away, the pause, and when the Apple sign-in began or Apple ended it',
           granularity: 'latest',
           class: 'activity',
-          readBy: ['presence.status', 'presence.findMy'],
+          readBy: ['presence.status'],
         },
         // Find My (O45, ADR-0084): no action that reads these is a tool.
         {
@@ -98,11 +100,12 @@ export const manifest = defineManifest({
       'presence.places': 'never',
       'presence.savePlace': 'never',
       'presence.deletePlace': 'never',
-      // Find My (ADR-0084): the Apple sign-ins are the owner's alone, in the body.
+      // Apple (ADR-0086): the sign-in, the device list and Play sound are the owner's alone, in
+      // the body.
       'presence.appleSignIn': 'never',
       'presence.appleSignOut': 'never',
       'presence.appleDevices': 'never',
-      'presence.findMy': 'never',
+      'presence.playSound': 'never',
       'presence.items': 'never',
       'presence.renameItem': 'never',
       'presence.removeItem': 'never',

@@ -11,8 +11,10 @@
 // last fix is the one raw row it keeps (24 hours at most); entering and leaving a place are
 // derived rows, and a place marked home sets the same home state the network check does.
 //
-// Find My (O45, ADR-0084): the owner signs in to Apple in the body (./apple/sign-in.ts), and the
-// helper (./apple/helper.ts) does the Apple part. Every Find My action is the owner's alone.
+// Apple (O46, ADR-0086): the owner signs in to Apple in the body (./apple/sign-in.ts), and the
+// helper (./apple/helper.ts) does the Apple part: the owner's own devices, read only when the owner
+// looks, and Play sound on the owner's press (./apple/devices.ts). Home or away never depends on
+// Apple. Every Apple action is the owner's alone.
 import { randomUUIDv7 } from 'node:crypto'
 import {
   ActionError,
@@ -32,7 +34,6 @@ import {
   appleSignOut,
   arrived,
   deletePlace,
-  findMy,
   fix,
   forget,
   importItems,
@@ -49,6 +50,7 @@ import {
   MAX_PLACES,
   MAX_RECENT,
   places as placesAction,
+  playSound,
   savePlace,
   setPaused,
   setSettings,
@@ -59,11 +61,12 @@ import {
   type Status,
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
+import { AppleDeviceReads, type HomePoint } from './apple/devices.ts'
 import { FindMyAsks } from './apple/find-my.ts'
 import { dropKey, importKeys, readKeys } from './apple/item-keys.ts'
 import type { FindMyHelper } from './apple/helper.ts'
 import { PER_ITEM_MS, processHelper } from './apple/process.ts'
-import { ACCOUNTS, AppleSignIns, REAUTH_STEPS } from './apple/sign-in.ts'
+import { AppleSignIns } from './apple/sign-in.ts'
 import { takeFix } from './fixes.ts'
 import * as itemRows from './items.ts'
 import { parseDevices, windowsProbe, type Device, type Probe } from './probe.ts'
@@ -94,6 +97,28 @@ const BAD_SECRET_STEP =
 export { DERIVED_KEEP_MS, RAW_KEEP_MS }
 
 const errorName = (err: unknown) => (err instanceof Error ? err.name : typeof err)
+
+/** Each named device's short name and its last sighting within the last 24 hours. */
+async function namedDevices(
+  ctx: PluginContext,
+  devices: readonly Device[] | null,
+): Promise<Status['devices']> {
+  if (devices === null) return []
+  const rows = await ctx.db
+    .select({ deviceId: sightings.deviceId, seenAt: sightings.seenAt })
+    .from(sightings)
+    .where(
+      and(
+        inArray(
+          sightings.deviceId,
+          devices.map((d) => d.id),
+        ),
+        gte(sightings.seenAt, iso(ctx.now().getTime() - RAW_KEEP_MS)),
+      ),
+    )
+  const seen = new Map(rows.map((r) => [r.deviceId, r.seenAt]))
+  return devices.map((d) => ({ id: d.id, seenAt: seen.get(d.id) ?? null }))
+}
 
 /** The newest sighting of a named device within the last 24 hours, or null. */
 async function lastSighting(
@@ -167,6 +192,11 @@ export interface PresenceOptions {
    * no helper is staged.
    */
   helper?: FindMyHelper
+  /**
+   * The point an Apple device's `here` is judged from (HERE_M). Core passes none: a portal
+   * doesn't see the owner profile's location, so `here` is null; tests pass one.
+   */
+  home?: (ctx: PluginContext) => HomePoint
 }
 
 /** The plugin, with its probe and helper passed in so tests use fakes. */
@@ -205,8 +235,14 @@ export function presencePlugin(options: PresenceOptions = {}) {
     published = key
   }
 
-  /** Find My's pulls and asks, and what the body reads of them. */
-  const asks = new FindMyAsks({ helper, signIns, serial, announce })
+  /** The items' asks (until #1409). */
+  const asks = new FindMyAsks({ helper, signIns, serial })
+  /** The owner's Apple devices, Play sound and the daily touch. */
+  const apple = new AppleDeviceReads({
+    helper,
+    signIns,
+    ...(options.home === undefined ? {} : { home: options.home }),
+  })
 
   /** The items, each with whether a key is held for it. */
   const itemList = async (ctx: PluginContext) =>
@@ -226,10 +262,8 @@ export function presencePlugin(options: PresenceOptions = {}) {
       awayAfterMinutes: s.awayAfterMinutes,
       paused: s.paused,
       setup: (await setUp(ctx, devices)) ? null : SETUP_STEP,
-      apple: {
-        phone: await signIns.state(ctx, 'phone', s),
-        items: await signIns.state(ctx, 'items', s),
-      },
+      devices: await namedDevices(ctx, devices),
+      apple: await signIns.apple(ctx, s),
     }
   }
 
@@ -360,21 +394,13 @@ export function presencePlugin(options: PresenceOptions = {}) {
     const text = await ctx.secrets.get(DEVICES_SECRET)
     if (text !== null && parseDevices(text) === null) return needsSetup(BAD_SECRET_STEP)
     if (!(await setUp(ctx, parseDevices(text)))) return needsSetup(SETUP_STEP)
-    const s = await readSettings(ctx)
-    for (const account of ACCOUNTS) {
-      if ((await signIns.state(ctx, account, s)) === 'reauth_needed') {
-        return needsSetup(REAUTH_STEPS[account])
-      }
-    }
+    // Home or away never depends on Apple (ADR-0086 decision 1): an ended Apple sign-in or a list
+    // that wasn't read shows in the body's Apple row, not here.
     if (pruneFailed)
       return failing("Old readings couldn't be deleted; the next hourly prune tries again.")
     if (probeFailed)
       return failing("The network check didn't run; the next one tries again in a minute.")
-    const phone = asks.error('phone')
-    if (phone !== null) {
-      return failing(`Find My didn't answer for the phone (${phone}); the next pull tries again.`)
-    }
-    const items = asks.error('items')
+    const items = asks.error()
     if (items !== null) {
       return failing(`Find My didn't answer for the items (${items}); the next ask tries again.`)
     }
@@ -418,6 +444,7 @@ export function presencePlugin(options: PresenceOptions = {}) {
         if (on) {
           probeFailed = false
           asks.clear()
+          apple.clear()
           // The helper stops with the pause (ADR-0084 decision 4); the next ask starts it.
           await helper.stop()
         }
@@ -428,14 +455,9 @@ export function presencePlugin(options: PresenceOptions = {}) {
       implement(setSettings, async (input, ctx) => {
         const patch: Partial<Settings> = {}
         if (input.awayAfterMinutes !== undefined) patch.awayAfterMinutes = input.awayAfterMinutes
-        if (input.findMyMinutes !== undefined) patch.findMyMinutes = input.findMyMinutes
         if (input.itemsMinutes !== undefined) patch.itemsMinutes = input.itemsMinutes
-        if (input.phoneDeviceId !== undefined) patch.phoneDeviceId = input.phoneDeviceId
         if (Object.keys(patch).length > 0) await saveSettings(ctx, patch)
-        // Apple's device id stays out of the log: only whether one is picked.
-        const { phoneDeviceId, ...minutes } = input
-        const device = phoneDeviceId === undefined ? {} : { device: phoneDeviceId !== null }
-        ctx.log.info({ ...minutes, ...device }, 'presence settings set')
+        ctx.log.info({ ...patch }, 'presence settings set')
         return view(ctx)
       }),
       implement(fix, (input, ctx) => serial(() => takeFix(ctx, input, announce))),
@@ -502,14 +524,19 @@ export function presencePlugin(options: PresenceOptions = {}) {
           return placeList(ctx)
         }),
       ),
-      implement(appleSignIn, (input, ctx) => signIns.signIn(ctx, input)),
-      implement(appleSignOut, async ({ account }, ctx) => {
-        await signIns.signOut(ctx, account)
-        asks.clear(account)
+      implement(appleSignIn, async (input, ctx) => {
+        const answer = await signIns.signIn(ctx, input)
+        // A new sign-in may be another account: the last one's list goes.
+        if (answer.status === 'signed_in') apple.clear()
+        return answer
+      }),
+      implement(appleSignOut, async (_input, ctx) => {
+        await signIns.signOut(ctx, 'phone')
+        apple.clear()
         return view(ctx)
       }),
-      implement(appleDevices, (_input, ctx) => asks.devices(ctx)),
-      implement(findMy, (_input, ctx) => asks.view(ctx)),
+      implement(appleDevices, ({ fresh }, ctx) => apple.list(ctx, fresh)),
+      implement(playSound, ({ deviceId }, ctx) => apple.playSound(ctx, deviceId)),
       implement(items, (_input, ctx) => itemList(ctx)),
       implement(renameItem, ({ id, label }, ctx) =>
         serial(async () => {
@@ -548,17 +575,15 @@ export function presencePlugin(options: PresenceOptions = {}) {
         run: (ctx) => serial(() => check(ctx)),
       }),
       defineJob({
-        name: 'presence.phonePull',
+        name: 'presence.appleTouch',
         description:
-          "Every minute, pulls the phone's last location from Find My when its minutes have passed: only while signed in, with a device picked and a place named.",
-        schedule: '* * * * *',
-        catchUp: false,
+          "Once a day, while signed in to Apple and not paused, has the helper restore the sign-in's session and saves the refreshed one. Reads no device and no location.",
+        // A quiet minute of the owner's night.
+        schedule: '23 4 * * *',
         quiet: true,
-        // The helper's own timeouts end a request first, also when the pull waits behind a
-        // sign-in in the helper's queue. Behind a long ask for many items it fails once as
-        // `timeout` and is asked again a minute later.
+        // The helper's own minute for a touch ends it first, also behind another request.
         timeoutMs: 5 * MINUTE_MS,
-        run: (ctx) => asks.pullPhone(ctx),
+        run: (ctx) => apple.touch(ctx),
       }),
       defineJob({
         name: 'presence.itemsPoll',

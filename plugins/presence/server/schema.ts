@@ -46,8 +46,10 @@ export const changes = sqliteTable(
 
 /**
  * The portal's one settings row (id 1): the away time and the pause, and Find My's settings
- * (ADR-0084): the minutes between pulls, the picked device, when Apple was last asked, and
- * whether Apple refused a sign-in. The sessions and keys themselves are secrets, never here.
+ * (ADR-0084): when Apple was last asked, whether Apple refused a sign-in, and since when the
+ * Apple sign-in has held and when Apple ended it (ADR-0086 decision 6). The phone pull's columns
+ * (find_my_minutes, phone_device_id, phone_pulled_at) are no longer read or written; #1409 drops
+ * them. The sessions and keys themselves are secrets, never here.
  */
 export const settings = sqliteTable('presence_settings', {
   id: integer('id').primaryKey(),
@@ -66,6 +68,10 @@ export const settings = sqliteTable('presence_settings', {
   /** Apple refused the phone account's session: the owner has to sign in again. */
   applePhoneReauth: integer('apple_phone_reauth', { mode: 'boolean' }).notNull().default(false),
   appleItemsReauth: integer('apple_items_reauth', { mode: 'boolean' }).notNull().default(false),
+  /** When the Apple sign-in's session began (ADR-0086 decision 6); null while none is held. */
+  appleSince: text('apple_since'),
+  /** When Apple ended the last session; null unless it wants a new sign-in. */
+  appleEndedAt: text('apple_ended_at'),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 })

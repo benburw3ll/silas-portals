@@ -8,8 +8,11 @@ answers' shapes and the error kinds are plugins/presence/server/apple/helper.ts'
 - stdout carries protocol lines only: anything a library prints goes to stderr, and core drops
   stderr unread. Logging is off, so nothing writes an Apple ID, a password, a code, a session, a
   key, a name or a place there on purpose either.
-- It only reads the last location Apple already has. It never asks a device to locate itself,
-  play a sound, show a message or enter lost mode.
+- The owner's own devices only (ADR-0086 decision 4): the account is asked without its family
+  (`with_family=False`), so a family member's device is never listed or played. `devices` asks
+  Apple to locate the devices once, when the owner looks; `playSound` plays Apple's sound on one
+  of the account's own devices, by the id the list gave, and refuses any other id before Apple is
+  asked to play. It never shows a message, enters lost mode or erases.
 - A session is opaque text this file makes and reads: the Apple ID and the library's own state,
   never the password. The helper keeps nothing between runs: the cookie folder a library needs
   is a fresh temp folder, deleted after the request and at exit. The one exception is a sign-in
@@ -21,7 +24,8 @@ answers' shapes and the error kinds are plugins/presence/server/apple/helper.ts'
 - Core gives each helper a temp folder of its own and removes it after; the helper's own temp
   folders live inside it.
 - With SILAS_FINDMY_OFFLINE=1 every socket is refused before a library is imported: `version`
-  and `selfTest` answer without the network (the build's check).
+  and `selfTest` answer without the network (the build's check). `selfTest` runs only then: it
+  sends synthetic sessions through the real paths to prove an outage never reads as a refusal.
 """
 
 from __future__ import annotations
@@ -54,7 +58,8 @@ def _refuse_network(event: str, _args: tuple[object, ...]) -> None:
         raise OSError("The network is off for the Find My helper (SILAS_FINDMY_OFFLINE).")
 
 
-if os.environ.get("SILAS_FINDMY_OFFLINE") == "1":
+OFFLINE = os.environ.get("SILAS_FINDMY_OFFLINE") == "1"
+if OFFLINE:
     # An audit hook can't be removed or gone around: every socket a library tries is refused.
     sys.addaudithook(_refuse_network)
 
@@ -68,6 +73,8 @@ import shutil  # noqa: E402
 import tempfile  # noqa: E402
 import time  # noqa: E402
 import warnings  # noqa: E402
+from collections.abc import Callable, Iterator  # noqa: E402
+from contextlib import contextmanager  # noqa: E402
 from dataclasses import dataclass, field  # noqa: E402
 from datetime import datetime, timezone  # noqa: E402
 from importlib import metadata  # noqa: E402
@@ -77,7 +84,7 @@ from typing import Any  # noqa: E402
 logging.disable(logging.CRITICAL)
 warnings.simplefilter("ignore")
 
-HELPER_VERSION = "1.0.0"
+HELPER_VERSION = "1.1.0"
 
 # FindMy.py 0.10.2 can't sign a new account in: its issue 286 is open and the fix (its PR 279)
 # isn't released (ADR-0084 decision 10). Until a release with the fix is pinned, the items'
@@ -409,8 +416,10 @@ def _phone_service(apple_id: str, password: str | None, folder: str) -> Any:
         apple_id,
         password,
         cookie_directory=folder,
-        with_family=True,
-        # No background refresh, and no refresh that asks a device to locate itself.
+        # The account's own devices only: Find My is asked with `fmly` off (ADR-0086 decision 4).
+        with_family=False,
+        # No background refresh, and no automatic one that asks a device to locate itself: the
+        # list asks once, itself (phone_devices).
         refresh_interval=None,
         locate=False,
         authenticate=False,
@@ -474,43 +483,67 @@ def phone_submit_code(pending: Any, code: str) -> dict[str, Any]:
             _remove(entry.folder)
 
 
-def _device(raw: Any, wanted: str | None) -> dict[str, Any] | None:
-    # Only the device core named gets its location; every other entry's is never read
-    # (ADR-0036 decision 3), family members' devices among them. None asks for names alone.
+def _plain_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+# Apple's battery words: plugged in (charging, or full on the charger), or not.
+_PLUGGED_IN = frozenset({"Charging", "Charged"})
+
+
+def _device(raw: Any) -> dict[str, Any] | None:
+    """One of the account's own devices in the answer's shape, from pyicloud's raw content."""
     if not isinstance(raw, dict):
         return None
     device_id = raw.get("id")
     if not isinstance(device_id, str) or not device_id:
         return None
     name = raw.get("name")
+    kind = raw.get("deviceDisplayName")
+    status = raw.get("batteryStatus")
+    level = raw.get("batteryLevel")
+    # The library gives 0 to 1; Apple says "Unknown" (with a level of 0) when it has none.
+    battery = None
+    if _plain_number(level) and 0 <= level <= 1 and status != "Unknown":
+        battery = min(100, max(0, round(level * 100)))
+    charging = True if status in _PLUGGED_IN else False if status == "NotCharging" else None
+    features = raw.get("features") if isinstance(raw.get("features"), dict) else {}
     location = None
-    # The id as core knows it: cut to 200, as answered below.
-    loc = raw.get("location") if wanted is not None and device_id[:200] == wanted else None
+    loc = raw.get("location")
     if isinstance(loc, dict):
         stamp = loc.get("timeStamp")
         at = None
-        if isinstance(stamp, (int, float)) and not isinstance(stamp, bool) and stamp > 0:
+        if _plain_number(stamp) and stamp > 0:
             try:
                 at = datetime.fromtimestamp(stamp / 1000, tz=timezone.utc)
             except (OverflowError, OSError, ValueError):
                 at = None
-        location = _location(loc.get("latitude"), loc.get("longitude"), loc.get("horizontalAccuracy"), at)
+        location = _location(loc.get("latitude"), loc.get("longitude"), None, at)
     return {
         "id": device_id[:200],
         "name": name[:1000] if isinstance(name, str) else "",
-        "location": location,
+        "kind": kind[:1000] if isinstance(kind, str) else "",
+        "battery": battery,
+        "charging": charging,
+        "locatedAt": location["at"] if location is not None else None,
+        "lat": location["lat"] if location is not None else None,
+        "lon": location["lon"] if location is not None else None,
+        "canSound": features.get("SND") is True,
     }
 
 
-def phone_devices(session: Any, device_id: Any) -> dict[str, Any]:
-    wanted = device_id if isinstance(device_id, str) and device_id else None
+@contextmanager
+def _restored(session: Any) -> Iterator[tuple[Any, Callable[[], str]]]:
+    """The phone's service from its session, authenticated, and how to read the session back
+    once Apple has answered. A session Apple won't trust answers `apple-refused`; one this helper
+    didn't make never reaches Apple. The cookie folder goes when the request ends."""
     state = _unpack(session, "phone")
     apple_id = state.get("appleId")
     data = state.get("data")
     cookies = state.get("cookies")
     if not isinstance(apple_id, str) or not isinstance(data, dict) or not isinstance(cookies, str):
         raise Failure("apple-refused")
-    _, ex = _pyicloud()
+    _pyicloud()
     folder = _folder()
     try:
         base = Path(folder) / _stem(apple_id)
@@ -521,22 +554,84 @@ def phone_devices(session: Any, device_id: Any) -> dict[str, Any]:
         api.authenticate()
         if api.requires_2fa or api.requires_2sa or not api.is_trusted_session:
             raise Failure("apple-refused")
-        try:
-            manager = api.devices
-        except ex.PyiCloudNoDevicesException:
-            manager = None
-        devices: list[dict[str, Any]] = []
-        if manager is not None:
-            # Built without a monitor, it answers from its first fetch: reading never refreshes.
-            if not manager.is_alive:
-                raise Failure("unsupported")
-            for device in list(manager.devices.values())[:MAX_DEVICES]:
-                shaped = _device(getattr(device, "_content", None), wanted)
-                if shaped is not None:
-                    devices.append(shaped)
-        return {"session": _phone_session(apple_id, folder), "devices": devices}
+        yield api, lambda: _phone_session(apple_id, folder)
     finally:
         _remove(folder)
+
+
+def _own_devices(api: Any) -> Any | None:
+    """Find My's device manager for the account's own devices; None when it has none."""
+    _, ex = _pyicloud()
+    try:
+        manager = api.devices
+    except ex.PyiCloudNoDevicesException:
+        return None
+    # Built without a monitor, it answers from its fetches: reading a device never refreshes.
+    if not manager.is_alive:
+        raise Failure("unsupported")
+    return manager
+
+
+def _listed(manager: Any) -> list[dict[str, Any]]:
+    devices: list[dict[str, Any]] = []
+    for device in list(manager.devices.values())[:MAX_DEVICES]:
+        shaped = _device(getattr(device, "_content", None))
+        if shaped is not None:
+            devices.append(shaped)
+    return devices
+
+
+def read_devices(api: Any) -> list[dict[str, Any]]:
+    """The account's own devices, after asking Apple to locate them once."""
+    _, ex = _pyicloud()
+    manager = _own_devices(api)
+    if manager is None:
+        return []
+    try:
+        # The one ask to locate: Apple answers what it has now, and the devices report in.
+        manager.refresh(locate=True)
+    except ex.PyiCloudNoDevicesException:
+        return []
+    return _listed(manager)
+
+
+def sound(api: Any, device_id: str) -> None:
+    """Apple's sound on the account's own device by the id the list gave. Any other id is
+    refused before Apple is asked to play anything."""
+    manager = _own_devices(api)
+    found = None
+    if manager is not None:
+        for device in list(manager.devices.values())[:MAX_DEVICES]:
+            content = getattr(device, "_content", None)
+            raw_id = content.get("id") if isinstance(content, dict) else None
+            if isinstance(raw_id, str) and raw_id and raw_id[:200] == device_id:
+                found = device
+                break
+    if found is None:
+        raise _bad()
+    if found.sound_available is not True:
+        raise Failure("unsupported")
+    found.play_sound()
+
+
+def phone_devices(session: Any) -> dict[str, Any]:
+    with _restored(session) as (api, saved):
+        devices = read_devices(api)
+        return {"session": saved(), "devices": devices}
+
+
+def phone_play_sound(session: Any, device_id: Any) -> dict[str, Any]:
+    if not isinstance(device_id, str) or not 1 <= len(device_id) <= 200:
+        raise _bad()
+    with _restored(session) as (api, saved):
+        sound(api, device_id)
+        return {"session": saved()}
+
+
+def phone_touch(session: Any) -> dict[str, Any]:
+    """Restores the session with Apple and answers it refreshed: no device is read."""
+    with _restored(session) as (_api, saved):
+        return {"session": saved()}
 
 
 # ---------------------------------------------------------------------------------------------
@@ -773,11 +868,147 @@ def _codes_hold() -> bool:
     )
 
 
+def _synthetic_session() -> str:
+    """A phone session in this helper's shape that holds no real token."""
+    cookie = (
+        'Set-Cookie3: X-APPLE-WEBAUTH-TOKEN="synthetic"; path="/"; domain=".icloud.com"; '
+        "path_spec; domain_dot; secure; discard; version=0"
+    )
+    return _pack({
+        "v": 1,
+        "kind": "phone",
+        "appleId": "synthetic@example.invalid",
+        "data": {"session_token": "synthetic", "trust_token": "synthetic"},
+        "cookies": "#LWP-Cookies-2.0\n" + cookie,
+    })
+
+
+def _outage_holds() -> bool:
+    """With the network off, every phone request that holds a session reads as an outage, never
+    as Apple's refusal: a wrong `apple-refused` deletes the owner's session. Run through `answer`,
+    the real path, with a synthetic session."""
+    session = _synthetic_session()
+    asks = [
+        {"op": "devices", "session": session},
+        {"op": "playSound", "session": session, "deviceId": "synthetic-device"},
+        {"op": "touch", "session": session},
+    ]
+    kinds = [answer(json.dumps({"id": 1, **ask})).get("error") for ask in asks]
+    return kinds == ["apple-failed"] * len(asks)
+
+
+def _own_devices_hold() -> bool:
+    """The list and the sound against a stub in place of Apple: Find My is asked without the
+    family and to locate once, a family member's device never reaches the list, each device comes
+    out in the answer's shape, and Play sound refuses an id outside the account's own list (and a
+    device that can't play one) before anything is posted."""
+
+    class Reply:
+        def __init__(self, body: dict[str, Any]) -> None:
+            self._body = body
+
+        def json(self) -> dict[str, Any]:
+            return self._body
+
+    own = [
+        {
+            "id": "device-a",
+            "name": "Device A",
+            "deviceDisplayName": "Phone",
+            "batteryLevel": 0.5,
+            "batteryStatus": "Charging",
+            "features": {"SND": True, "LOC": True},
+            "location": {"latitude": 0.0, "longitude": 0.0, "timeStamp": 1_767_225_600_000},
+        },
+        {
+            "id": "device-b",
+            "name": "Device B",
+            "batteryLevel": 0,
+            "batteryStatus": "Unknown",
+            "features": {"SND": False},
+            "location": None,
+        },
+    ]
+    family = {"id": "device-f", "name": "Device F", "features": {"SND": True}}
+
+    class Apple:
+        """Answers Find My as Apple would: a family member's device only when asked for one."""
+
+        def __init__(self) -> None:
+            self.sent: list[tuple[str, Any]] = []
+
+        def post(self, url: Any = None, params: Any = None, json: Any = None, **_: Any) -> Reply:
+            name = str(url).rsplit("/", 1)[-1]
+            self.sent.append((name, json))
+            if name == "playSound":
+                return Reply({})
+            context = json.get("clientContext", {}) if isinstance(json, dict) else {}
+            content = [dict(d) for d in own] + ([dict(family)] if context.get("fmly") else [])
+            return Reply({"serverContext": {"synthetic": True}, "content": content})
+
+    folder = _folder()
+    try:
+        apple = Apple()
+        api = _phone_service("synthetic@example.invalid", None, folder)
+        api._session = apple  # noqa: SLF001 - the stub stands in for Apple
+        api._webservices = {"findme": {"url": "https://findme.example.invalid"}}  # noqa: SLF001
+        listed = read_devices(api)
+        asks = [(name, body.get("clientContext", {})) for name, body in apple.sent]
+        refused: list[str] = []
+        for device_id in ("device-f", "device-b"):
+            try:
+                sound(api, device_id)
+            except Failure as err:
+                refused.append(err.kind)
+        sound(api, "device-a")
+        played = [body.get("device") for name, body in apple.sent if name == "playSound"]
+    finally:
+        _remove(folder)
+    return (
+        [name for name, _ in asks] == ["initClient", "refreshClient"]
+        and all(context.get("fmly") is False for _, context in asks)
+        and [context.get("shouldLocate") for _, context in asks] == [None, True]
+        and listed
+        == [
+            {
+                "id": "device-a",
+                "name": "Device A",
+                "kind": "Phone",
+                "battery": 50,
+                "charging": True,
+                "locatedAt": "2026-01-01T00:00:00.000Z",
+                "lat": 0.0,
+                "lon": 0.0,
+                "canSound": True,
+            },
+            {
+                "id": "device-b",
+                "name": "Device B",
+                "kind": "",
+                "battery": None,
+                "charging": None,
+                "locatedAt": None,
+                "lat": None,
+                "lon": None,
+                "canSound": False,
+            },
+        ]
+        and refused == ["bad-answer", "unsupported"]
+        and played == ["device-a"]
+    )
+
+
 def self_test() -> dict[str, Any]:
     """Proves both libraries load, the phone's error kinds hold, a mistyped code can be typed
-    again and the items' key path works, with synthetic material only."""
+    again, an outage on every phone request reads as one, the list and the sound keep to the
+    account's own devices, and the items' key path works, with synthetic material only. Only with
+    the network off: it sends synthetic sessions down the real paths."""
+    if not OFFLINE:
+        raise Failure("unsupported")
     _pyicloud()
     if not _kinds_hold() or not _codes_hold():
+        raise Failure("unsupported")
+    if not _outage_holds() or not _own_devices_hold():
         raise Failure("unsupported")
     key = {
         "privateKey": base64.b64encode(bytes(range(1, 29))).decode("ascii"),
@@ -826,7 +1057,11 @@ def handle(req: dict[str, Any]) -> dict[str, Any]:
             return items_submit_code(req.get("pending"), code)
         return phone_submit_code(req.get("pending"), code)
     if op == "devices":
-        return phone_devices(req.get("session"), req.get("deviceId"))
+        return phone_devices(req.get("session"))
+    if op == "playSound":
+        return phone_play_sound(req.get("session"), req.get("deviceId"))
+    if op == "touch":
+        return phone_touch(req.get("session"))
     if op == "itemReports":
         return item_reports(req.get("session"), req.get("items"))
     raise _bad()

@@ -1,192 +1,207 @@
-// Find My's phone (#1375): the job pulls Device A's last location through the fake helper, on its
-// minutes, and the fix path moves the owner only when a second pull agrees. Nothing is pulled while
-// paused, signed out, with no device picked or no place named; an old location is ignored; a
-// failure reads by its kind. Place A at latitude 0, longitude 0; the fake helper only.
+// The owner's Apple devices (#1406, ADR-0086): the list read only when the owner looks, reused
+// for a minute, Play sound only for an id from that list, and the daily touch that keeps the
+// session. Nothing of a device reaches a log line or an event. Devices A, B and C at latitude 0
+// and longitude 0 or near it; the fake helper only.
 import { describe, expect, it } from 'vitest'
 import {
   appleDevices,
   appleSignIn,
   appleSignOut,
-  findMy,
-  savePlace,
+  playSound,
   setPaused,
   setSettings,
   status,
 } from '../contract.ts'
 import { SESSION_SECRETS } from '../server/apple/sign-in.ts'
-import { RAW_KEEP_MS } from '../server/index.ts'
-import { fixes } from '../server/schema.ts'
-import { fakeLocation } from './fake-helper.ts'
-import { home, minutes } from './home.ts'
+import { settings } from '../server/schema.ts'
+import { fakeDevice } from './fake-helper.ts'
+import { home, minutes, T0 } from './home.ts'
 
 // Made up, and put together at run time so no scanner takes them for real ones.
 const APPLE_ID = ['someone', 'example.com'].join('@')
 const PASSWORD = ['not', 'a', 'real', 'one'].join('-')
-/** About 550 m north of Place A: outside its 150 m. */
-const OUTSIDE = 0.005
+/** About 550 m north of latitude 0: outside HERE_M. */
+const AWAY = 0.005
+const EMPTY = { devices: [], readAt: null, failed: null }
 
 type Home = ReturnType<typeof home>
+const seconds = (n: number) => new Date(T0.getTime() + n * 1_000)
 const topics = (e: { topic: string }[]) => e.map((x) => x.topic)
 
-const signIn = (h: Home) =>
-  h.call(appleSignIn, { account: 'phone', appleId: APPLE_ID, password: PASSWORD })
-
-/** Place A, the phone account signed in and Device A picked. */
-async function ready(opts: { place?: boolean } = {}) {
-  const h = home({ named: null })
-  const placed =
-    opts.place === false
-      ? null
-      : await h.call(savePlace, { label: 'Place A', lat: 0, lon: 0, radiusM: 150 })
+/** A home signed in to Apple, with Devices A (here), B (away) and C (no location). */
+async function signedIn(opts: Parameters<typeof home>[0] = {}): Promise<Home> {
+  const h = home({ point: { lat: 0, lon: 0 }, ...opts })
   h.helper.needsCode = false
-  await signIn(h)
-  await h.call(setSettings, { phoneDeviceId: 'device-a' })
-  return { h, a: placed?.places[0]?.id ?? '' }
+  await h.call(appleSignIn, { appleId: APPLE_ID, password: PASSWORD })
+  h.helper.deviceList = [
+    fakeDevice('device-a', 'Device A', T0),
+    { ...fakeDevice('device-b', 'Device B', T0, AWAY, 0), charging: true, battery: 5 },
+    { ...fakeDevice('device-c', 'Device C', T0, null, null), canSound: false, battery: null },
+  ]
+  return h
 }
+const reads = (h: Home) => h.helper.count('devices')
 
-/** Device A's last location, as Find Devices has it. */
-const located = (h: Home, when: Date, lat = 0) => {
-  h.helper.deviceList = [{ id: 'device-a', name: 'Device A', location: fakeLocation(when, lat) }]
-}
-const pull = (h: Home, n: number) => h.run('presence.phonePull', minutes(n))
-const pulls = (h: Home) => h.helper.count('devices')
-
-describe('Find My for the phone', () => {
-  it('publishes presence.atPlace with Place A’s id once a second pull agrees, on its minutes', async () => {
-    const { h, a } = await ready()
-    located(h, minutes(0))
-    await pull(h, 0)
-    expect(pulls(h)).toBe(1)
-    // The pull asks for the picked device's location alone (ADR-0036 decision 3).
-    expect(h.helper.calls.at(-1)).toEqual({ op: 'devices', account: 'phone', deviceId: 'device-a' })
-    expect(topics(h.emitted)).not.toContain('presence.atPlace')
-    // Not due again until its minutes (10 by default) have passed.
-    await pull(h, 9)
-    expect(pulls(h)).toBe(1)
-    located(h, minutes(10))
-    await pull(h, 10)
-    expect(pulls(h)).toBe(2)
-    expect(h.emitted).toContainEqual({
-      topic: 'presence.atPlace',
-      payload: { placeId: a, at: minutes(10).toISOString() },
-    })
-    expect((await h.call(findMy, {}, minutes(11))).phone).toEqual({
-      state: 'signed_in',
-      canSignIn: true,
-      deviceId: 'device-a',
-      minutes: 10,
-      last: { kind: 'at', placeId: a, at: minutes(10).toISOString() },
-      seenAt: minutes(10).toISOString(),
-      pulledAt: minutes(10).toISOString(),
-      error: null,
-    })
+describe("the owner's Apple devices", () => {
+  it('lists them with battery, here and canSound, and a second look inside a minute asks nothing', async () => {
+    const h = await signedIn()
+    const first = await h.call(appleDevices, {}, T0)
+    expect(first.readAt).toBe(T0.toISOString())
+    expect(first.failed).toBeNull()
+    expect(first.devices.map((d) => [d.id, d.battery, d.charging, d.here, d.canSound])).toEqual([
+      ['device-a', 80, false, true, true],
+      ['device-b', 5, true, false, true],
+      ['device-c', null, false, null, false],
+    ])
+    expect(first.devices[0]).toMatchObject({ kind: 'Phone', locatedAt: T0.toISOString() })
+    expect(reads(h)).toBe(1)
+    // Inside the minute: the same answer, and the helper isn't asked.
+    expect(await h.call(appleDevices, {}, seconds(59))).toEqual(first)
+    expect(reads(h)).toBe(1)
+    // Refresh, or a minute after the last read: asked again.
+    await h.call(appleDevices, { fresh: true }, seconds(59))
+    await h.call(appleDevices, {}, seconds(118))
+    expect(reads(h)).toBe(2)
+    await h.call(appleDevices, {}, seconds(119))
+    expect(reads(h)).toBe(3)
+    // Core passes no point to judge here from: every here is null.
+    const bare = await signedIn({ point: null })
+    const list = await bare.call(appleDevices, {})
+    expect(list.devices.map((d) => d.here)).toEqual([null, null, null])
   })
 
-  it('changes nothing on one pull outside every place after one inside, until a second agrees', async () => {
-    const { h, a } = await ready()
-    // The same reading pulled twice agrees with itself.
-    located(h, minutes(0))
-    await pull(h, 0)
-    await pull(h, 10)
-    expect(topics(h.emitted)).toContain('presence.atPlace')
-    h.emitted.length = 0
-    located(h, minutes(20), OUTSIDE)
-    await pull(h, 20)
-    expect(h.emitted).toEqual([])
-    located(h, minutes(30), OUTSIDE)
-    await pull(h, 30)
-    expect(h.emitted).toContainEqual({
-      topic: 'presence.leftPlace',
-      payload: { placeId: a, at: minutes(30).toISOString() },
-    })
+  it('answers the empty list, asking nothing, while signed out or paused, and a failure by its kind', async () => {
+    const h = home()
+    expect(await h.call(appleDevices, {})).toEqual(EMPTY)
+    const s = await signedIn()
+    await s.call(setPaused, { paused: true })
+    expect(await s.call(appleDevices, {})).toEqual(EMPTY)
+    expect(reads(h) + reads(s)).toBe(0)
+    await s.call(setPaused, { paused: false })
+    s.helper.fail = 'missing'
+    expect(await s.call(appleDevices, {})).toEqual({ ...EMPTY, failed: 'no_helper' })
+    s.helper.fail = 'timeout'
+    expect(await s.call(appleDevices, {})).toEqual({ ...EMPTY, failed: 'no_answer' })
+    // Neither ends the sign-in, nor makes the portal need setting up or fail.
+    expect((await s.call(status, {})).apple.state).toBe('signed-in')
+    expect(await s.statusOf()).toEqual({ state: 'ready' })
   })
 
-  it('pulls nothing while paused, signed out, with no device picked or no place named', async () => {
-    const { h } = await ready()
-    located(h, minutes(0))
-    await h.call(setPaused, { paused: true })
-    await pull(h, 0)
-    await h.call(setPaused, { paused: false })
-    await h.call(setSettings, { phoneDeviceId: null })
-    await pull(h, 1)
-    await h.call(setSettings, { phoneDeviceId: 'device-a' })
-    await h.call(appleSignOut, { account: 'phone' })
-    await pull(h, 2)
-    expect(pulls(h)).toBe(0)
-    const bare = await ready({ place: false })
-    await pull(bare.h, 0)
-    expect(pulls(bare.h)).toBe(0)
-    // All set again: it pulls.
-    await signIn(h)
-    await pull(h, 3)
-    expect(pulls(h)).toBe(1)
-  })
-
-  it('ignores a pulled location older than 24 hours', async () => {
-    const { h } = await ready()
-    located(h, new Date(minutes(0).getTime() - RAW_KEEP_MS - 60_000))
-    await pull(h, 0)
-    expect(pulls(h)).toBe(1)
-    expect(await h.db.select().from(fixes)).toEqual([])
-  })
-
-  it('is failing by its kind until a pull works, and reads reauth_needed when Apple refuses', async () => {
-    const { h } = await ready()
-    located(h, minutes(0))
-    h.helper.fail = 'timeout'
-    await pull(h, 0)
-    expect(await h.statusOf()).toEqual({
-      state: 'failing',
-      cause: "Find My didn't answer for the phone (timeout); the next pull tries again.",
-    })
-    h.helper.fail = null
-    expect((await h.call(findMy, {})).phone.error).toBe('timeout')
-    await pull(h, 10)
-    expect(await h.statusOf()).toEqual({ state: 'ready' })
+  it('reads reauth with its time when Apple refuses the session, and drops the list', async () => {
+    const h = await signedIn()
+    await h.call(appleDevices, {}, T0)
     h.helper.fail = 'apple-refused'
-    await pull(h, 20)
+    expect(await h.call(appleDevices, { fresh: true }, minutes(5))).toEqual(EMPTY)
     expect(h.stored.has(SESSION_SECRETS.phone)).toBe(false)
-    expect((await h.call(status, {})).apple.phone).toBe('reauth_needed')
-    expect(await h.statusOf()).toMatchObject({ state: 'needs-setup' })
-  })
-
-  it('lists the devices by id and name, keeps the other settings, and refuses while signed out', async () => {
-    const { h } = await ready()
-    located(h, minutes(0))
-    expect(await h.call(appleDevices, {})).toEqual({
-      devices: [{ id: 'device-a', name: 'Device A' }],
+    expect((await h.call(status, {}, minutes(6))).apple).toEqual({
+      state: 'reauth',
+      since: null,
+      endedAt: minutes(5).toISOString(),
     })
-    // The list names no device, so the helper reads no location for it.
-    expect(h.helper.calls.at(-1)).toEqual({ op: 'devices', account: 'phone', deviceId: null })
-    await h.call(setSettings, { awayAfterMinutes: 30, findMyMinutes: 5 })
-    expect((await h.call(findMy, {})).phone).toMatchObject({ deviceId: 'device-a', minutes: 5 })
-    expect((await h.call(status, {})).awayAfterMinutes).toBe(30)
-    await h.call(appleSignOut, { account: 'phone' })
-    await expect(h.call(appleDevices, {})).rejects.toMatchObject({
-      code: 'signed_out',
-      status: 409,
-    })
-  })
-
-  it('lets no coordinate, device name or session reach an event, a log line or an answer', async () => {
-    const { h } = await ready()
-    const odd = 0.00012345
-    located(h, minutes(0), odd)
-    await pull(h, 0)
-    located(h, minutes(10), odd)
-    await pull(h, 10)
-    located(h, minutes(20), OUTSIDE)
-    h.helper.fail = 'apple-failed'
-    await pull(h, 20)
+    expect(topics(h.emitted)).toContain('presence.updated')
+    // Home or away doesn't depend on Apple: the portal is still ready.
+    expect(await h.statusOf()).toEqual({ state: 'ready' })
+    // The list's ids went with it: Play sound is refused as signed out, then as unknown.
     h.helper.fail = null
-    const answers = [
-      await h.call(findMy, {}, minutes(21)),
-      await h.call(status, {}, minutes(21)),
-      await h.statusOf(minutes(21)),
-    ]
-    const everything = JSON.stringify([h.emitted, h.lines, answers])
-    expect(topics(h.emitted)).toContain('presence.atPlace')
-    for (const value of ['0.00012345', '1.2345e-4', String(OUTSIDE), 'Device A', 'fake-']) {
+    await h.call(appleSignIn, { appleId: APPLE_ID, password: PASSWORD }, minutes(7))
+    await expect(h.call(playSound, { deviceId: 'device-a' }, minutes(7))).rejects.toMatchObject({
+      code: 'unknown_device',
+    })
+  })
+
+  it('plays a sound only for an id from the last list, one at a time, never paused or signed out', async () => {
+    const h = await signedIn()
+    const refused = (code: string) => ({ code, status: 409 })
+    // Before any list, and for an id outside it, the helper is never asked.
+    await expect(h.call(playSound, { deviceId: 'device-a' })).rejects.toMatchObject(
+      refused('unknown_device'),
+    )
+    await h.call(appleDevices, {})
+    await expect(h.call(playSound, { deviceId: 'device-x' })).rejects.toMatchObject(
+      refused('unknown_device'),
+    )
+    expect(h.helper.count('playSound')).toBe(0)
+    // One at a time: a second press while the first runs is refused.
+    let second: unknown = null
+    h.helper.during = async () => {
+      h.helper.during = null
+      second = await h.call(playSound, { deviceId: 'device-b' }).catch((e: unknown) => e)
+    }
+    expect(await h.call(playSound, { deviceId: 'device-a' })).toEqual({ ok: true })
+    expect(second).toMatchObject(refused('busy'))
+    expect(h.helper.played).toEqual(['device-a'])
+    // A device that can't play one, or a helper that fails: not ok, and the sign-in stays.
+    expect(await h.call(playSound, { deviceId: 'device-c' })).toEqual({ ok: false })
+    h.helper.fail = 'apple-failed'
+    expect(await h.call(playSound, { deviceId: 'device-a' })).toEqual({ ok: false })
+    h.helper.fail = null
+    expect(h.stored.has(SESSION_SECRETS.phone)).toBe(true)
+    await h.call(setPaused, { paused: true })
+    await expect(h.call(playSound, { deviceId: 'device-a' })).rejects.toMatchObject(
+      refused('paused'),
+    )
+    await h.call(setPaused, { paused: false })
+    await h.call(appleSignOut, {})
+    await expect(h.call(playSound, { deviceId: 'device-a' })).rejects.toMatchObject(
+      refused('signed_out'),
+    )
+    expect(h.helper.played).toEqual(['device-a'])
+  })
+
+  it('touches the session once a day: saves the refreshed one, reads no device, and marks a refusal', async () => {
+    const h = await signedIn()
+    const before = h.stored.get(SESSION_SECRETS.phone)
+    await h.run('presence.appleTouch', minutes(60))
+    expect(h.helper.count('touch')).toBe(1)
+    expect(reads(h)).toBe(0)
+    expect(h.stored.get(SESSION_SECRETS.phone)).not.toBe(before)
+    expect((await h.call(status, {})).apple).toEqual({
+      state: 'signed-in',
+      since: T0.toISOString(),
+      endedAt: null,
+    })
+    // A session held from before `since` was kept starts at the first touch or status read.
+    await h.db.update(settings).set({ appleSince: null })
+    await h.run('presence.appleTouch', minutes(120))
+    expect((await h.call(status, {}, minutes(121))).apple.since).toBe(minutes(120).toISOString())
+    // Not while paused or signed out.
+    await h.call(setPaused, { paused: true })
+    await h.run('presence.appleTouch', minutes(180))
+    await h.call(setPaused, { paused: false })
+    expect(h.helper.count('touch')).toBe(2)
+    h.helper.fail = 'apple-refused'
+    await h.run('presence.appleTouch', minutes(240))
+    expect(h.stored.has(SESSION_SECRETS.phone)).toBe(false)
+    expect((await h.call(status, {})).apple).toEqual({
+      state: 'reauth',
+      since: null,
+      endedAt: minutes(240).toISOString(),
+    })
+    h.helper.fail = null
+    await h.run('presence.appleTouch', minutes(300))
+    expect(h.helper.count('touch')).toBe(3)
+  })
+
+  it('lets no device name, id, coordinate or session reach a log line, an event or an error', async () => {
+    const h = await signedIn()
+    const odd = 0.00012345
+    // Device B: Device A is the home's named Wi-Fi device, which the status names on purpose.
+    h.helper.deviceList = [fakeDevice('device-b', 'Device B', T0, odd, odd)]
+    await h.call(appleDevices, {})
+    await h.call(playSound, { deviceId: 'device-b' })
+    const errors: unknown[] = []
+    await h.call(playSound, { deviceId: 'device-q' }).catch((e: unknown) => errors.push(e))
+    h.helper.fail = 'apple-failed'
+    await h.call(appleDevices, { fresh: true })
+    await h.call(playSound, { deviceId: 'device-b' })
+    await h.run('presence.appleTouch', minutes(60))
+    h.helper.fail = 'apple-refused'
+    await h.run('presence.appleTouch', minutes(61))
+    await h.call(setSettings, { awayAfterMinutes: 20 })
+    const answers = [await h.call(status, {}), await h.statusOf()]
+    const everything = JSON.stringify([h.emitted, h.lines, answers, errors.map(String)])
+    expect(h.lines.length).toBeGreaterThan(4)
+    for (const value of ['0.00012345', '1.2345e-4', 'Device B', 'device-b', 'device-q', 'fake-']) {
       expect(everything).not.toContain(value)
     }
   })
