@@ -84,6 +84,19 @@ describe('runHunt', () => {
     expect(out.offers[0]).toMatchObject({ url: null, confidence: 40 })
   })
 
+  it('speaks to the owner as "you", whatever the model wrote (#1160)', async () => {
+    const f = fakeContext({
+      reply: searched,
+      json: () => ({
+        ...structured([found({ why: "The owner pays more now, and the owner isn't a member." })])(),
+        summary: "The owner's price was not given. Shop B beats what the owner pays.",
+      }),
+    })
+    const out = await runHunt(request(), f.ctx)
+    expect(out.summary).toBe('Your price was not given. Shop B beats what you pay.')
+    expect(out.offers[0]?.why).toBe("You pay more now, and you aren't a member.")
+  })
+
   it('drops avoided stores and finds the owner marked wrong', async () => {
     const f = fakeContext({
       reply: searched,

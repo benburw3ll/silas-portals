@@ -73,6 +73,32 @@ export const noLinks = (s: string): string =>
     .replace(/\s{2,}/g, ' ')
     .trim()
 
+/** The verbs the model puts after "the owner", as they follow "you". */
+const AS_YOU: Readonly<Record<string, string>> = {
+  is: 'are',
+  was: 'were',
+  has: 'have',
+  does: 'do',
+  pays: 'pay',
+  buys: 'buy',
+  gets: 'get',
+  saves: 'save',
+  needs: 'need',
+  uses: 'use',
+}
+const THE_OWNER = new RegExp(
+  `\\b(t)he owner\\b(?:(['’]s)\\b|\\s+(${Object.keys(AS_YOU).join('|')})(?=\\b|n['’]t))?`,
+  'gi',
+)
+
+/** Text the owner reads, with "the owner" as "you" (#1160): the model may still write about them. */
+export const toYou = (s: string): string =>
+  s.replace(THE_OWNER, (_m, t: string, own?: string, verb?: string) => {
+    const you = t === 'T' ? 'You' : 'you'
+    if (own !== undefined) return `${you}r`
+    return verb === undefined ? you : `${you} ${AS_YOU[verb.toLowerCase()] ?? verb}`
+  })
+
 /** "Walmart", "walmart.com" and "www.walmart.com" all to "walmart", for matching stores. */
 const storeKey = (s: string): string => {
   const t = norm(s)
@@ -147,7 +173,7 @@ const toDraft = (f: Found, rules: Rules): OfferDraft | null => {
     couponMinor: off === null || !Number.isFinite(off) ? null : Math.min(off, price.minor),
     size: text(f.size),
     quality: f.quality,
-    why: noLinks(f.why),
+    why: toYou(noLinks(f.why)),
     confidence,
   }
 }
@@ -238,7 +264,7 @@ export async function runHunt(req: HuntRequest, ctx: PluginContext): Promise<Hun
   const p = reply.output.product
   const name = p?.name.trim() ?? ''
   return {
-    summary: `${noLinks(reply.output.summary)}${partial}`.trim(),
+    summary: `${toYou(noLinks(reply.output.summary))}${partial}`.trim(),
     offers,
     product: p === null || name === '' ? null : { name, brand: text(p.brand), size: text(p.size) },
     searches,

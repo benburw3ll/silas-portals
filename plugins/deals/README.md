@@ -50,7 +50,7 @@ The portal master asks before every write (`may: ask`).
 
 ## Alerts
 
-- `deals.found`: the results of a hunt the owner asked for, keyed by the hunt's id: its verdict and the top 3 offers (store, landed price, savings, coupon, link). Buttons: **Watch it** (watches the item with the hunt's baseline) and **Search harder** (queues a deep hunt for the same words), shown when they apply. It also says once that a hunt waits for the budget, and when one failed.
+- `deals.found`: the results of a hunt the owner asked for, keyed by the hunt's id: its verdict and the top 3 offers (the store as a link, landed price, savings, coupon). Buttons: **Watch it** (watches the item with the hunt's baseline) and **Search harder** (queues a deep hunt for the same words), shown when they apply. It also says once that a hunt waits for the budget, and when one failed.
 - `deals.cheaper`: a watched item the sweep found cheaper, keyed by the hunt's id. Buttons: **Search harder** and **Stop watching**. Options, on the hub's Silas page:
   - `huntsPerDay` (0 to 5, default 1): watched items hunted again each day; 0 for never.
   - `minSavingsPct` (1 to 90, default 10): the least savings worth a message.
