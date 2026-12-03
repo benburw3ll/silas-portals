@@ -205,7 +205,8 @@ export const CORE_DATA: readonly CoreDataEntry[] = [
     readBy: ['assistant.memory'],
   },
   // A timeline row's class is its catalog entry's (#105, ADR-0086): every class a portal may
-  // declare, so the most sensitive a row may carry is media.
+  // declare, so the most sensitive a row may carry is media. Silas's query tools (#107) read them,
+  // each row gated by its entry's class.
   {
     name: 'timeline_metrics',
     kind: 'table',
@@ -213,7 +214,7 @@ export const CORE_DATA: readonly CoreDataEntry[] = [
     granularity: 'day',
     class: 'media',
     perRow: true,
-    readBy: [],
+    readBy: ['assistant.timeline', 'assistant.trend', 'assistant.compare', 'assistant.correlate'],
   },
   {
     name: 'timeline_events',
@@ -222,6 +223,6 @@ export const CORE_DATA: readonly CoreDataEntry[] = [
     granularity: 'moment',
     class: 'media',
     perRow: true,
-    readBy: [],
+    readBy: ['assistant.timeline', 'assistant.trend', 'assistant.compare', 'assistant.correlate'],
   },
 ]

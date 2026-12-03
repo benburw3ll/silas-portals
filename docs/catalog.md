@@ -6,33 +6,33 @@ What each portal keeps, one entry per table (#106, [ADR-0020](adr/0020-data-and-
 
 ## Core
 
-| Name                 | Kind  | About                                                                                     | Unit | Granularity | Class            | Read by                 |
-| -------------------- | ----- | ----------------------------------------------------------------------------------------- | ---- | ----------- | ---------------- | ----------------------- |
-| `settings`           | table | Small settings per portal and core: the owner's profile, about me, rules, wants, switches |      | latest      | health           |                         |
-| `secrets`            | table | Keys, tokens and passwords, encrypted with the master key (ADR-0004)                      |      | latest      | secret           |                         |
-| `tokens`             | table | API tokens by holder and scopes, as a SHA-256 hash only                                   |      | latest      | general          |                         |
-| `jobs`               | table | Each scheduled job's last run: when, how long, its status and masked error                |      | latest      | general          |                         |
-| `ai_usage`           | table | Every Claude call core made: caller, model, token counts and cost, never content          |      | moment      | general          |                         |
-| `assistant_messages` | table | Chat memory: the last few questions and answers of each chat, in the owner's words        |      | moment      | health           |                         |
-| `assistant_turns`    | table | Every Silas turn: what the owner said, the answer as sent and what ran (ADR-0065)         |      | moment      | health           |                         |
-| `assistant_marks`    | table | Turns that look wrong, marked by code with a kind and a code-made word                    |      | moment      | general          |                         |
-| `alerts`             | table | Where each alert stands by name and key: open, answered or resolved                       |      | latest      | general          |                         |
-| `confirms`           | table | Questions waiting for the owner's press, with the held calls' input                       |      | moment      | health           |                         |
-| `telegram_updates`   | table | Telegram updates core took in and how far each got, the owner's words until done          |      | moment      | health           |                         |
-| `daily_summary`      | table | One row per owner day with each portal's daily line and its class                         |      | day         | finance, per row |                         |
-| `call_audit`         | table | Calls a portal or an automation made to another portal: names and outcomes only           |      | moment      | general          |                         |
-| `automations`        | table | Automations: trigger, conditions and actions, the owner's switch and params               |      | latest      | general          | `assistant.automations` |
-| `automation_runs`    | table | The automations' run log: trigger, outcome and each action's result, no payload           |      | moment      | general          |                         |
-| `automation_waits`   | table | Automation runs parked at a wait: ids, steps and times only                               |      | latest      | general          |                         |
-| `proposals`          | table | Changes Silas or a portal suggests, waiting for the owner's Approve                       |      | moment      | general          |                         |
-| `proposal_events`    | table | Each proposal's audit trail: what happened, where and when                                |      | moment      | general          |                         |
-| `nudges`             | table | Each nudge started on an owner day: its ladder step, lock and how it ended                |      | day         | health           |                         |
-| `nudge_outcomes`     | table | How each tracked nudge went per owner day: outcome, hour, steps and seconds               |      | day         | health           | `assistant.nudgeStats`  |
-| `findings`           | table | The owner's findings about the app, each with a capture of its windows                    |      | moment      | media            |                         |
-| `may_answers`        | table | The owner's Run or Cancel on Silas's held calls, by action name                           |      | moment      | general          |                         |
-| `memory_facts`       | table | Silas's long-term memory: facts filed under a portal or general, each with its class      |      | moment      | media, per row   | `assistant.memory`      |
-| `timeline_metrics`   | table | Each portal's numbers per owner day, by metric and subject id: numbers only               |      | day         | media, per row   |                         |
-| `timeline_events`    | table | Each portal's moments: kind, subject id, time and an optional number, kept 400 days       |      | moment      | media, per row   |                         |
+| Name                 | Kind  | About                                                                                     | Unit | Granularity | Class            | Read by                                                                             |
+| -------------------- | ----- | ----------------------------------------------------------------------------------------- | ---- | ----------- | ---------------- | ----------------------------------------------------------------------------------- |
+| `settings`           | table | Small settings per portal and core: the owner's profile, about me, rules, wants, switches |      | latest      | health           |                                                                                     |
+| `secrets`            | table | Keys, tokens and passwords, encrypted with the master key (ADR-0004)                      |      | latest      | secret           |                                                                                     |
+| `tokens`             | table | API tokens by holder and scopes, as a SHA-256 hash only                                   |      | latest      | general          |                                                                                     |
+| `jobs`               | table | Each scheduled job's last run: when, how long, its status and masked error                |      | latest      | general          |                                                                                     |
+| `ai_usage`           | table | Every Claude call core made: caller, model, token counts and cost, never content          |      | moment      | general          |                                                                                     |
+| `assistant_messages` | table | Chat memory: the last few questions and answers of each chat, in the owner's words        |      | moment      | health           |                                                                                     |
+| `assistant_turns`    | table | Every Silas turn: what the owner said, the answer as sent and what ran (ADR-0065)         |      | moment      | health           |                                                                                     |
+| `assistant_marks`    | table | Turns that look wrong, marked by code with a kind and a code-made word                    |      | moment      | general          |                                                                                     |
+| `alerts`             | table | Where each alert stands by name and key: open, answered or resolved                       |      | latest      | general          |                                                                                     |
+| `confirms`           | table | Questions waiting for the owner's press, with the held calls' input                       |      | moment      | health           |                                                                                     |
+| `telegram_updates`   | table | Telegram updates core took in and how far each got, the owner's words until done          |      | moment      | health           |                                                                                     |
+| `daily_summary`      | table | One row per owner day with each portal's daily line and its class                         |      | day         | finance, per row |                                                                                     |
+| `call_audit`         | table | Calls a portal or an automation made to another portal: names and outcomes only           |      | moment      | general          |                                                                                     |
+| `automations`        | table | Automations: trigger, conditions and actions, the owner's switch and params               |      | latest      | general          | `assistant.automations`                                                             |
+| `automation_runs`    | table | The automations' run log: trigger, outcome and each action's result, no payload           |      | moment      | general          |                                                                                     |
+| `automation_waits`   | table | Automation runs parked at a wait: ids, steps and times only                               |      | latest      | general          |                                                                                     |
+| `proposals`          | table | Changes Silas or a portal suggests, waiting for the owner's Approve                       |      | moment      | general          |                                                                                     |
+| `proposal_events`    | table | Each proposal's audit trail: what happened, where and when                                |      | moment      | general          |                                                                                     |
+| `nudges`             | table | Each nudge started on an owner day: its ladder step, lock and how it ended                |      | day         | health           |                                                                                     |
+| `nudge_outcomes`     | table | How each tracked nudge went per owner day: outcome, hour, steps and seconds               |      | day         | health           | `assistant.nudgeStats`                                                              |
+| `findings`           | table | The owner's findings about the app, each with a capture of its windows                    |      | moment      | media            |                                                                                     |
+| `may_answers`        | table | The owner's Run or Cancel on Silas's held calls, by action name                           |      | moment      | general          |                                                                                     |
+| `memory_facts`       | table | Silas's long-term memory: facts filed under a portal or general, each with its class      |      | moment      | media, per row   | `assistant.memory`                                                                  |
+| `timeline_metrics`   | table | Each portal's numbers per owner day, by metric and subject id: numbers only               |      | day         | media, per row   | `assistant.timeline`, `assistant.trend`, `assistant.compare`, `assistant.correlate` |
+| `timeline_events`    | table | Each portal's moments: kind, subject id, time and an optional number, kept 400 days       |      | moment      | media, per row   | `assistant.timeline`, `assistant.trend`, `assistant.compare`, `assistant.correlate` |
 
 ## Amazon (`amazon`)
 
