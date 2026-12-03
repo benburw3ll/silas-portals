@@ -2,7 +2,15 @@
 // kept, an attempt that ends after 10 minutes, a session Apple refuses deleted, and nothing of the
 // sign-in in a log line, an error or an answer. The fake helper only; no Apple call.
 import { describe, expect, it } from 'vitest'
-import { appleDevices, appleSignIn, appleSignOut, findMy, setPaused, status } from '../contract.ts'
+import {
+  appleDevices,
+  appleSignIn,
+  appleSignOut,
+  findMy,
+  setPaused,
+  status,
+  type AppleAccount,
+} from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { AppleSignIns, REAUTH_STEPS, SESSION_SECRETS } from '../server/apple/sign-in.ts'
 import plugin, { DEVICES_SECRET } from '../server/index.ts'
@@ -15,15 +23,16 @@ const APPLE_ID = ['someone', 'example.com'].join('@')
 const PASSWORD = ['not', 'a', 'real', 'one'].join('-')
 const WRONG_CODE = String(123_456)
 
-const signIn = (h: ReturnType<typeof home>, code?: string, now = T0) =>
+/** The first step with the Apple ID and password; with a code, the code step alone. */
+const signIn = (
+  h: ReturnType<typeof home>,
+  code?: string,
+  now = T0,
+  account: AppleAccount = 'phone',
+) =>
   h.call(
     appleSignIn,
-    {
-      account: 'phone',
-      appleId: APPLE_ID,
-      password: PASSWORD,
-      ...(code === undefined ? {} : { code }),
-    },
+    code === undefined ? { account, appleId: APPLE_ID, password: PASSWORD } : { account, code },
     now,
   )
 
@@ -42,8 +51,24 @@ describe('the Apple sign-ins', () => {
     const rows = JSON.stringify(await h.db.select().from(settings))
     for (const value of [APPLE_ID, PASSWORD, FAKE_CODE, 'fake-']) expect(rows).not.toContain(value)
     expect((await h.call(status, {})).apple).toEqual({ phone: 'signed_in', items: 'off' })
+    // Signing out stops the helper, so no copy of the session stays in its memory.
     expect((await h.call(appleSignOut, { account: 'phone' })).apple.phone).toBe('off')
     expect(h.stored.has(SESSION_SECRETS.phone)).toBe(false)
+    expect(h.helper.count('stop')).toBe(1)
+  })
+
+  it('wants the Apple ID and password on the first step, and stops no sign-in that waits', async () => {
+    const h = home()
+    await expect(
+      h.call(appleSignIn, { account: 'phone', appleId: APPLE_ID }),
+    ).rejects.toMatchObject({ code: 'invalid_input', status: 400 })
+    expect(h.helper.count('signIn')).toBe(0)
+    // A sign-out while the other account waits for its code stops the helper only after it.
+    await signIn(h, undefined, T0, 'items')
+    await h.call(appleSignOut, { account: 'phone' })
+    expect(h.helper.count('stop')).toBe(0)
+    expect(await signIn(h, FAKE_CODE, minutes(1), 'items')).toEqual({ status: 'signed_in' })
+    expect(h.helper.count('stop')).toBe(1)
   })
 
   it('refuses a code sent more than 10 minutes after its attempt', async () => {

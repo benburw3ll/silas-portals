@@ -7,7 +7,7 @@
 // refuses later is deleted, and the account reads `reauth_needed` until the owner signs in
 // again. A log line names the account kind and the outcome, never the Apple ID, the password,
 // the code or the session.
-import type { PluginContext } from '@silas/sdk'
+import { ActionError, type PluginContext } from '@silas/sdk'
 import type { z } from 'zod'
 import type { AppleAccount, AppleState, appleSignIn, SignInFailure } from '../../contract.ts'
 import { saveSettings, type Settings } from '../store.ts'
@@ -42,6 +42,18 @@ export const ACCOUNTS: readonly AppleAccount[] = ['phone', 'items']
 type Input = z.output<typeof appleSignIn.input>
 type Answer = z.input<typeof appleSignIn.output>
 
+/** A sign-in call's step: the first, with the Apple ID and password, or the code alone. */
+type Step = { code: string } | { appleId: string; password: string }
+
+/** Which step a call is. The code step takes nothing but the account and the code. */
+function stepOf(input: Input): Step {
+  if (input.code !== undefined) return { code: input.code }
+  if (input.appleId === undefined || input.password === undefined) {
+    throw new ActionError('invalid_input', 'Give the Apple ID and the password.', 400)
+  }
+  return { appleId: input.appleId, password: input.password }
+}
+
 /** The settings flag that says Apple refused an account's session. */
 const reauth = (account: AppleAccount, on: boolean): Partial<Settings> =>
   account === 'phone' ? { applePhoneReauth: on } : { appleItemsReauth: on }
@@ -63,6 +75,10 @@ export class AppleSignIns {
   >()
   /** Moved on by each sign-in, sign-out and refusal: a call that began before one saves nothing. */
   readonly #epoch: Record<AppleAccount, number> = { phone: 0, items: 0 }
+  /** Sign-in steps and session calls running now. */
+  #running = 0
+  /** A sign-out asked for the helper to stop, and it hasn't yet: something waited on it. */
+  #stopWanted = false
 
   constructor(helper: FindMyHelper) {
     this.#helper = helper
@@ -86,8 +102,16 @@ export class AppleSignIns {
     return refused ? 'reauth_needed' : 'off'
   }
 
+  /**
+   * One step of a sign-in: the Apple ID and password first, then the code alone. A first step
+   * without both is refused (400); a code step uses nothing but the account and the code.
+   */
   async signIn(ctx: PluginContext, input: Input): Promise<Answer> {
-    const { account } = input
+    const step = stepOf(input)
+    return this.#busy(ctx, () => this.#step(ctx, input.account, step))
+  }
+
+  async #step(ctx: PluginContext, account: AppleAccount, step: Step): Promise<Answer> {
     const now = ctx.now().getTime()
     for (const [a, attempt] of this.#attempts) {
       if (attempt.expires <= now) this.#attempts.delete(a)
@@ -106,10 +130,10 @@ export class AppleSignIns {
     if (!version.canSignIn[account]) return failed('unsupported')
     const epoch = this.#epoch[account]
 
-    if (input.code !== undefined) {
+    if ('code' in step) {
       const attempt = this.#attempts.get(account)
       if (attempt === undefined) return failed('expired')
-      const code = input.code
+      const { code } = step
       let saved
       try {
         saved = await this.#rotate(
@@ -144,7 +168,7 @@ export class AppleSignIns {
         epoch,
         () =>
           this.#helper.signIn(
-            { account, appleId: input.appleId, password: input.password },
+            { account, appleId: step.appleId, password: step.password },
             ctx.signal,
           ),
         (a) => (a.status === 'signed_in' ? a.session : null),
@@ -170,13 +194,19 @@ export class AppleSignIns {
     return { status: 'code_needed', sentTo: answer.sentTo }
   }
 
-  /** Deletes an account's session and forgets that Apple refused it. */
+  /**
+   * Deletes an account's session and forgets that Apple refused it, then stops the helper, so no
+   * copy of the session stays in its memory: at once when nothing waits on it, else once nothing
+   * does (`#stopWhenIdle`).
+   */
   async signOut(ctx: PluginContext, account: AppleAccount): Promise<void> {
     this.#epoch[account]++
     this.#attempts.delete(account)
     await ctx.secrets.delete(SESSION_SECRETS[account])
     await saveSettings(ctx, reauth(account, false))
     ctx.log.info({ account, outcome: 'signed_out' }, 'presence Apple signed out')
+    this.#stopWanted = true
+    await this.#stopWhenIdle(ctx)
   }
 
   /**
@@ -191,19 +221,50 @@ export class AppleSignIns {
     call: (session: string) => Promise<T>,
   ): Promise<T | null> {
     const epoch = this.#epoch[account]
-    try {
-      return await this.#rotate(
-        ctx,
-        account,
-        epoch,
-        (current) => (current === null ? Promise.reject(new NoSave()) : call(current)),
-        (answer) => answer.session,
-      )
-    } catch (err) {
-      if (err instanceof HelperError && err.kind === 'apple-refused') {
-        await this.#refused(ctx, account, epoch)
+    return this.#busy(ctx, async () => {
+      try {
+        return await this.#rotate(
+          ctx,
+          account,
+          epoch,
+          (current) => (current === null ? Promise.reject(new NoSave()) : call(current)),
+          (answer) => answer.session,
+        )
+      } catch (err) {
+        if (err instanceof HelperError && err.kind === 'apple-refused') {
+          await this.#refused(ctx, account, epoch)
+        }
+        throw err
       }
-      throw err
+    })
+  }
+
+  /** Runs a sign-in step or a session's call; a sign-out's stop waits until none runs. */
+  async #busy<T>(ctx: PluginContext, run: () => Promise<T>): Promise<T> {
+    this.#running++
+    try {
+      return await run()
+    } finally {
+      this.#running--
+      await this.#stopWhenIdle(ctx)
+    }
+  }
+
+  /**
+   * Stops the helper a sign-out asked to stop, once nothing waits on it: no sign-in step or
+   * session call running (a stop would end it), and no sign-in waiting for its code (the helper
+   * holds that half-done sign-in in memory, and a stop would lose it). Until then the helper's
+   * own idle stop is the backstop.
+   */
+  async #stopWhenIdle(ctx: PluginContext): Promise<void> {
+    if (!this.#stopWanted || this.#running > 0) return
+    const now = ctx.now().getTime()
+    for (const attempt of this.#attempts.values()) if (attempt.expires > now) return
+    this.#stopWanted = false
+    try {
+      await this.#helper.stop()
+    } catch (err) {
+      ctx.log.warn({ kind: helperErrorKind(err) }, 'presence Find My helper did not stop')
     }
   }
 

@@ -325,17 +325,28 @@ export const appleSignIn = defineAction({
   name: 'presence.appleSignIn',
   label: 'Sign in to Apple',
   description:
-    "Signs in to an Apple Account for Find My: the Apple ID and password first, then the six-digit code Apple sends. Only the session is kept, never the password. The owner's only.",
+    "Signs in to an Apple Account for Find My in two steps: the account, Apple ID and password first; then the account and the six-digit code Apple sent, with no password. Only the session is kept, never the password. The owner's only.",
   input: z.object({
     account: AppleAccount.describe('Which sign-in: the phone or the items.'),
-    appleId: z.string().trim().min(3).max(200).describe('The Apple ID, for this attempt.'),
-    password: z.string().min(1).max(200).describe('Its password, for this attempt; never kept.'),
+    appleId: z
+      .string()
+      .trim()
+      .min(3)
+      .max(200)
+      .optional()
+      .describe('The Apple ID, on the first step only.'),
+    password: z
+      .string()
+      .min(1)
+      .max(200)
+      .optional()
+      .describe('Its password, on the first step only; never kept.'),
     code: z
       .string()
       .trim()
       .regex(/^\d{6}$/)
       .optional()
-      .describe('The six-digit code Apple sent, on the second step.'),
+      .describe('The six-digit code Apple sent, on the second step; the step needs nothing else.'),
   }),
   output: z.discriminatedUnion('status', [
     z.object({ status: z.literal('signed_in') }),

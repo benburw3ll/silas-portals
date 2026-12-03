@@ -51,13 +51,13 @@ Presence can follow the phone and the owner's Find My items (O45, [ADR-0084](../
 
 Two Apple sign-ins, `phone` and `items`, each off until the owner signs in from the body. For the phone, try a second Apple Account in the owner's Family Sharing first; for the items, never the main account (ADR-0084 decision 2).
 
-1. `presence.appleSignIn { account, appleId, password }`: answers `code_needed` and where Apple sent its six-digit code.
-2. `presence.appleSignIn { account, appleId, password, code }` within 10 minutes: answers `signed_in`.
+1. `presence.appleSignIn { account, appleId, password }`: answers `code_needed` and where Apple sent its six-digit code. A first step without both the Apple ID and the password answers 400 (`invalid_input`).
+2. `presence.appleSignIn { account, code }` within 10 minutes, with no password: answers `signed_in`. The code step uses nothing but the account and the code.
 
 - **What is kept.** Only the session, in the secret `presence.apple-phone` or `presence.apple-items`, saved the moment the helper returns it. The Apple ID and password are used for that attempt only, and the half-done sign-in waits in memory 10 minutes at most.
 - **When it doesn't work** it answers `failed` with a reason: `expired` (the code came after 10 minutes or with no sign-in waiting, a third code was refused, or the helper started anew and no longer holds the sign-in: the owner starts again), `bad_code` (the owner can type it again, three codes in all), `refused` (Apple refused the Apple ID or the password), `unsupported` (the pinned library can't do this sign-in yet, and nothing was sent), `no_helper` (a dev run without the helper) or `no_answer`.
 - **A new code about every two months.** When Apple refuses a session, Presence deletes it, the account reads `reauth_needed`, and the portal is `needs-setup` with "Sign in to Apple again for the phone" (or "for the items") until the owner signs in again.
-- `presence.appleSignOut { account }` deletes that session. Pausing the portal stops the helper.
+- `presence.appleSignOut { account }` deletes that session and stops the helper, so no copy of the session stays in its memory: at once, or once nothing waits on it (a call still running, or the other account's sign-in waiting for its code, which a stop would lose). Pausing the portal stops the helper too.
 
 `presence.status` says each sign-in's state (`off`, `signed_in` or `reauth_needed`) and nothing else of it. A log line names the account and the outcome only: never the Apple ID, the password, the code or the session.
 
@@ -119,7 +119,7 @@ One is a tool for Silas: `presence.status` (#1083), which holds no place, coordi
 - `presence.setPaused { paused }`, and `presence.setSettings { awayAfterMinutes?, findMyMinutes?, itemsMinutes?, phoneDeviceId? }`, which writes only the settings it is given.
 - `presence.places`, `presence.savePlace { id?, label, lat, lon, radiusM?, home? }` and `presence.deletePlace { id }`.
 - `presence.fix { lat, lon, accuracyM?, live, at }`: internal, above.
-- `presence.appleSignIn { account, appleId, password, code? }`, `presence.appleSignOut { account }`, `presence.appleDevices` and `presence.findMy`: Find My, above. `presence.appleDevices` answers 409 while paused or signed out.
+- `presence.appleSignIn { account, appleId, password }` then `{ account, code }`, `presence.appleSignOut { account }`, `presence.appleDevices` and `presence.findMy`: Find My, above. `presence.appleDevices` answers 409 while paused or signed out.
 - `presence.items`, `presence.renameItem { id, label }`, `presence.removeItem { id }` and `presence.importItems { items }`: the items, above.
 
 `presence.kept`, `presence.forget`, `presence.setPaused`, `presence.setSettings`, the three place actions and every Find My action are the owner's alone: not tools, `automatable: false`, and shipped as Never in the portal master, so no automation, nudge or other portal can call them. The widget can.
