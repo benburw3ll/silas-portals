@@ -1,12 +1,14 @@
 // Weight's reads and its writes: the weigh-in, shared by weight.log and /weight (#680), so one
-// saved either way gets the same checks, the same row, the same export and the same two events;
-// and the goal weight. Logs carry counts and states only, never weights.
+// saved either way gets the same checks, the same row, the same timeline day (#105), the same
+// export and the same two events; and the goal weight. Logs carry counts and states only, never
+// weights.
 import { ActionError, type PluginContext } from '@silas/sdk'
 import { asc, eq } from 'drizzle-orm'
 import { logged, updated } from '../contract.ts'
 import { LOG_FILE, renderLog, type WeightRow } from './csv.ts'
 import { entries, goal } from './schema.ts'
 import * as stats from './stats.ts'
+import { afterSave } from './timeline.ts'
 
 const MIN_LBS = 50
 const MAX_LBS = 700
@@ -222,6 +224,8 @@ export async function saveWeighIn(
       set: { lbs, loggedAt: now.toISOString(), loggedAtText: loggedAt },
     })
   ctx.log.info({ replaced: prev !== undefined }, 'weigh-in saved')
+  // The day's rows on the shared timeline (#105), rewritten from the row just saved.
+  await afterSave(ctx, day)
   await exportLog(ctx)
   ctx.emit(updated, {
     at: now.toISOString(),
