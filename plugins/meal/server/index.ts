@@ -1944,7 +1944,7 @@ export function mealPlugin() {
               }
             }
             const line = (e: (typeof m.extras)[number]) =>
-              `• ${[e.food, e.kcal === null ? null : `about ${String(e.kcal)} cal`, e.time, e.reason, e.cheat ? 'cheat meal' : null].filter((p) => p !== null).join(' · ')}`
+              `• ${[e.food, e.kcal === null || e.foods?.length === 0 ? null : `about ${String(e.kcal)} cal`, e.time, e.reason, e.cheat ? 'cheat meal' : null].filter((p) => p !== null).join(' · ')}`
             return {
               text: [`**Extra food — ${m.day}** (${m.date})`, ...m.extras.map(line)].join('\n'),
             }
@@ -1961,7 +1961,7 @@ export function mealPlugin() {
               ctx.log.warn({ err }, 'extra food not estimated')
             })
             const [row] = await ctx.db.select().from(extras).where(eq(extras.id, id))
-            const kcal = kcalOf(row?.foods ?? null)
+            const kcal = row?.foods?.length === 0 ? null : kcalOf(row?.foods ?? null)
             return { text: `➕ ${result}${kcal === null ? '' : ` About ${String(kcal)} cal.`}` }
           } catch (err) {
             if (err instanceof ActionError) return { text: `⚠️ ${err.message}` }
