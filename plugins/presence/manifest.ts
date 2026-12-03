@@ -97,6 +97,9 @@ export const manifest = defineManifest({
       'presence.places': 'never',
       'presence.savePlace': 'never',
       'presence.deletePlace': 'never',
+      // Find My (ADR-0084): the Apple sign-ins are the owner's alone, in the body.
+      'presence.appleSignIn': 'never',
+      'presence.appleSignOut': 'never',
     },
   }),
   // Off in every home until the owner switches it on (ADR-0036 decision 1).

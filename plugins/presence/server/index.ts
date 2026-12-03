@@ -10,6 +10,9 @@
 // the owner shares over Telegram through the internal `presence.fix` (ADR-0036 decision 6). The
 // last fix is the one raw row it keeps (24 hours at most); entering and leaving a place are
 // derived rows, and a place marked home sets the same home state the network check does.
+//
+// Find My (O45, ADR-0084): the owner signs in to Apple in the body (./apple/sign-in.ts), and the
+// helper (./apple/helper.ts) does the Apple part. Every Find My action is the owner's alone.
 import { randomUUIDv7 } from 'node:crypto'
 import {
   ActionError,
@@ -24,9 +27,10 @@ import {
 } from '@silas/sdk'
 import { and, asc, count, desc, eq, gte, inArray, lt, max, min } from 'drizzle-orm'
 import {
+  appleSignIn,
+  appleSignOut,
   arrived,
   atPlace,
-  DEFAULT_AWAY_AFTER_MINUTES,
   deletePlace,
   fix,
   forget,
@@ -49,7 +53,8 @@ import {
   type Status,
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
-import type { FindMyHelper } from './apple/helper.ts'
+import { missingHelper, type FindMyHelper } from './apple/helper.ts'
+import { ACCOUNTS, AppleSignIns, REAUTH_STEPS } from './apple/sign-in.ts'
 import { parseDevices, windowsProbe, type Device, type Probe } from './probe.ts'
 import { placeOf } from './places.ts'
 import {
@@ -60,10 +65,9 @@ import {
   itemChanges,
   itemReports,
   places,
-  settings,
-  SETTINGS_ROW,
   sightings,
 } from './schema.ts'
+import { isPaused, readSettings, saveSettings } from './store.ts'
 
 /** The secret (short name) that names the devices: `presence.devices`. */
 export const DEVICES_SECRET = 'devices'
@@ -83,28 +87,6 @@ export const DERIVED_KEEP_MS = 400 * 24 * 60 * MINUTE_MS
 
 const iso = (ms: number) => new Date(ms).toISOString()
 const errorName = (err: unknown) => (err instanceof Error ? err.name : typeof err)
-
-interface Settings {
-  awayAfterMinutes: number
-  paused: boolean
-}
-
-/** The settings row, or the defaults before the owner changed one. */
-async function readSettings(ctx: PluginContext): Promise<Settings> {
-  const [row] = await ctx.db
-    .select({ awayAfterMinutes: settings.awayAfterMinutes, paused: settings.paused })
-    .from(settings)
-  return row ?? { awayAfterMinutes: DEFAULT_AWAY_AFTER_MINUTES, paused: false }
-}
-
-async function saveSettings(ctx: PluginContext, patch: Partial<Settings>): Promise<void> {
-  const at = ctx.now().toISOString()
-  const values = { ...(await readSettings(ctx)), ...patch }
-  await ctx.db
-    .insert(settings)
-    .values({ id: SETTINGS_ROW, ...values, createdAt: at, updatedAt: at })
-    .onConflictDoUpdate({ target: settings.id, set: { ...patch, updatedAt: at } })
-}
 
 /** Home or away from the last arrival or departure; away with no `since` before the first. */
 async function currentState(ctx: PluginContext): Promise<{ home: boolean; since: string | null }> {
@@ -212,15 +194,17 @@ export interface PresenceOptions {
   /** How it looks for the devices; the Windows probe by default. */
   probe?: Probe
   /**
-   * The Find My helper (ADR-0084); tests pass the fake. The server uses it from #1374 on; with
-   * none given it is `missingHelper()` until the staged one (#1373) takes that place.
+   * The Find My helper (ADR-0084); tests pass the fake. With none given it is `missingHelper()`
+   * until the staged one (#1373) takes that place.
    */
   helper?: FindMyHelper
 }
 
-/** The plugin, with its probe passed in so tests use a fake. */
+/** The plugin, with its probe and helper passed in so tests use fakes. */
 export function presencePlugin(options: PresenceOptions = {}) {
   const probe = options.probe ?? windowsProbe()
+  const helper = options.helper ?? missingHelper()
+  const signIns = new AppleSignIns(helper)
   // What the last check and prune left, for the status hook (#206). In memory: a database that
   // fails can't hold that it failed.
   let probeFailed = false
@@ -241,7 +225,7 @@ export function presencePlugin(options: PresenceOptions = {}) {
     return next
   }
 
-  const paused = async (ctx: PluginContext) => (await readSettings(ctx)).paused
+  const paused = isPaused
 
   /** Puts the stored state on the bus when it isn't there yet: after a start, a resume or a change. */
   const announce = (ctx: PluginContext, now: { home: boolean; since: string | null }) => {
@@ -262,10 +246,14 @@ export function presencePlugin(options: PresenceOptions = {}) {
     const now = await currentState(ctx)
     return {
       ...now,
-      ...s,
+      // Named one by one: Silas reads this answer, and the settings row holds Find My's too.
+      awayAfterMinutes: s.awayAfterMinutes,
+      paused: s.paused,
       setup: (await setUp(ctx, devices)) ? null : SETUP_STEP,
-      // The sign-ins' real states come with #1374.
-      apple: { phone: 'off', items: 'off' },
+      apple: {
+        phone: await signIns.state(ctx, 'phone', s),
+        items: await signIns.state(ctx, 'items', s),
+      },
     }
   }
 
@@ -489,6 +477,12 @@ export function presencePlugin(options: PresenceOptions = {}) {
     const text = await ctx.secrets.get(DEVICES_SECRET)
     if (text !== null && parseDevices(text) === null) return needsSetup(BAD_SECRET_STEP)
     if (!(await setUp(ctx, parseDevices(text)))) return needsSetup(SETUP_STEP)
+    const s = await readSettings(ctx)
+    for (const account of ACCOUNTS) {
+      if ((await signIns.state(ctx, account, s)) === 'reauth_needed') {
+        return needsSetup(REAUTH_STEPS[account])
+      }
+    }
     if (pruneFailed)
       return failing("Old readings couldn't be deleted; the next hourly prune tries again.")
     if (probeFailed)
@@ -527,7 +521,11 @@ export function presencePlugin(options: PresenceOptions = {}) {
         await saveSettings(ctx, { paused: on })
         // A pause is a break in looking, and ends a failed look's `failing`.
         lookingSince = null
-        if (on) probeFailed = false
+        if (on) {
+          probeFailed = false
+          // The helper stops with the pause (ADR-0084 decision 4); the next ask starts it.
+          await helper.stop()
+        }
         ctx.log.info({ paused: on }, on ? 'presence paused' : 'presence resumed')
         return view(ctx)
       }),
@@ -600,6 +598,11 @@ export function presencePlugin(options: PresenceOptions = {}) {
           return placeList(ctx)
         }),
       ),
+      implement(appleSignIn, (input, ctx) => signIns.signIn(ctx, input)),
+      implement(appleSignOut, async ({ account }, ctx) => {
+        await signIns.signOut(ctx, account)
+        return view(ctx)
+      }),
     ],
     events: [updated, arrived, left, state, atPlace, leftPlace, itemAtPlace, itemLeftPlace],
     jobs: [

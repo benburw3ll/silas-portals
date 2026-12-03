@@ -43,6 +43,24 @@ A location the owner shares over Telegram reaches the portal only through `prese
 
 When the portal took a fix, core publishes `core.locationShared { at }`: a time, never where. Core's Telegram journal keeps only that a location was there, never its fields, whether the portal is on or off.
 
+## Find My
+
+Presence can follow the phone and the owner's Find My items (O45, [ADR-0084](../../docs/adr/0084-find-my-in-presence.md)): the phone from iCloud's Find Devices, the items from the Find My network, both read through a helper that ships with the app (`server/apple/helper.ts`). It only reads the last location Apple already has: it never asks a device to locate itself, play a sound or show anything, and nothing in Silas answers where something is. No AI, and every Find My action is the owner's alone, in the body.
+
+### Signing in
+
+Two Apple sign-ins, `phone` and `items`, each off until the owner signs in from the body. For the phone, try a second Apple Account in the owner's Family Sharing first; for the items, never the main account (ADR-0084 decision 2).
+
+1. `presence.appleSignIn { account, appleId, password }`: answers `code_needed` and where Apple sent its six-digit code.
+2. `presence.appleSignIn { account, appleId, password, code }` within 10 minutes: answers `signed_in`.
+
+- **What is kept.** Only the session, in the secret `presence.apple-phone` or `presence.apple-items`, saved the moment the helper returns it. The Apple ID and password are used for that attempt only, and the half-done sign-in waits in memory 10 minutes at most.
+- **When it doesn't work** it answers `failed` with a reason: `expired` (the code came after 10 minutes, or with no sign-in waiting), `bad_code` (the owner can type it again), `refused` (Apple refused the Apple ID or the password), `unsupported` (the pinned library can't do this sign-in yet, and nothing was sent), `no_helper` (a dev run without the helper) or `no_answer`.
+- **A new code about every two months.** When Apple refuses a session, Presence deletes it, the account reads `reauth_needed`, and the portal is `needs-setup` with "Sign in to Apple again for the phone" (or "for the items") until the owner signs in again.
+- `presence.appleSignOut { account }` deletes that session. Pausing the portal stops the helper.
+
+`presence.status` says each sign-in's state (`off`, `signed_in` or `reauth_needed`) and nothing else of it. A log line names the account and the outcome only: never the Apple ID, the password, the code or the session.
+
 ## Events
 
 - `presence.state` (retained) `{ home, since }`: home or away and since when. It goes on the bus at the first check after core starts (from the stored arrivals and departures) and on every change. While the portal is paused it stays as it was. An automation reads it as a condition: `{ "latest": "presence.state", "path": "home", "op": "eq", "value": true }`.
@@ -56,14 +74,15 @@ No event, log line or answer holds a device's address, a coordinate or a place's
 
 One is a tool for Silas: `presence.status` (#1083), which holds no place, coordinate or device. Every other action is the widget's.
 
-- `presence.status`: home or away, since when, the pause, the away time, and the setup step while there is one.
+- `presence.status`: home or away, since when, the pause, the away time, the setup step while there is one, and each Apple sign-in's state.
 - `presence.kept`: what is kept: the sightings and the last location fix as a count and their oldest and newest times, never their values; the arrivals and departures, home and places', as a count with their times, and the newest 20 of them (kind, time and place id).
 - `presence.forget`: deletes every sighting, every arrival and departure and the last location fix, and drops `presence.state` from the bus; the devices, the places and the settings stay. The next sighting starts afresh with an arrival.
 - `presence.setPaused { paused }` and `presence.setSettings { awayAfterMinutes }`.
 - `presence.places`, `presence.savePlace { id?, label, lat, lon, radiusM?, home? }` and `presence.deletePlace { id }`.
 - `presence.fix { lat, lon, accuracyM?, live, at }`: internal, above.
+- `presence.appleSignIn { account, appleId, password, code? }` and `presence.appleSignOut { account }`: Find My, above.
 
-`presence.kept`, `presence.forget`, `presence.setPaused`, `presence.setSettings` and the three place actions are the owner's alone: not tools, `automatable: false`, and shipped as Never in the portal master, so no automation, nudge or other portal can call them. The widget can.
+`presence.kept`, `presence.forget`, `presence.setPaused`, `presence.setSettings`, the three place actions and every Find My action are the owner's alone: not tools, `automatable: false`, and shipped as Never in the portal master, so no automation, nudge or other portal can call them. The widget can.
 
 ## Jobs
 
@@ -82,6 +101,6 @@ Every table is class `activity` (ADR-0036), with UUIDv7 ids and ISO times (ADR-0
 - `presence_changes`: derived, each arrival and departure, home or a place's (`kind`, `at`, `day`, `place_id`); pruned after 400 days.
 - `presence_fixes`: raw, the last location fix, one row (`lat`, `lon`, `accuracy_m`, `live`, `place_id`, `taken_at`); pruned 24 hours after it was taken.
 - `presence_places`: the owner's places (`label`, `lat`, `lon`, `radius_m`, `home`), settings kept until deleted.
-- `presence_settings`: one row, `away_after_minutes` and `paused`.
+- `presence_settings`: one row, `away_after_minutes` and `paused`, and whether Apple refused a sign-in (`apple_phone_reauth`, `apple_items_reauth`).
 
-The devices' addresses live only in the secret `presence.devices`.
+The devices' addresses live only in the secret `presence.devices`, and the Apple sessions only in `presence.apple-phone` and `presence.apple-items`.
