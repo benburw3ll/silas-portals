@@ -32,11 +32,10 @@ describe('the Apple sign-ins', () => {
     const h = home()
     expect(await signIn(h)).toEqual({ status: 'code_needed', sentTo: 'device' })
     expect(h.stored.has(SESSION_SECRETS.phone)).toBe(false)
-    // A wrong code keeps the attempt: the right one still works.
-    expect(await signIn(h, WRONG_CODE, minutes(1))).toEqual({
-      status: 'failed',
-      reason: 'bad_code',
-    })
+    // Two wrong codes keep the attempt: the right one still works.
+    const badCode = { status: 'failed', reason: 'bad_code' }
+    expect(await signIn(h, WRONG_CODE, minutes(1))).toEqual(badCode)
+    expect(await signIn(h, WRONG_CODE, minutes(1))).toEqual(badCode)
     expect(await signIn(h, FAKE_CODE, minutes(2))).toEqual({ status: 'signed_in' })
     expect([...h.stored.keys()].sort()).toEqual([DEVICES_SECRET, SESSION_SECRETS.phone].sort())
     expect(h.stored.get(SESSION_SECRETS.phone)).toMatch(/^fake-phone-session-/)
@@ -54,6 +53,27 @@ describe('the Apple sign-ins', () => {
     expect(await signIn(h, FAKE_CODE, late)).toEqual({ status: 'failed', reason: 'expired' })
     expect(h.helper.count('submitCode')).toBe(0)
     expect(h.stored.has(SESSION_SECRETS.phone)).toBe(false)
+  })
+
+  it('ends the attempt at the third refused code, as the helper does', async () => {
+    const h = home()
+    await signIn(h)
+    const reasons: (string | undefined)[] = []
+    for (const code of [WRONG_CODE, WRONG_CODE, WRONG_CODE, FAKE_CODE]) {
+      reasons.push(((await signIn(h, code, minutes(1))) as { reason?: string }).reason)
+    }
+    expect(reasons).toEqual(['bad_code', 'bad_code', 'expired', 'expired'])
+    expect(h.helper.count('submitCode')).toBe(3)
+    expect(h.stored.has(SESSION_SECRETS.phone)).toBe(false)
+  })
+
+  it('ends the attempt when the helper no longer holds it', async () => {
+    const h = home()
+    await signIn(h)
+    h.helper.forget()
+    expect(await signIn(h, FAKE_CODE, minutes(1))).toEqual({ status: 'failed', reason: 'expired' })
+    expect(await signIn(h, FAKE_CODE, minutes(1))).toEqual({ status: 'failed', reason: 'expired' })
+    expect(h.helper.count('submitCode')).toBe(1)
   })
 
   it('deletes a session Apple refuses, and asks the owner to sign in again', async () => {

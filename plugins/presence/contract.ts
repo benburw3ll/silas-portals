@@ -305,9 +305,12 @@ export const leftPlace = defineEvent({
 export const SignInFailure = z.enum([
   /** Apple refused the Apple ID or the password. */
   'refused',
-  /** Apple refused the code; the attempt stays, so the owner can type it again. */
+  /** Apple refused the code; the attempt stays, so the owner can type it again (three in all). */
   'bad_code',
-  /** The code came more than 10 minutes after its attempt, or with no attempt. */
+  /**
+   * The attempt is gone: the code came more than 10 minutes after it or with none, a third code
+   * was refused, or the helper no longer holds it. The owner starts the sign-in again.
+   */
   'expired',
   /** The helper isn't there: a dev run without SILAS_FINDMY_PYTHON. */
   'no_helper',

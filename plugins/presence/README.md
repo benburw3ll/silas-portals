@@ -55,7 +55,7 @@ Two Apple sign-ins, `phone` and `items`, each off until the owner signs in from 
 2. `presence.appleSignIn { account, appleId, password, code }` within 10 minutes: answers `signed_in`.
 
 - **What is kept.** Only the session, in the secret `presence.apple-phone` or `presence.apple-items`, saved the moment the helper returns it. The Apple ID and password are used for that attempt only, and the half-done sign-in waits in memory 10 minutes at most.
-- **When it doesn't work** it answers `failed` with a reason: `expired` (the code came after 10 minutes, or with no sign-in waiting), `bad_code` (the owner can type it again), `refused` (Apple refused the Apple ID or the password), `unsupported` (the pinned library can't do this sign-in yet, and nothing was sent), `no_helper` (a dev run without the helper) or `no_answer`.
+- **When it doesn't work** it answers `failed` with a reason: `expired` (the code came after 10 minutes or with no sign-in waiting, a third code was refused, or the helper started anew and no longer holds the sign-in: the owner starts again), `bad_code` (the owner can type it again, three codes in all), `refused` (Apple refused the Apple ID or the password), `unsupported` (the pinned library can't do this sign-in yet, and nothing was sent), `no_helper` (a dev run without the helper) or `no_answer`.
 - **A new code about every two months.** When Apple refuses a session, Presence deletes it, the account reads `reauth_needed`, and the portal is `needs-setup` with "Sign in to Apple again for the phone" (or "for the items") until the owner signs in again.
 - `presence.appleSignOut { account }` deletes that session. Pausing the portal stops the helper.
 

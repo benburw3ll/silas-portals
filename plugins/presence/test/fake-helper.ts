@@ -56,6 +56,8 @@ export class FakeHelper implements FindMyHelper {
   /** Runs inside a request, before it answers: a test pauses the portal here. */
   during: (() => Promise<void>) | null = null
   #sessions = 0
+  /** The half-done sign-ins it holds, each with the codes refused so far, as the helper does. */
+  readonly #pending = new Map<string, number>()
 
   /** How many requests of one kind it got. */
   count(op: FakeCall['op']): number {
@@ -92,21 +94,35 @@ export class FakeHelper implements FindMyHelper {
   }): Promise<SignInAnswer> {
     await this.#take({ op: 'signIn', account: input.account }, [input.appleId, input.password])
     if (!this.canSignIn[input.account]) throw new HelperError('unsupported')
-    return this.needsCode
-      ? { status: 'code_needed', pending: `fake-${input.account}-pending`, sentTo: 'device' }
-      : { status: 'signed_in', session: this.#session(input.account) }
+    if (!this.needsCode) return { status: 'signed_in', session: this.#session(input.account) }
+    const pending = `fake-${input.account}-pending-${String(this.calls.length)}`
+    this.#pending.set(pending, 0)
+    return { status: 'code_needed', pending, sentTo: 'device' }
   }
 
+  /** A refused code keeps the pending, three in all; then, or for one it never held: `gone`. */
   async submitCode(input: {
     account: AppleAccount
     pending: string
     code: string
   }): Promise<CodeAnswer> {
     await this.#take({ op: 'submitCode', account: input.account }, [input.pending, input.code])
-    if (input.pending !== `fake-${input.account}-pending` || input.code !== FAKE_CODE) {
+    const refused = this.#pending.get(input.pending)
+    if (refused === undefined || !input.pending.startsWith(`fake-${input.account}-`)) {
+      throw new HelperError('gone')
+    }
+    if (input.code !== FAKE_CODE) {
+      if (refused + 1 >= 3) this.#pending.delete(input.pending)
+      else this.#pending.set(input.pending, refused + 1)
       throw new HelperError('apple-refused')
     }
+    this.#pending.delete(input.pending)
     return { session: this.#session(input.account) }
+  }
+
+  /** Drops every half-done sign-in, as a helper that started anew holds none. */
+  forget(): void {
+    this.#pending.clear()
   }
 
   async devices(input: { session: string }): Promise<DevicesAnswer> {
@@ -130,8 +146,10 @@ export class FakeHelper implements FindMyHelper {
     }
   }
 
+  /** A stopped helper starts anew on its next request, holding no half-done sign-in. */
   stop(): Promise<void> {
     this.calls.push({ op: 'stop' })
+    this.forget()
     return Promise.resolve()
   }
 }

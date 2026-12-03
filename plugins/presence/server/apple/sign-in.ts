@@ -1,11 +1,12 @@
 // Presence's Apple sign-ins for Find My (#1374, ADR-0084 decisions 2 and 3), after Ring's
 // (plugins/ring/server/sign-in.ts). The Apple ID and password go to the helper for one attempt
 // and are never kept; the six-digit code Apple sends comes on a second call within 10 minutes,
-// while the half-done sign-in waits in memory. Only the session is kept: the secret
-// `presence.apple-phone` or `presence.apple-items`, saved inside `ctx.secrets.rotate` the moment
-// the helper returns it, so a call that throws saves nothing. A session Apple refuses later is
-// deleted, and the account reads `reauth_needed` until the owner signs in again. A log line names
-// the account kind and the outcome, never the Apple ID, the password, the code or the session.
+// three codes at most, while the half-done sign-in waits in memory. Only the session is kept:
+// the secret `presence.apple-phone` or `presence.apple-items`, saved inside `ctx.secrets.rotate`
+// the moment the helper returns it, so a call that throws saves nothing. A session Apple
+// refuses later is deleted, and the account reads `reauth_needed` until the owner signs in
+// again. A log line names the account kind and the outcome, never the Apple ID, the password,
+// the code or the session.
 import type { PluginContext } from '@silas/sdk'
 import type { z } from 'zod'
 import type { AppleAccount, AppleState, appleSignIn, SignInFailure } from '../../contract.ts'
@@ -26,6 +27,9 @@ export const SESSION_SECRETS = {
 
 /** How long a sign-in waits for its code. */
 export const ATTEMPT_MS = 10 * 60_000
+
+/** Codes Apple may refuse in one sign-in, as the helper counts them: the last ends the attempt. */
+export const CODE_TRIES = 3
 
 /** The portal's step while Apple wants a new code for an account. */
 export const REAUTH_STEPS = {
@@ -52,9 +56,10 @@ class NoSave extends Error {}
 export class AppleSignIns {
   readonly #helper: FindMyHelper
   #version: VersionAnswer | null = null
+  /** Each account's half-done sign-in, and how many of its codes Apple refused. */
   readonly #attempts = new Map<
     AppleAccount,
-    { pending: string; sentTo: 'device' | 'sms'; expires: number }
+    { pending: string; sentTo: 'device' | 'sms'; expires: number; refused: number }
   >()
   /** Moved on by each sign-in, sign-out and refusal: a call that began before one saves nothing. */
   readonly #epoch: Record<AppleAccount, number> = { phone: 0, items: 0 }
@@ -115,9 +120,15 @@ export class AppleSignIns {
           (answer) => answer.session,
         )
       } catch (err) {
-        // A refused code keeps the attempt, so the owner can type it again.
         const kind = helperErrorKind(err)
-        return failed(kind === 'apple-refused' ? 'bad_code' : failureOf(kind))
+        // Another failure keeps the attempt: the code may still work once Apple answers.
+        if (kind !== 'apple-refused' && kind !== 'gone') return failed(failureOf(kind))
+        // A refused code keeps the attempt, so the owner can type it again, three codes in all.
+        // The last refusal ends it, as it ends the helper's; so does a helper that no longer
+        // holds it (`gone`: it started anew). Unless a new first step replaced it meanwhile.
+        if (kind === 'apple-refused' && ++attempt.refused < CODE_TRIES) return failed('bad_code')
+        if (this.#attempts.get(account) === attempt) this.#attempts.delete(account)
+        return failed('expired')
       }
       if (saved === null) return failed('no_answer')
       this.#attempts.delete(account)
@@ -153,6 +164,7 @@ export class AppleSignIns {
       pending: answer.pending,
       sentTo: answer.sentTo,
       expires: now + ATTEMPT_MS,
+      refused: 0,
     })
     ctx.log.info({ account, outcome: 'code_needed' }, 'presence Apple sign-in waits for a code')
     return { status: 'code_needed', sentTo: answer.sentTo }
