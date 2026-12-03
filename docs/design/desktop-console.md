@@ -104,7 +104,7 @@ Left to right: the mark (a violet diamond and the assistant's name in capitals),
 - **Order:** the portal order first (the saved order that was the belt's), then the rest by name. Where the page can read each portal's cluster it groups the rows under the cluster's name; otherwise it is one list.
 - The row of the body in the pane is selected (a lighter surface and a 2 px violet edge). A kept portal's row carries a small mark.
 - Click or Enter opens the console when it is closed and opens that portal's body in the pane. A kept portal's row does not open a second copy.
-- **A rail key** (#1249): a portal whose manifest declares one `railKey` (GitHub's Board) has that one quiet key at its row's right end, and a press keeps the key's view as the body's (`bodyViewKey`) and then opens the body as the row does, so a body already open or kept open turns to that view.
+- **No keys on a row** (the owner, 2026-12-03): the rail key of #1249, GitHub's Board beside its row, was taken out. The body already opens on the view it showed last, so the key did nothing a press of the row didn't.
 - Under the rows, at the rail's foot, past a hairline: the summary's way back (a row named "Overview", with a glyph as every row has, that empties the pane).
 - Keyboard: Up and Down move between rows once the scene has the keyboard; `/` and the command bar's keys are the bar's.
 

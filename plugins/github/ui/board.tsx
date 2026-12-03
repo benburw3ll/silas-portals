@@ -97,7 +97,7 @@ import {
 } from './moves.ts'
 import { NEED_WORDS, TokenSetup } from './setup.tsx'
 
-/** Where the repo looked at last is kept (the rail key opens the board on it). */
+/** Where the repo looked at last is kept, so the board opens on it. */
 export const REPO_KEY = 'silas.github.repo'
 
 /** The key a lane of cards without one is grouped under: no lane's id is empty. */

@@ -419,45 +419,6 @@ button.ticker {
   color: var(--wb-text);
 }
 
-/* A row with its portal's one key (#1249): the key sits at the row's right end, shorter than the
-   row, so the row is as tall as without it. */
-.keyed {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 4px;
-}
-
-.keyed > .row {
-  flex: 1 1 auto;
-  width: auto;
-  min-width: 0;
-}
-
-.key {
-  flex: none;
-  height: 21px;
-  margin-right: 2px;
-  padding: 0 7px;
-  border: 1px solid var(--wb-window-border);
-  border-radius: 5px;
-  background: transparent;
-  color: var(--wb-text-muted);
-  font: 500 11px var(--wb-font-ui);
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.key:hover {
-  background: var(--wb-control-hover-bg);
-  color: var(--wb-text);
-}
-
-.key:focus-visible {
-  outline: 2px solid var(--wb-tone-info);
-  outline-offset: -2px;
-}
-
 /* The portal's name, whole: it takes its own width, and the kept mark sits after it. */
 .name {
   flex: none;
