@@ -1048,7 +1048,6 @@ export function mealPlugin() {
     const food = squash(input.food)
     if (food === '') throw new ActionError('no_food', 'Say what was eaten.', 400)
     const now = ctx.now()
-    const zone = ctx.owner().timeZone
     const { day: date, eaten } = await placeExtra(ctx, today, input)
     const named = `${weekdayOf(date)} ${date}`
     if (eaten !== null && eaten.getTime() > now.getTime()) {
@@ -1596,8 +1595,9 @@ export function mealPlugin() {
             .toReversed()
             .slice(0, EXTRAS_MAX_LISTED)
             .map((r) => {
-              const { foods: _foods, ...view } = extraView(r, zone)
-              return { ...view, date: r.day, day: weekdayOf(r.day) }
+              const { id, food, reason, time, cheat, kcal } = extraView(r, zone)
+              const on = { date: r.day, day: weekdayOf(r.day) }
+              return { id, food, reason, time, cheat, kcal, ...on }
             }),
           more: Math.max(0, rows.length - EXTRAS_MAX_LISTED),
         }
