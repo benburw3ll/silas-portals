@@ -67,11 +67,18 @@ export function sizeWords(size: number | null, unit: string | null, name: string
 export const doseWords = (dose: number, unit: string | null): string =>
   `${perDay(dose)}${unit === null ? '' : ` ${unit}`}`
 
-/** A product's name and size as a message says them: "Product A 750 ml". */
-const named = (l: Pick<LookupRow, 'name' | 'size' | 'sizeUnit' | 'sizeName'>): string => {
-  const size = sizeWords(l.size, l.sizeUnit, l.sizeName)
-  return size === '' ? l.name : `${l.name} ${size}`
-}
+type Sized = Pick<LookupRow, 'size' | 'sizeUnit' | 'sizeName'>
+/** A waiting dose's size in words; nothing for one with no size said (queued as "1 piece"). */
+const sizeOf = (l: Sized): string =>
+  l.size === 1 && l.sizeUnit === 'piece' && l.sizeName === null
+    ? ''
+    : sizeWords(l.size, l.sizeUnit, l.sizeName)
+
+/** A product's name and size as a message says them: "Product A 750 ml", "Product A". */
+const named = (l: Sized & Pick<LookupRow, 'name'>): string => `${l.name} ${sizeOf(l)}`.trim()
+
+/** What a figure is asked for: "one 750 ml", or "one". */
+const oneOf = (l: Sized): string => `one ${sizeOf({ ...l, sizeName: null })}`.trim()
 
 /** The confirm alert's buttons, keyed by the lookup's id; Log it only with a figure. */
 export function confirmButtons(id: number, withLog: boolean): AlertButton[][] {
@@ -94,7 +101,7 @@ export function scaledText(l: LookupRow, unit: string | null): string {
 
 /** What the owner is asked for after ✏ Change. */
 function changeText(l: LookupRow, row: HabitRow): string {
-  const one = l.size === null ? 'one' : `one ${sizeWords(l.size, l.sizeUnit, null)}`
+  const one = oneOf(l)
   const unit = row.amountUnit === null ? '' : `, in ${row.amountUnit}`
   return row.byPotency
     ? `Reply with its potency in %, or the right figure for ${one}${unit}.`
@@ -102,7 +109,7 @@ function changeText(l: LookupRow, row: HabitRow): string {
 }
 
 /** "log-12": the verb and the lookup's id. */
-const PRESS = /^(log|change|cancel)-(\d{1,12})$/
+const PRESS = /^(log|change|cancel|again)-(\d{1,12})$/
 
 export const confirmDose = defineAlert({
   name: 'quit-that.confirmDose',
@@ -127,7 +134,7 @@ export const confirmDose = defineAlert({
       }
       // Core holds this alert for the press, so the answer ends it (`resolve`), as the check-in
       // alert's does: a resolve of its own here would wait for the press until it timed out.
-      const answer = m[1] === 'log' ? 'log' : 'cancel'
+      const answer = m[1] === 'log' || m[1] === 'again' ? m[1] : 'cancel'
       const done = await settle(ctx, id, { answer }, { pressed: true })
       return { text: done.message, resolve: true }
     } catch (err) {
@@ -486,14 +493,35 @@ export const siblingsOf = (waiting: readonly LookupRow[], l: LookupRow): LookupR
     (s) => s.id !== l.id && s.productId === null && normalize(s.name) === normalize(l.name),
   )
 
-/** The latest sibling with its answer in: found, or failed and still unanswered. */
+/**
+ * The latest sibling with its answer in: found, or failed in a run that began after `l` was said.
+ * An older failure answers nothing: a product the owner names again is looked up again.
+ */
 export const answeredSibling = (
   waiting: readonly LookupRow[],
   l: LookupRow,
 ): LookupRow | undefined =>
   siblingsOf(waiting, l)
-    .filter((s) => s.status === 'found' || s.status === 'failed')
+    .filter(
+      (s) =>
+        s.status === 'found' ||
+        (s.status === 'failed' && s.startedAt !== null && s.startedAt >= l.createdAt),
+    )
     .at(-1)
+
+/**
+ * Queues a failed lookup again at the owner's ask, with every other failed one of its product, so
+ * one run answers them all. Guarded on `failed`; the ids it queued.
+ */
+async function lookAgain(ctx: PluginContext, l: LookupRow): Promise<number[]> {
+  const same = siblingsOf(await waitingRows(ctx, l.habitId), l).map((s) => s.id)
+  const queued = await ctx.db
+    .update(lookups)
+    .set({ status: 'queued', reason: null, startedAt: null })
+    .where(and(inArray(lookups.id, [l.id, ...same]), eq(lookups.status, 'failed')))
+    .returning({ id: lookups.id })
+  return queued.map((q) => q.id)
+}
 
 /**
  * Settles a queued lookup from an answered one of the same product, with no AI call: the same
@@ -564,6 +592,7 @@ export async function knownInto(
     .where(and(eq(lookups.id, l.id), eq(lookups.status, 'queued')))
     .returning()
   if (won === undefined) return null
+  await ctx.alerts.resolve(confirmDose, String(won.id))
   const sent = await ctx.alerts.raise(confirmDose, String(won.id), {
     text: scaledText(won, unit),
     buttons: confirmButtons(won.id, true),
@@ -635,6 +664,27 @@ export async function settle(
     }
   }
 
+  if (input.answer === 'again') {
+    const queued = await lookAgain(ctx, l)
+    if (!queued.includes(l.id)) {
+      return await unchanged(
+        l.status === 'queued' || l.status === 'running'
+          ? `Already looking ${l.name} up.`
+          : "That one isn't a lookup that failed.",
+      )
+    }
+    // The others' alerts end when their new answer is told: a press can't end them here.
+    await endAlert()
+    ctx.log.info({ habit: row.id, lookup: l.id, queued: queued.length }, 'lookup queued again')
+    changed(ctx, row.id)
+    return {
+      ...(await dayAfter(ctx, row)),
+      ...base,
+      outcome: 'looking',
+      message: `Looking ${l.name} up again.`,
+    }
+  }
+
   const own = input.dose !== undefined || input.potencyPercent !== undefined
   if (input.dose !== undefined && input.potencyPercent !== undefined) {
     throw new ActionError('bad_figures', 'Give a dose or a potency, not both.')
@@ -685,7 +735,7 @@ export async function settle(
       ...base,
       ...logged,
       outcome: 'logged',
-      message: `Logged ${logged.product}${logged.size === null ? '' : ` ${sizeWords(logged.size, l.sizeUnit, null)}`}: ${doseWords(logged.dose, unit)}${l.uses > 1 ? ` × ${String(l.uses)}` : ''}.`,
+      message: `Logged ${named({ name: logged.product, size: logged.size, sizeUnit: l.sizeUnit, sizeName: null })}: ${doseWords(logged.dose, unit)}${l.uses > 1 ? ` × ${String(l.uses)}` : ''}.`,
     }
   } catch (err) {
     // Nothing logged: the dose waits again, as it was.
@@ -911,7 +961,7 @@ export function failedText(l: LookupRow, row: Pick<HabitRow, 'amountUnit' | 'byP
     WHY[
       (REASONS as readonly string[]).includes(l.reason ?? '') ? (l.reason as Reason) : 'bad_reply'
     ]
-  const one = l.size === null ? 'one' : `one ${sizeWords(l.size, l.sizeUnit, null)}`
+  const one = oneOf(l)
   const unit = row.amountUnit ?? 'figure'
   const ask = row.byPotency
     ? `Reply with its potency in %, or the ${unit} for ${one}, to log it.`
@@ -919,15 +969,27 @@ export function failedText(l: LookupRow, row: Pick<HabitRow, 'amountUnit' | 'byP
   return `Couldn't find a figure for ${named(l)}: ${why}. ${ask}`
 }
 
-/** The alert's buttons: Log it only with a figure and a size to log; ✖ Cancel always. */
+/** The alert's buttons: Log it only with a figure and a size to log; a failed one looks again. */
 function buttonsOf(l: LookupRow, unit: string | null): AlertButton[][] {
-  if (l.status === 'failed') return [[{ text: '✖ Cancel', id: `cancel-${String(l.id)}` }]]
+  if (l.status === 'failed') {
+    const key = String(l.id)
+    return [
+      [
+        { text: '🔍 Look again', id: `again-${key}` },
+        { text: '✖ Cancel', id: `cancel-${key}` },
+      ],
+    ]
+  }
   return confirmButtons(l.id, lookupDose(l, unit) !== null)
 }
 
-/** Raises a lookup's alert, keyed by its id, with the confirm's buttons (#1363). */
+/**
+ * Raises a lookup's alert, keyed by its id, with the confirm's buttons (#1363). One looked up again
+ * may still have its failure's alert open, which would keep this one from going: it ends first.
+ */
 export async function tellLookup(ctx: PluginContext, l: LookupRow, row: HabitRow): Promise<void> {
   const text = l.status === 'failed' ? failedText(l, row) : foundText(l, row.amountUnit)
+  await ctx.alerts.resolve(confirmDose, String(l.id))
   const sent = await ctx.alerts.raise(confirmDose, String(l.id), {
     text,
     buttons: buttonsOf(l, row.amountUnit),

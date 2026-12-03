@@ -81,7 +81,7 @@ describe('looking a new product up', () => {
     // The request holds the product, the size and what is measured, and nothing else.
     expect(f.asked[0]).toMatchObject({
       model: 'claude-haiku-5-5',
-      maxTokens: 800,
+      maxTokens: 4_000,
       web: { maxSearches: 1 },
       messages: [
         {
@@ -267,6 +267,70 @@ describe('a lookup that makes no call', () => {
     await runNextLookup({ ...f.ctx, ai: { ...f.ctx.ai, ask: refuse, askJson: refuse } })
     const [row] = await f.ctx.db.select().from(lookups).where(eq(lookups.id, id))
     expect([calls, row?.status, row?.reason]).toEqual([1, 'failed', 'blocked'])
+  })
+})
+
+describe('a lookup that failed', () => {
+  it('is looked up again at the owner’s ask, with every other failed one of its product', async () => {
+    const { make, call, queue, ai, waiting } = setup()
+    await call(addHabit, { name: 'Habit A', amountUnit: 'mg' })
+    const first = await queue('Product B', 'Habit A', 330, 'ml')
+    const second = await queue('Product B', 'Habit A', 330, 'ml')
+    const fields: Record<string, unknown> = { found: false }
+    const f = make(ai(fields))
+    await runNextLookup(f.ctx)
+    await runNextLookup(f.ctx)
+    expect((await waiting()).map((l) => l.status)).toEqual(['failed', 'failed'])
+    const ended = f.resolved.length
+    const press = await confirmDose.onButton(
+      { key: String(first), button: `again-${String(first)}` },
+      f.ctx,
+    )
+    expect(press).toMatchObject({ text: 'Looking Product B up again.', resolve: true })
+    // Core holds its alerts for a press: ending one inside it would wait on itself.
+    expect(f.resolved).toHaveLength(ended)
+    expect((await waiting()).map((l) => l.status)).toEqual(['queued', 'queued'])
+    const held = await call(settleDose, { lookup: second, answer: 'again' }, f.ctx)
+    expect(held.message).toBe('Already looking Product B up.')
+    Object.assign(fields, { found: true, dose: 110, sourceUrl: PAGE.url })
+    const asked = f.asked.length
+    await runNextLookup(f.ctx)
+    await runNextLookup(f.ctx)
+    expect(f.asked.slice(asked).filter((r) => r.web !== undefined)).toHaveLength(1)
+    // Both new answers went out, though the failures' alerts were still open.
+    expect(f.raised.map((r) => r.status)).toEqual(['sent', 'sent', 'sent', 'sent'])
+    expect((await waiting()).map((l) => [l.id, l.status, l.dose])).toEqual([
+      [first, 'found', 110],
+      [second, 'found', 110],
+    ])
+    // Only a failed one: a figure found waits for its OK as it was.
+    const found = await call(settleDose, { lookup: first, answer: 'again' })
+    expect(found.outcome).toBe('unchanged')
+  })
+
+  it('says the lookup stopped when the search was cut off, not that no figure exists', async () => {
+    const { make, call, queue, ai } = setup()
+    await call(addHabit, { name: 'Habit A', amountUnit: 'mg' })
+    await queue('Product B', 'Habit A', 330, 'ml')
+    const f = make({ ...ai({}), reply: () => ({ text: '', stopReason: 'max_tokens' }) })
+    await runNextLookup(f.ctx)
+    expect(f.raised.at(-1)?.message.text).not.toContain('no source found')
+  })
+
+  it('never answers for the same product named again later: that one is looked up', async () => {
+    const { make, call, ai, queue, waiting } = setup()
+    await call(addHabit, { name: 'Habit A', amountUnit: 'mg' })
+    await queue('Product B', 'Habit A', 330, 'ml')
+    await runNextLookup(make(ai({ found: false })).ctx)
+    const later = make({ ...ai({ dose: 110 }), now: new Date(T0.getTime() + 60_000) })
+    const again = { product: 'Product B', habit: 'Habit A', at: HAD_AT }
+    expect(await call(logDose, again, later.ctx)).toMatchObject({ status: 'looking' })
+    await runNextLookup(later.ctx)
+    expect((await waiting()).map((l) => l.status)).toEqual(['failed', 'found'])
+    // With no size said, it asks for one as people have it, not for "1 piece".
+    expect(later.asked[0]?.messages[0]?.content).toContain(
+      'Size: one, as it is usually sold or served',
+    )
   })
 })
 

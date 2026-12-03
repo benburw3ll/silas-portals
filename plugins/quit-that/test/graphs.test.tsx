@@ -89,7 +89,7 @@ function show() {
 
 const openGraphs = async (name: string) => {
   await userEvent.click(await screen.findByRole('button', { name: new RegExp(`^${name}: `) }))
-  await userEvent.click(screen.getByRole('button', { name: `Graphs for ${name}` }))
+  await userEvent.click(await screen.findByRole('button', { name: `Graphs for ${name}` }))
   return await screen.findByRole('region', { name: `Graphs for ${name}` })
 }
 
