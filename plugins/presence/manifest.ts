@@ -51,10 +51,36 @@ export const manifest = defineManifest({
           name: 'presence_settings',
           kind: 'table',
           about:
-            'The minutes with no sighting that count as away, and whether the portal is paused',
+            'The minutes with no sighting that count as away, whether the portal is paused, and the Find My settings',
           granularity: 'latest',
           class: 'activity',
           readBy: ['presence.status'],
+        },
+        // Find My (O45, ADR-0084): no action that reads these is a tool.
+        {
+          name: 'presence_items',
+          kind: 'table',
+          about: "The owner's Find My items: the owner's label for each and when it was added",
+          granularity: 'latest',
+          class: 'activity',
+          readBy: [],
+        },
+        {
+          name: 'presence_item_reports',
+          kind: 'table',
+          about:
+            "Each item's last report: coordinates, accuracy and the place it is in, kept a day",
+          granularity: 'latest',
+          class: 'activity',
+          readBy: ['presence.kept'],
+        },
+        {
+          name: 'presence_item_changes',
+          kind: 'table',
+          about: "Each item's arrival at and departure from a named place, with its time and day",
+          granularity: 'moment',
+          class: 'activity',
+          readBy: ['presence.kept'],
         },
       ],
     },

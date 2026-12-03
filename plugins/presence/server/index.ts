@@ -30,6 +30,8 @@ import {
   deletePlace,
   fix,
   forget,
+  itemAtPlace,
+  itemLeftPlace,
   kept,
   left,
   leftPlace,
@@ -47,6 +49,7 @@ import {
   type Status,
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
+import type { FindMyHelper } from './apple/helper.ts'
 import { parseDevices, windowsProbe, type Device, type Probe } from './probe.ts'
 import { placeOf } from './places.ts'
 import {
@@ -54,6 +57,8 @@ import {
   FIX_ROW,
   fixes,
   HOME_KINDS,
+  itemChanges,
+  itemReports,
   places,
   settings,
   SETTINGS_ROW,
@@ -172,6 +177,16 @@ async function keptOf(ctx: PluginContext): Promise<Kept> {
   const [f] = await ctx.db
     .select({ count: count(), oldest: min(fixes.takenAt), newest: max(fixes.takenAt) })
     .from(fixes)
+  const [ir] = await ctx.db
+    .select({
+      count: count(),
+      oldest: min(itemReports.reportedAt),
+      newest: max(itemReports.reportedAt),
+    })
+    .from(itemReports)
+  const [ic] = await ctx.db
+    .select({ count: count(), oldest: min(itemChanges.at), newest: max(itemChanges.at) })
+    .from(itemChanges)
   const held = (r: typeof s) => ({
     count: r?.count ?? 0,
     oldest: r?.oldest ?? null,
@@ -183,12 +198,24 @@ async function keptOf(ctx: PluginContext): Promise<Kept> {
     .from(changes)
     .orderBy(desc(changes.at), desc(changes.createdAt), desc(changes.id))
     .limit(MAX_RECENT)
-  return { sightings: held(s), changes: held(c), fix: held(f), recent }
+  return {
+    sightings: held(s),
+    changes: held(c),
+    fix: held(f),
+    itemReports: held(ir),
+    itemChanges: held(ic),
+    recent,
+  }
 }
 
 export interface PresenceOptions {
   /** How it looks for the devices; the Windows probe by default. */
   probe?: Probe
+  /**
+   * The Find My helper (ADR-0084); tests pass the fake. The server uses it from #1374 on; with
+   * none given it is `missingHelper()` until the staged one (#1373) takes that place.
+   */
+  helper?: FindMyHelper
 }
 
 /** The plugin, with its probe passed in so tests use a fake. */
@@ -233,7 +260,13 @@ export function presencePlugin(options: PresenceOptions = {}) {
     const s = await readSettings(ctx)
     const devices = parseDevices(await ctx.secrets.get(DEVICES_SECRET))
     const now = await currentState(ctx)
-    return { ...now, ...s, setup: (await setUp(ctx, devices)) ? null : SETUP_STEP }
+    return {
+      ...now,
+      ...s,
+      setup: (await setUp(ctx, devices)) ? null : SETUP_STEP,
+      // The sign-ins' real states come with #1374.
+      apple: { phone: 'off', items: 'off' },
+    }
   }
 
   const check = async (ctx: PluginContext): Promise<void> => {
@@ -499,7 +532,7 @@ export function presencePlugin(options: PresenceOptions = {}) {
         return view(ctx)
       }),
       implement(setSettings, async ({ awayAfterMinutes }, ctx) => {
-        await saveSettings(ctx, { awayAfterMinutes })
+        if (awayAfterMinutes !== undefined) await saveSettings(ctx, { awayAfterMinutes })
         ctx.log.info({ awayAfterMinutes }, 'presence away time set')
         return view(ctx)
       }),
@@ -568,7 +601,7 @@ export function presencePlugin(options: PresenceOptions = {}) {
         }),
       ),
     ],
-    events: [updated, arrived, left, state, atPlace, leftPlace],
+    events: [updated, arrived, left, state, atPlace, leftPlace, itemAtPlace, itemLeftPlace],
     jobs: [
       defineJob({
         name: 'presence.check',

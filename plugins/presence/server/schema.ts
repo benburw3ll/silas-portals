@@ -44,11 +44,28 @@ export const changes = sqliteTable(
   (t) => [index('presence_changes_at').on(t.at)],
 )
 
-/** The portal's one settings row (id 1): the away time and the pause. */
+/**
+ * The portal's one settings row (id 1): the away time and the pause, and Find My's settings
+ * (ADR-0084): the minutes between pulls, the picked device, when Apple was last asked, and
+ * whether Apple refused a sign-in. The sessions and keys themselves are secrets, never here.
+ */
 export const settings = sqliteTable('presence_settings', {
   id: integer('id').primaryKey(),
   awayAfterMinutes: integer('away_after_minutes').notNull(),
   paused: integer('paused', { mode: 'boolean' }).notNull(),
+  /** Minutes between pulls of the phone's location, 5 to 30. */
+  findMyMinutes: integer('find_my_minutes').notNull().default(10),
+  /** Minutes between asks for the items' reports, 15 to 60. */
+  itemsMinutes: integer('items_minutes').notNull().default(20),
+  /** Apple's id of the device that is the phone; null until the owner picks one. */
+  phoneDeviceId: text('phone_device_id'),
+  /** When Find Devices was last asked: kept across restarts, so a restart never asks early. */
+  phonePulledAt: text('phone_pulled_at'),
+  /** When the Find My network was last asked. */
+  itemsAskedAt: text('items_asked_at'),
+  /** Apple refused the phone account's session: the owner has to sign in again. */
+  applePhoneReauth: integer('apple_phone_reauth', { mode: 'boolean' }).notNull().default(false),
+  appleItemsReauth: integer('apple_items_reauth', { mode: 'boolean' }).notNull().default(false),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 })
@@ -91,3 +108,65 @@ export const fixes = sqliteTable('presence_fixes', {
 
 /** The id of the one fix row. */
 export const FIX_ROW = 1
+
+/**
+ * The owner's Find My items (O45, ADR-0084): a label that starts from the export's name, which
+ * is outside text. Settings, not readings: kept until the owner removes one. An item's key is
+ * never here: it lives in the secret `presence.item-keys`, under this row's id.
+ */
+export const items = sqliteTable('presence_items', {
+  /** A UUIDv7. */
+  id: text('id').primaryKey(),
+  label: text('label').notNull(),
+  addedAt: text('added_at').notNull(),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+})
+
+/**
+ * Raw: each item's last report from the Find My network, one row per item, replaced by each
+ * newer report, with the place it fell in. No track. Kept 24 hours after it was reported.
+ */
+export const itemReports = sqliteTable(
+  'presence_item_reports',
+  {
+    /** A UUIDv7. */
+    id: text('id').primaryKey(),
+    itemId: text('item_id').notNull().unique(),
+    lat: real('lat').notNull(),
+    lon: real('lon').notNull(),
+    accuracyM: real('accuracy_m'),
+    reportedAt: text('reported_at').notNull(),
+    /** The place the report fell in, or null. */
+    placeId: text('place_id'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (t) => [index('presence_item_reports_reported_at').on(t.reportedAt)],
+)
+
+/** An item reached a named place, or left it. */
+export const ITEM_CHANGE_KINDS = ['at', 'left'] as const
+
+/**
+ * Derived: each item's arrival at and departure from a named place, with the owner's day. Kept
+ * 400 days.
+ */
+export const itemChanges = sqliteTable(
+  'presence_item_changes',
+  {
+    /** A UUIDv7. */
+    id: text('id').primaryKey(),
+    itemId: text('item_id').notNull(),
+    kind: text('kind', { enum: ITEM_CHANGE_KINDS }).notNull(),
+    placeId: text('place_id').notNull(),
+    at: text('at').notNull(),
+    day: text('day').notNull(),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (t) => [
+    index('presence_item_changes_at').on(t.at),
+    index('presence_item_changes_item').on(t.itemId, t.at),
+  ],
+)
