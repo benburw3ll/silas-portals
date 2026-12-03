@@ -31,7 +31,7 @@ const key = (k: string, init: KeyboardEventInit = {}) =>
 const panelShut = () => screen.queryByRole('region', { name: 'Picked milestone' }) === null
 
 describe('the Board view', () => {
-  it('sits beside Pulls, keeps the view shown last, and follows the rail key from another window', async () => {
+  it("sits beside Pulls, keeps the view shown last, and follows another window's change", async () => {
     show(boardCore(), null)
     const pulls = await screen.findByRole('tab', { name: 'Pulls' })
     expect(pulls.getAttribute('aria-selected')).toBe('true')
@@ -42,7 +42,7 @@ describe('the Board view', () => {
     await lanes()
     fireEvent.click(pulls)
     expect(screen.queryByRole('group', { name: 'Lanes' })).toBeNull()
-    // The console's rail key writes "board" from its own window, then opens the body.
+    // Another window's body (kept open beside the console) writes "board" from its own window.
     act(() => {
       localStorage.setItem('silas.github.view', 'board')
       window.dispatchEvent(

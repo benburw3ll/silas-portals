@@ -2,7 +2,7 @@
 // the arrow keys, Home and End move the choice, as in the hue portal's studio. A tab's count is
 // quiet; an amber mark says something under it waits on the owner. useRememberedTab keeps the
 // last tab per key in localStorage (read and written in try and catch: a window may have none),
-// and follows another window's change to that key, as the console's rail key makes one.
+// and follows another window's change to that key.
 import {
   useCallback,
   useEffect,
