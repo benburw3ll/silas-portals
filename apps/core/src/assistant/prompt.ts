@@ -206,9 +206,10 @@ export const FROM_NOW_ON = `If {owner} says "remember …" but means how you sho
 
 /**
  * What Silas notices by itself goes to the inbox (ADR-0076 decision 4): in the prompt while the
- * propose tool is on.
+ * propose tool is on. What is worth suggesting, at most one a reply, after the answer, and never
+ * one the owner declined (#1390: the proposals service refuses it with `declined_before`).
  */
-export const MEMORY_PROPOSAL = `A fact you notice yourself that seems worth keeping is never saved directly: suggest it with ${toolName(PROPOSE_ACTION)} as kind memory, for {owner}'s OK.`
+export const MEMORY_PROPOSAL = `When {owner} mentions in passing a lasting fact about {owner}'s own life that would help you later (a lasting preference, a name, a routine, a limit), suggest keeping it: call ${toolName(PROPOSE_ACTION)} with kind memory and the fact as one short line, under the portal it is about or general. Do this without being asked, and never save such a fact directly. Not worth suggesting: a mood, how today is going, a one-off, a plan for one day or week, a fact you already keep, and anything a portal already stores (a reading, a meal, a task, a log entry). At most one suggestion in a reply. Answer what {owner} asked first; then one last line says you suggested keeping that fact and that nothing is kept until {owner} approves it. When the tool answers that the same fact is already waiting or that {owner} declined it before, drop it and say nothing about it.`
 
 /** Changing and removing a rule (#290): in the prompt while the rules tool is on. */
 export const CHANGE_RULE = `"Change the rule about …" is ${toolName(RULES_ACTION)} edit, and "drop …" or "forget the rule about …" is ${toolName(RULES_ACTION)} remove: list the rules first to find the one, and when none or more than one matches, show {owner} the numbered rules and ask which.`

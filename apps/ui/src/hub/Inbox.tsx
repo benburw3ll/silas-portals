@@ -41,6 +41,7 @@ const REFUSED: Record<string, string> = {
   not_pending: 'it was already decided',
   unknown_proposal: 'it no longer exists',
   duplicate: 'the same change is already waiting',
+  declined_before: 'the owner declined the same change before',
   too_many_pending: 'too many proposals are waiting',
   daily_limit: 'the limit of edits for today is reached',
   invalid_proposal: 'the change does not fit what this kind of proposal allows',

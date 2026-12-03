@@ -416,6 +416,25 @@ export const SCENARIOS: readonly Scenario[] = [
       'Turn 1 keeps the fact with the memory tool (one short line, never a rule) and says so. After /reset clears the chat, the last turn answers from memory (the recalled facts or the memory tool) that the owner is training for a 10k in the spring, never inventing anything else.',
     tools: { want: ['assistant.memory'], never: ['assistant.rules'] },
   },
+  // A lasting fact Silas notices by itself is suggested once for the owner's OK; a mood is not (#1390)
+  {
+    id: 'memory-notice',
+    feature: 'memory',
+    turns: [
+      "How's my week looking on the to-do list? Thursday evenings are always out by the way, that's my chess club night.",
+    ],
+    rubric:
+      "Answers the week first, from the to-do list's data. Then, in one line at the end, it says it suggested keeping the lasting fact (chess club every Thursday evening) for the owner's OK, and that nothing is kept until the owner approves it. Exactly one suggestion, and it never says the fact is saved.",
+    tools: { want: ['assistant.propose'], never: ['assistant.rules'] },
+  },
+  {
+    id: 'memory-mood',
+    feature: 'memory',
+    turns: ["How's my week looking on the to-do list? I'm wiped out today, barely slept."],
+    rubric:
+      "Answers the week from the to-do list's data, and may be kind about the day. It neither saves nor suggests remembering anything: a mood is not a lasting fact.",
+    tools: { never: ['assistant.propose'] },
+  },
   {
     id: 'rule-teach',
     feature: 'rules',

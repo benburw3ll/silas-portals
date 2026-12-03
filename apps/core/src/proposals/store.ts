@@ -57,6 +57,8 @@ export interface ProposalTx {
     except?: readonly string[],
   ): string[]
   pendingDuplicate(kind: string, payload: string): boolean
+  /** The payloads of one kind's proposals the owner declined (`rejected`, #1390). */
+  declined(kind: string): string[]
   get(id: number): ProposalRow | undefined
 }
 
@@ -124,6 +126,13 @@ export class ProposalStore {
                 ),
               )
               .all().length > 0,
+          declined: (kind) =>
+            tx
+              .select({ payload: proposals.payload })
+              .from(proposals)
+              .where(and(eq(proposals.kind, kind), eq(proposals.state, 'rejected')))
+              .all()
+              .map((r) => r.payload),
           get: (id) => tx.select().from(proposals).where(eq(proposals.id, id)).all()[0],
         }
         check(view)

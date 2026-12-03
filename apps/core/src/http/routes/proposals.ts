@@ -27,6 +27,7 @@ const STATUS = {
   too_many_pending: 409,
   daily_limit: 409,
   duplicate: 409,
+  declined_before: 409,
 } as const
 
 /**

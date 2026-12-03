@@ -1,7 +1,7 @@
 // What each kind does on Approve (#148), registered in core.ts by the part that owns the kind.
 // Each writes once: a rule is one settings write, an automation one insert, so nothing is
 // half-applied. Neither calls AI.
-import { ownerOf, type May, type PluginDef } from '@silas/sdk'
+import { ownerOf, squash, type May, type PluginDef } from '@silas/sdk'
 import type { AssistantStore } from '../assistant/store.ts'
 import { AutomationError } from '../automations/checks.ts'
 import type { AutomationEngine } from '../automations/engine.ts'
@@ -169,9 +169,12 @@ export function automationKind(deps: {
  * off, the 1,000 facts) fails with the store's reason and saves nothing. Reject saves nothing: the
  * applier never runs. The store's secret check is part of the schema, so text holding a stored
  * secret is refused at propose and at edit too, and never waits in the inbox or reaches a door.
+ * A fact the owner declined is never suggested again (#1390): the same words, whatever their case
+ * or spacing, under any portal.
  */
 export function memoryKind(store: Pick<MemoryStore, 'add' | 'secretIn'>): ProposalKindDef {
   return {
+    declinedKey: (payload) => squash((payload as MemoryPayload).text).toLowerCase(),
     schema: MemoryPayload.superRefine((p, ctx) => {
       const secret = store.secretIn(p.text)
       if (secret !== null) ctx.addIssue({ code: 'custom', path: ['text'], message: secret })

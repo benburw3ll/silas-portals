@@ -644,8 +644,14 @@ describe('the coach prompt (#144)', () => {
       '"Remember …" asks you to keep a fact, never a rule: save it with assistant_memory only when Sam says so in this message',
     )
     expect(text).toContain('it is a rule: save it with assistant_rules, never as a fact.')
-    // What Silas notices by itself is a memory proposal (ADR-0076 decision 4).
-    expect(text).toContain('suggest it with assistant_propose as kind memory')
+    // What Silas notices by itself is a memory proposal (ADR-0076 decision 4): a lasting fact,
+    // at most one a reply after the answer, and never one Sam declined (#1390).
+    expect(text).toContain(
+      "When Sam mentions in passing a lasting fact about Sam's own life that would help you later",
+    )
+    expect(text).toContain('suggest keeping it: call assistant_propose with kind memory')
+    expect(text).toContain('At most one suggestion in a reply.')
+    expect(text).toContain('that Sam declined it before, drop it and say nothing about it.')
     // With the rules tool off, the "remember to …" hint goes with it; the memory line stays.
     const off = system({ tools: { 'assistant.rules': false } })
     expect(off).toContain('"Remember …" asks you to keep a fact')
