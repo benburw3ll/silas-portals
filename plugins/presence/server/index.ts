@@ -60,7 +60,8 @@ import {
 import { manifest } from '../manifest.ts'
 import { FindMyAsks } from './apple/find-my.ts'
 import { dropKey, importKeys, readKeys } from './apple/item-keys.ts'
-import { missingHelper, type FindMyHelper } from './apple/helper.ts'
+import type { FindMyHelper } from './apple/helper.ts'
+import { processHelper } from './apple/process.ts'
 import { ACCOUNTS, AppleSignIns, REAUTH_STEPS } from './apple/sign-in.ts'
 import { takeFix } from './fixes.ts'
 import * as itemRows from './items.ts'
@@ -160,8 +161,9 @@ export interface PresenceOptions {
   /** How it looks for the devices; the Windows probe by default. */
   probe?: Probe
   /**
-   * The Find My helper (ADR-0084); tests pass the fake. With none given it is `missingHelper()`
-   * until the staged one (#1373) takes that place.
+   * The Find My helper (ADR-0084); tests pass the fake. By default the one that ships with the
+   * app (`processHelper()`), which starts nothing until it is asked and answers `missing` where
+   * no helper is staged.
    */
   helper?: FindMyHelper
 }
@@ -169,7 +171,7 @@ export interface PresenceOptions {
 /** The plugin, with its probe and helper passed in so tests use fakes. */
 export function presencePlugin(options: PresenceOptions = {}) {
   const probe = options.probe ?? windowsProbe()
-  const helper = options.helper ?? missingHelper()
+  const helper = options.helper ?? processHelper()
   const signIns = new AppleSignIns(helper)
   // What the last check and prune left, for the status hook (#206). In memory: a database that
   // fails can't hold that it failed.
