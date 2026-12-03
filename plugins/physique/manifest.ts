@@ -100,6 +100,16 @@ export const manifest = defineManifest({
           class: 'health',
           readBy: ['physique.dashboard'],
         },
+        // The shared timeline (#105, ADR-0086): a moment per check-in, never what it holds.
+        {
+          name: 'physique.checkin',
+          kind: 'event',
+          about: 'A progress check-in saved, at its time; never its photos, note, scores or weight',
+          unit: 'count',
+          granularity: 'moment',
+          class: 'health',
+          readBy: [],
+        },
       ],
     },
     wants: z.object({
