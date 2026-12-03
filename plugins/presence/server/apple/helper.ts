@@ -51,13 +51,16 @@ export const helperErrorKind = (err: unknown): HelperErrorKind =>
 /** A session as the helper returned it: opaque text, kept only as a secret. */
 const Session = z.string().min(1).max(400_000)
 
-/** A name Apple gave: control characters out, cut to 100. Outside text, shown and never followed. */
+/**
+ * A name Apple gave: control characters and the ones that turn the reading direction out, cut
+ * to 100. Outside text, shown and never followed.
+ */
 const OutsideName = z
   .string()
   .max(1_000)
   .transform((s) =>
     s
-      .replaceAll(/\p{Cc}/gu, ' ')
+      .replaceAll(/[\p{Cc}‪-‮⁦-⁩]/gu, ' ')
       .trim()
       .slice(0, 100),
   )

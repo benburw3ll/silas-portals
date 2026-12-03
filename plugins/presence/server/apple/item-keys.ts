@@ -58,9 +58,12 @@ export async function heldKeys(ctx: PluginContext): Promise<Map<string, ItemKey>
   return keys
 }
 
-/** An item's first label, from the export's name (outside text): control characters out, 40 at most. */
+/**
+ * An item's first label, from the export's name (outside text): control characters and the
+ * ones that turn the reading direction out, 40 at most.
+ */
 export function labelOf(name: string): string {
-  const clean = name.replaceAll(/\p{Cc}/gu, '').trim()
+  const clean = name.replaceAll(/[\p{Cc}‪-‮⁦-⁩]/gu, '').trim()
   let label = ''
   for (const ch of clean) {
     if (label.length + ch.length > 40) break

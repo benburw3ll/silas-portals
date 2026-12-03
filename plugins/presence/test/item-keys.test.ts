@@ -63,7 +63,8 @@ describe('Find My items from their keys', () => {
     const { h } = await ready()
     const first = await h.call(importItems, {
       items: [
-        { name: 'Item A\u0007', key: fakeKey(1) },
+        // A bell and a right-to-left override: neither reaches the label.
+        { name: '‮Item A\u0007', key: fakeKey(1) },
         { name: ' ', key: fakeKey(2) },
       ],
     })
