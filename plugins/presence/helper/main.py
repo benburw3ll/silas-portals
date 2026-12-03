@@ -474,15 +474,18 @@ def phone_submit_code(pending: Any, code: str) -> dict[str, Any]:
             _remove(entry.folder)
 
 
-def _device(raw: Any) -> dict[str, Any] | None:
+def _device(raw: Any, wanted: str | None) -> dict[str, Any] | None:
+    # Only the device core named gets its location; every other entry's is never read
+    # (ADR-0036 decision 3), family members' devices among them. None asks for names alone.
     if not isinstance(raw, dict):
         return None
     device_id = raw.get("id")
     if not isinstance(device_id, str) or not device_id:
         return None
     name = raw.get("name")
-    loc = raw.get("location")
     location = None
+    # The id as core knows it: cut to 200, as answered below.
+    loc = raw.get("location") if wanted is not None and device_id[:200] == wanted else None
     if isinstance(loc, dict):
         stamp = loc.get("timeStamp")
         at = None
@@ -499,7 +502,8 @@ def _device(raw: Any) -> dict[str, Any] | None:
     }
 
 
-def phone_devices(session: Any) -> dict[str, Any]:
+def phone_devices(session: Any, device_id: Any) -> dict[str, Any]:
+    wanted = device_id if isinstance(device_id, str) and device_id else None
     state = _unpack(session, "phone")
     apple_id = state.get("appleId")
     data = state.get("data")
@@ -527,7 +531,7 @@ def phone_devices(session: Any) -> dict[str, Any]:
             if not manager.is_alive:
                 raise Failure("unsupported")
             for device in list(manager.devices.values())[:MAX_DEVICES]:
-                shaped = _device(getattr(device, "_content", None))
+                shaped = _device(getattr(device, "_content", None), wanted)
                 if shaped is not None:
                     devices.append(shaped)
         return {"session": _phone_session(apple_id, folder), "devices": devices}
@@ -822,7 +826,7 @@ def handle(req: dict[str, Any]) -> dict[str, Any]:
             return items_submit_code(req.get("pending"), code)
         return phone_submit_code(req.get("pending"), code)
     if op == "devices":
-        return phone_devices(req.get("session"))
+        return phone_devices(req.get("session"), req.get("deviceId"))
     if op == "itemReports":
         return item_reports(req.get("session"), req.get("items"))
     raise _bad()

@@ -109,7 +109,9 @@ describe('the Apple sign-ins', () => {
     h.helper.fail = 'apple-refused'
     const later = new AppleSignIns(h.helper)
     await expect(
-      later.useSession(h.at(minutes(1)), 'phone', (session) => h.helper.devices({ session })),
+      later.useSession(h.at(minutes(1)), 'phone', (session) =>
+        h.helper.devices({ session, deviceId: null }),
+      ),
     ).rejects.toMatchObject({ kind: 'apple-refused' })
     expect(h.stored.has(SESSION_SECRETS.phone)).toBe(false)
     expect((await h.call(status, {})).apple.phone).toBe('reauth_needed')
@@ -142,7 +144,7 @@ describe('the Apple sign-ins', () => {
     h.helper.fail = 'apple-refused'
     try {
       await new AppleSignIns(h.helper).useSession(h.at(T0), 'phone', (session) =>
-        h.helper.devices({ session }),
+        h.helper.devices({ session, deviceId: null }),
       )
     } catch (err) {
       errors.push(String(err), JSON.stringify(err))

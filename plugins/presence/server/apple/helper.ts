@@ -103,7 +103,10 @@ export type CodeAnswer = z.output<typeof CodeAnswer>
 export const HelperDevice = z.object({
   id: z.string().min(1).max(200),
   name: OutsideName,
-  /** Its last location as Find Devices has it; null when it has none. Never asked for anew. */
+  /**
+   * Its last location as Find Devices has it, for the device the request named only; null for
+   * every other and when it has none. Never asked for anew.
+   */
   location: HelperLocation.nullable(),
 })
 export type HelperDevice = z.output<typeof HelperDevice>
@@ -162,8 +165,15 @@ export interface FindMyHelper {
     input: { account: AppleAccount; pending: string; code: string },
     signal?: AbortSignal,
   ): Promise<CodeAnswer>
-  /** The phone account's devices with their last locations, as Find Devices has them. */
-  devices(input: { session: string }, signal?: AbortSignal): Promise<DevicesAnswer>
+  /**
+   * The phone account's devices by id and name, as Find Devices has them, and the last location
+   * of the named device only: every other entry, a family member's among them, answers none and
+   * its location is never read (ADR-0036 decision 3). A null `deviceId` asks for names alone.
+   */
+  devices(
+    input: { session: string; deviceId: string | null },
+    signal?: AbortSignal,
+  ): Promise<DevicesAnswer>
   /** Each item's newest report from the Find My network, asked with the items account. */
   itemReports(
     input: { session: string; items: readonly HelperItem[] },

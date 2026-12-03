@@ -224,8 +224,12 @@ class ProcessHelper implements FindMyHelper {
     return this.#request('submitCode', { account, pending, code }, CodeAnswer, signal)
   }
 
-  devices(input: { session: string }, signal?: AbortSignal): Promise<DevicesAnswer> {
-    return this.#request('devices', { session: input.session }, DevicesAnswer, signal)
+  devices(
+    input: Parameters<FindMyHelper['devices']>[0],
+    signal?: AbortSignal,
+  ): Promise<DevicesAnswer> {
+    const { session, deviceId } = input
+    return this.#request('devices', { session, deviceId }, DevicesAnswer, signal)
   }
 
   itemReports(

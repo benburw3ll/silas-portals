@@ -108,8 +108,9 @@ export class FindMyAsks {
       await saveSettings(ctx, { phonePulledAt: iso(now) })
       let answer: DevicesAnswer | null
       try {
+        // Only the picked device's location comes back: no other's is read (ADR-0036 decision 3).
         answer = await this.#d.signIns.useSession(ctx, 'phone', (session) =>
-          this.#d.helper.devices({ session }, ctx.signal),
+          this.#d.helper.devices({ session, deviceId }, ctx.signal),
         )
       } catch (err) {
         await this.#failed(ctx, 'phone', err)
@@ -218,8 +219,9 @@ export class FindMyAsks {
     if (!(await ctx.secrets.has(SESSION_SECRETS.phone))) throw signedOut()
     let answer: DevicesAnswer | null
     try {
+      // Names alone: no device's location is read for the list.
       answer = await this.#d.signIns.useSession(ctx, 'phone', (session) =>
-        this.#d.helper.devices({ session }, ctx.signal),
+        this.#d.helper.devices({ session, deviceId: null }, ctx.signal),
       )
     } catch (err) {
       const kind = helperErrorKind(err)

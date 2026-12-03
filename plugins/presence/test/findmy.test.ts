@@ -57,6 +57,8 @@ describe('Find My for the phone', () => {
     located(h, minutes(0))
     await pull(h, 0)
     expect(pulls(h)).toBe(1)
+    // The pull asks for the picked device's location alone (ADR-0036 decision 3).
+    expect(h.helper.calls.at(-1)).toEqual({ op: 'devices', account: 'phone', deviceId: 'device-a' })
     expect(topics(h.emitted)).not.toContain('presence.atPlace')
     // Not due again until its minutes (10 by default) have passed.
     await pull(h, 9)
@@ -154,6 +156,8 @@ describe('Find My for the phone', () => {
     expect(await h.call(appleDevices, {})).toEqual({
       devices: [{ id: 'device-a', name: 'Device A' }],
     })
+    // The list names no device, so the helper reads no location for it.
+    expect(h.helper.calls.at(-1)).toEqual({ op: 'devices', account: 'phone', deviceId: null })
     await h.call(setSettings, { awayAfterMinutes: 30, findMyMinutes: 5 })
     expect((await h.call(findMy, {})).phone).toMatchObject({ deviceId: 'device-a', minutes: 5 })
     expect((await h.call(status, {})).awayAfterMinutes).toBe(30)

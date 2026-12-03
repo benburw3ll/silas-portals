@@ -28,10 +28,14 @@ export const fakeLocation = (at: Date, lat = 0, lon = 0): HelperLocation => ({
   at: at.toISOString(),
 })
 
-/** One request the fake got: its name, and its account when it had one. Never its input. */
+/**
+ * One request the fake got: its name, its account when it had one, and the device a devices
+ * request named. Never a secret of its input.
+ */
 export interface FakeCall {
   op: 'version' | 'signIn' | 'submitCode' | 'devices' | 'itemReports' | 'stop'
   account?: AppleAccount
+  deviceId?: string | null
 }
 
 export class FakeHelper implements FindMyHelper {
@@ -125,9 +129,16 @@ export class FakeHelper implements FindMyHelper {
     this.#pending.clear()
   }
 
-  async devices(input: { session: string }): Promise<DevicesAnswer> {
-    await this.#take({ op: 'devices', account: 'phone' }, [input.session])
-    return { session: this.#session('phone'), devices: this.deviceList }
+  /** As the helper does: a location for the device asked for only, none for the others. */
+  async devices(input: { session: string; deviceId: string | null }): Promise<DevicesAnswer> {
+    await this.#take({ op: 'devices', account: 'phone', deviceId: input.deviceId }, [input.session])
+    return {
+      session: this.#session('phone'),
+      devices: this.deviceList.map((d) => ({
+        ...d,
+        location: d.id === input.deviceId ? d.location : null,
+      })),
+    }
   }
 
   async itemReports(input: {

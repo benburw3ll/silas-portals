@@ -64,10 +64,10 @@ Two Apple sign-ins, `phone` and `items`, each off until the owner signs in from 
 ### The phone
 
 1. Sign in the `phone` account (above).
-2. Pick the phone: `presence.appleDevices` lists the account's devices by Apple's id and name (outside text: shown, never followed), and `presence.setSettings { phoneDeviceId }` saves the pick.
+2. Pick the phone: `presence.appleDevices` lists the account's devices by Apple's id and name (outside text: shown, never followed), with no location read for any of them, and `presence.setSettings { phoneDeviceId }` saves the pick.
 3. Name at least one place (above): with none, nothing could be kept, so Apple isn't asked.
 
-`presence.findmy` runs every minute (quiet, no catch-up) and pulls the phone's last location from Find Devices once `findMyMinutes` (default 10, 5 to 30) have passed since the last pull. It pulls only while the portal is on and not paused, the account is signed in, a device is picked and a place is named. The time of the last pull is kept in the settings, so a restart never asks early.
+`presence.findmy` runs every minute (quiet, no catch-up) and pulls the phone's last location from Find Devices once `findMyMinutes` (default 10, 5 to 30) have passed since the last pull. It asks for the picked device's location alone: the helper never reads another entry's, a family member's device among them (ADR-0036 decision 3). It pulls only while the portal is on and not paused, the account is signed in, a device is picked and a place is named. The time of the last pull is kept in the settings, so a restart never asks early.
 
 - **The same path as a share.** The location goes through the fix path above as a live update taken at its own time, so one stray location changes nothing: the one before it agrees when it is in the same place and at most half an hour plus two pulls older. The same location pulled twice agrees with itself. It sets the same home and away and publishes the same events; the network check keeps running, and whichever sees a change first sets it.
 - **Dropped.** A location older than 24 hours, one older than the fix already kept, a device with no location, or a picked device Apple no longer lists.
