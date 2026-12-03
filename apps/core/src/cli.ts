@@ -26,7 +26,7 @@ import {
   showDelivery,
 } from './ops/alerts.ts'
 import { automationsCommand } from './ops/automations.ts'
-import { quietCommand } from './ops/coach.ts'
+import { briefRun, quietCommand } from './ops/coach.ts'
 import { exportFindings, formatFinding, listFindings } from './ops/findings.ts'
 import { exportMemory, forgetMemory, parseForgetArgs as parseMemoryForget } from './ops/memory.ts'
 import {
@@ -178,6 +178,9 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
                                        day replacing its rows. Safe while core runs.
   coach quiet [on|off]               The quiet check (off by default): with it on, a portal
                                        used most days that goes quiet gets one question.
+  coach run                            Send Silas's weekly brief now, whatever its day, time
+                                       or switch, to try it on a dev home: Telegram and the
+                                       desktop chat. One AI call, or the free template.
   ai caps                              The home's AI caps: daily, monthly, total, per caller
                                        and the warning percent.
   ai caps set <cap>=<value>...         Change them: daily=, monthly=, total= (or total=none),
@@ -595,6 +598,11 @@ async function run(args: readonly string[]): Promise<number> {
 
   if (command === 'coach' && sub === 'quiet') {
     console.log(await quietCommand(config, rest))
+    return 0
+  }
+
+  if (command === 'coach' && sub === 'run' && rest.length === 0) {
+    console.log(await briefRun(config))
     return 0
   }
 

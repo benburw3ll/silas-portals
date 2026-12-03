@@ -43,6 +43,22 @@ export const COACH_TONES = ['gentle', 'steady', 'direct'] as const
 export type CoachTone = (typeof COACH_TONES)[number]
 export const DEFAULT_TONE: CoachTone = 'gentle'
 
+/** The days the weekly brief can go on (#147), Monday first. */
+export const BRIEF_DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const
+export type BriefDay = (typeof BRIEF_DAYS)[number]
+/** A clock time, "HH:MM" on a 24-hour clock, in the owner's zone. */
+export const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/
+
+/**
+ * The weekly brief (#147): the one turn Silas starts himself, once a week at the owner's day and
+ * time. Off until the owner turns it on in the hub; Sunday evening until they pick another time.
+ */
+export const DEFAULT_BRIEF: { on: boolean; day: BriefDay; at: string } = {
+  on: false,
+  day: 'sun',
+  at: '18:00',
+}
+
 export interface AssistantSettings {
   /** What the assistant is called: in its prompt, its Telegram texts and the bot's profile. */
   name: string
@@ -50,6 +66,8 @@ export interface AssistantSettings {
   voice: string
   /** The coach's tone, picked from fixed ones so none can turn shaming. */
   coach: { tone: CoachTone }
+  /** The weekly brief: whether Silas sends it, and on which day and at what time (#147). */
+  brief: { on: boolean; day: BriefDay; at: string }
   rules: Rule[]
   /** Action names switched off for the assistant; only `false` is ever stored. */
   tools: Record<string, false>
@@ -215,11 +233,17 @@ export function cleanSettings(raw: unknown, today: string): AssistantSettings {
   const limits = obj(s.limits)
   const model = obj(s.model)
   const escalation = obj(s.escalation)
+  const brief = obj(s.brief)
   const { asksPerDay, memoryTurns, turnSeconds, memoryTokens, maxTokens, longChars } = LIMITS
   return {
     name: lineOf(s.name).slice(0, MAX_NAME_LEN) || DEFAULT_NAME,
     voice: lineOf(s.voice).slice(0, MAX_VOICE_LEN),
     coach: { tone: oneOf(COACH_TONES, obj(s.coach).tone, DEFAULT_TONE) },
+    brief: {
+      on: brief.on === true,
+      day: oneOf(BRIEF_DAYS, brief.day, DEFAULT_BRIEF.day),
+      at: CLOCK.test(str(brief.at)) ? str(brief.at) : DEFAULT_BRIEF.at,
+    },
     rules,
     tools: Object.fromEntries(
       Object.entries(obj(s.tools))
@@ -290,6 +314,13 @@ export const SettingsPatch = z
     name: oneLineText(1, MAX_NAME_LEN, 'a name'),
     voice: oneLineText(0, MAX_VOICE_LEN, 'the voice'),
     coach: z.strictObject({ tone: z.enum(COACH_TONES) }).partial(),
+    brief: z
+      .strictObject({
+        on: z.boolean(),
+        day: z.enum(BRIEF_DAYS),
+        at: z.string().regex(CLOCK, 'a time is HH:MM'),
+      })
+      .partial(),
     rules: z
       .array(
         z.strictObject({
@@ -333,8 +364,8 @@ export const SettingsPatch = z
 export type SettingsPatch = z.output<typeof SettingsPatch>
 
 /**
- * Applies a checked patch: coach, limits, model and escalation field by field, everything else
- * replaced whole.
+ * Applies a checked patch: coach, brief, limits, model and escalation field by field, everything
+ * else replaced whole.
  */
 export function applyPatch(
   s: AssistantSettings,
@@ -346,6 +377,7 @@ export function applyPatch(
       ...s,
       ...patch,
       coach: { ...s.coach, ...patch.coach },
+      brief: { ...s.brief, ...patch.brief },
       limits: { ...s.limits, ...patch.limits },
       model: { ...s.model, ...patch.model },
       escalation: { ...s.escalation, ...patch.escalation },

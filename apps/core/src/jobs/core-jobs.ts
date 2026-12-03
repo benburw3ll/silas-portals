@@ -36,6 +36,8 @@ export function coreJobs(deps: {
   trust?: { trim(): Promise<number> }
   /** The quiet check (#513): one question for a portal gone quiet; no job without it. */
   quiet?: { run(at: Date, signal?: AbortSignal): Promise<unknown> }
+  /** The weekly brief (#147): sent at the owner's day and time once they turn it on. */
+  coach?: { tick(at: Date, signal?: AbortSignal): Promise<unknown> }
   /** The clock a caught-up run reads (#1078); the real one unless a test says. */
   now?: () => Date
 }): ScheduledJob[] {
@@ -81,6 +83,35 @@ export function coreJobs(deps: {
     ...proposalJobs(deps.proposals, deps.log),
     ...nudgeJobs(deps.nudges),
     ...quietJobs(deps.quiet, deps.now ?? (() => new Date())),
+    ...coachJobs(deps.coach, deps.now ?? (() => new Date())),
+  ]
+}
+
+/**
+ * The weekly brief (#147): its day and time are the owner's setting, read at each run, so the job
+ * looks every minute and sends once a week when they have come. Quiet, no catch-up: a week's
+ * brief found more than two hours late is skipped, and what was sent is kept, so a restart
+ * never repeats it. Nothing at all while the brief is off.
+ */
+function coachJobs(
+  coach: { tick(at: Date, signal?: AbortSignal): Promise<unknown> } | undefined,
+  now: () => Date,
+): ScheduledJob[] {
+  if (coach === undefined) return []
+  return [
+    {
+      name: 'core.coach',
+      description:
+        "Sends Silas's weekly brief at the day and time the owner set, if the brief is on.",
+      schedule: '* * * * *',
+      catchUp: false,
+      // Its one AI call may take a while; a run still going skips the next minute.
+      timeoutMs: 3 * 60_000,
+      quiet: true,
+      run: async (signal) => {
+        await coach.tick(now(), signal)
+      },
+    },
   ]
 }
 

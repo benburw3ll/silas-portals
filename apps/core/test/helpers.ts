@@ -58,6 +58,7 @@ import {
 } from '../src/automations/engine.ts'
 import { createApp, type AppDeps } from '../src/http/app.ts'
 import { QuietSwitch } from '../src/coach/quiet.ts'
+import { BriefMark } from '../src/coach/brief.ts'
 import { memoryOn } from '../src/masters/masters.ts'
 import { portalMemory } from '../src/memory/portal.ts'
 import { MemoryStore } from '../src/memory/store.ts'
@@ -694,6 +695,8 @@ export async function testApp(
     ...(automations === undefined ? {} : { automations }),
     proposals,
     quiet: new QuietSwitch(db),
+    // The weekly brief's mark (#147), over the same rows a test's own BriefMark reads.
+    brief: new BriefMark(db),
     confirms,
     findings,
     memory,

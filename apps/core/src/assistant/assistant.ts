@@ -8,6 +8,7 @@
 // channel (ADR-0049): its turn plans, so every change is held for the owner's Save.
 import type { AiImageType, AiModel, May, OwnerProfile, PluginDef, PortalStatus } from '@silas/sdk'
 import type { AiService } from '../ai/service.ts'
+import { BRIEF_ASK } from '../coach/brief.ts'
 import type { Plan, PlanChat, PlanEdit, Plans } from '../confirm/plan.ts'
 import type { Consent } from '../consent/consent.ts'
 import type { ConsentDestination } from '../consent/grid.ts'
@@ -1501,14 +1502,15 @@ ${result.text}`,
   /**
    * A chat as its own door shows it (ADR-0050, #1001): the questions and answers chat memory
    * still holds, oldest first, with core's notes of a plan saved or cancelled between them. What
-   * Silas no longer has in mind is not in it. No AI call.
+   * Silas no longer has in mind is not in it. A weekly brief (#147) is Silas's alone: the question
+   * it is kept under is no one's words. No AI call.
    */
   async thread(channel: Channel, chat: string): Promise<ThreadEntry[]> {
     const turns = this.store.get().limits.memoryTurns
     const rows = await this.#memory.recent(channel, chat, turns, this.#now())
     return rows.flatMap((r): ThreadEntry[] => {
       const at = r.at.toISOString()
-      if (r.role === 'user') return [{ who: 'owner', at, text: r.text }]
+      if (r.role === 'user') return r.text === BRIEF_ASK ? [] : [{ who: 'owner', at, text: r.text }]
       if (r.role === 'assistant') return [{ who: 'silas', at, text: r.text }]
       // Only a plan's note is the chat's own; any other is something sent elsewhere.
       if (r.text.startsWith(PLAN_SAVED_HEAD)) {

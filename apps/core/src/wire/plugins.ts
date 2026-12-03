@@ -6,6 +6,7 @@
 import { ownerOf, type PluginDef, type PluginMemory } from '@silas/sdk'
 import type { AiService } from '../ai/service.ts'
 import { alertsJob, type AlertService } from '../alerts/service.ts'
+import type { WeeklyBrief } from '../coach/brief.ts'
 import type { MayTrust } from '../coach/trust.ts'
 import type { CoreBase } from '../core.ts'
 import { DailySummary } from '../daily/summary.ts'
@@ -60,6 +61,8 @@ export interface JobsDeps {
   proposals: ProposalService
   trust: MayTrust
   alerts: AlertService
+  /** The weekly brief (#147), ticked every minute by core.coach. */
+  coach: WeeklyBrief
 }
 
 export interface PluginsWiring {
@@ -216,7 +219,7 @@ async function wireJobs(
   deps: JobsDeps,
 ): Promise<Scheduler> {
   const { paths, db, log, scrubber } = base
-  const { host, daily, timeline, proposals, trust, alerts } = deps
+  const { host, daily, timeline, proposals, trust, alerts, coach } = deps
   const { automations, nudges, quiet } = deps.engines
   const scheduler = new Scheduler({ db, log, scrubber, timeZone: deps.stores.timeZone })
   const own = [
@@ -234,6 +237,7 @@ async function wireJobs(
       nudges,
       trust,
       quiet,
+      coach,
     }),
     aliveJob({ db, plugins: pluginIds }),
     alertsJob(alerts),
