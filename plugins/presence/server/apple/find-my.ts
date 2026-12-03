@@ -4,6 +4,10 @@
 // signed in, a device is picked and a place is named. The pull goes through the fix path as a live
 // update, so one stray location changes nothing. It never asks the phone to locate itself.
 //
+// Every minute the job `presence.itemsPoll` asks the Find My network for the items' newest reports
+// (#1377) when their minutes (15 at least) have passed, only while on and not paused, the items
+// account is signed in and a key is held. Each report goes to `takeItemReport()`.
+//
 // One ask at a time per account. The helper call runs outside the plugin's serial queue (it can
 // take a minute, and must not hold up the network check); the fix it brings is taken inside it.
 // A refused session reads `reauth_needed` (./sign-in.ts); any other failure puts the portal in
@@ -18,6 +22,7 @@ import {
   type FindMyError,
 } from '../../contract.ts'
 import { takeFix, type Announce } from '../fixes.ts'
+import { takeItemReport } from '../items.ts'
 import { fixes } from '../schema.ts'
 import {
   hasPlace,
@@ -34,8 +39,10 @@ import {
   helperErrorKind,
   type DevicesAnswer,
   type FindMyHelper,
+  type ItemReportsAnswer,
   type VersionAnswer,
 } from './helper.ts'
+import { heldKeys, readKeys, writeKeys } from './item-keys.ts'
 import { REAUTH_STEPS, SESSION_SECRETS, type AppleSignIns } from './sign-in.ts'
 
 export interface FindMyDeps {
@@ -139,6 +146,67 @@ export class FindMyAsks {
     }
   }
 
+  /** The job: one ask for every keyed item's newest report, when it is due. */
+  async pollItems(ctx: PluginContext): Promise<void> {
+    if (this.#busy.items) return
+    const s = await readSettings(ctx)
+    if (s.paused) return
+    if (!(await ctx.secrets.has(SESSION_SECRETS.items))) return
+    const keys = await heldKeys(ctx)
+    if (keys.size === 0) return
+    const now = ctx.now().getTime()
+    if (!due(s.itemsAskedAt, s.itemsMinutes, now)) return
+    this.#busy.items = true
+    try {
+      // Read again before the write.
+      if (await isPaused(ctx)) return
+      await saveSettings(ctx, { itemsAskedAt: iso(now) })
+      const asked = [...keys].map(([id, key]) => ({ id, key }))
+      let answer: ItemReportsAnswer | null
+      try {
+        answer = await this.#d.signIns.useSession(ctx, 'items', (session) =>
+          this.#d.helper.itemReports({ session, items: asked }, ctx.signal),
+        )
+      } catch (err) {
+        await this.#failed(ctx, 'items', err)
+        return
+      }
+      if (answer === null) return
+      this.#errors.items = null
+      let taken = 0
+      for (const { id, report } of answer.reports) {
+        if (report === null || !keys.has(id)) continue
+        if ((await this.#d.serial(() => takeItemReport(ctx, id, report))).kept) taken++
+      }
+      // Where each key's index stands now goes into that item's key, unless paused meanwhile.
+      const aligned = answer.reports.filter((r) => r.aligned !== null && keys.has(r.id))
+      if (aligned.length > 0) {
+        await this.#d.serial(async () => {
+          if (await isPaused(ctx)) return
+          const current = await readKeys(ctx)
+          for (const { id, aligned: a } of aligned) {
+            const key = current.get(id)
+            if (key === undefined || a === null) continue
+            current.set(id, { ...key, alignedAt: a.at, alignedIndex: a.index })
+          }
+          await writeKeys(ctx, current)
+        })
+      }
+      ctx.log.info(
+        {
+          account: 'items',
+          outcome: 'asked',
+          items: asked.length,
+          reports: answer.reports.filter((r) => r.report !== null).length,
+          taken,
+        },
+        'presence Find My asked',
+      )
+    } finally {
+      this.#busy.items = false
+    }
+  }
+
   /** `presence.appleDevices`: the phone account's devices, by id and name, for the owner to pick. */
   async devices(ctx: PluginContext): Promise<{ devices: AppleDevice[] }> {
     if (await isPaused(ctx)) {
@@ -176,7 +244,7 @@ export class FindMyAsks {
   }
 
   /** `presence.findMy`: the states, settings, ids and times the body's Apple card shows. */
-  async view(ctx: PluginContext, itemKeys: number): Promise<FindMy> {
+  async view(ctx: PluginContext): Promise<FindMy> {
     const s = await readSettings(ctx)
     let version: VersionAnswer | null = null
     let helper = true
@@ -211,7 +279,7 @@ export class FindMyAsks {
         state: await this.#d.signIns.state(ctx, 'items', s),
         canSignIn: canSignIn('items'),
         minutes: s.itemsMinutes,
-        keys: itemKeys,
+        keys: (await heldKeys(ctx)).size,
         askedAt: s.itemsAskedAt,
         error: this.#errors.items,
       },

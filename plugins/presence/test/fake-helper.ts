@@ -49,6 +49,8 @@ export class FakeHelper implements FindMyHelper {
   deviceList: HelperDevice[] = [{ id: 'device-a', name: 'Device A', location: null }]
   /** Each item's newest report, by item id; an item with none answers null. */
   reports = new Map<string, HelperLocation>()
+  /** Where each item's key index stands, by item id: answered as its `aligned`. */
+  aligned = new Map<string, { at: string; index: number }>()
   /** The items the last itemReports asked about. */
   asked: HelperItem[] = []
   /** Runs inside a request, before it answers: a test pauses the portal here. */
@@ -123,7 +125,7 @@ export class FakeHelper implements FindMyHelper {
       reports: input.items.map((item) => ({
         id: item.id,
         report: this.reports.get(item.id) ?? null,
-        aligned: null,
+        aligned: this.aligned.get(item.id) ?? null,
       })),
     }
   }

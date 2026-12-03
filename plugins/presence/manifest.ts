@@ -106,6 +106,7 @@ export const manifest = defineManifest({
       'presence.items': 'never',
       'presence.renameItem': 'never',
       'presence.removeItem': 'never',
+      'presence.importItems': 'never',
     },
   }),
   // Off in every home until the owner switches it on (ADR-0036 decision 1).

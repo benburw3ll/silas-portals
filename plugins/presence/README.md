@@ -85,6 +85,16 @@ Presence keeps each of the owner's Find My items: its label, its last report, an
 
 No reminder or nudge comes with them: the owner can make an automation from `presence.itemLeftPlace` by asking Silas.
 
+**Their keys.** An item's reports are encrypted to keys only the owner's account holds, so the owner exports them once on the PC (ADR-0084 decision 8) and the body reads the exporter's file:
+
+1. Sign in the `items` account (above): never the main Apple Account. Until a FindMy.py release fixes new sign-ins (its issue 286), the pinned helper answers `unsupported` here and nothing is sent; everything below is proved against the fake helper.
+2. In the body's "Add items", pick the export: it lists the items found in it, and sends only the ticked ones to `presence.importItems { items: [{ name, key }] }`. The file is read in the body; it is never sent whole or kept.
+3. Each key goes into the secret `presence.item-keys`, one JSON value (`{ "v": 1, "keys": { "<item id>": … } }`) written whole each time; each new name becomes an item, its label cut from the name (control characters out, 40 characters at most, "Item" when empty). An item already held is matched by its key's identifier, else by its private key, and its key replaced. At most 32 items. It answers counts only: added, updated and held.
+
+`presence.removeItem` deletes the item's key too. No key is ever in a log line, an event, an answer, the AI or a blob; core's log scrubber masks the secret's values, and the item ids, its object keys, stay readable.
+
+**The poll.** `presence.itemsPoll` runs every minute (quiet, no catch-up) and asks the network once `itemsMinutes` (default 20, 15 to 60) have passed since the last ask, kept in the settings: only while the portal is on and not paused, the `items` account is signed in and a key is held. One ask covers every keyed item; each newest report goes to the intake above, and where an item's key index stands, when the helper learns it, is saved with its key. A refused session reads `reauth_needed`; any other failure puts the portal in `failing`, naming only its kind, until an ask works, the portal is paused or the account signs out.
+
 ### What the body reads
 
 `presence.findMy` is what the body's Apple card reads: whether the helper is there; for each account its state and whether the pinned library can sign it in; for the phone the picked device's id, the minutes, the newest arrival at or departure from a place (by id), when the last location was taken (under a day old) and pulled, and the last failure's kind; for the items the minutes, the keys held, when the network was last asked and the last failure's kind. Never an Apple ID, a name or a coordinate.
@@ -110,7 +120,7 @@ One is a tool for Silas: `presence.status` (#1083), which holds no place, coordi
 - `presence.places`, `presence.savePlace { id?, label, lat, lon, radiusM?, home? }` and `presence.deletePlace { id }`.
 - `presence.fix { lat, lon, accuracyM?, live, at }`: internal, above.
 - `presence.appleSignIn { account, appleId, password, code? }`, `presence.appleSignOut { account }`, `presence.appleDevices` and `presence.findMy`: Find My, above. `presence.appleDevices` answers 409 while paused or signed out.
-- `presence.items`, `presence.renameItem { id, label }` and `presence.removeItem { id }`: the items, above.
+- `presence.items`, `presence.renameItem { id, label }`, `presence.removeItem { id }` and `presence.importItems { items }`: the items, above.
 
 `presence.kept`, `presence.forget`, `presence.setPaused`, `presence.setSettings`, the three place actions and every Find My action are the owner's alone: not tools, `automatable: false`, and shipped as Never in the portal master, so no automation, nudge or other portal can call them. The widget can.
 
@@ -118,6 +128,7 @@ One is a tool for Silas: `presence.status` (#1083), which holds no place, coordi
 
 - `presence.check`: every minute, above.
 - `presence.findmy`: every minute, pulls the phone when it is due (Find My, above).
+- `presence.itemsPoll`: every minute, asks for the items' reports when it is due (Find My, above).
 - `presence.prune`: every hour, deletes sightings, the last fix and the items' reports older than 24 hours, and arrivals and departures, the owner's and the items', older than 400 days. A prune that fails puts the portal in `failing` until one works, and the check ignores sightings older than 24 hours either way.
 
 ## Widget
@@ -135,6 +146,6 @@ Every table is class `activity` (ADR-0036), with UUIDv7 ids and ISO times (ADR-0
 - `presence_items`: the owner's Find My items (`label`, `added_at`), settings kept until removed.
 - `presence_item_reports`: raw, each item's last report, one row per item (`item_id`, `lat`, `lon`, `accuracy_m`, `reported_at`, `place_id`); pruned 24 hours after it was reported.
 - `presence_item_changes`: derived, each item's arrival at and departure from a named place (`item_id`, `kind`, `place_id`, `at`, `day`); pruned after 400 days.
-- `presence_settings`: one row, `away_after_minutes` and `paused`; Find My's `find_my_minutes`, `phone_device_id` and `phone_pulled_at`; and whether Apple refused a sign-in (`apple_phone_reauth`, `apple_items_reauth`).
+- `presence_settings`: one row, `away_after_minutes` and `paused`; Find My's `find_my_minutes`, `phone_device_id`, `phone_pulled_at`, `items_minutes` and `items_asked_at`; and whether Apple refused a sign-in (`apple_phone_reauth`, `apple_items_reauth`).
 
-The devices' addresses live only in the secret `presence.devices`, and the Apple sessions only in `presence.apple-phone` and `presence.apple-items`.
+The devices' addresses live only in the secret `presence.devices`, the Apple sessions only in `presence.apple-phone` and `presence.apple-items`, and the items' keys only in `presence.item-keys`.

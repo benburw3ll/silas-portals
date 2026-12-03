@@ -35,6 +35,7 @@ import {
   findMy,
   fix,
   forget,
+  importItems,
   itemAtPlace,
   itemLeftPlace,
   items,
@@ -58,6 +59,7 @@ import {
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { FindMyAsks } from './apple/find-my.ts'
+import { dropKey, importKeys, readKeys } from './apple/item-keys.ts'
 import { missingHelper, type FindMyHelper } from './apple/helper.ts'
 import { ACCOUNTS, AppleSignIns, REAUTH_STEPS } from './apple/sign-in.ts'
 import { takeFix } from './fixes.ts'
@@ -202,6 +204,10 @@ export function presencePlugin(options: PresenceOptions = {}) {
 
   /** Find My's pulls and asks, and what the body reads of them. */
   const asks = new FindMyAsks({ helper, signIns, serial, announce })
+
+  /** The items, each with whether a key is held for it. */
+  const itemList = async (ctx: PluginContext) =>
+    itemRows.itemList(ctx, new Set((await readKeys(ctx)).keys()))
 
   /** Set up: a device the network check looks for, or a place a shared location can be in. */
   const setUp = async (ctx: PluginContext, devices: readonly Device[] | null) =>
@@ -500,19 +506,29 @@ export function presencePlugin(options: PresenceOptions = {}) {
         return view(ctx)
       }),
       implement(appleDevices, (_input, ctx) => asks.devices(ctx)),
-      implement(findMy, (_input, ctx) => asks.view(ctx, 0)),
-      implement(items, (_input, ctx) => itemRows.itemList(ctx, new Set())),
+      implement(findMy, (_input, ctx) => asks.view(ctx)),
+      implement(items, (_input, ctx) => itemList(ctx)),
       implement(renameItem, ({ id, label }, ctx) =>
         serial(async () => {
           await itemRows.renameItem(ctx, id, label)
-          return itemRows.itemList(ctx, new Set())
+          return itemList(ctx)
         }),
       ),
       implement(removeItem, ({ id }, ctx) =>
         serial(async () => {
           await itemRows.removeItem(ctx, id)
+          // Its key goes with it.
+          await dropKey(ctx, id)
           if (!(await paused(ctx))) ctx.emit(updated, { at: ctx.now().toISOString() })
-          return itemRows.itemList(ctx, new Set())
+          return itemList(ctx)
+        }),
+      ),
+      // In the queue: an import, a removal and a poll's key update never write the keys at once.
+      implement(importItems, (input, ctx) =>
+        serial(async () => {
+          const counts = await importKeys(ctx, input)
+          if (!(await paused(ctx))) ctx.emit(updated, { at: ctx.now().toISOString() })
+          return counts
         }),
       ),
     ],
@@ -538,6 +554,16 @@ export function presencePlugin(options: PresenceOptions = {}) {
         // The helper's own timeouts end a request first.
         timeoutMs: 3 * MINUTE_MS,
         run: (ctx) => asks.pullPhone(ctx),
+      }),
+      defineJob({
+        name: 'presence.itemsPoll',
+        description:
+          "Every minute, asks the Find My network for the items' newest reports when their minutes have passed: only while signed in with a key held.",
+        schedule: '* * * * *',
+        catchUp: false,
+        quiet: true,
+        timeoutMs: 3 * MINUTE_MS,
+        run: (ctx) => asks.pollItems(ctx),
       }),
       defineJob({
         name: 'presence.prune',
