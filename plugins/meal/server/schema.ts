@@ -2,6 +2,7 @@
 // meal-history.jsonl. Items and pins get stable ids, so ticks follow an item when it moves to
 // another meal or survives an AI edit, instead of v0.1's "Day|Group|Item" text keys.
 import { index, integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import type { ExtraFood } from '../contract.ts'
 
 /** Every plan the owner has had, newest last: v0.1's .bak files, kept in the database. */
 export const planVersions = sqliteTable('meal_plan_versions', {
@@ -83,6 +84,8 @@ export const training = sqliteTable('meal_training', {
  */
 export const failDays = sqliteTable('meal_fail_days', {
   date: text('date').primaryKey(),
+  /** Extra food made it one, so a cheat meal can undo it; false when the owner marked the day. */
+  byExtras: integer('by_extras', { mode: 'boolean' }).notNull().default(true),
   /** UTC. */
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
@@ -91,8 +94,8 @@ export const failDays = sqliteTable('meal_fail_days', {
 /**
  * Extra food: what the owner ate that isn't on the plan (the widget's Extra food box,
  * meal.add_extra or /extra), a row each, kept for good so the extras can be analysed once more
- * days are tracked. `day` is the meal day it counts on (YYYY-MM-DD). A day with any ends as a
- * fail day (End day and the 04:00 turn mark it); removing one deletes its row.
+ * days are tracked. `day` is the meal day it counts on (YYYY-MM-DD). A day with any that isn't a
+ * cheat meal ends as a fail day (End day and the 04:00 turn mark it); removing one deletes its row.
  */
 export const extras = sqliteTable(
   'meal_extras',
@@ -106,6 +109,13 @@ export const extras = sqliteTable(
     reason: text('reason'),
     /** When it was eaten, UTC; null when it was put on a past day with no time said. */
     eatenAt: text('eaten_at'),
+    /** The owner's allowed cheat meal: it never makes its day a fail day. Set as it is logged. */
+    cheat: integer('cheat', { mode: 'boolean' }).notNull().default(false),
+    /**
+     * The foods in the owner's words with their estimated calories (server/estimate.ts): null
+     * until estimated, empty when the words hold no food.
+     */
+    foods: text('foods', { mode: 'json' }).$type<ExtraFood[]>(),
     /** UTC. */
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),

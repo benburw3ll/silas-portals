@@ -173,6 +173,7 @@ export async function settleLine(
         : ` ${perDay(size ?? l.size ?? 0)}${l.sizeUnit === null ? '' : ` ${l.sizeUnit}`}`
   const what = `${l.name}${had}`
   if (answer === 'cancel') return `Cancel ${what}, logging nothing`
+  if (answer === 'again') return `Look ${l.name} up again`
   if (dose !== undefined) return `Log ${what} at ${perDay(dose)}`
   if (potencyPercent !== undefined) return `Log ${what} at ${perDay(potencyPercent)} %`
   return `Log ${what} (the figure found)`

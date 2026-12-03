@@ -100,16 +100,16 @@ What each portal keeps, one entry per table (#106, [ADR-0020](adr/0020-data-and-
 
 ## Meal (`meal`)
 
-| Name                 | Kind  | About                                                                             | Unit | Granularity | Class  | Read by                                                                           |
-| -------------------- | ----- | --------------------------------------------------------------------------------- | ---- | ----------- | ------ | --------------------------------------------------------------------------------- |
-| `meal_plan_versions` | table | Every meal plan the owner has had: foods, folders, supplements and training split |      | moment      | health | `meal.today`, `meal.plan`, `meal.check`, `meal.change_plan`, `meal.dashboard`     |
-| `meal_state`         | table | The week and meal day in progress, the split chips and what was trained today     |      | latest      | health | `meal.today`, `meal.train`, `meal.end_day`, `meal.clear_week`, `meal.dashboard`   |
-| `meal_checks`        | table | The week's ticks, one per food and day, with the time of each                     |      | day         | health | `meal.today`, `meal.check`, `meal.clear_week`, `meal.dashboard`                   |
-| `meal_history`       | table | One record per ended meal day: what was ticked, the training, perfect or failed   |      | day         | health | `meal.history`, `meal.end_day`, `meal.ask`, `meal.recent`                         |
-| `meal_perfect`       | table | The perfect days the streak counts                                                |      | day         | health | `meal.history`, `meal.dashboard`, `meal.recent`                                   |
-| `meal_fail_days`     | table | The days the owner counted as off the plan                                        |      | day         | health | `meal.fail_day`, `meal.fail_days`, `meal.recent`                                  |
-| `meal_extras`        | table | The extra food the owner logged, off the plan: what, when and why                 |      | moment      | health | `meal.extras`, `meal.today`, `meal.add_extra`, `meal.remove_extra`, `meal.recent` |
-| `meal_training`      | table | A past day's training put right on a day with no record                           |      | day         | health | `meal.train`, `meal.recent`                                                       |
+| Name                 | Kind  | About                                                                             | Unit | Granularity | Class  | Read by                                                                                              |
+| -------------------- | ----- | --------------------------------------------------------------------------------- | ---- | ----------- | ------ | ---------------------------------------------------------------------------------------------------- |
+| `meal_plan_versions` | table | Every meal plan the owner has had: foods, folders, supplements and training split |      | moment      | health | `meal.today`, `meal.plan`, `meal.check`, `meal.change_plan`, `meal.dashboard`                        |
+| `meal_state`         | table | The week and meal day in progress, the split chips and what was trained today     |      | latest      | health | `meal.today`, `meal.train`, `meal.end_day`, `meal.clear_week`, `meal.dashboard`                      |
+| `meal_checks`        | table | The week's ticks, one per food and day, with the time of each                     |      | day         | health | `meal.today`, `meal.check`, `meal.clear_week`, `meal.dashboard`                                      |
+| `meal_history`       | table | One record per ended meal day: what was ticked, the training, perfect or failed   |      | day         | health | `meal.history`, `meal.end_day`, `meal.ask`, `meal.recent`                                            |
+| `meal_perfect`       | table | The perfect days the streak counts                                                |      | day         | health | `meal.history`, `meal.dashboard`, `meal.recent`                                                      |
+| `meal_fail_days`     | table | The days the owner counted as off the plan                                        |      | day         | health | `meal.fail_day`, `meal.fail_days`, `meal.recent`                                                     |
+| `meal_extras`        | table | The extra food and cheat meals the owner logged: what, when, why and calories     |      | moment      | health | `meal.extras`, `meal.today`, `meal.add_extra`, `meal.remove_extra`, `meal.mark_cheat`, `meal.recent` |
+| `meal_training`      | table | A past day's training put right on a day with no record                           |      | day         | health | `meal.train`, `meal.recent`                                                                          |
 
 ## People (`people`)
 

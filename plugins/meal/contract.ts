@@ -53,6 +53,23 @@ export const EXTRA_REASONS = ['craving', 'hungry', 'social', 'stress', 'bored'] 
 export const ExtraReason = z.enum(EXTRA_REASONS)
 export type ExtraReason = z.output<typeof ExtraReason>
 
+/** The longest extra the owner can type: a sentence. */
+export const EXTRA_MAX_CHARS = 500
+/** The most foods one extra's words are split into. */
+export const EXTRA_MAX_FOODS = 12
+
+/** One food of an extra, with its estimated calories: `kcalEach` is for one unit of `amount`. */
+export const ExtraFood = z.object({
+  name: z.string().min(1).max(80).describe('The food, with no amount ("chocolate cookie")'),
+  amount: z.number().min(0).max(100).describe('How many units were eaten; 1 when none is said'),
+  kcalEach: z
+    .number()
+    .min(0)
+    .max(5_000)
+    .describe('Calories in ONE unit, never multiplied by amount'),
+})
+export type ExtraFood = z.output<typeof ExtraFood>
+
 /** An extra food: something eaten that isn't on the plan, as the widget and Silas see it. */
 export const Extra = z.object({
   id: z.string(),
@@ -61,8 +78,28 @@ export const Extra = z.object({
   reason: ExtraReason.nullable(),
   /** When it was eaten, HH:MM on the owner's clock; null when no time is known. */
   time: z.string().nullable(),
+  /** The owner's allowed cheat meal: it never makes its day a fail day. */
+  cheat: z.boolean(),
+  /** The estimated calories of all of it; null until estimated. */
+  kcal: z.number().nullable(),
+  /** The foods in those words; null until estimated, empty when they hold no food. */
+  foods: z.array(ExtraFood).nullable(),
 })
 export type Extra = z.output<typeof Extra>
+
+/** A week's food off the plan, beside its average weight. */
+export const OffPlanWeek = z.object({
+  /** The week's Monday. */
+  week: z.iso.date(),
+  /** Estimated calories of the extra food, and of the cheat meals. */
+  extraKcal: z.number(),
+  cheatKcal: z.number(),
+  /** How many entries have no estimate, so they are missing from the calories. */
+  unestimated: z.number(),
+  /** The mean of the week's weigh-ins, in the Weight portal's unit; null with none. */
+  avgWeight: z.number().nullable(),
+})
+export type OffPlanWeek = z.output<typeof OffPlanWeek>
 
 export const today = defineAction({
   name: 'meal.today',
@@ -430,21 +467,37 @@ export const failDaysRead = defineAction({
   }),
 })
 
-/** How many days meal.extras looks back over by default, and how many extras it lists at most. */
+/**
+ * How many days meal.extras looks back over by default, and how many extras it lists at most: a
+ * tool result is cut at 8,000 characters, and the counts matter more than the oldest rows.
+ */
 export const EXTRAS_DAYS = 30
-export const EXTRAS_MAX_LISTED = 200
+export const EXTRAS_MAX_LISTED = 25
 
 export const addExtra = defineAction({
   name: 'meal.add_extra',
   label: 'Log extra food',
   description:
-    'Meal plan: log extra food, something the owner ate that is not on the plan, so it is kept for later analysis: the food in their words with its amount, why when they say, and when. A meal day with any extra food ends as a fail day; one put on a day already ended makes that day a fail day at once. One call per food. Never for a food of the plan (meal_check ticks those). Use for "I had two cookies", "ate a slice of cake at 3", "I snacked on chips because I was bored", "log a burger as extra food", "I also had ice cream yesterday".',
+    'Meal plan: log extra food, something the owner ate that is not on the plan, or their cheat meal, so it is kept for later analysis: the food in their words with its amount, its foods with your calorie estimate, why when they say, and when. A meal day with extra food ends as a fail day (one put on a day already ended makes that day a fail day at once); a cheat meal is allowed and never does. One call for everything eaten at once. Never for a food of the plan (meal_check ticks those). Use for "I had two cookies", "ate a slice of cake at 3", "I snacked on chips because I was bored", "log a burger as extra food", "my cheat meal was ramen", "I also had ice cream yesterday".',
   input: z.object({
     food: z
       .string()
       .min(1)
-      .max(200)
+      .max(EXTRA_MAX_CHARS)
       .describe('What was eaten, in the owner\'s words, with the amount ("2 chocolate cookies")'),
+    foods: z
+      .array(ExtraFood)
+      .max(EXTRA_MAX_FOODS)
+      .optional()
+      .describe(
+        'The same words as separate foods, each with your middle estimate of its calories: one standard serving when no size is said, and calories the owner gives always win',
+      ),
+    cheat: z
+      .boolean()
+      .optional()
+      .describe(
+        "true when the owner calls it a cheat meal, false when they say it wasn't one. Leave it out otherwise: food on the owner's cheat meal day counts as one by itself",
+      ),
     reason: ExtraReason.optional().describe(
       'Why, only when the owner says: craving, hungry, social (eating with others, an occasion), stress or bored. Leave it out otherwise; never guess',
     ),
@@ -471,8 +524,45 @@ export const addExtra = defineAction({
     extras: z.number(),
     /** That day is a fail day already (a past day, or one the owner counted). */
     failed: z.boolean(),
+    /** It was logged as a cheat meal. */
+    cheat: z.boolean(),
   }),
   mutates: true,
+})
+
+export const markCheat = defineAction({
+  name: 'meal.mark_cheat',
+  label: 'Count extra food as a cheat meal',
+  description:
+    'Meal plan: turn an extra food already logged into the cheat meal (cheat true), or a cheat meal back into extra food (cheat false), by its id as meal_today or meal_extras gives it (call one of them first). A cheat meal is allowed and never makes its day a fail day, so a day already ended stops being a fail day once no other extra food is left on it, unless the owner marked the day a fail day; turned back, it is one again. Use for "that pizza was my cheat meal", "the burger wasn\'t a cheat meal, count it".',
+  input: z.object({
+    id: z.string().min(1).max(64).describe("The extra's id, as meal_today or meal_extras gives it"),
+    cheat: z.boolean().describe('true for a cheat meal, false for extra food'),
+  }),
+  output: Result.extend({
+    /** The meal day it is on. */
+    date: z.iso.date(),
+    /** That day is a fail day now. */
+    failed: z.boolean(),
+  }),
+  mutates: true,
+})
+
+/** Estimates the calories of every extra that has none yet (server/estimate.ts), from the widget. */
+export const estimateExtras = defineAction({
+  name: 'meal.estimate_extras',
+  label: 'Estimate the extra food',
+  description:
+    'Splits the extra food that has no estimate yet into foods with their calories, with Claude.',
+  input: z.object({}),
+  output: z.object({
+    ok: z.boolean(),
+    /** How many were estimated. */
+    estimated: z.number(),
+  }),
+  mutates: true,
+  tool: false,
+  timeoutMs: 60_000,
 })
 
 export const removeExtra = defineAction({
@@ -497,7 +587,7 @@ export const extrasRead = defineAction({
   name: 'meal.extras',
   label: 'Show the extra food',
   description:
-    'Meal plan: the extra food the owner logged (food off the plan) over the last so many days up to the meal day in progress, newest first, each with its id, day, food, reason and time, plus how many days had any and the counts by reason, by weekday and by hour of the day. Defaults to the last 30 days. Use for "what extra food did I eat this week", "what do I snack on most", "when do I usually go off the plan", "why do I eat extra", and before meal_remove_extra.',
+    'Meal plan: the extra food and cheat meals the owner logged (food off the plan) over the last so many days up to the meal day in progress, newest first, each with its id, day, food, calories, reason and time, plus how many days had any, the foods eaten most, the counts by reason, by weekday and by hour of the day, and each week\'s calories off the plan beside its average weight. Calories are estimates; compare whole weeks, and say so when there are fewer than four. Defaults to the last 30 days. Use for "what extra food did I eat this week", "what do I snack on most", "when do I usually go off the plan", "did my extra food show on the scale", "what did I have for my cheat meals", and before meal_remove_extra or meal_mark_cheat.',
   input: z.object({
     days: z
       .int()
@@ -512,16 +602,23 @@ export const extrasRead = defineAction({
     today: z.iso.date(),
     /** The window's length in days. */
     days: z.number(),
-    /** Extras in the window. */
+    /** Extras in the window, cheat meals included, and how many of them were cheat meals. */
     count: z.number(),
+    cheats: z.number(),
     /** Days in the window with at least one. */
     daysWithExtras: z.number(),
     /** The extras, newest first, at most EXTRAS_MAX_LISTED. */
-    extras: z.array(Extra.extend({ date: z.iso.date(), day: Day })),
+    extras: z.array(Extra.omit({ foods: true }).extend({ date: z.iso.date(), day: Day })),
     /** Extras in the window beyond those listed. */
     more: z.number(),
     /** How many had each reason, most first; `none` counts those with no reason said. */
     reasons: z.array(z.object({ reason: z.enum([...EXTRA_REASONS, 'none']), count: z.number() })),
+    /** The foods eaten most, by name: how many times, and their calories in all. */
+    foods: z.array(z.object({ name: z.string(), count: z.number(), kcal: z.number() })),
+    /** The weeks the window touches, oldest first, at most 12, each whole. */
+    weeks: z.array(OffPlanWeek),
+    /** The unit of the weeks' weights; null when Weight is off or can't be read. */
+    weightUnit: z.enum(['kg', 'lb']).nullable(),
     /** How many fell on each weekday. */
     weekdays: z.array(z.object({ day: Day, count: z.number() })),
     /** How many were eaten in each hour of the owner's clock (0 to 23), hours with none left out. */
@@ -573,6 +670,8 @@ export const Dashboard = z.object({
   failDays: z.number(),
   /** The extra food logged on the meal day in progress, oldest first. */
   extras: z.array(Extra),
+  /** The weekday food off the plan counts as the cheat meal; null when the owner set none. */
+  cheatDay: Day.nullable(),
   /** The list of foods in order, each with the folder it is in (ADR-0043). */
   foods: z.array(Row),
   /** Every folder in order, empty ones too. */
@@ -659,6 +758,8 @@ export const Recent = z.object({
    * has follows them. Empty when nothing was logged.
    */
   training: z.array(z.object({ split: z.string(), days: z.number(), last: z.iso.date() })),
+  /** The food off the plan in each of the four weeks, beside its average weight. */
+  weeks: z.array(OffPlanWeek),
   perfectDays: z.number(),
   bestStreak: z.number(),
   /** Non-optional items done of due over the logged days, 0–100; null with none logged. */

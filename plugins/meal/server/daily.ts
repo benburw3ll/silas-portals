@@ -4,10 +4,13 @@
 // weekday ("Mon".."Sun") for
 // the week in progress, so a date is matched through the week's state, never against them.
 // Like a finished day, the count leaves out optional items (#207). A day the owner counted as a
-// fail day says so after the count, and a day with extra food (#1344) says how many before that.
+// fail day says so after the count, and a day with extra food (#1344) or a cheat meal says how much
+// before that.
 import type { PluginContext } from '@silas/sdk'
 import { and, desc, eq, like } from 'drizzle-orm'
-import type { Day } from '../contract.ts'
+import type { Day, ExtraFood } from '../contract.ts'
+import { kcalOf } from './estimate.ts'
+import { counting } from './extras.ts'
 import { readPlan } from './plan.ts'
 import { checks, extras, failDays, history, state } from './schema.ts'
 import { dayDate, dueOn, optionalItem } from './week.ts'
@@ -26,17 +29,30 @@ function fromRecord(record: unknown): string | null {
     : null
 }
 
+/** ", about 640 calories" for what has an estimate; nothing with none. */
+const about = (rows: readonly { foods: ExtraFood[] | null }[]): string => {
+  const kcal = rows.reduce((n, r) => n + (kcalOf(r.foods) ?? 0), 0)
+  return kcal === 0 ? '' : `, about ${String(kcal)} calories`
+}
+
 export async function dailyLine(day: string, ctx: PluginContext): Promise<string | null> {
   const count = await countLine(day, ctx)
-  const eaten = (await ctx.db.select({ id: extras.id }).from(extras).where(eq(extras.day, day)))
-    .length
+  const rows = await ctx.db
+    .select({ cheat: extras.cheat, foods: extras.foods })
+    .from(extras)
+    .where(eq(extras.day, day))
+  const eaten = counting(rows)
+  const cheat = rows.filter((r) => r.cheat)
   const [failed] = await ctx.db
     .select({ date: failDays.date })
     .from(failDays)
     .where(eq(failDays.date, day))
   const parts = [
     count,
-    eaten === 0 ? null : `${String(eaten)} extra ${eaten === 1 ? 'food' : 'foods'}.`,
+    eaten.length === 0
+      ? null
+      : `${String(eaten.length)} extra ${eaten.length === 1 ? 'food' : 'foods'}${about(eaten)}.`,
+    cheat.length === 0 ? null : `A cheat meal${about(cheat)}.`,
     failed === undefined ? null : 'A fail day.',
   ].filter((p) => p !== null)
   return parts.length === 0 ? null : parts.join(' ')

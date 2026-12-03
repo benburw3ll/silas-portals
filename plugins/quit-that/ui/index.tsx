@@ -14,7 +14,8 @@
 // The last row adds a habit, and has Claude draft its benefits. The header's chip and the compact line show the longest
 // streak of days at or under the limit. In the grown console (ADR-0069, #1303) the picked habit's
 // graphs stand open beside the rows (./board.tsx), the first habit picked to start; a row's click
-// picks it as well as opening its card, so neither "Graphs" control shows there.
+// picks it as well as opening its card. In the pane a card shows its last 30 days as a chart, and
+// the chart is the way into the rest of the graphs; there is no "Graphs" button.
 import type { CoreError } from '@silas/sdk/client'
 import { useAction, useConnection, useOwner, useQuery } from '@silas/sdk/react'
 import {
@@ -24,7 +25,6 @@ import {
   COMPACT_STATE_TEXT,
   COMPACT_STATE_TONE,
   ProgressBar,
-  Sparkline,
   StaleBadge,
   Stat,
   Toggle,
@@ -84,7 +84,7 @@ import {
   type DayLogged,
   type OnLogged,
 } from './doses.tsx'
-import { Graphs } from './graphs.tsx'
+import { Graphs, GraphStrip } from './graphs.tsx'
 import { num, Products } from './products.tsx'
 
 type Data = z.output<(typeof dashboard)['output']>
@@ -390,9 +390,8 @@ export default function Widget() {
           tone: streak > 0 ? 'good' : 'neutral',
         }
   const daysOf = (id: string) => days.data?.habits.find((h) => h.habitId === id)?.days ?? []
-  // In the pane a "Graphs" control grows the console (#469), and is left out where the frame
-  // offers no way to (window mode); grown, the picked habit's graphs are already open.
-  const { page, popOut } = useWidgetPage()
+  // Grown (the frame's Expand), the picked habit's graphs are open beside the rows (#469).
+  const { page } = useWidgetPage()
   const pick = rows.find((r) => r.habit.id === picked) ?? rows[0]
   return (
     <WidgetFrame
@@ -429,13 +428,6 @@ export default function Widget() {
           growing the console and shrinking it back: grown, the rows take the left column. */}
       <div data-testid="quit-that-body" style={page ? columns : undefined}>
         <div style={page ? column(4) : undefined}>
-          {popOut !== undefined && !page && (
-            <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 6 }}>
-              <Button aria-label="Graphs for every habit" onClick={popOut}>
-                Graphs
-              </Button>
-            </div>
-          )}
           {data?.habits.length === 0 && !adding && (
             <Card>
               <p style={{ margin: 0 }}>
@@ -705,16 +697,7 @@ function HabitCard({ data, readAt }: { data: Row; readAt: string | null }) {
           tone={tone}
         />
       )}
-      <div style={{ ...row, justifyContent: 'space-between' }}>
-        <p style={muted}>{lastLine(s, timeZone, now)}</p>
-        <Sparkline
-          values={data.last14}
-          label={`${habit.name}: uses on each of the last 14 days`}
-          tone={tone}
-          width={70}
-          height={18}
-        />
-      </div>
+      <p style={muted}>{lastLine(s, timeZone, now)}</p>
       {inYou !== null && (
         <p data-testid="in-you-now" style={muted}>
           {inYou}
@@ -729,6 +712,14 @@ function HabitCard({ data, readAt }: { data: Row; readAt: string | null }) {
         <Settings habit={habit} usualHours={data.usualHours} onClose={close} />
       )}
       {view === 'graphs' && <Graphs habit={habit} onClose={close} />}
+      {view === 'card' && !page && (
+        <GraphStrip
+          habit={habit}
+          onOpen={() => {
+            setView('graphs')
+          }}
+        />
+      )}
       {view === 'card' && (
         <div style={row}>
           <Button
@@ -739,16 +730,6 @@ function HabitCard({ data, readAt }: { data: Row; readAt: string | null }) {
           >
             I want one
           </Button>
-          {!page && (
-            <Button
-              aria-label={`Graphs for ${habit.name}`}
-              onClick={() => {
-                setView('graphs')
-              }}
-            >
-              Graphs
-            </Button>
-          )}
           <Button
             aria-label={`Settings for ${habit.name}`}
             onClick={() => {

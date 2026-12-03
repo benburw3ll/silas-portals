@@ -376,4 +376,17 @@ describe('what waits on the card', () => {
       ])
     })
   })
+
+  it('looks a failed one up again, and offers that for no other', async () => {
+    const mock = show(PRODUCTS, [
+      waiting(2, 'Product G', { dose: 90 }),
+      waiting(3, 'Product F', { status: 'failed', dose: null, source: null, reason: 'bad_reply' }),
+    ])
+    await userEvent.click(await screen.findByRole('button', { name: /^Habit A: / }))
+    expect(screen.getByText('The lookup for Product F stopped.')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Look again' }))
+    await vi.waitFor(() => {
+      expect(callsOf(mock, 'quit-that.settleDose')).toEqual([{ lookup: 3, answer: 'again' }])
+    })
+  })
 })

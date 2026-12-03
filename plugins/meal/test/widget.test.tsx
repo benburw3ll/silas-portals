@@ -14,6 +14,7 @@ import {
   changePlan,
   clearWeek,
   dashboard,
+  estimateExtras,
   day,
   DAYS,
   editPlan,
@@ -23,6 +24,7 @@ import {
   importPdf,
   move,
   recent,
+  markCheat,
   removeExtra,
   split,
   tick,
@@ -71,6 +73,7 @@ function data(): Data {
     failed: false,
     failDays: 0,
     extras: [],
+    cheatDay: null,
     foods: [
       food('a1', 'Zorbulon flakes (1 cup)', null, ['Mon']),
       food('a2', 'Quibble eggs (3)', null, ['Wed']),
@@ -156,6 +159,7 @@ function history(): Weeks {
     days,
     weightUnit: null,
     training: [],
+    weeks: [],
     perfectDays: 1,
     bestStreak: 1,
     donePct: 100,
@@ -265,7 +269,10 @@ function show(make: () => Data = data, page = false, weeks: () => Weeks = histor
       date: '2026-03-04',
       extras: 1,
       failed: false,
+      cheat: false,
     }))
+    .handle(estimateExtras, () => ({ ok: true, estimated: 1 }))
+    .handle(markCheat, () => ({ ok: true, result: 'Marked.', date: '2026-03-04', failed: false }))
     .handle(removeExtra, () => ({ ok: true, result: 'Removed.', date: '2026-03-04', extras: 0 }))
     .handle(clearWeek, () => ({ ok: true, result: 'Cleared.' }))
     .handle(editPlan, () => ({ ok: true, result: 'Swapped flakes for toast.' }))
@@ -307,6 +314,17 @@ const transfer = () => {
     getData: (k: string) => store.get(k) ?? '',
   }
 }
+
+/** An extra with no estimate yet. */
+const extra = (id: string, food: string) => ({
+  id,
+  food,
+  reason: null,
+  time: null,
+  cheat: false,
+  kcal: null,
+  foods: null,
+})
 
 describe('the meal widget', () => {
   it('shows the list in order: loose rows, a folder with its count, Pins last, and the bar', async () => {
@@ -746,7 +764,7 @@ describe('the meal widget', () => {
     mock.handle(day, (input) =>
       pastDay(input.date ?? '2026-03-04', {
         failed: true,
-        extras: [{ id: 'x1', food: 'Frobnut bar', reason: null, time: null }],
+        extras: [extra('x1', 'Frobnut bar')],
       }),
     )
     await screen.findByRole('region', { name: 'Lunch box' })
@@ -900,38 +918,57 @@ describe('the meal widget', () => {
     })
   })
 
-  it('logs extra food under the list with a reason, lists the day’s, and removes one', async () => {
+  it('logs a sentence of extra food, shows its foods and calories, and turns one into the cheat meal', async () => {
     const mock = show()
     const box = await screen.findByRole('region', { name: 'Extra food' })
-    // Nothing typed: no reason is asked for, and no fail-day line shows.
-    expect(within(box).queryByRole('group', { name: 'Why' })).toBeNull()
     expect(screen.queryByText(/counts as a fail day/)).toBeNull()
-    fireEvent.change(within(box).getByLabelText('Extra food eaten'), {
-      target: { value: ' Zorbulon cookies (2) ' },
-    })
-    fireEvent.click(within(box).getByRole('button', { name: 'Bored' }))
-    // The chip hands the focus back to the box, so Enter adds the food.
-    expect(document.activeElement).toBe(within(box).getByLabelText('Extra food eaten'))
+    const typed = within(box).getByLabelText<HTMLInputElement>('Extra food eaten')
+    fireEvent.change(typed, { target: { value: ' 2 zorbulon cookies and a fizz ' } })
     fireEvent.click(within(box).getByRole('button', { name: '+ Add' }))
+    // Saved in the owner's words, then estimated; the box empties once it is saved.
     await waitFor(() => {
-      expect(inputs(mock, 'meal.add_extra')).toEqual([
-        { food: 'Zorbulon cookies (2)', reason: 'bored' },
-      ])
+      expect(inputs(mock, 'meal.add_extra')).toEqual([{ food: '2 zorbulon cookies and a fizz' }])
+      expect(inputs(mock, 'meal.estimate_extras')).toEqual([{}])
     })
+    expect(typed.value).toBe('')
+    // A save that fails keeps the words.
+    mock.handle(addExtra, () => {
+      throw new Error('down')
+    })
+    fireEvent.change(typed, { target: { value: 'wibble cake' } })
+    fireEvent.click(within(box).getByRole('button', { name: '+ Add' }))
+    expect(await within(box).findByRole('alert')).toBeTruthy()
+    expect(typed.value).toBe('wibble cake')
     cleanup()
 
-    // A day with extras: each with its time and reason, and the line that says what it means.
+    // A day with extras: their foods and calories, and the line that says what it means.
     const eaten = show(() => ({
       ...data(),
       extras: [
-        { id: 'x1', food: 'Zorbulon cookies (2)', reason: 'bored', time: '20:14' },
-        { id: 'x2', food: 'Frobnut bar', reason: null, time: null },
+        {
+          ...extra('x1', '2 zorbulon cookies and a fizz'),
+          reason: 'bored' as const,
+          time: '20:14',
+          kcal: 540,
+          foods: [
+            { name: 'zorbulon cookie', amount: 2, kcalEach: 200 },
+            { name: 'fizz', amount: 1, kcalEach: 140 },
+          ],
+        },
+        extra('x2', 'Frobnut bar'),
       ],
     }))
     const list = await screen.findByRole('region', { name: 'Extra food' })
-    expect(within(list).getByText('Zorbulon cookies (2)')).toBeTruthy()
-    expect(within(list).getByText(reads('20:14 · Bored'))).toBeTruthy()
+    expect(within(list).getByText('2 × zorbulon cookie, fizz')).toBeTruthy()
+    expect(within(list).getByText(reads('about 540 cal'))).toBeTruthy()
+    expect(within(list).getByText('20:14 · Bored')).toBeTruthy()
+    // One with no estimate keeps the owner's words, and can be asked about again.
+    expect(within(list).getByRole('button', { name: 'Estimate Frobnut bar' })).toBeTruthy()
     expect(within(list).getByText('Wednesday counts as a fail day when it ends')).toBeTruthy()
+    fireEvent.click(within(list).getByRole('button', { name: 'Cheat meal: Frobnut bar' }))
+    await waitFor(() => {
+      expect(inputs(eaten, 'meal.mark_cheat')).toEqual([{ id: 'x2', cheat: true }])
+    })
     fireEvent.click(within(list).getByRole('button', { name: 'Remove Frobnut bar' }))
     await waitFor(() => {
       expect(inputs(eaten, 'meal.remove_extra')).toEqual([{ id: 'x2' }])

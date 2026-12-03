@@ -157,9 +157,12 @@ describe('ending a day (v0.1’s End-Day)', () => {
 
   it('counts the streak back from the day before the one in progress', () => {
     const days = new Set(['2026-03-02', '2026-03-03', '2026-02-28'])
-    expect(streak(days, '2026-03-02', 'Wed')).toBe(2)
-    expect(streak(days, '2026-03-02', 'Tue')).toBe(1)
-    expect(streak(days, '2026-03-02', 'Fri')).toBe(0)
+    const none = new Set<string>()
+    expect(streak(days, none, '2026-03-02', 'Wed')).toBe(2)
+    expect(streak(days, none, '2026-03-02', 'Tue')).toBe(1)
+    expect(streak(days, none, '2026-03-02', 'Fri')).toBe(0)
+    // A cheat meal's day is stepped over: it adds nothing and ends nothing.
+    expect(streak(days, new Set(['2026-03-01', '2026-03-04']), '2026-03-02', 'Thu')).toBe(3)
   })
 
   it('finds the first item due today containing the words, as v0.1’s check does', () => {

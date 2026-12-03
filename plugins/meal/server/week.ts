@@ -83,12 +83,20 @@ export const optionalForPerfect = (e: Entry): boolean => /optional/i.test(`${e.g
 /** v0.1's history marks an item optional by its own text. */
 export const optionalItem = (text: string): boolean => /optional/i.test(text)
 
-/** The streak: perfect days in a row, back from the day before the one in progress. */
-export function streak(perfect: ReadonlySet<string>, week: string, cur: Day): number {
+/**
+ * The streak: perfect days in a row, back from the day before the one in progress. A day a cheat
+ * meal `excused` is stepped over: it adds nothing and ends nothing.
+ */
+export function streak(
+  perfect: ReadonlySet<string>,
+  excused: ReadonlySet<string>,
+  week: string,
+  cur: Day,
+): number {
   let d = addDays(dayDate(week, cur), -1)
   let n = 0
-  while (perfect.has(d)) {
-    n++
+  while (perfect.has(d) || excused.has(d)) {
+    if (perfect.has(d)) n++
     d = addDays(d, -1)
   }
   return n
@@ -169,6 +177,8 @@ export interface RecordExtra {
   reason: string | null
   /** The owner's local time, as the record's checkedAt is written; null when not known. */
   at: string | null
+  /** The allowed cheat meal, which doesn't make the day a fail day; left out on any other. */
+  cheat?: true
 }
 
 export interface DayRecord {
@@ -181,8 +191,8 @@ export interface DayRecord {
   missed: string[]
   trained: string[]
   /**
-   * The day was a fail day: the owner counted it as one, or it had extra food. Left out on any
-   * other day, as v0.1's lines are.
+   * The day was a fail day: the owner counted it as one, or it had extra food that wasn't a
+   * cheat meal. Left out on any other day, as v0.1's lines are.
    */
   failed?: true
   /** The extra food logged that day; left out with none. */

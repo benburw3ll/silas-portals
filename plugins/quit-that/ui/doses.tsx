@@ -168,7 +168,7 @@ function FigureField({
   )
 }
 
-/** ✅ Log it, ✏ Change and ✖ Cancel for one waiting dose; ✏ opens its figure. */
+/** ✅ Log it (or Look again), ✏ Change and ✖ Cancel for one waiting dose; ✏ opens its figure. */
 function Answers({
   label,
   unit,
@@ -176,6 +176,7 @@ function Answers({
   needsSize,
   busy,
   onAnswer,
+  onAgain,
 }: {
   label: string
   unit: string | null
@@ -184,11 +185,18 @@ function Answers({
   needsSize: boolean
   busy: boolean
   onAnswer: (answer: 'log' | 'cancel', own?: { dose: number; size: number | null }) => void
+  /** Looks a failed one up again; left out for any other. */
+  onAgain?: () => void
 }) {
   const [changing, setChanging] = useState(false)
   return (
     <>
       <div style={row}>
+        {onAgain !== undefined && (
+          <Button disabled={busy} onClick={onAgain}>
+            Look again
+          </Button>
+        )}
         {found && (
           <Button
             disabled={busy}
@@ -450,7 +458,7 @@ export function SomethingElse({
 /** Why a lookup found nothing, in words, from its reason code. */
 function failedWords(w: WaitingItem): string {
   if (w.reason === 'caps') return `${w.product} wasn’t looked up: an AI cap is reached.`
-  if (w.reason === 'blocked' || w.reason === 'stopped') {
+  if (w.reason === 'blocked' || w.reason === 'stopped' || w.reason === 'bad_reply') {
     return `The lookup for ${w.product} stopped.`
   }
   return `No figure found for ${w.product}.`
@@ -465,9 +473,14 @@ function WaitingBlock({ item, unit }: { item: WaitingItem; unit: string | null }
     return <p style={muted}>Looking up {item.product}…</p>
   }
   if (item.status !== 'found' && item.status !== 'failed') return null
-  // Answered once: the block goes when the dashboard reads again.
-  if (settle.isSuccess) return <p style={muted}>{settle.data.message}</p>
-  const size = sizeWords(item.size, item.sizeName, item.sizeUnit)
+  // Answered once: the block goes when the dashboard reads again. One looked up again comes back
+  // with its new answer, so it asks again.
+  if (settle.isSuccess && settle.variables.answer !== 'again') {
+    return <p style={muted}>{settle.data.message}</p>
+  }
+  // With no size said, one is queued as "1 piece": the name alone says it.
+  const plain = item.size === 1 && item.sizeUnit === 'piece' && item.sizeName === null
+  const size = plain ? '' : sizeWords(item.size, item.sizeName, item.sizeUnit)
   const many = item.uses > 1 ? `${String(item.uses)} × ` : ''
   const figure =
     item.dose !== null
@@ -482,7 +495,7 @@ function WaitingBlock({ item, unit }: { item: WaitingItem; unit: string | null }
   const url = item.source?.url.startsWith('https://') === true ? item.source.url : null
   const at = clockWithDay(item.at, timeZone, new Date())
   return (
-    <div role="group" aria-label={`Waiting: ${label}`} style={{ margin: '4px 0' }}>
+    <div role="group" aria-label={`Waiting: ${label}`} style={{ margin: '6px 0', fontSize: 13 }}>
       {item.status === 'found' ? (
         <p style={{ ...row, margin: '2px 0' }}>
           <span>
@@ -513,6 +526,13 @@ function WaitingBlock({ item, unit }: { item: WaitingItem; unit: string | null }
         found={item.status === 'found' && figure !== null}
         needsSize={item.size === null && item.sizeName === null}
         busy={settle.isPending}
+        {...(item.status === 'failed'
+          ? {
+              onAgain: () => {
+                settle.mutate({ lookup: item.id, answer: 'again' })
+              },
+            }
+          : {})}
         onAnswer={(answer, own) => {
           settle.mutate({
             lookup: item.id,

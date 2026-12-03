@@ -6,6 +6,7 @@ import type { PluginContext } from '@silas/sdk'
 import { z } from 'zod'
 import { DAYS, type Extra, type Recent } from '../contract.ts'
 import { isRestName } from '../muscles.ts'
+import { offPlanWeeks } from './extras.ts'
 import { historyStats } from './stats.ts'
 import { addDays, mondayOf, optionalForPerfect, weekdayOf, type Entry, type Tick } from './week.ts'
 
@@ -164,6 +165,8 @@ export function recentOf(input: {
   whoop: ReadonlyMap<string, WhoopDay> | null
   /** The extra food logged over the four weeks, by meal day (meal_extras). */
   extras?: ReadonlyMap<string, readonly Extra[]>
+  /** The days a cheat meal excuses, which the best run steps over. */
+  excused?: ReadonlySet<string>
 }): Recent {
   const { today } = input
   const first = recentFrom(today)
@@ -218,7 +221,7 @@ export function recentOf(input: {
     return { date, day, state, done: r.doneCount, due: r.dueCount, ...kept } as const
   })
   // The records only: a day whose training was put right without one is no logged day here.
-  const stats = historyStats(input.records, first, addDays(today, -1))
+  const stats = historyStats(input.records, first, addDays(today, -1), input.excused)
   // From the weekdays' counts, which hold every day's non-optional items: `items` is cut at 60
   // and to the tool result's size, so a long plan's oldest items would drop out of the share.
   const due = stats.weekdays.reduce((n, w) => n + w.due, 0)
@@ -228,6 +231,12 @@ export function recentOf(input: {
     days,
     weightUnit: input.weighIns?.unit ?? null,
     training: trainingOf(days, input.split),
+    weeks: offPlanWeeks(
+      first,
+      today,
+      days.flatMap((d) => d.extras.map((e) => ({ day: d.date, cheat: e.cheat, kcal: e.kcal }))),
+      input.weighIns?.byDate ?? null,
+    ),
     perfectDays: stats.perfectDays,
     bestStreak: stats.bestStreak,
     donePct: due === 0 ? null : Math.round((done / due) * 100),

@@ -8,7 +8,7 @@
 // 340 px frame sets the width; colours are the design system's tokens, and a colour says a state,
 // never a product. The pieces are shared with the portal's page (board.tsx).
 import { useCore, useLatest, useQuery } from '@silas/sdk/react'
-import { Button, RangePicker, shortDate, Toggle } from '@silas/ui'
+import { Button, RangePicker, shortDate, Toggle, useWidgetPage } from '@silas/ui'
 import { useEffect, useState, type CSSProperties, type ReactNode, type SVGProps } from 'react'
 import type { z } from 'zod'
 import { dashboard, series, updated, type Series } from '../contract.ts'
@@ -37,6 +37,8 @@ const numberFace: CSSProperties = {
 
 /** The chart's drawing box; the SVG scales it to the frame's width. */
 const W = 300
+/** The box in the console's pane, which is about this wide, so its text isn't scaled up. */
+const PANE_W = 520
 const H = 100
 const LEFT = 18
 const BOTTOM = 12
@@ -185,6 +187,8 @@ export function HabitGraphs({
 export function Graphs({ habit, onClose }: { habit: HabitName; onClose: () => void }) {
   const [range, setRange] = useState<Range>('30 days')
   const [compare, setCompare] = useState(false)
+  // Only the console's pane can grow: a widget's own window is the narrow ring.
+  const w = useWidgetPage().popOut === undefined ? W : PANE_W
   const days = rangeDays(range)
   const q = useQuery(series, { habit: habit.id, days }, { refreshOn: [updated] })
   const s = q.data
@@ -198,13 +202,13 @@ export function Graphs({ habit, onClose }: { habit: HabitName; onClose: () => vo
       {s === undefined ? (
         q.error === null && <p style={muted}>Loading…</p>
       ) : (
-        <HabitGraphs habit={habit} data={s} />
+        <HabitGraphs habit={habit} data={s} w={w} />
       )}
       <label style={{ ...row, ...muted }}>
         <Toggle checked={compare} onChange={setCompare} label="Compare habits" />
         Compare habits
       </label>
-      {compare && <Compare days={days} />}
+      {compare && <Compare days={days} w={w} />}
     </section>
   )
 }
@@ -232,6 +236,76 @@ export function summary(s: SeriesData, unit: string | null = null): string {
 /** A day's bar tone, as the row's 14 bars have it: its total against the limit. */
 const toneOf = (d: SeriesDay, today: boolean) =>
   today ? 'info' : d.limit === null ? 'neutral' : (d.total ?? 0) > d.limit ? 'bad' : 'good'
+
+const strip: CSSProperties = {
+  display: 'block',
+  width: '100%',
+  margin: '8px 0',
+  padding: 0,
+  border: 'none',
+  background: 'none',
+  color: 'inherit',
+  font: 'inherit',
+  textAlign: 'left',
+  cursor: 'pointer',
+}
+const STRIP_H = 48
+/** The fewest days it draws: a new habit's few bars keep their width. */
+const STRIP_DAYS = 14
+
+/**
+ * The card's chart and its way into the graphs, in one: up to the last 30 days as bars across the
+ * card, the whole chart a button, with the rows' own "›". The days before the habit are left out,
+ * and nothing is drawn until there are two days to compare.
+ */
+export function GraphStrip({ habit, onOpen }: { habit: HabitName; onOpen: () => void }) {
+  const q = useQuery(series, { habit: habit.id, days: 30 }, { refreshOn: [updated] })
+  const all = q.data?.days ?? []
+  const tracked = all.filter((d) => d.had !== null)
+  // A day at or under a limit says something at 0; a habit tracked only says nothing until a use.
+  if (tracked.length < 2 || !tracked.some((d) => (d.had ?? 0) > 0 || d.limit !== null)) return null
+  const days = all.slice(-Math.max(STRIP_DAYS, tracked.length))
+  const unit = unitOfHabit(habit)
+  const valueOf = (d: SeriesDay) => (unit === null ? d.total : d.amount) ?? 0
+  const top = Math.max(1, ...days.map(valueOf))
+  return (
+    <button type="button" aria-label={`Graphs for ${habit.name}`} style={strip} onClick={onOpen}>
+      <span
+        data-testid="graph-strip"
+        style={{
+          display: 'flex',
+          alignItems: 'flex-end',
+          justifyContent: 'space-between',
+          gap: 2,
+          height: STRIP_H,
+        }}
+      >
+        {days.map((d, i) => {
+          const tone = d.had === null ? null : toneOf(d, i === days.length - 1)
+          return (
+            <span
+              key={d.day}
+              data-bar={tone ?? 'empty'}
+              style={{
+                flex: 1,
+                maxWidth: 12,
+                height: Math.max(3, Math.round((valueOf(d) / top) * STRIP_H)),
+                borderRadius: 2,
+                background: tone === null ? 'var(--wb-track)' : `var(--wb-tone-${tone})`,
+              }}
+            />
+          )
+        })}
+      </span>
+      <span style={{ ...row, ...muted, justifyContent: 'space-between' }}>
+        <span>Last {days.length} days</span>
+        <span aria-hidden style={{ fontSize: 13 }}>
+          ›
+        </span>
+      </span>
+    </button>
+  )
+}
 
 /** A habit's chart props: `w` is the drawing box's width (300 in the ring, wider on the page). */
 interface ChartProps {
