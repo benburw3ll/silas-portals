@@ -84,6 +84,8 @@ export const training = sqliteTable('meal_training', {
  */
 export const failDays = sqliteTable('meal_fail_days', {
   date: text('date').primaryKey(),
+  /** Extra food made it one, so a cheat meal can undo it; false when the owner marked the day. */
+  byExtras: integer('by_extras', { mode: 'boolean' }).notNull().default(true),
   /** UTC. */
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),

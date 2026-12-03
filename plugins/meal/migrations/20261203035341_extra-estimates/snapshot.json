@@ -1,7 +1,7 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "74df8d95-3971-4906-95e7-92e77446f46f",
+  "id": "34c1c80e-788a-44b6-8bed-0424bc784ab6",
   "prevIds": [
     "472fa680-9a45-4fee-a110-e8c85d24c291"
   ],
@@ -175,6 +175,16 @@
       "notNull": false,
       "autoincrement": false,
       "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "meal_fail_days",
+      "name": "by_extras",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "true",
       "generated": null,
       "entityType": "columns"
     },

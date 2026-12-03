@@ -210,21 +210,23 @@ export function Extras(props: {
           ))}
         </ul>
       )}
-      {(props.extras.length > 0 || (props.cheatDay && !props.failed)) && (
-        <p
-          style={{
-            ...label,
-            color: against && !props.failed ? WARN : MUTED,
-            margin: '8px 2px 0',
-          }}
-        >
-          {props.failed
-            ? `${day} is a fail day`
-            : against
-              ? `${day} counts as a fail day when it ends`
-              : `A cheat meal doesn't count against ${day}`}
-        </p>
-      )}
+      {/* Nothing on an ended day whose fail day the owner took back. */}
+      {(props.extras.length > 0 || (props.cheatDay && !props.failed)) &&
+        (props.failed || props.today || !against) && (
+          <p
+            style={{
+              ...label,
+              color: against && !props.failed ? WARN : MUTED,
+              margin: '8px 2px 0',
+            }}
+          >
+            {props.failed
+              ? `${day} is a fail day`
+              : against
+                ? `${day} counts as a fail day when it ends`
+                : `A cheat meal doesn't count against ${day}`}
+          </p>
+        )}
       {error !== null && (
         <p role="alert" style={{ ...label, color: WARN, margin: '8px 2px 0' }}>
           {error.message}

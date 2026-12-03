@@ -108,7 +108,7 @@ import {
 import { met, nudgeText } from './remind.ts'
 import { checks, extras, failDays, history, perfect, state, training } from './schema.ts'
 import { recentFrom, recentOf, weighInsOf, whoopDaysOf } from './recent.ts'
-import { historyStats } from './stats.ts'
+import { historyStats, MAX_STATS_CHARS } from './stats.ts'
 import {
   isRest,
   pastTime,
@@ -681,7 +681,7 @@ export function mealPlugin() {
       const mark = failed
         ? ctx.db
             .insert(failDays)
-            .values({ date, createdAt: at, updatedAt: at })
+            .values({ date, byExtras: false, createdAt: at, updatedAt: at })
             .onConflictDoNothing()
         : ctx.db.delete(failDays).where(eq(failDays.date, date))
       // The day's last record, as History and the stats read it (a day ended twice has two).
@@ -1158,7 +1158,7 @@ export function mealPlugin() {
   /**
    * Turns an extra into a cheat meal, or back (meal.mark_cheat). On the day in progress that
    * decides how it ends; a day already ended stops being a fail day once no extra food that
-   * counts is left on it, and is one again when there is.
+   * counts is left on it, unless the owner marked the day, and is one again when there is.
    */
   async function setCheat(
     ctx: PluginContext,
@@ -1181,7 +1181,8 @@ export function mealPlugin() {
     const rows = (await extrasOn(ctx, date)).map((r) => (r.id === id ? { ...r, cheat } : r))
     const against = counting(rows).length > 0
     const past = date < today
-    const failed = past ? against : was
+    const [mark] = await ctx.db.select().from(failDays).where(eq(failDays.date, date))
+    const failed = !past ? was : cheat ? was && (against || mark?.byExtras === false) : true
     if (past) await ctx.db.batch([write, ...(await endedWrites(ctx, date, rows, was, failed))])
     else await write
     if (failed !== was) ctx.emit(dayFailed, { date, day: weekdayOf(date), failed, at })
@@ -1579,7 +1580,7 @@ export function mealPlugin() {
         const weighIns = await weighInsOf(ctx, weeksFrom, today)
         const inWeeks = await extrasBetween(ctx, weeksFrom, today)
         ctx.log.info({ days, extras: rows.length }, 'extra food read')
-        return {
+        const out = {
           ok: true,
           today,
           days,
@@ -1600,6 +1601,13 @@ export function mealPlugin() {
             }),
           more: Math.max(0, rows.length - EXTRAS_MAX_LISTED),
         }
+        // Long entries could overflow the tool result, which would cut the newest weeks: the
+        // oldest entries go first.
+        while (JSON.stringify(out).length > MAX_STATS_CHARS && out.extras.length > 0) {
+          out.extras.pop()
+          out.more++
+        }
+        return out
       }),
 
       implement(ask, async ({ question }, ctx) => {

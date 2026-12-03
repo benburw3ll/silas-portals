@@ -339,6 +339,13 @@ describe('the cheat meal', () => {
     })
     expect(await s.run('meal.mark_cheat', { id, cheat: false })).toMatchObject({ failed: true })
     expect((await s.db.select().from(failDays)).map((r) => r.date)).toEqual(['2026-03-02'])
+    // A day the owner marked stays a fail day, and one they took back stays taken back.
+    await s.run('meal.fail_day', { failed: false, date: '2026-03-02' })
+    await s.add({ food: 'Frobnut bar', date: '2026-03-02', cheat: true })
+    expect(await s.run('meal.mark_cheat', { id, cheat: true })).toMatchObject({ failed: false })
+    await s.run('meal.fail_day', { failed: true, date: '2026-03-02' })
+    await s.run('meal.mark_cheat', { id, cheat: false })
+    expect(await s.run('meal.mark_cheat', { id, cheat: true })).toMatchObject({ failed: true })
   })
 })
 

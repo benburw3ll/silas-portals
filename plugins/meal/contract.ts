@@ -534,7 +534,7 @@ export const markCheat = defineAction({
   name: 'meal.mark_cheat',
   label: 'Count extra food as a cheat meal',
   description:
-    'Meal plan: turn an extra food already logged into the cheat meal (cheat true), or a cheat meal back into extra food (cheat false), by its id as meal_today or meal_extras gives it (call one of them first). A cheat meal is allowed and never makes its day a fail day, so a day already ended stops being a fail day once no other extra food is left on it; turned back, it is one again. Use for "that pizza was my cheat meal", "the burger wasn\'t a cheat meal, count it".',
+    'Meal plan: turn an extra food already logged into the cheat meal (cheat true), or a cheat meal back into extra food (cheat false), by its id as meal_today or meal_extras gives it (call one of them first). A cheat meal is allowed and never makes its day a fail day, so a day already ended stops being a fail day once no other extra food is left on it, unless the owner marked the day a fail day; turned back, it is one again. Use for "that pizza was my cheat meal", "the burger wasn\'t a cheat meal, count it".',
   input: z.object({
     id: z.string().min(1).max(64).describe("The extra's id, as meal_today or meal_extras gives it"),
     cheat: z.boolean().describe('true for a cheat meal, false for extra food'),
