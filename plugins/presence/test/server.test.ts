@@ -262,6 +262,10 @@ describe('the Presence portal', () => {
       'presence.forget',
       'presence.setPaused',
       'presence.setSettings',
+      'presence.searchStart',
+      'presence.searchStatus',
+      'presence.searchKeep',
+      'presence.removeDevice',
     ]) {
       const action = plugin.actions.find((a) => a.contract.name === name)
       expect(action?.contract.automatable, name).toBe(false)

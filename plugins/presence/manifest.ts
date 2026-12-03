@@ -96,6 +96,12 @@ export const manifest = defineManifest({
       'presence.setPaused': 'never',
       'presence.setSettings': 'never',
       'presence.forget': 'never',
+      // The search for the phone and the named devices (ADR-0086 decision 2): the owner's alone,
+      // in the body. No other caller learns what is on the home network.
+      'presence.searchStart': 'never',
+      'presence.searchStatus': 'never',
+      'presence.searchKeep': 'never',
+      'presence.removeDevice': 'never',
       // The places are the owner's settings (ADR-0036 decision 5): no other caller reads them.
       'presence.places': 'never',
       'presence.savePlace': 'never',

@@ -23,6 +23,8 @@ describe('the Presence sense', () => {
       ['presence.kept', {}],
       ['presence.places', {}],
       ['presence.savePlace', { label: 'Place A', lat: 0, lon: 0 }],
+      // The search for the phone (#1405); a start isn't pressed here, so nothing sweeps.
+      ['presence.searchStatus', {}],
     ]
     const others: Caller[] = [
       { kind: 'automation', id: 'auto-test' },
@@ -56,6 +58,18 @@ describe('the Presence sense', () => {
         cause: freshCause('http'),
       })
       expect(outcome, caller.kind).toMatchObject({ ok: false, error: 'not_allowed' })
+      // Nor may another caller name or remove a device that means home.
+      for (const name of ['presence.searchKeep', 'presence.removeDevice']) {
+        const named = await t.host.call(
+          name,
+          { id: 'Phone' },
+          { caller, cause: freshCause('http') },
+        )
+        expect(named, `${name} from ${caller.kind}`).toMatchObject({
+          ok: false,
+          error: 'not_allowed',
+        })
+      }
     }
     // Silas never gets it as a tool, and its may is never.
     expect(t.host.action('presence.playSound')?.contract.tool).toBe(false)
