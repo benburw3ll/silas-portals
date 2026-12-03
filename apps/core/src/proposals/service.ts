@@ -39,6 +39,7 @@ export const PROPOSAL_ERRORS = [
   'too_many_pending',
   'daily_limit',
   'duplicate',
+  'declined_before',
   'unknown_proposal',
   'not_pending',
   'expired',
@@ -50,6 +51,7 @@ const MESSAGES: Record<ProposalErrorCode, string> = {
   too_many_pending: `There are already ${String(MAX_PENDING)} proposals waiting.`,
   daily_limit: `Silas has made ${String(MAX_FROM_SILAS_PER_DAY)} proposals today already.`,
   duplicate: 'The same proposal is already waiting.',
+  declined_before: "The owner declined this one before: don't suggest it again.",
   unknown_proposal: 'No such proposal.',
   not_pending: 'That proposal was already decided.',
   expired: 'That proposal has expired.',
@@ -100,6 +102,14 @@ export interface ProposalKindDef {
    * through a checked tool. The pending limits still hold.
    */
   uncounted?: boolean
+  /**
+   * Declined once, never filed again (#1390): what makes two of its checked payloads the same
+   * suggestion. A new one from its source whose key equals a declined (`rejected`) one's of the
+   * same kind is refused with `declined_before`: Silas's against every source's declines, a
+   * portal's against its own only, so a portal never learns what the owner declined elsewhere.
+   * The owner's own edit is not refused. Kinds without it may be suggested again.
+   */
+  declinedKey?: (payload: unknown) => string
 }
 
 export interface ProposeInput {
@@ -181,10 +191,16 @@ export class ProposalService {
    * Stores a new pending proposal after its checks: the kind's schema, at most 20 pending, at
    * most 3 a day from Silas (the owner's day; a revision with `replaces` or an `uncounted` kind
    * doesn't count), no
-   * pending duplicate, and `replaces` naming a pending one, which it supersedes.
+   * pending duplicate, none the owner declined before (a kind with `declinedKey`), and `replaces`
+   * naming a pending one, which it supersedes.
    */
   async propose(input: ProposeInput, where: EventWhere): Promise<ProposalRow> {
-    const payload = canonicalJson(this.parse(input.kind, input.payload))
+    const parsed = this.parse(input.kind, input.payload)
+    const payload = canonicalJson(parsed)
+    // The owner's own edit in a door may say what they declined before; a source may not.
+    const keyOf =
+      where === 'hub' || where === 'telegram' ? undefined : this.#kinds.get(input.kind)?.declinedKey
+    const key = keyOf?.(parsed)
     if (this.#kinds.get(input.kind)?.coreOnly === true && where !== 'core') {
       throw new ProposalError('invalid_proposal', [
         `kind: only core files a "${input.kind}" proposal`,
@@ -263,6 +279,14 @@ export class ProposalService {
           throw new ProposalError('daily_limit')
         }
         if (tx.pendingDuplicate(input.kind, payload)) throw new ProposalError('duplicate')
+        if (
+          keyOf !== undefined &&
+          tx
+            .declined(input.kind, input.from === 'silas' ? null : input.from)
+            .some((p) => keyOf(JSON.parse(p) as unknown) === key)
+        ) {
+          throw new ProposalError('declined_before')
+        }
       },
     )
     this.#log.info({ id: row.id, kind: row.kind, state: row.state, replaces }, 'proposal made')

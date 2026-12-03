@@ -287,6 +287,85 @@ describe('the memory store (#151)', () => {
     })
   })
 
+  it('a rejected memory suggestion is not filed again with the same text', async () => {
+    const t = await testApp()
+    const fact = (text: string, portal = 'example') => ({
+      kind: 'memory',
+      from: 'silas',
+      portal,
+      title: 'Remember this about the quux',
+      why: 'The owner mentioned it in passing',
+      payload: { text, portal },
+    })
+    const code = (p: Promise<unknown>) =>
+      p.then(
+        () => 'ok',
+        (e: unknown) => (e as { code?: string }).code,
+      )
+    const declined = await t.proposals.propose(fact('Quux hums at noon'), 'silas')
+    await t.proposals.reject(declined.id, 'telegram')
+    // The same words in another case or spacing, under any portal: refused, and nothing filed.
+    expect(await code(t.proposals.propose(fact('  quux HUMS   at Noon '), 'silas'))).toBe(
+      'declined_before',
+    )
+    expect(await code(t.proposals.propose(fact('Quux hums at noon', 'general'), 'silas'))).toBe(
+      'declined_before',
+    )
+    // Another fact is filed.
+    const other = await t.proposals.propose(fact('Quux hums at dusk'), 'silas')
+    expect(other.state).toBe('pending')
+    // The owner's own edit may still say what the owner declined before.
+    const edit = { payload: { text: 'Quux hums at noon', portal: 'example' } }
+    expect(await code(t.proposals.edit(other.id, edit, 'hub'))).toBe('ok')
+    // A declined one of another kind blocks no fact, and that kind may be suggested again.
+    const rule = {
+      kind: 'rule',
+      from: 'portal:example',
+      title: 'Dim the zorbulon',
+      why: 'It glowed late again',
+      payload: { text: 'Zorbulon dims at nine.' },
+    }
+    await t.proposals.reject((await t.proposals.propose(rule, 'portal')).id, 'hub')
+    expect(await code(t.proposals.propose(fact('Zorbulon dims at nine.'), 'silas'))).toBe('ok')
+    expect(await code(t.proposals.propose(rule, 'portal'))).toBe('ok')
+    expect((await t.proposals.pending()).map((p) => JSON.parse(p.payload) as unknown)).toEqual([
+      { text: 'Quux hums at noon', portal: 'example' },
+      { text: 'Zorbulon dims at nine.', portal: 'example' },
+      { text: 'Zorbulon dims at nine.' },
+    ])
+  })
+
+  it('a portal is checked only against its own declined suggestions, never one declined elsewhere', async () => {
+    const t = await testApp()
+    await t.masters.update(examplePlugin, { memory: true })
+    const payload = { text: 'Quux hums at noon', portal: 'example' }
+    const fromPortal = () =>
+      t.host.context('example', new AbortController().signal).proposals.propose({
+        kind: 'memory',
+        title: 'Remember the quux',
+        why: 'The example heard it three noons running',
+        payload,
+      })
+    // Silas files it and the owner declines it: the portal can't tell, and its own is filed.
+    const silas = await t.proposals.propose(
+      {
+        kind: 'memory',
+        from: 'silas',
+        portal: 'example',
+        title: 'Remember the quux',
+        why: 'The owner mentioned it in passing',
+        payload,
+      },
+      'silas',
+    )
+    await t.proposals.reject(silas.id, 'hub')
+    const own = await fromPortal()
+    expect(own.state).toBe('pending')
+    // Its own, once declined, is refused for it.
+    await t.proposals.reject(own.id, 'hub')
+    await expect(fromPortal()).rejects.toMatchObject({ code: 'declined_before' })
+  })
+
   it("takes a portal's suggested fact only under itself, while its memory is on", async () => {
     const t = await testApp()
     const propose = (portal: string) =>

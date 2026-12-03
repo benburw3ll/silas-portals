@@ -2,12 +2,14 @@
 // their portal masters (#143, #144). Deterministic first: the portals' names and keywords, read
 // through one typo, and terms from the owner's data (room or habit names), matched exactly and
 // never an everyday word (#1116), in what the owner typed or, when that names none, in the
-// message they replied to. A message that names none follows the chat's last turn and what a
-// portal sent (an alert), each when under 10 minutes ago. Only a message with neither gets one
-// small Haiku call, charged to core:assistant as the feature "route". Every doubt sends all
-// portals, as before: a missing tool costs more than a few extra ones. Since ADR-0058 such a turn
-// keeps the tools of the few portals it points at loaded (`kept`) and sends the rest deferred,
-// for Claude to find by search.
+// message they replied to. A term of a portal that only knows about things (a product's name) is
+// a hint: it loads that portal only when the message names no other; beside a named portal it
+// loads nothing, and the portal stays in reach through tool search (#1388, ADR-0063). A message
+// that names none follows the chat's last turn and what a portal sent (an alert), each when
+// under 10 minutes ago. Only a message with neither gets one small Haiku call, charged to
+// core:assistant as the feature "route". Every doubt sends all portals, as before: a missing tool
+// costs more than a few extra ones. Since ADR-0058 such a turn keeps the tools of the few portals
+// it points at loaded (`kept`) and sends the rest deferred, for Claude to find by search.
 //
 // Picked once per message, before the first round, and never changed inside the tool loop. Logs
 // carry portal ids and the reason; the message and the owner's terms stay out of them.
@@ -43,9 +45,10 @@ const MAX_TERM_CHARS = 80
 /**
  * Why a message got the portals it did.
  * - `named`: its words name them (or the message it replies to does), with the chat's recent
- *   ones beside them (#1184); `hint`: its words name none, but match a term of a portal that only
- *   knows about things (a product's name), which comes with the recent ones; `recent`: it names
- *   none, and the chat's last turn, under RECENT_MS ago, named or used them.
+ *   ones beside them (#1184), and never a hinted portal (#1388); `hint`: its words name none, but
+ *   match a term of a portal that only knows about things (a product's name), which comes with
+ *   the recent ones; `recent`: it names none, and the chat's last turn, under RECENT_MS ago,
+ *   named or used them.
  * - `router` / `router-none`: the router picked some / none (core's own tools only).
  * - Every portal: `many` (more than MAX_PORTALS named), `follow-up` (it names none and follows a
  *   turn that left no portals, or too many), `few` (no more than MAX_PORTALS are on, so the
@@ -86,9 +89,15 @@ export interface Selection {
   ids: string[]
   all: boolean
   reason: SelectReason
-  /** The portals the message names (or, naming none, the message it replies to). */
+  /**
+   * The portals the message names (or, naming none, the message it replies to). Naming none, the
+   * portals its words hint at (`hint`); beside a named portal a hint is left out (#1388).
+   */
   named: string[]
-  /** How many portals what the owner typed names: the only count that may escalate (#139). */
+  /**
+   * How many portals what the owner typed names: the only count that may escalate (#139). A hint
+   * counts only where nothing is named, as only then does it load its portal (#1388).
+   */
   typed: number
   /** What the router call cost, in US dollars; 0 when there was none. */
   usd: number
@@ -291,8 +300,8 @@ export function namedPortals(
 
 /**
  * The `weak` portals a message points at by one of their terms alone (#1184), such as a product's
- * name that is also a food: a hint that loads the portal, never the only reason to leave the
- * others out. In the plugins' order.
+ * name that is also a food: a hint that loads the portal when the message names none (#1388),
+ * never the only reason to leave the others out. In the plugins' order.
  */
 export function hintedPortals(
   text: string,
@@ -336,12 +345,14 @@ export async function touchedPortals(input: SelectInput): Promise<Selection> {
   const recent = portals.map((p) => p.id).filter((id) => input.recent?.includes(id) === true)
   const inOrder = (ids: readonly string[]) =>
     portals.map((p) => p.id).filter((id) => ids.includes(id))
+  // A hint counts only where nothing is named: beside a named portal it loads nothing (#1388).
+  const hints = named.length > 0 ? [] : hinted
   const pick = (ids: string[], reason: SelectReason, usd = 0, best = ids): Selection => ({
     ids,
     all: false,
     reason,
-    named: [...new Set([...named, ...hinted])],
-    typed: typed.length + hinted.length,
+    named: [...new Set([...named, ...hints])],
+    typed: typed.length + hints.length,
     usd,
     kept: keptOf(best),
   })
@@ -356,10 +367,12 @@ export async function touchedPortals(input: SelectInput): Promise<Selection> {
     kept: keptOf(near),
   })
   if (named.length > MAX_PORTALS) return every('many', named)
-  // The named portals, then a hint's, then the chat's recent ones, up to MAX_PORTALS (#1184): a
-  // tick sent right after a portal's reply keeps that portal, whatever else its words name.
+  // The named portals, then the chat's recent ones, up to MAX_PORTALS (#1184): a tick sent right
+  // after a portal's reply keeps that portal, whatever else its words name. A hinted portal is
+  // not loaded beside them (#1388): "add oat milk to the shopping list" is To-do's, and the store
+  // that once sold oat milk stays in reach through tool search (ADR-0063).
   if (named.length > 0) {
-    const best = keptOf(named, hinted, recent)
+    const best = keptOf(named, recent)
     return pick(inOrder(best), 'named', 0, best)
   }
   // Only a hint ("oats" is also a product someone once ordered): that portal and the chat's
@@ -513,11 +526,13 @@ export const MAX_PLAN_TOOLS = 120
  * The portals of a plan turn (ADR-0049, #975): every portal that has a tool which changes
  * something, with no router call. A message that names some of them (#995) carries their read
  * tools and only the write tools of the rest; one that names none carries every tool, as before.
- * `strictTools` is how many tools get the API's strict mode (prompt.ts `MAX_STRICT_TOOLS`): past
- * it the portals the message names come first, so their tools are the strict ones; otherwise the
- * plugins' order stands and the cached prefix with it. Past `maxTools` a portal is left out
- * whole, unless the message names it. The portals it names, then the chat's `recent` ones, are
- * the ones whose tools stay loaded where the rest are deferred (`kept`, ADR-0058).
+ * `strictTools` is how many tools get the API's strict mode (prompt.ts `MAX_STRICT_TOOLS`, none
+ * since #1387): when some do and the turn carries more tools than that, the portals the message
+ * names come first, so their tools are the strict ones; otherwise the plugins' order stands and
+ * the cached prefix with it. Past `maxTools` a portal is left out whole, unless the message names
+ * it: the named ones are counted first, whatever the order. The portals it names, then the chat's
+ * `recent` ones, are the ones whose tools stay loaded where the rest are deferred (`kept`,
+ * ADR-0058).
  */
 export function planPortals(input: {
   text: string
@@ -541,15 +556,17 @@ export function planPortals(input: {
     named.length === 0 || first.has(p.id) ? p.tools : (p.writes ?? p.tools)
   const total = input.ownTools + portals.reduce((n, p) => n + carried(p), 0)
   const order =
-    total > input.strictTools
+    input.strictTools > 0 && total > input.strictTools
       ? [...portals.filter((p) => first.has(p.id)), ...portals.filter((p) => !first.has(p.id))]
       : [...portals]
   const max = input.maxTools ?? MAX_PLAN_TOOLS
   const ids: string[] = []
   const left: string[] = []
-  let count = input.ownTools
+  // The named portals always go, so their tools are counted before any other's.
+  let count = input.ownTools + portals.reduce((n, p) => n + (first.has(p.id) ? carried(p) : 0), 0)
   for (const p of order) {
-    if (first.has(p.id) || count + carried(p) <= max) {
+    if (first.has(p.id)) ids.push(p.id)
+    else if (count + carried(p) <= max) {
       ids.push(p.id)
       count += carried(p)
     } else left.push(p.id)

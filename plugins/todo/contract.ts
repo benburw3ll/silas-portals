@@ -599,9 +599,14 @@ const planDay = z.iso
 
 // ---------------------------------------------------------------------------------------------
 // Reads
+//
+// `everyday: true` marks the 20 tools a To-do turn loads in full (ADR-0085): what an ordinary day
+// asks for. Every other tool is sent deferred and found by search; `pnpm check` refuses more than
+// PORTAL_LOADED_TOOLS marks.
 
 export const board = defineAction({
   name: 'todo.board',
+  everyday: true,
   label: 'Show the list',
   description:
     "The owner's whole to-do list: areas with their colours, every open task with the day it is planned for (day null is the Backlog; carried true is one left unchecked from an earlier day), the tasks done today, the running timer, what to do next and today's blocks. Call it when the owner asks about their whole list or what they did today; for one day or the week, call todo_days.",
@@ -611,6 +616,7 @@ export const board = defineAction({
 
 export const next = defineAction({
   name: 'todo.next',
+  everyday: true,
   label: "What's next",
   description:
     "What the owner is on now (the running timer, if any) and the next one to three tasks from today's list, rotating across areas. Call it when the owner asks what to do next. An empty list means nothing is left on today: the Backlog (todo_days) may still hold tasks.",
@@ -620,6 +626,7 @@ export const next = defineAction({
 
 export const days = defineAction({
   name: 'todo.days',
+  everyday: true,
   label: 'Show a day or the week',
   description:
     'What is on a day, or on several days in a row, and the Backlog (the tasks the owner put off, on no day). Call it when the owner asks "what is on today?", "what is on Thursday?", "what does my week look like?" or "what is in my backlog?". With no input it answers today. Each task has blockMinutes, the length its timer starts with. On today, carried true marks a task left unchecked from an earlier day: say so plainly, never as a failure.',
@@ -637,6 +644,7 @@ export const days = defineAction({
 
 export const areas = defineAction({
   name: 'todo.areas',
+  everyday: true,
   label: 'List the areas',
   description:
     "The owner's to-do areas (such as Home or Work) with their colours and how many open tasks each holds.",
@@ -708,6 +716,7 @@ export const insights = defineAction({
 
 export const add = defineAction({
   name: 'todo.add',
+  everyday: true,
   label: 'Add a task',
   description:
     'Adds one task to the to-do list, in an area (the owner calls it a category), with an optional timer length, note, repeat and day. It goes on today unless a day is given; day null puts it in the Backlog. Returns the task. When an open task already has that title, nothing is added: that task comes back with already true, so tell the owner it is already on the list. Use it when the owner says to add or remember to do something. Pass the area the owner names. When they name none, read todo_areas and pass the one the task plainly belongs in ("water the tomatoes" is Garden); only when none plainly fits, leave it out and the task goes in "Other". Never ask which. When the owner says they are starting on something now, call todo_start instead.',
@@ -741,6 +750,7 @@ export const add = defineAction({
 
 export const addMany = defineAction({
   name: 'todo.addMany',
+  everyday: true,
   label: 'Add tasks',
   description:
     'Adds several tasks at once, such as a list the owner dictates or the ones picked from a photo, on today unless a day is given (null is the Backlog). A title that an open task already has is not added again. Returns the tasks added, and in already the open tasks that were on the list before.',
@@ -770,6 +780,7 @@ export const addMany = defineAction({
 
 export const update = defineAction({
   name: 'todo.update',
+  everyday: true,
   label: 'Change a task',
   description:
     "Changes a task's title, area, block length, note, repeat or day. Returns the task. Find the id with todo_board or todo_days first. To only move it to a day or the Backlog, todo_plan is enough.",
@@ -802,6 +813,7 @@ export const update = defineAction({
 
 export const done = defineAction({
   name: 'todo.done',
+  everyday: true,
   label: 'Mark done',
   description:
     'Marks a task done, by id or by its title (and ends its timer if one runs). A repeating chore comes back after its interval. Returns the task and, for a repeat, its next one.',
@@ -820,6 +832,7 @@ export const done = defineAction({
 
 export const reopen = defineAction({
   name: 'todo.reopen',
+  everyday: true,
   label: 'Put it back',
   description: 'Puts a task that was marked done, or dropped, back on the list, open.',
   input: z.object({ id: taskId }),
@@ -829,6 +842,7 @@ export const reopen = defineAction({
 
 export const plan = defineAction({
   name: 'todo.plan',
+  everyday: true,
   // The old "Not today" (a task resting until a day) is the same move: it is planned for that day.
   aliases: ['todo.snooze'],
   label: 'Move to a day',
@@ -846,6 +860,7 @@ export const SETTLE_CHOICES = ['keep', 'backlog'] as const
 
 export const settle = defineAction({
   name: 'todo.settle',
+  everyday: true,
   label: 'Settle carried tasks',
   description:
     'Settles the tasks carried over from earlier days in one step: keep moves them to today, backlog puts them in the Backlog. Every carried task when no ids are given. Use it only when the owner says what to do with them ("keep them all", "backlog the rest"); to cancel one, call todo_remove on it. Returns how many were settled.',
@@ -864,6 +879,7 @@ export const settle = defineAction({
 
 export const skip = defineAction({
   name: 'todo.skip',
+  everyday: true,
   label: 'Skip for now',
   description:
     '"Not now": sends a task to the back of today\'s order for the rest of the day and returns the next pick. Nothing else changes: it stays on its day. To move it off today, call todo_plan.',
@@ -874,6 +890,7 @@ export const skip = defineAction({
 
 export const remove = defineAction({
   name: 'todo.remove',
+  everyday: true,
   label: 'Drop a task',
   description:
     'Takes an open task off the list without doing it. It is kept in the history as dropped, and todo_reopen puts it back. On a task that is already done or dropped, it deletes it from the history for good.',
@@ -978,6 +995,7 @@ export const renameRoom = defineAction({
 
 export const start = defineAction({
   name: 'todo.start',
+  everyday: true,
   label: 'Start a timer',
   description:
     'Starts the timer on a task, on any day or in the Backlog: by id, by its title (one is added on today if no open task has it), or on the next pick from today\'s list when neither is given. When the owner says they are starting something now ("going to sweep the porch", "starting the laundry"), call it with that as the title and untimed true, plus its area: the one they named, else the one from todo_areas it plainly belongs in, else none (it then goes in "Other"; never ask which): it counts up until they say they are done, and then todo_stop with outcome done marks it done and keeps the time. Pass minutes instead only when they give a length ("sort the mail for 15 minutes"). A running block ends first, as switched. Returns the block.',
@@ -1020,6 +1038,7 @@ export const takeBreak = defineAction({
 
 export const stop = defineAction({
   name: 'todo.stop',
+  everyday: true,
   label: 'Stop the timer',
   description:
     'Ends the running timer: "done" also marks its task done, "switched" moves on, "stopped" just stops. When the owner says they are done or finished with what they started ("done", "finished sweeping"), call it with outcome done: the task is marked done and its minutes are kept in the history. Returns the block (startedAt to endedAt is how long it took) and the next pick; ended is null when no timer was running.',
@@ -1046,6 +1065,7 @@ export const extend = defineAction({
 
 export const pause = defineAction({
   name: 'todo.pause',
+  everyday: true,
   label: 'Pause the timer',
   description:
     'Pauses the running timer ("pause", "hold the timer"): the time left is held, no time\'s-up is sent and the pause is not counted, until todo_resume. Returns the block.',
@@ -1056,6 +1076,7 @@ export const pause = defineAction({
 
 export const resume = defineAction({
   name: 'todo.resume',
+  everyday: true,
   label: 'Resume the timer',
   description:
     'Resumes a paused timer ("resume", "unpause", "back to it") with the time it had left. Never todo_start for that: it would begin a new block. Returns the block.',
@@ -1151,6 +1172,7 @@ const shopRef = {
 
 export const shopping = defineAction({
   name: 'todo.shopping',
+  everyday: true,
   label: 'Show the shopping list',
   description:
     "The owner's shopping list: the things to buy, oldest first, with how many, and the last 20 bought, newest first. Call it when the owner asks what is on their shopping list or what they need to buy. Things to buy are never tasks.",
@@ -1160,6 +1182,7 @@ export const shopping = defineAction({
 
 export const shopAdd = defineAction({
   name: 'todo.shopAdd',
+  everyday: true,
   label: 'Add to the shopping list',
   description:
     'Adds things to the shopping list, several at once: "add milk and two cartons of eggs to the shopping list" is one call with milk and eggs (quantity 2). A thing already on the list gets its quantity added instead of a second line. Returns the lines added or grown. Use it for things to buy, never todo_add.',
@@ -1196,6 +1219,7 @@ export const shopAdd = defineAction({
 
 export const shopBought = defineAction({
   name: 'todo.shopBought',
+  everyday: true,
   label: 'Tick it bought',
   description:
     'Ticks a shopping line bought, by id or by name; bought false puts a bought line back on the list. Returns the line, and left: how many lines are still to buy after the change, so say that number rather than guessing whether the list is clear.',

@@ -30,6 +30,7 @@ import type { PluginHost } from '../plugins/host.ts'
 import { PortalStatuses } from '../plugins/status.ts'
 import { clockTime, dayKey } from '../time.ts'
 import type { AlbumSender, PhotoSender } from './chat-photo.ts'
+import { everydayCut } from './budget.ts'
 import { endedEarly, runTurn, type HeldCall, type TurnResult } from './loop.ts'
 import type { ChatMemory } from './memory.ts'
 import { noteLine, withNotes, type SentNote } from './notes.ts'
@@ -89,7 +90,10 @@ export interface ToolCounts {
   loaded: number
   /** Those sent deferred, for Claude to find by search; with the fallback, those left out. */
   deferred: number
-  /** The portals they belong to, by id, in the list's order. */
+  /**
+   * The portals they belong to, by id, in the list's order: a loaded portal past its everyday
+   * tools too (ADR-0085).
+   */
   deferredPortals: string[]
   /**
    * `search`: deferred beside the search tool. `reads-only`: the fallback, their portals carry
@@ -121,7 +125,10 @@ export function toolCounts(groups: readonly ToolGroup[], tools: readonly SentToo
     deferred: later + leftOut,
     deferredPortals: groups
       .filter(
-        (g) => g.writesOff !== undefined || (g.deferred === true && offeredTools([g]).length > 0),
+        (g) =>
+          g.writesOff !== undefined ||
+          (g.deferred === true && offeredTools([g]).length > 0) ||
+          (g.more?.length ?? 0) > 0,
       )
       .map((g) => g.key),
     how: later > 0 ? 'search' : leftOut > 0 ? 'reads-only' : null,
@@ -587,7 +594,8 @@ export class Assistant {
    * the tools of the few portals it points at loaded (`picked.kept`) and sends every other
    * portal's deferred, beside the API's search tool (ADR-0058); where tool search is off, those
    * portals send their read tools only. A message that names its portals sends what it always
-   * did.
+   * did. Where tool search is on, a portal the turn loads that offers more than
+   * PORTAL_LOADED_TOOLS loads its everyday tools in full and sends the rest deferred (ADR-0085).
    */
   prompt(
     settings: AssistantSettings = this.store.get(),
@@ -617,14 +625,18 @@ export class Assistant {
       : wide
         ? this.#beyond(ready.map(carried), attached, picked?.kept ?? [])
         : new Set<string>()
+    // A loaded portal past PORTAL_LOADED_TOOLS sends the rest of its tools deferred (ADR-0085),
+    // only where the turn can search: in the fallback it loads whole, as before.
+    const loaded = (g: ToolGroup): ToolGroup => (this.#toolSearch ? everydayCut(g) : g)
     const all = ready.map((g) =>
       !beyond.has(g.key)
-        ? carried(g)
+        ? loaded(carried(g))
         : this.#toolSearch
           ? { ...carried(g), deferred: true }
           : this.#readsOnly(g),
     )
-    // In the picked order: the plugins' own, but for a plan turn that puts the named ones first.
+    // In the picked order: the plugins' own, but for a plan turn that puts the named ones first
+    // (only while tools are sent strict, `planPortals`).
     // A reaching turn's deferred portals come after its picked ones.
     const at = (key: string) => {
       const i = picked === null || picked.all ? -1 : picked.ids.indexOf(key)

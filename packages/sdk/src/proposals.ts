@@ -32,7 +32,8 @@ export interface ProposalReceipt {
  * in Telegram or the hub; a portal can only propose, never approve. Core records it as this
  * portal's (`from: portal:<id>`) whatever the input says. Rejects with an ActionError naming the
  * code: `invalid_proposal`, `too_many_pending` (20 in all, or 5 of this portal's), `duplicate`,
- * `daily_limit` (10 revisions a day), `unknown_proposal`, `not_pending` or `expired`.
+ * `declined_before` (a memory fact the owner declined before, #1390), `daily_limit` (10
+ * revisions a day), `unknown_proposal`, `not_pending` or `expired`.
  */
 export interface PluginProposals {
   propose(input: ProposalInput): Promise<ProposalReceipt>

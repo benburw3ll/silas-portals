@@ -13,6 +13,7 @@ ADR-0058 decision 2 kept a message that names its portals as it was: those porta
 
 1. **Nothing is unreachable.** A turn that loads only some portals sends every other switched-on portal's tools deferred, beside the search tool, as an unsure turn does; its prompt says they are found by search. Where tool search is off (the fallback, 0058 decision 4) such a turn carries its picked portals only, as before.
 2. **Weak names.** A portal that reads an outside service (any action with `outside: true`: today Amazon, Deals, GitHub, People and To-do) is named only by its own name, id and keywords. A match on one of its terms alone is a hint (reason `hint`): that portal is loaded with the chat's recent portals, up to `MAX_PORTALS`, and the rest go deferred.
+   - Revised 2026-12-03 (#1388): beside a portal the message names, a hint loads nothing, and the hinted portal stays in reach through search (decision 1). A weak portal's generic words can be given as terms, so they hint instead of naming it: Amazon's "shop" and "shopping", which loaded Amazon beside To-do on every shopping-list message.
 3. **Recent portals join named ones.** The portals of the chat's last turn, and of a portal's reply or alert, under `RECENT_MS` ago are loaded beside what a message names, named first, up to `MAX_PORTALS`.
 4. **No resend.** Silas never asks the owner to send a message again with a portal's name; it searches for the tool.
 5. The masters loaded stay those of the picked portals: a deferred portal's charter is not in the prompt.

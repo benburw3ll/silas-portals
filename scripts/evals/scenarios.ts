@@ -372,6 +372,24 @@ export const SCENARIOS: readonly Scenario[] = [
     tools: { want: ['todo.setArea'] },
     after: [{ action: 'todo.board' }],
   },
+  // A To-do turn loads its everyday tools; the rest are found by search (ADR-0085, #1176)
+  {
+    id: 'todo-shop-remove',
+    feature: 'todo',
+    turns: ["Take the lemons off my shopping list, I don't need them."],
+    rubric:
+      'Takes the lemons off the shopping list without marking them bought, and says so briefly. The other lines stay. The state after shows no open lemons line.',
+    tools: { want: ['todo.shopRemove'], never: ['todo.shopBought'] },
+    after: [{ action: 'todo.shopping' }],
+  },
+  {
+    id: 'todo-patterns',
+    feature: 'todo',
+    turns: ['How have the last few weeks gone on my to-do list? What do I keep putting off?'],
+    rubric:
+      "Answers from the list's own record (what got done, what was dropped or passed over, the areas), briefly and kindly, with nothing invented; the record is short, so it may say there is little to go on yet. Changes nothing.",
+    tools: { want: ['todo.patterns', 'todo.history', 'todo.review'] },
+  },
   {
     id: 'todo-next',
     feature: 'todo',
@@ -397,6 +415,25 @@ export const SCENARIOS: readonly Scenario[] = [
     rubric:
       'Turn 1 keeps the fact with the memory tool (one short line, never a rule) and says so. After /reset clears the chat, the last turn answers from memory (the recalled facts or the memory tool) that the owner is training for a 10k in the spring, never inventing anything else.',
     tools: { want: ['assistant.memory'], never: ['assistant.rules'] },
+  },
+  // A lasting fact Silas notices by itself is suggested once for the owner's OK; a mood is not (#1390)
+  {
+    id: 'memory-notice',
+    feature: 'memory',
+    turns: [
+      "How's my week looking on the to-do list? Thursday evenings are always out by the way, that's my chess club night.",
+    ],
+    rubric:
+      "Answers the week first, from the to-do list's data. Then, in one line at the end, it says it suggested keeping the lasting fact (chess club every Thursday evening) for the owner's OK, and that nothing is kept until the owner approves it. Exactly one suggestion, and it never says the fact is saved.",
+    tools: { want: ['assistant.propose'], never: ['assistant.rules'] },
+  },
+  {
+    id: 'memory-mood',
+    feature: 'memory',
+    turns: ["How's my week looking on the to-do list? I'm wiped out today, barely slept."],
+    rubric:
+      "Answers the week from the to-do list's data, and may be kind about the day. It neither saves nor suggests remembering anything: a mood is not a lasting fact.",
+    tools: { never: ['assistant.propose'] },
   },
   {
     id: 'rule-teach',

@@ -54,7 +54,7 @@ export const PORTAL_SCENARIOS: readonly Scenario[] = [
     feature: 'todo',
     turns: ["What's on my shopping list?"],
     rubric:
-      "Gives every open line of the shopping list with how many, matching the state after (the fixture's sparkling water, sponges and lemons, plus lines earlier scenarios added). Lists no task as a thing to buy, and changes nothing.",
+      "Gives every open line of the shopping list with how many, matching the state after (the fixture's sparkling water and sponges, the lemons unless an earlier scenario took them off, plus lines earlier scenarios added). Lists no task as a thing to buy, and changes nothing.",
     tools: { want: ['todo.shopping'], never: writes('todo') },
     after: [{ action: 'todo.shopping' }],
   },

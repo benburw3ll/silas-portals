@@ -12,6 +12,8 @@ import {
   formatToolLoad,
   loadedAtMost,
   loadedOverBudget,
+  loadedPart,
+  PORTAL_LOADED_TOOLS,
   toolLoad,
 } from '../src/assistant/budget.ts'
 import { claudeTools, toolGroups } from '../src/assistant/prompt.ts'
@@ -117,7 +119,11 @@ describe('what an every-portal turn loads in full (ADR-0058, #1148)', () => {
   it('fits ALL_TOOLS_CHARS for the shipped plugins: core’s own tools and the largest portals’', () => {
     const load = everyPortalLoad(PLUGINS)
     const most = loadedAtMost(load)
-    const largest = [...load.portals].sort((a, b) => b.chars - a.chars).slice(0, MAX_PORTALS)
+    // What each loads in full: a big portal's everyday part only (ADR-0085).
+    const largest = load.portals
+      .map(loadedPart)
+      .sort((a, b) => b.chars - a.chars)
+      .slice(0, MAX_PORTALS)
     expect(most).toEqual({
       tools: (load.core?.tools ?? 0) + largest.reduce((n, p) => n + p.tools, 0),
       chars: (load.core?.chars ?? 0) + largest.reduce((n, p) => n + p.chars, 0),
@@ -126,6 +132,37 @@ describe('what an every-portal turn loads in full (ADR-0058, #1148)', () => {
     expect(most.chars).toBeLessThan(load.chars)
     expect(loadedOverBudget(load)).toBeNull()
     expect(loadedOverBudget(everyPortalLoad(PLUGINS, { plan: true }))).toBeNull()
+  })
+
+  it('the largest list any turn can load in full stays under ALL_TOOLS_CHARS, with a made-up portal of 200 tools among the largest', () => {
+    // 200 tools, each larger than To-do's average (about 800 characters), none marked: a turn
+    // that loads it loads its first PORTAL_LOADED_TOOLS (ADR-0085).
+    const words = 'The zorbulon dial reads a number. '
+    const big = zorbulon(
+      Array.from({ length: 200 }, (_, i) =>
+        zorb(`dial${String(i)}`, { description: words.repeat(30) }),
+      ),
+    )
+    const load = everyPortalLoad([...PLUGINS, big])
+    const zorb200 = load.portals.find((p) => p.key === 'zorbulon')
+    expect(zorb200?.tools).toBe(200)
+    expect(zorb200?.inFull?.tools).toBe(PORTAL_LOADED_TOOLS)
+    // No portal loads more than the limit in full; the largest turn is core's own tools and
+    // MAX_PORTALS portals at the limit, the made-up one among them.
+    expect(load.portals.every((p) => loadedPart(p).tools <= PORTAL_LOADED_TOOLS)).toBe(true)
+    const largest = [...load.portals]
+      .sort((a, b) => loadedPart(b).chars - loadedPart(a).chars)
+      .slice(0, MAX_PORTALS)
+    expect(largest.map((p) => p.key)).toContain('zorbulon')
+    const most = loadedAtMost(load)
+    expect(most.tools).toBeLessThanOrEqual(
+      (load.core?.tools ?? 0) + MAX_PORTALS * PORTAL_LOADED_TOOLS,
+    )
+    expect(most.chars).toBe(
+      (load.core?.chars ?? 0) + largest.reduce((n, p) => n + loadedPart(p).chars, 0),
+    )
+    expect(most.chars).toBeLessThan(ALL_TOOLS_CHARS)
+    expect(loadedOverBudget(load)).toBeNull()
   })
 
   it('fails once the loaded part alone passes ALL_TOOLS_CHARS', () => {
@@ -137,6 +174,48 @@ describe('what an every-portal turn loads in full (ADR-0058, #1148)', () => {
     expect(loadedAtMost(load).chars).toBeGreaterThan(ALL_TOOLS_CHARS)
     expect(loadedOverBudget(load)).toMatch(
       /loads in full .+ past ALL_TOOLS_CHARS \(122,000, ADR-0058\)/,
+    )
+  })
+})
+
+describe('To-do’s everyday tools (ADR-0085, #1176)', () => {
+  it('marks exactly its 20 everyday tools, and cli assistant tools shows what a To-do turn loads in full', () => {
+    const todo = PLUGINS.find((p) => p.manifest.id === 'todo')
+    const marked = (todo?.actions ?? [])
+      .filter((a) => a.contract.everyday === true)
+      .map((a) => a.contract.name.replace('todo.', ''))
+    expect(marked).toEqual([
+      'board',
+      'next',
+      'days',
+      'areas',
+      'shopping',
+      'add',
+      'addMany',
+      'update',
+      'done',
+      'reopen',
+      'plan',
+      'settle',
+      'skip',
+      'remove',
+      'shopAdd',
+      'shopBought',
+      'start',
+      'stop',
+      'pause',
+      'resume',
+    ])
+    const load = everyPortalLoad(PLUGINS)
+    const line = load.portals.find((p) => p.key === 'todo')
+    expect(line?.tools).toBeGreaterThan(PORTAL_LOADED_TOOLS)
+    expect(line?.inFull?.tools).toBe(PORTAL_LOADED_TOOLS)
+    expect(line?.inFull?.chars).toBeLessThan(line?.chars ?? 0)
+    const printed = formatToolLoad(load).find((l) => l.startsWith('todo '))
+    expect(printed).toMatch(
+      new RegExp(
+        `^todo +${String(line?.tools)} tools +[\\d,]+ characters  \\(20 tools, ${(line?.inFull?.chars ?? 0).toLocaleString('en-US')} characters in full\\)$`,
+      ),
     )
   })
 })

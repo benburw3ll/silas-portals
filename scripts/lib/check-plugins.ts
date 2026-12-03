@@ -388,6 +388,7 @@ export interface LoadedPlugin {
       risk?: unknown
       label?: unknown
       mutates?: unknown
+      everyday?: unknown
     }
   }[]
 }
@@ -682,6 +683,20 @@ export function riskProblems(def: LoadedPlugin): string[] {
 }
 
 /**
+ * A portal marks at most `limit` tools `everyday` (ADR-0085, core's PORTAL_LOADED_TOOLS): past
+ * the limit a turn that loads it loads those in full and finds the rest by search, so more marks
+ * than it can load say nothing.
+ */
+export function everydayProblems(def: LoadedPlugin, limit: number): string[] {
+  const marked = (def.actions ?? []).filter(({ contract }) => contract?.everyday === true).length
+  return marked <= limit
+    ? []
+    : [
+        `${String(marked)} actions are marked everyday, past the limit of ${String(limit)} (PORTAL_LOADED_TOOLS, ADR-0085): mark only the tools an ordinary day asks for; the rest are found by search`,
+      ]
+}
+
+/**
  * A tool that changes something has a `label` (#1117): a change Silas holds waits in a list the
  * owner reads, and the label is what names it there, so no list ever shows an action's dotted
  * name. Its `describe` hook may say more per call; the label is the words without one.
@@ -803,6 +818,9 @@ export async function checkDefinition(dir: string, id: string): Promise<string[]
   problems.push(...keepFileProblems(def))
   problems.push(...riskProblems(def))
   problems.push(...labelProblems(def))
+  // Core's limit, read where core keeps it (ADR-0085).
+  const { PORTAL_LOADED_TOOLS } = await import('../../apps/core/src/assistant/budget.ts')
+  problems.push(...everydayProblems(def, PORTAL_LOADED_TOOLS))
   problems.push(...eventLabelProblems(def))
   problems.push(
     ...dataCatalogProblems(def, liveTables(await migrationSql(join(dir, 'migrations')))),

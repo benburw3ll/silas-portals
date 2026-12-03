@@ -28,11 +28,11 @@ All three end in `Assistant.ask()` in `assistant/assistant.ts`. It checks the da
 
 `touchedPortals()` in `assistant/select.ts` picks the portals a message is about, once, before the first round:
 
-1. **Named:** `namedPortals()` looks for each portal's name, id and keywords, through one typo ("ligfhts" is lights), and for terms from the owner's data, such as a room, matched exactly. A term of a portal that reads an outside service (a product's name) is only a hint (ADR-0063). The chat's portals of the last 10 minutes join what a message names. A reply takes the portals of the message it quotes (`ChatMemory.quotedFrom()`, no AI).
+1. **Named:** `namedPortals()` looks for each portal's name, id and keywords, through one typo ("ligfhts" is lights), and for terms from the owner's data, such as a room, matched exactly. A term of a portal that reads an outside service (a product's name) is only a hint (ADR-0063). A hint loads its portal only when the message names no other; beside a named portal it loads nothing, and tool search finds that portal if the turn needs it (#1388). The chat's portals of the last 10 minutes join what a message names. A reply takes the portals of the message it quotes (`ChatMemory.quotedFrom()`, no AI).
 2. **A follow-up:** naming none within 10 minutes of the last turn keeps that turn's portals.
 3. **The router:** only a message with neither gets one small call to the cheapest model (`aiRouter()`), under the AI caps.
 
-Every doubt sends all portals (more than four named, `/think`, a router that failed). Every turn loads core's tools and up to four portals' and sends the rest deferred behind the API's tool search (`sentTools()` in `assistant/prompt.ts`, ADR-0058, ADR-0063), so no portal is out of reach. A desktop prompt turn takes every portal with a tool that changes something (`planPortals()`), with no router call.
+Every doubt sends all portals (more than four named, `/think`, a router that failed). Every turn loads core's tools and up to four portals' and sends the rest deferred behind the API's tool search (`sentTools()` in `assistant/prompt.ts`, ADR-0058, ADR-0063), so no portal is out of reach. A loaded portal with more than `PORTAL_LOADED_TOOLS` (20) tools loads only the ones its contract marks `everyday` (its first 20 when it marks none), and its other tools go deferred in their place in the list; its prompt line names them after "more found by search", and a found one runs like any other (`everydayCut()` in `assistant/budget.ts`, ADR-0085). A turn with no tool search loads it whole. A desktop prompt turn takes every portal with a tool that changes something (`planPortals()`), with no router call.
 
 ## 3. Picking the model
 
@@ -44,7 +44,7 @@ It has two parts, so the part that rarely changes is cached.
 
 **The system prompt** (`buildSystem()` in `assistant/prompt.ts`) stays the same, byte for byte, while the settings and the picked portals do:
 
-- Silas's name and tone, then a line per portal with its tools ("tools not attached to this message" for one not picked).
+- Silas's name and tone, then a line per portal with its tools ("tools not attached to this message" for one not picked; a big portal's deferred tools after "more found by search", the first 40 and a count).
 - The built-in rules (`coreRules()`): never claim what a tool didn't confirm, check now instead of later, save a rule only on "from now on…", and more.
 - The owner's voice and own rules, which never override the built-in ones.
 - The picked portals' masters, each written by `renderMaster()` in `masters/masters.ts` from its charter and the owner's values (goals, tools that wait for an OK), cut by `fit()` to 1,200 characters each.
@@ -92,7 +92,7 @@ What waits runs only on the owner's press, through the plugin host, with no AI:
 
 Apart from chat memory, `TurnHistory` in `assistant/turns.ts` keeps every turn whole (ADR-0065): the words, the answer as sent, what ran and was held (inputs as gists), and the owner's Run, Cancel or Save on what it held (#1200). It is never sent to Claude; `cli assistant turns` reads it. `TurnMarks` in `assistant/marks.ts` marks the turns that look wrong, with no AI (#1201): an answer that claims a change while no write ran or waits (`claim`), a failed write the answer doesn't mention (`failure`), a portal the answer named but the message didn't carry (`not-attached`), the owner's "no" or a near repeat within two minutes of the answer (`correction`, checked before the daily limit), and a finding saved under `RECENT_MS` after a turn (`finding`). A mark's detail is a word code made, never the owner's; a mark changes nothing and sends nothing. A Claude Code session reads them with `cli assistant marks --open`, keeps its own "read up to" cursor, and never closes one on the real home: `cli assistant marks done` is the owner's.
 
-**Long-term memory** (ADR-0076) is in `apps/core/src/memory/`: facts per portal that the owner sees and edits on the hub's Memory page, recalled into a turn. "Remember …" keeps one; a fact Silas notices by himself waits as a proposal for the owner's Approve.
+**Long-term memory** (ADR-0076) is in `apps/core/src/memory/`: facts per portal that the owner sees and edits on the hub's Memory page, recalled into a turn. "Remember …" keeps one; a fact Silas notices by himself waits as a proposal for the owner's Approve. `MEMORY_PROPOSAL` in `assistant/prompt.ts` says which are worth suggesting (a lasting preference, a name, a routine, a limit; never a mood, a one-off or what a portal already stores), at most one a reply, in one line after the answer. A fact the owner declined is never filed again: the proposals service refuses the same words with `declined_before` (#1390).
 
 ## 8. What runs with no AI
 
