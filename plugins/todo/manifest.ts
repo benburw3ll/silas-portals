@@ -12,7 +12,8 @@ export const manifest = defineManifest({
   // Words besides the name that mean this portal; the owner's area names come from `terms`.
   // Never a word another portal owns (Presence has "home").
   // "going to start ..." and "done" are how the owner opens and closes an untimed block by chat.
-  // "shopping list" brings the shopping list's tools; the Amazon portal keeps "shopping" (#980).
+  // "shopping list" brings the shopping list's tools; Amazon has "shop" and "shopping" only as
+  // hints, which this keyword outweighs (#1388).
   keywords: [
     'list',
     'task',
