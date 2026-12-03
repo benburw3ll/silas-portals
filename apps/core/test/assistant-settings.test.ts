@@ -680,8 +680,9 @@ describe('the coach prompt (#144)', () => {
   it('says a plain report is logged without asking first, whatever the settings (#1144)', () => {
     const report =
       "that report is Sam asking in this message for it to be logged: log it with the portal's tool straight away"
+    // A past day's reading is replaced only when the message names that day (#1398).
     const replace =
-      'A new reading for a day that has one (a second weigh-in today, or one for yesterday) replaces it: log it, then say what it replaced.'
+      "A new reading for a day that has one (a second weigh-in today, or one for a past day Sam's message names) replaces it: log it, then say what it replaced. A report that names no day is today's, even just after midnight."
     const patches: Partial<AssistantSettings>[] = [
       {},
       { coach: { tone: 'direct' } },

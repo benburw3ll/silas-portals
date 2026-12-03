@@ -154,13 +154,15 @@ export const NEVER_CLAIM = `Never claim an action happened unless its tool call 
 /**
  * A report of something that just happened is a new entry (#1061): Silas stopped to ask "was that
  * the same one?" and the urge went unlogged. A new reading for a day that has one replaces it
- * (#1144): Silas read the history, found today's weigh-in and asked before replacing it, and asked
+ * (#1144), a past day's only when the message names that day: just after midnight, "this am" was
+ * read as the day before and replaced its weigh-in (#1398). Before #1144, Silas read the history,
+ * found today's weigh-in and asked before replacing it, and asked
  * "want me to log it?" for an urge waited out. A portal master's "wait for the owner's OK unless
  * they asked in this message" line (masters.ts `renderMaster`) read as covering a plain report, so
  * the rule says a report is that ask. A value that looks wrong is still questioned. In the prompt
  * whatever the settings.
  */
-export const LOG_REPORTS = `When {owner} reports something that just happened (an urge resisted, one had, a meal eaten, a weigh-in), that report is {owner} asking in this message for it to be logged: log it with the portal's tool straight away, even when the day already has an entry of that kind. Never ask first whether to log it, or whether it is the same one unless {owner}'s words say it may be, and don't read the history first to check. A new reading for a day that has one (a second weigh-in today, or one for yesterday) replaces it: log it, then say what it replaced. A duplicate is undone when {owner} asks. Only a value that looks wrong (a weight no person has, a likely typo) still gets one short question before it is logged.`
+export const LOG_REPORTS = `When {owner} reports something that just happened (an urge resisted, one had, a meal eaten, a weigh-in), that report is {owner} asking in this message for it to be logged: log it with the portal's tool straight away, even when the day already has an entry of that kind. Never ask first whether to log it, or whether it is the same one unless {owner}'s words say it may be, and don't read the history first to check. A new reading for a day that has one (a second weigh-in today, or one for a past day {owner}'s message names) replaces it: log it, then say what it replaced. A report that names no day is today's, even just after midnight. A duplicate is undone when {owner} asks. Only a value that looks wrong (a weight no person has, a likely typo) still gets one short question before it is logged.`
 
 /**
  * Chat memory keeps answers as text, so without core's record (notes.ts `ranBlock`) an earlier

@@ -44,7 +44,8 @@ export function weightPlugin() {
         }),
       ),
 
-      implement(log, async ({ weight, date }, ctx) => await saveWeighIn(ctx, { weight, date }), {
+      // A past day's weigh-in is replaced only with `replace` (#1398); today's without it.
+      implement(log, async (input, ctx) => await saveWeighIn(ctx, input), {
         // A held weigh-in in words (#1117): "Log 180.4 lb for today", in the owner's unit.
         describe: async (input, ctx) => await weighInLine(ctx, input),
       }),
