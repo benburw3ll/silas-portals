@@ -86,7 +86,8 @@ export class FindMyAsks {
     if (kind === 'apple-refused') return
     if (await isPaused(ctx)) return
     if (!(await ctx.secrets.has(SESSION_SECRETS[account]))) return
-    this.#errors[account] = kind
+    // `gone` is the code step's alone: on a pull it is an answer that makes no sense.
+    this.#errors[account] = kind === 'gone' ? 'bad-answer' : kind
   }
 
   /** The job: one pull of the phone's last location, when it is due. */

@@ -18,7 +18,9 @@ import { Latitude, Longitude, type AppleAccount, type ItemKey } from '../../cont
  * - `bad-answer`: its answer didn't read as the shape below;
  * - `apple-refused`: Apple refused the Apple ID, the password, the code or the session;
  * - `apple-failed`: Apple answered with something else (an outage, a limit), or not at all;
- * - `unsupported`: the pinned library can't do this yet (ADR-0084 decision 10).
+ * - `unsupported`: the pinned library can't do this yet (ADR-0084 decision 10);
+ * - `gone`: the half-done sign-in a code came for is no longer held: the helper started anew,
+ *   it waited too long, or three codes were refused. The owner starts the sign-in again.
  */
 export const HELPER_ERROR_KINDS = [
   'missing',
@@ -28,6 +30,7 @@ export const HELPER_ERROR_KINDS = [
   'apple-refused',
   'apple-failed',
   'unsupported',
+  'gone',
 ] as const
 export type HelperErrorKind = (typeof HELPER_ERROR_KINDS)[number]
 
@@ -147,7 +150,11 @@ export interface FindMyHelper {
     input: { account: AppleAccount; appleId: string; password: string },
     signal?: AbortSignal,
   ): Promise<SignInAnswer>
-  /** The second step: the code Apple sent, with the first step's `pending`. */
+  /**
+   * The second step: the code Apple sent, with the first step's `pending`. A refused code
+   * (`apple-refused`) leaves the pending held for another try, three in all; after that, and for
+   * a pending the helper no longer holds, the answer is `gone`.
+   */
   submitCode(
     input: { account: AppleAccount; pending: string; code: string },
     signal?: AbortSignal,
