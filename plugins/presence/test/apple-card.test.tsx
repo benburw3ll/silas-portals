@@ -87,7 +87,7 @@ describe('the Apple card', () => {
     sendCode(phone, '111111')
     await within(phone).findByText(/That code wasn't right/)
     sendCode(phone, '222222')
-    await within(phone).findByText(/Apple didn't answer in time/)
+    await within(phone).findByText(/Apple didn't answer\. Try again/)
     sendCode(phone, '333333')
     await within(phone).findByText('Signed in')
     // The code step carries the code alone: no password and no Apple ID.

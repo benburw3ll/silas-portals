@@ -80,7 +80,7 @@ export const FAILED: Record<SignInFailure | 'unreached', string> = {
   expired:
     'That sign-in ended: it took too long, or too many codes were wrong. Start again with the Apple ID and password.',
   no_helper: "The Find My helper isn't in this build.",
-  no_answer: "Apple didn't answer in time. Try again.",
+  no_answer: "Apple didn't answer. Try again.",
   unsupported:
     "Signing in waits on a fix to the library that reads Find My: Apple changed how it's done.",
   unreached: "That didn't reach the hub. Try again.",
@@ -521,7 +521,7 @@ function AccountRow(props: {
     )
   } else if (!view.canSignIn) {
     body = (
-      <p style={{ ...muted, margin: 0 }}>
+      <p style={{ ...line, margin: 0 }}>
         {view.state === 'reauth_needed' ? 'Apple wants a new code. ' : null}
         Signing in for the {what} waits on a fix to the library that reads Find My, after Apple
         changed its sign-in.
