@@ -251,13 +251,20 @@ export class FindMyAsks {
     const s = await readSettings(ctx)
     let version: VersionAnswer | null = null
     let helper = true
-    try {
-      version = await this.#d.signIns.version(ctx.signal)
-    } catch (err) {
-      helper = helperErrorKind(err) !== 'missing'
+    if (s.paused) {
+      // Paused, the helper isn't started even to say what it is (ADR-0084 decision 4): what it
+      // said before, else no sign-in until a resume.
+      version = this.#d.signIns.knownVersion
+    } else {
+      try {
+        version = await this.#d.signIns.version(ctx.signal)
+      } catch (err) {
+        helper = helperErrorKind(err) !== 'missing'
+      }
     }
     // Not known while the helper can't say: the sign-in asks it again.
-    const canSignIn = (account: AppleAccount) => version?.canSignIn[account] ?? helper
+    const canSignIn = (account: AppleAccount) =>
+      version?.canSignIn[account] ?? (helper && !s.paused)
     const last = await lastPlaceChange(ctx)
     const [fix] = await ctx.db
       .select({ takenAt: fixes.takenAt })

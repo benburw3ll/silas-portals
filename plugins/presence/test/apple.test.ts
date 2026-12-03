@@ -71,6 +71,20 @@ describe('the Apple sign-ins', () => {
     expect(h.helper.count('stop')).toBe(1)
   })
 
+  it('asks the helper nothing while paused: no sign-in step and no version for findMy', async () => {
+    const h = home()
+    await h.call(setPaused, { paused: true })
+    const paused = { code: 'paused', status: 409 }
+    await expect(signIn(h)).rejects.toMatchObject(paused)
+    await expect(signIn(h, FAKE_CODE)).rejects.toMatchObject(paused)
+    expect(await h.call(findMy, {})).toMatchObject({
+      helper: true,
+      phone: { canSignIn: false },
+      items: { canSignIn: false },
+    })
+    expect(h.helper.calls.filter((c) => c.op !== 'stop')).toEqual([])
+  })
+
   it('refuses a code sent more than 10 minutes after its attempt', async () => {
     const h = home()
     await signIn(h)

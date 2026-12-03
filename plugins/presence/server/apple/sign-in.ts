@@ -10,7 +10,7 @@
 import { ActionError, type PluginContext } from '@silas/sdk'
 import type { z } from 'zod'
 import type { AppleAccount, AppleState, appleSignIn, SignInFailure } from '../../contract.ts'
-import { saveSettings, type Settings } from '../store.ts'
+import { isPaused, saveSettings, type Settings } from '../store.ts'
 import {
   HelperError,
   helperErrorKind,
@@ -89,6 +89,11 @@ export class AppleSignIns {
     return this.#attempts.size
   }
 
+  /** What the helper said it is made of, if it has said: never asks it. */
+  get knownVersion(): VersionAnswer | null {
+    return this.#version
+  }
+
   /** What the helper is made of: asked once per process, and again only after a failure. */
   async version(signal?: AbortSignal): Promise<VersionAnswer> {
     this.#version ??= await this.#helper.version(signal)
@@ -104,10 +109,14 @@ export class AppleSignIns {
 
   /**
    * One step of a sign-in: the Apple ID and password first, then the code alone. A first step
-   * without both is refused (400); a code step uses nothing but the account and the code.
+   * without both is refused (400); a code step uses nothing but the account and the code. Neither
+   * step runs while the portal is paused (409): nothing talks to Apple then (ADR-0084 decision 4).
    */
   async signIn(ctx: PluginContext, input: Input): Promise<Answer> {
     const step = stepOf(input)
+    if (await isPaused(ctx)) {
+      throw new ActionError('paused', 'Presence is paused: resume it to sign in to Apple.', 409)
+    }
     return this.#busy(ctx, () => this.#step(ctx, input.account, step))
   }
 

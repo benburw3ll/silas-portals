@@ -54,6 +54,8 @@ Two Apple sign-ins, `phone` and `items`, each off until the owner signs in from 
 1. `presence.appleSignIn { account, appleId, password }`: answers `code_needed` and where Apple sent its six-digit code. A first step without both the Apple ID and the password answers 400 (`invalid_input`).
 2. `presence.appleSignIn { account, code }` within 10 minutes, with no password: answers `signed_in`. The code step uses nothing but the account and the code.
 
+Neither step runs while the portal is paused: nothing talks to Apple then, and it answers 409 (`paused`). Signing out still works.
+
 - **What is kept.** Only the session, in the secret `presence.apple-phone` or `presence.apple-items`, saved the moment the helper returns it. The Apple ID and password are used for that attempt only, and the half-done sign-in waits in memory 10 minutes at most.
 - **When it doesn't work** it answers `failed` with a reason: `expired` (the code came after 10 minutes or with no sign-in waiting, a third code was refused, or the helper started anew and no longer holds the sign-in: the owner starts again), `bad_code` (the owner can type it again, three codes in all), `refused` (Apple refused the Apple ID or the password), `unsupported` (the pinned library can't do this sign-in yet, and nothing was sent), `no_helper` (a dev run without the helper) or `no_answer`.
 - **A new code about every two months.** When Apple refuses a session, Presence deletes it, the account reads `reauth_needed`, and the portal is `needs-setup` with "Sign in to Apple again for the phone" (or "for the items") until the owner signs in again.
@@ -97,7 +99,7 @@ No reminder or nudge comes with them: the owner can make an automation from `pre
 
 ### What the body reads
 
-`presence.findMy` is what the body's Apple card reads: whether the helper is there; for each account its state and whether the pinned library can sign it in; for the phone the picked device's id, the minutes, the newest arrival at or departure from a place (by id), when the last location was taken (under a day old) and pulled, and the last failure's kind; for the items the minutes, the keys held, when the network was last asked and the last failure's kind. Never an Apple ID, a name or a coordinate.
+`presence.findMy` is what the body's Apple card reads: whether the helper is there; for each account its state and whether the pinned library can sign it in; for the phone the picked device's id, the minutes, the newest arrival at or departure from a place (by id), when the last location was taken (under a day old) and pulled, and the last failure's kind; for the items the minutes, the keys held, when the network was last asked and the last failure's kind. Never an Apple ID, a name or a coordinate. While the portal is paused it asks the helper nothing, not even what it is: it answers from what the helper said before, else with no sign-in.
 
 ## Events
 

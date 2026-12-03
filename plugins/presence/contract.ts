@@ -419,11 +419,17 @@ export type FindMyError = z.output<typeof FindMyError>
 
 /** What the body's Apple and Items cards read in one call: states, settings, ids and times. */
 export const FindMy = z.object({
-  /** False when the helper isn't there (a dev run without SILAS_FINDMY_PYTHON). */
+  /**
+   * False when the helper isn't there (a dev run without SILAS_FINDMY_PYTHON). While paused the
+   * helper is not asked, so this stays true.
+   */
   helper: z.boolean(),
   phone: z.object({
     state: AppleState,
-    /** False while the pinned library can't sign this account in (ADR-0084 decision 10). */
+    /**
+     * False while the pinned library can't sign this account in (ADR-0084 decision 10), and while
+     * paused when the helper hasn't said since core started.
+     */
     canSignIn: z.boolean(),
     /** The picked device, by Apple's id; null before the owner picks one. */
     deviceId: AppleDeviceId.nullable(),
@@ -453,7 +459,7 @@ export const findMy = defineAction({
   name: 'presence.findMy',
   label: 'Show Find My',
   description:
-    "The Find My part of the portal for its body: each Apple sign-in's state, the picked device, the minutes between pulls, the phone's last place change and when each was last asked. No Apple ID, name or coordinate. The owner's view only.",
+    "The Find My part of the portal for its body: each Apple sign-in's state, the picked device, the minutes between pulls, the phone's last place change and when each was last asked. No Apple ID, name or coordinate. While the portal is paused the helper is not asked: what it said before, else no sign-in. The owner's view only.",
   input: z.object({}),
   output: FindMy,
   tool: false,
