@@ -356,7 +356,7 @@ export function MaySection(p: SectionProps) {
   )
 }
 
-const CLUSTER_TITLE: Record<Cluster, string> = { home: 'Home', body: 'Body', mind: 'Mind' }
+const CLUSTER_TITLE: Record<Cluster, string> = { home: 'Home', body: 'Body', mind: 'Mind & tools' }
 
 /** The fixed line under "Keep open on the desktop" (#700): the shell says nothing back to the hub. */
 export const KEEP_LINE = 'Applies in the console. A body that finds no room beside it is not shown.'

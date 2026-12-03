@@ -41,6 +41,8 @@ This writes `plugins/<id>/`, runs `pnpm install` to link it (unless `--no-instal
 - `--dev-only`: `devOnly: true` in the manifest, for examples and fixtures;
 - `--no-install`: skips `pnpm install`, for when you run it yourself afterwards (several plugins in a row, or no network); the plugin isn't linked into the workspace until you do.
 
+Then give the portal its group on the hub's Portals page: one line in `DEFAULT_CLUSTERS` (`apps/core/src/layout/settings.ts`), `home` for the house and what is in it, `body` for the owner's own body, `mind` for everything else ("Mind & tools"). A portal with no line lands under Body, which is how nine of them did.
+
 ## 3. Contract (`contract.ts`)
 The contract is what the widget, the assistant (as Claude tools) and HTTP callers see. It's plain zod, so the widget imports it too: never import `node:*` or `server/` here (`pnpm check` refuses it).
 - **Names:** `<id>.<camelCaseName>`, at most 64 characters. They are public: once merged, renaming one needs an alias.

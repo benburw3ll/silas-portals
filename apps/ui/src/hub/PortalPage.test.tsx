@@ -400,7 +400,9 @@ describe('a portal’s page', () => {
     expect(
       within(list.getByRole('region', { name: 'Home' })).getByText('Example Lamp'),
     ).toBeTruthy()
-    expect(within(list.getByRole('region', { name: 'Mind' })).getByText('Example Jar')).toBeTruthy()
+    expect(
+      within(list.getByRole('region', { name: 'Mind & tools' })).getByText('Example Jar'),
+    ).toBeTruthy()
   })
 
   it('says plainly what an off portal has while it is off', async () => {
