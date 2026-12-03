@@ -547,7 +547,8 @@ function AccountRow(props: {
   }
 
   return (
-    <section
+    <div
+      role="group"
       aria-label={ACCOUNT_NAME[account]}
       data-testid={`presence-apple-${account}`}
       style={block}
@@ -575,7 +576,7 @@ function AccountRow(props: {
           That didn&apos;t work: {failed.message}
         </p>
       )}
-    </section>
+    </div>
   )
 }
 
@@ -599,7 +600,8 @@ export function AppleCard({ offline, steps }: { offline: boolean; steps: AppleSt
           here.
         </p>
       ) : (
-        <>
+        // A plain wrapper: a card's own child carries no inline style (the focus view reads those).
+        <div>
           {paused ? (
             <p style={line} data-testid="presence-apple-paused">
               {PAUSED_LINE}
@@ -625,7 +627,7 @@ export function AppleCard({ offline, steps }: { offline: boolean; steps: AppleSt
             paused={paused}
             onChanged={onChanged}
           />
-        </>
+        </div>
       )}
     </Card>
   )

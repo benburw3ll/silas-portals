@@ -117,7 +117,7 @@ export function AddItems(props: { offline: boolean; onAdded: () => void; onClose
   }
 
   return (
-    <section aria-label="Add items" style={{ display: 'grid', gap: 6 }}>
+    <div role="group" aria-label="Add items" style={{ display: 'grid', gap: 6 }}>
       <input
         ref={picker}
         type="file"
@@ -215,6 +215,6 @@ export function AddItems(props: { offline: boolean; onAdded: () => void; onClose
         not.
       </p>
       {message === null ? null : <div aria-live="polite">{message}</div>}
-    </section>
+    </div>
   )
 }

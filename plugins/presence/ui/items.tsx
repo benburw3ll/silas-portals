@@ -408,34 +408,37 @@ export function ItemsCard({ offline, steps }: { offline: boolean; steps: AppleSt
 
   return (
     <Card title="Items">
-      <div style={{ display: 'grid', gap: 8 }}>
-        {phone}
-        {body}
-        {adding ? (
-          <AddItems
-            offline={offline}
-            onAdded={() => {
-              void list.refetch()
-              void read.refetch()
-            }}
-            onClose={() => {
-              setAdding(false)
-            }}
-          />
-        ) : fm === undefined || (all.length === 0 && fm.items.keys === 0) ? null : (
-          <p style={{ ...row, margin: 0 }}>
-            <Button
-              style={quiet}
-              aria-expanded={false}
-              disabled={offline}
-              onClick={() => {
-                setAdding(true)
+      {/* A card's own child carries no inline style: the focus view reads those as sized frames. */}
+      <div>
+        <div style={{ display: 'grid', gap: 8 }}>
+          {phone}
+          {body}
+          {adding ? (
+            <AddItems
+              offline={offline}
+              onAdded={() => {
+                void list.refetch()
+                void read.refetch()
               }}
-            >
-              Add items
-            </Button>
-          </p>
-        )}
+              onClose={() => {
+                setAdding(false)
+              }}
+            />
+          ) : fm === undefined || (all.length === 0 && fm.items.keys === 0) ? null : (
+            <p style={{ ...row, margin: 0 }}>
+              <Button
+                style={quiet}
+                aria-expanded={false}
+                disabled={offline}
+                onClick={() => {
+                  setAdding(true)
+                }}
+              >
+                Add items
+              </Button>
+            </p>
+          )}
+        </div>
       </div>
     </Card>
   )
