@@ -24,6 +24,7 @@ import {
   MAX_STRICT_TOOLS,
   MAX_STRICT_UNIONS,
   NEEDS_SETUP,
+  STRICT_TOOLS_LIMIT,
   LOG_REPORTS,
   NEVER_CLAIM,
   NO_TOOLS,
@@ -356,6 +357,30 @@ describe('toolGroups', () => {
 })
 
 describe('claudeTools', () => {
+  it('sends no tool strict on a turn by default (#1387)', async () => {
+    const withInput = (i: number) => lampAction(`set_${String(i)}`, z.object({ value: z.string() }))
+    const actions = [lampAction('status'), withInput(0), withInput(1)]
+    const t = await testApp({ plugins: [lampPlugin(actions)], respond: () => ({ text: 'Done.' }) })
+    await t.assistant.ask('hub', 'hub', 'set the lamp', AbortSignal.timeout(10_000))
+    const tools = (t.fakeAi.requests[0]?.tools ?? []).filter((x) => 'input_schema' in x)
+    expect(tools.map((x) => x.name)).toEqual(
+      expect.arrayContaining(['lamp_status', 'lamp_set_0', 'lamp_set_1']),
+    )
+    expect(MAX_STRICT_TOOLS).toBe(0)
+    expect(tools.filter((x) => x.strict === true).map((x) => x.name)).toEqual([])
+    // The same tools with strict mode on would make the lamp's two that take input strict.
+    const groups = toolGroups({ plugins: [lampPlugin(actions)], actions, settings: settingsWith() })
+    const on = claudeTools(
+      groups,
+      (name) => actions.find((a) => a.contract.name === name),
+      STRICT_TOOLS_LIMIT,
+    )
+    expect(on.filter((x) => x.strict === true).map((x) => x.name)).toEqual([
+      'lamp_set_0',
+      'lamp_set_1',
+    ])
+  })
+
   it('marks at most 20 tools strict, the ones that take input, in prompt order', () => {
     const withInput = (i: number) => lampAction(`set_${String(i)}`, z.object({ value: z.string() }))
     const actions = [lampAction('status'), ...Array.from({ length: 24 }, (_, i) => withInput(i))]
@@ -364,9 +389,19 @@ describe('claudeTools', () => {
       actions,
       settings: settingsWith(),
     })
-    const tools = claudeTools(groups, (name) => actions.find((a) => a.contract.name === name))
+    const tools = claudeTools(
+      groups,
+      (name) => actions.find((a) => a.contract.name === name),
+      STRICT_TOOLS_LIMIT,
+    )
     expect(tools).toHaveLength(25)
-    expect(tools.filter((t) => t.strict === true)).toHaveLength(MAX_STRICT_TOOLS)
+    expect(tools.filter((t) => t.strict === true)).toHaveLength(STRICT_TOOLS_LIMIT)
+    // Strict mode off (the default, #1387): the same tools, none strict.
+    expect(
+      claudeTools(groups, (name) => actions.find((a) => a.contract.name === name)).filter(
+        (t) => t.strict === true,
+      ),
+    ).toEqual([])
     expect(tools.map((t) => t.strict === true)).toEqual([
       false,
       ...Array<boolean>(20).fill(true),
@@ -397,7 +432,11 @@ describe('claudeTools', () => {
       actions,
       settings: settingsWith(),
     })
-    const tools = claudeTools(groups, (name) => actions.find((a) => a.contract.name === name))
+    const tools = claudeTools(
+      groups,
+      (name) => actions.find((a) => a.contract.name === name),
+      STRICT_TOOLS_LIMIT,
+    )
     const strict = tools.filter((t) => t.strict === true)
     const total = strict.reduce(
       (sum, t) => {
@@ -707,21 +746,30 @@ describe('/v1/assistant and assistant.rules', () => {
       userTurn: string
       coreRules: string[]
     }
-    // The plugin's area, then the rules tool. A tool that takes no input gains nothing from
-    // strict mode, and one with two or more optional fields never gets it (tool-order.test.ts).
+    // The plugin's area, then the rules tool. No tool is sent strict (#1387): the view shows the
+    // tools as a turn sends them.
     expect(view.tools.map((x) => [x.name, x.strict])).toEqual([
       ['usage_status', undefined],
       ['assistant_rules', undefined],
-      // Memory (#152): several optional fields, so never strict.
+      // Memory (#152).
       ['assistant_memory', undefined],
       ['assistant_propose', undefined],
       ['assistant_automations', undefined],
-      // The console's tiles (#977): the read takes no input.
+      // The console's tiles (#977).
       ['assistant_desktop', undefined],
-      ['assistant_setTiles', true],
+      ['assistant_setTiles', undefined],
       // Reading back the days (#1000).
       ['assistant_days', undefined],
     ])
+    // With strict mode on, the tiles' write alone would be strict: a tool that takes no input
+    // gains nothing from it, and one with two or more optional fields never gets it
+    // (tool-order.test.ts).
+    const on = claudeTools(
+      t.assistant.prompt().groups,
+      (name) => t.host.action(name),
+      STRICT_TOOLS_LIMIT,
+    )
+    expect(on.filter((x) => x.strict === true).map((x) => x.name)).toEqual(['assistant_setTiles'])
     expect(view.system).toContain('- Usage: Claude and Codex limits and API spend: usage_status')
     expect(view.system).toBe(t.assistant.prompt().system)
     expect(view.userTurn).toMatch(/^\[.+\]\n<the message>$/)

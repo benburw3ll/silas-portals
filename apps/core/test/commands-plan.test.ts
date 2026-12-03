@@ -596,4 +596,13 @@ describe('planPortals (#975)', () => {
     expect(named.picked.ids).toEqual(['alpha', 'beta', 'gamma'])
     expect(named.left).toEqual([])
   })
+
+  it('keeps the plugins’ order when no tool is sent strict (#1387), counting the named first', () => {
+    const { picked } = planPortals({ ...base, text: 'gamma glows', strictTools: 0 })
+    expect(picked.ids).toEqual(['alpha', 'beta', 'gamma'])
+    // The named portal's tools are counted before the others', so the most still holds.
+    const capped = planPortals({ ...base, text: 'gamma glows', strictTools: 0, maxTools: 20 })
+    expect(capped.picked.ids).toEqual(['alpha', 'gamma'])
+    expect(capped.left).toEqual(['beta'])
+  })
 })

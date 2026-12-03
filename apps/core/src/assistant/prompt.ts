@@ -573,7 +573,14 @@ ${mine.map((r) => '- ' + r).join('\n')}`
  * The API refuses a request whose strict tools, together, pass any of these: 20 tools, 24
  * optional parameters, or 16 parameters with a union type (structured outputs' grammar limits).
  */
-export const MAX_STRICT_TOOLS = 20
+export const STRICT_TOOLS_LIMIT = 20
+/**
+ * How many tools a turn sends strict: none (#1387). Timed on the real model (2026-12-03): a tool
+ * set the API had not seen streamed its first event after 4.6 to 6.6 s strict, 0.4 to 0.6 s plain
+ * (the grammar compiles), and strict still cost 0.4 to 0.9 s on a set it had seen. The plugin host
+ * checks every input either way. Setting this to STRICT_TOOLS_LIMIT turns strict mode back on.
+ */
+export const MAX_STRICT_TOOLS = 0
 export const MAX_STRICT_OPTIONAL = 24
 export const MAX_STRICT_UNIONS = 16
 
@@ -606,13 +613,14 @@ export function strictCost(schema: unknown): { optional: number; unions: number 
 
 /**
  * The Claude tools for the switched-on actions, in prompt order. Strict mode only guarantees
- * schema-valid input, so it goes to the tools that take input, as many as fit the API's limits
- * on strict tools (MAX_STRICT_*); the rest are sent as plain tools. A tool that could fall into
- * the optional-field order trap is never strict (tools.ts `toStrictTool`): strict mode writes an
- * object's optional fields in order, so only a tool with at most one per object gets it, its
- * fields with a default made required where that leaves one. The limits count that schema. A
- * plain tool keeps the contract's own fields: nothing forces an order on it. The plugin host
- * re-checks every input with zod either way.
+ * schema-valid input, so it goes to the tools that take input, at most `maxStrict` of them
+ * (MAX_STRICT_TOOLS, none since #1387) and as many as fit the API's limits on strict tools
+ * (MAX_STRICT_OPTIONAL, MAX_STRICT_UNIONS); the rest are sent as plain tools. A tool that could
+ * fall into the optional-field order trap is never strict (tools.ts `toStrictTool`): strict mode
+ * writes an object's optional fields in order, so only a tool with at most one per object gets
+ * it, its fields with a default made required where that leaves one. The limits count that
+ * schema. A plain tool keeps the contract's own fields: nothing forces an order on it. The
+ * plugin host re-checks every input with zod either way.
  * A `deferred` group's tools (ADR-0058) carry `defer_loading`
  * and never get strict mode: on the real model the API refused a list with strict deferred tools
  * ("the compiled grammar is too large", 2026-11-22), and took the same list with strict mode on
@@ -621,6 +629,7 @@ export function strictCost(schema: unknown): { optional: number; unions: number 
 export function claudeTools(
   groups: readonly ToolGroup[],
   action: (name: string) => ActionImpl | undefined,
+  maxStrict: number = MAX_STRICT_TOOLS,
 ): Anthropic.Tool[] {
   const later = new Set(
     groups.filter((g) => g.deferred === true).flatMap((g) => g.tools.map((t) => t.tool)),
@@ -636,7 +645,7 @@ export function claudeTools(
     const plain = toClaudeTool(contract)
     if (later.has(plain.name)) return { ...plain, defer_loading: true }
     const takesInput = Object.keys(plain.input_schema.properties ?? {}).length > 0
-    const safe = takesInput && strict < MAX_STRICT_TOOLS ? toStrictTool(contract) : null
+    const safe = takesInput && strict < maxStrict ? toStrictTool(contract) : null
     if (safe === null) return plain
     const cost = strictCost(safe.input_schema)
     if (
@@ -659,8 +668,9 @@ export function claudeTools(
 export function sentTools(
   groups: readonly ToolGroup[],
   action: (name: string) => ActionImpl | undefined,
+  maxStrict: number = MAX_STRICT_TOOLS,
 ): SentTool[] {
-  const tools = claudeTools(groups, action)
+  const tools = claudeTools(groups, action, maxStrict)
   return tools.some((t) => t.defer_loading === true) ? [...tools, TOOL_SEARCH] : tools
 }
 

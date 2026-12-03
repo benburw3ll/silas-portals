@@ -513,11 +513,13 @@ export const MAX_PLAN_TOOLS = 120
  * The portals of a plan turn (ADR-0049, #975): every portal that has a tool which changes
  * something, with no router call. A message that names some of them (#995) carries their read
  * tools and only the write tools of the rest; one that names none carries every tool, as before.
- * `strictTools` is how many tools get the API's strict mode (prompt.ts `MAX_STRICT_TOOLS`): past
- * it the portals the message names come first, so their tools are the strict ones; otherwise the
- * plugins' order stands and the cached prefix with it. Past `maxTools` a portal is left out
- * whole, unless the message names it. The portals it names, then the chat's `recent` ones, are
- * the ones whose tools stay loaded where the rest are deferred (`kept`, ADR-0058).
+ * `strictTools` is how many tools get the API's strict mode (prompt.ts `MAX_STRICT_TOOLS`, none
+ * since #1387): when some do and the turn carries more tools than that, the portals the message
+ * names come first, so their tools are the strict ones; otherwise the plugins' order stands and
+ * the cached prefix with it. Past `maxTools` a portal is left out whole, unless the message names
+ * it: the named ones are counted first, whatever the order. The portals it names, then the chat's
+ * `recent` ones, are the ones whose tools stay loaded where the rest are deferred (`kept`,
+ * ADR-0058).
  */
 export function planPortals(input: {
   text: string
@@ -541,15 +543,17 @@ export function planPortals(input: {
     named.length === 0 || first.has(p.id) ? p.tools : (p.writes ?? p.tools)
   const total = input.ownTools + portals.reduce((n, p) => n + carried(p), 0)
   const order =
-    total > input.strictTools
+    input.strictTools > 0 && total > input.strictTools
       ? [...portals.filter((p) => first.has(p.id)), ...portals.filter((p) => !first.has(p.id))]
       : [...portals]
   const max = input.maxTools ?? MAX_PLAN_TOOLS
   const ids: string[] = []
   const left: string[] = []
-  let count = input.ownTools
+  // The named portals always go, so their tools are counted before any other's.
+  let count = input.ownTools + portals.reduce((n, p) => n + (first.has(p.id) ? carried(p) : 0), 0)
   for (const p of order) {
-    if (first.has(p.id) || count + carried(p) <= max) {
+    if (first.has(p.id)) ids.push(p.id)
+    else if (count + carried(p) <= max) {
       ids.push(p.id)
       count += carried(p)
     } else left.push(p.id)

@@ -31,6 +31,7 @@ import {
   needsNaming,
   NOT_ATTACHED,
   searchLine,
+  STRICT_TOOLS_LIMIT,
   TOOL_SEARCH,
   toolGroups,
 } from '../src/assistant/prompt.ts'
@@ -227,12 +228,22 @@ describe('an every-portal turn defers what it does not point at (ADR-0058)', () 
     )
     expect(sent?.tools?.at(-1)).toEqual(TOOL_SEARCH)
     expect(deferred.every((x) => x.cache_control == null)).toBe(true)
-    // Strict mode goes to the loaded tools only: core's own that take input and can't fall into
-    // the order trap (tool-order.test.ts) have it, and no deferred tool does (the real API
-    // refuses strict deferred tools: the grammar is too large).
-    expect(loaded.find((x) => x.name === 'assistant_rules')?.strict).toBeUndefined()
-    expect(loaded.some((x) => x.strict === true)).toBe(true)
-    expect(deferred.every((x) => x.strict !== true)).toBe(true)
+    // No tool is sent strict (#1387), loaded or deferred.
+    expect([...loaded, ...deferred].filter((x) => x.strict === true)).toEqual([])
+    // With strict mode on, it goes to the loaded tools only: core's own that take input and can't
+    // fall into the order trap (tool-order.test.ts) have it, and no deferred tool does (the real
+    // API refuses strict deferred tools: the grammar is too large).
+    const groups = toolGroups({
+      plugins: t.host.registry.plugins,
+      actions: t.host.actions(),
+      settings: t.assistant.store.get(),
+    }).map((g) => (g.key === ASSISTANT_PLUGIN ? g : { ...g, deferred: true }))
+    const on = claudeTools(groups, (name) => t.host.action(name), STRICT_TOOLS_LIMIT)
+    const onLoaded = on.filter((x) => x.defer_loading !== true)
+    expect(onLoaded.find((x) => x.name === 'assistant_rules')?.strict).toBeUndefined()
+    expect(onLoaded.some((x) => x.strict === true)).toBe(true)
+    expect(on.filter((x) => x.defer_loading === true).length).toBe(IDS.length * 4)
+    expect(on.filter((x) => x.defer_loading === true).every((x) => x.strict !== true)).toBe(true)
 
     // The prompt names the deferred portals, never their tools, and says to search.
     const system = systemOf(sent)
@@ -492,7 +503,17 @@ describe('a message that names its portals reaches the rest by search (#1184)', 
       (x) => 'input_schema' in x && x.defer_loading !== true,
     )
     expect(loaded).toEqual(claudeTools(groups, (name) => t.host.action(name)))
+    // No tool is sent strict (#1387).
     expect(loaded.slice(0, 5).map((x) => [named(x), (x as Anthropic.Tool).strict])).toEqual([
+      ['alvo_status', undefined],
+      ['alvo_history', undefined],
+      ['alvo_glow', undefined],
+      ['alvo_reset', undefined],
+      ['assistant_rules', undefined],
+    ])
+    // With strict mode on, the named portal's tools that take input would be the strict ones.
+    const on = claudeTools(groups, (name) => t.host.action(name), STRICT_TOOLS_LIMIT)
+    expect(on.slice(0, 5).map((x) => [x.name, x.strict])).toEqual([
       ['alvo_status', undefined],
       ['alvo_history', true],
       ['alvo_glow', true],

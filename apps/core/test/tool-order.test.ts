@@ -4,6 +4,7 @@
 // optional field per object is sent strict, its fields with a default made required where that
 // leaves one (tools.ts `orderSafe`, `toStrictTool`); any other is sent plain. The last block
 // runs over every real portal's tools: it fails when one could be sent strict with the trap.
+// No tool is sent strict since #1387, so these tests turn strict mode on (STRICT_TOOLS_LIMIT).
 import {
   defineAction,
   defineManifest,
@@ -19,8 +20,8 @@ import {
   ASSISTANT_PLUGIN,
   claudeTools,
   MAX_STRICT_OPTIONAL,
-  MAX_STRICT_TOOLS,
   MAX_STRICT_UNIONS,
+  STRICT_TOOLS_LIMIT,
   strictCost,
   toolGroups,
 } from '../src/assistant/prompt.ts'
@@ -175,7 +176,12 @@ describe('claudeTools and the order trap', () => {
       actions,
       settings: defaultSettings('2026-11-03'),
     })
-    return claudeTools(groups, (name) => actions.find((a) => a.contract.name === name))
+    // With strict mode on (it is off by default since #1387), so the trap's handling is tested.
+    return claudeTools(
+      groups,
+      (name) => actions.find((a) => a.contract.name === name),
+      STRICT_TOOLS_LIMIT,
+    )
   }
 
   it('sends a tool with the trap plain, and one whose defaults close it strict', () => {
@@ -190,13 +196,13 @@ describe('claudeTools and the order trap', () => {
     const plain = (i: number) => zorb(`set_${String(i)}`, z.object({ value: z.string() }))
     const actions = [
       ...Array.from({ length: 5 }, (_, i) => zorb(`history_${String(i)}`, day)),
-      ...Array.from({ length: MAX_STRICT_TOOLS + 2 }, (_, i) => plain(i)),
+      ...Array.from({ length: STRICT_TOOLS_LIMIT + 2 }, (_, i) => plain(i)),
     ]
     const tools = send(actions)
     expect(tools.map((t) => t.name)).toEqual(actions.map((a) => a.contract.name.replace('.', '_')))
     expect(tools.map((t) => t.strict === true)).toEqual([
       ...Array<boolean>(5).fill(false),
-      ...Array<boolean>(MAX_STRICT_TOOLS).fill(true),
+      ...Array<boolean>(STRICT_TOOLS_LIMIT).fill(true),
       false,
       false,
     ])
@@ -225,7 +231,7 @@ describe('every real portal’s tools', () => {
     expect(contracts.length).toBeGreaterThan(100)
     let strict = 0
     for (const list of lists) {
-      const sent = claudeTools(list, action).filter((t) => t.strict === true)
+      const sent = claudeTools(list, action, STRICT_TOOLS_LIMIT).filter((t) => t.strict === true)
       strict += sent.length
       expect(sent.filter((t) => hasOrderTrap(t.input_schema)).map((t) => t.name)).toEqual([])
       const cost = sent.map((t) => strictCost(t.input_schema))

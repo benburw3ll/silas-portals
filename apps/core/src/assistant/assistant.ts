@@ -624,7 +624,8 @@ export class Assistant {
           ? { ...carried(g), deferred: true }
           : this.#readsOnly(g),
     )
-    // In the picked order: the plugins' own, but for a plan turn that puts the named ones first.
+    // In the picked order: the plugins' own, but for a plan turn that puts the named ones first
+    // (only while tools are sent strict, `planPortals`).
     // A reaching turn's deferred portals come after its picked ones.
     const at = (key: string) => {
       const i = picked === null || picked.all ? -1 : picked.ids.indexOf(key)
