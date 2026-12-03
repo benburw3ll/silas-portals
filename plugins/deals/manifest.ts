@@ -23,6 +23,12 @@ export const manifest = defineManifest({
     'store brand',
     'receipt',
     'save money',
+    'cheapest',
+    'lowest price',
+    'best price',
+    'price check',
+    'where to buy',
+    'where can I buy',
   ],
   // Its own line (#1272): the day's line, else the hunts on their way or waiting, the last hunt or
   // the items watched, so the console's rail never calls a portal holding hunts "No data yet"
