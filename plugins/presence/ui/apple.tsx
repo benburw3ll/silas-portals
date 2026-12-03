@@ -1,4 +1,4 @@
-// The Devices card and the Apple row (O46, ADR-0086 decisions 4 to 6; docs/design/v1-screens.md
+// The Devices card and the Apple row (O46, ADR-0087 decisions 4 to 6; docs/design/v1-screens.md
 // section 10). Devices: one row per Apple device, as Apple answered when the body opened or on
 // Refresh and never on a timer, each with its battery, "here" or how long ago it was located,
 // Sound, and Map when it is located away. Apple: one row, signed in with Sign out, or Sign in,

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The Apple row (O46, ADR-0086 decision 6): one sign-in in two steps (the Apple ID and password,
+// The Apple row (O46, ADR-0087 decision 6): one sign-in in two steps (the Apple ID and password,
 // then the code alone, neither kept), Sign out asking once, Apple ending the sign-in, a build with
 // no helper, and the pause. Invented values only: Account A and Device A.
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'

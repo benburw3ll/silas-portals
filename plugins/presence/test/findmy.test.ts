@@ -1,4 +1,4 @@
-// The owner's Apple devices (#1406, ADR-0086): the list read only when the owner looks, reused
+// The owner's Apple devices (#1406, ADR-0087): the list read only when the owner looks, reused
 // for a minute, Play sound only for an id from that list, and the daily touch that keeps the
 // session. Nothing of a device reaches a log line or an event. Devices A, B and C at latitude 0
 // and longitude 0 or near it; the fake helper only.

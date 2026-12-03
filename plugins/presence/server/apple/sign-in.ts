@@ -1,4 +1,4 @@
-// Presence's Apple sign-in (#1374, ADR-0084 decision 2, one sign-in since ADR-0086 decision 6),
+// Presence's Apple sign-in (#1374, ADR-0084 decision 2, one sign-in since ADR-0087 decision 6),
 // after Ring's (plugins/ring/server/sign-in.ts). The Apple ID and password go to the helper for
 // one attempt and are never kept; the six-digit code Apple sends comes on a second call within 10
 // minutes, three codes at most, while the half-done sign-in waits in memory. Only the session is

@@ -1,7 +1,7 @@
 // Presence's public contract: what its widget and HTTP callers see. No server code here, so the
 // widget imports it too. A sense (ADR-0036): one action is a tool for Silas, presence.status
 // (home or away, the owner's yes in #1083), and no event or log holds a device's address, only
-// ids, counts, switches and times. Since the owner's redo (O46, ADR-0086) home or away comes only
+// ids, counts, switches and times. Since the owner's redo (O46, ADR-0087) home or away comes only
 // from a named device on the home Wi-Fi, found by a search the owner starts, and the Apple
 // sign-in is for one thing: the owner's own devices, listed when the owner looks, each with Play
 // sound. Every action but presence.status is the owner's alone.
@@ -13,7 +13,7 @@ export const DEFAULT_AWAY_AFTER_MINUTES = 12
 export const AwayAfterMinutes = z.int().min(1).max(180)
 
 /**
- * The Apple sign-in's state (ADR-0086 decision 6): `off` before the owner signs in, `signed-in`
+ * The Apple sign-in's state (ADR-0087 decision 6): `off` before the owner signs in, `signed-in`
  * while a session is held, and `reauth` once Apple ended it, until the owner signs in again.
  */
 export const AppleState = z.enum(['off', 'signed-in', 'reauth'])
@@ -51,7 +51,7 @@ export const Status = z.object({
     )
     .max(MAX_NAMED_DEVICES)
     .describe('The devices that mean home, by short name, each with its last sighting.'),
-  /** The Apple sign-in (ADR-0086 decision 6): never the Apple ID or a device. */
+  /** The Apple sign-in (ADR-0087 decision 6): never the Apple ID or a device. */
   apple: z
     .object({
       state: AppleState,
@@ -196,7 +196,7 @@ export const state = defineEvent({
 export const Latitude = z.number().min(-90).max(90)
 export const Longitude = z.number().min(-180).max(180)
 
-// The search (O46, ADR-0086 decision 2): the owner presses "Find my phone", switches the phone's
+// The search (O46, ADR-0087 decision 2): the owner presses "Find my phone", switches the phone's
 // Wi-Fi off and on, and the device that left and came back is the phone. The other devices'
 // addresses live in memory for the search only: an answer holds a step and nothing else.
 
@@ -277,7 +277,7 @@ export const removeDevice = defineAction({
   automatable: false,
 })
 
-// Apple (O46, ADR-0086 decisions 4 to 6): one sign-in, the owner's own devices read when the owner
+// Apple (O46, ADR-0087 decisions 4 to 6): one sign-in, the owner's own devices read when the owner
 // looks, and Play sound on the owner's press. Every action below is the owner's alone, in the
 // body: not a tool, not automatable, and Never in the portal master. No answer holds an Apple ID,
 // a password, a code or a session. A device's coordinates are in one answer only,

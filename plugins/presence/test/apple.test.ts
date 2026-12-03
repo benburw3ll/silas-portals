@@ -1,4 +1,4 @@
-// The Apple sign-in (#1374, one sign-in since ADR-0086 decision 6): a code after the password,
+// The Apple sign-in (#1374, one sign-in since ADR-0087 decision 6): a code after the password,
 // only the session kept, an attempt that ends after 10 minutes, a session Apple refuses deleted
 // with the time it ended, and nothing of the sign-in in a log line, an error or an answer. The fake
 // helper only; no Apple call.
@@ -133,7 +133,7 @@ describe('the Apple sign-in', () => {
       since: null,
       endedAt: minutes(1).toISOString(),
     })
-    // Home or away never depends on Apple (ADR-0086 decision 1).
+    // Home or away never depends on Apple (ADR-0087 decision 1).
     expect(await h.statusOf()).toEqual({ state: 'ready' })
     // Signing in again clears it; a pause stops the helper.
     h.helper.fail = null

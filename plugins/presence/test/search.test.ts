@@ -1,4 +1,4 @@
-// The search for the phone and the check's sweep (#1405, ADR-0086 decisions 2 and 3): a fake
+// The search for the phone and the check's sweep (#1405, ADR-0087 decisions 2 and 3): a fake
 // sweep, a fake clock moved by hand, and documentation addresses only (RFC 5737, and hardware
 // addresses from RFC 7042's block with the local bit set, as a phone's private address has).
 import { describe, expect, it } from 'vitest'

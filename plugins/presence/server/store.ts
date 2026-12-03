@@ -19,7 +19,7 @@ export interface Settings {
   paused: boolean
   /** Apple refused the session: the owner signs in again. */
   applePhoneReauth: boolean
-  /** Since when the Apple sign-in's session has held (ADR-0086 decision 6); null while none is. */
+  /** Since when the Apple sign-in's session has held (ADR-0087 decision 6); null while none is. */
   appleSince: string | null
   /** When Apple ended the last session; null unless it wants a new sign-in. */
   appleEndedAt: string | null

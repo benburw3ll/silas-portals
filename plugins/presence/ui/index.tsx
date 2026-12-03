@@ -1,4 +1,4 @@
-// Presence's body (O46, ADR-0086; docs/design/v1-screens.md section 10): close to the Find My
+// Presence's body (O46, ADR-0087; docs/design/v1-screens.md section 10): close to the Find My
 // app's list, in one column. Now: HOME or AWAY and since when, or "Find my phone" while no device
 // is named (./now.tsx, ./search.tsx). Devices: the owner's Apple devices with Sound and Map, and
 // Apple: the one sign-in (./apple.tsx). What is kept: a closed fold (./kept.tsx). It reads

@@ -6,7 +6,7 @@
 // decision 3). Both programs run from System32 with an argument array, never through a shell,
 // and an address reaches a command line only after it reads as a plain IPv4 address.
 //
-// The sweep (O46, ADR-0086 decision 3): when a named device moved to a new address, or for the
+// The sweep (O46, ADR-0087 decision 3): when a named device moved to a new address, or for the
 // owner's search, it makes every address of the hub's own IPv4 network answer once: one UDP
 // socket sends an empty datagram to each (port 9, discard), which makes Windows resolve its
 // hardware address, then one `arp -a` reads that network's table. The hub's own network only,
@@ -168,7 +168,7 @@ const rank = (ip: string): number | null => {
 const slash24 = (ip: string): number => Math.floor(asNumber(ip) / 256)
 
 /**
- * The network the sweep asks (ADR-0086 decision 3): the hub's own home network only. An adapter
+ * The network the sweep asks (ADR-0087 decision 3): the hub's own home network only. An adapter
  * is skipped, never picked, when it is a loopback, virtual or tunnel one by its name, or its
  * address isn't in a private range, or its mask is longer than /30 (a VPN's one-address link has
  * no other host). Of the rest, one whose /24 holds a `prefer` address (a named device's stored

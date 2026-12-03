@@ -1,4 +1,4 @@
-# 0086. Presence after the owner's redo: home or away, and the owner's Apple devices
+# 0087. Presence after the owner's redo: home or away, and the owner's Apple devices
 
 - Status: Accepted 2026-12-03 (the owner used the first Find My build for a day, redid it in their own words that day, and picked "Home/away + device list" and "Remove both for good")
 - Date: 2026-12-03

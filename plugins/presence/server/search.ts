@@ -1,4 +1,4 @@
-// The search for the phone (O46, ADR-0086 decision 2): the owner presses "Find my phone",
+// The search for the phone (O46, ADR-0087 decision 2): the owner presses "Find my phone",
 // switches the phone's Wi-Fi off and on, and the device that left and came back is the phone.
 //
 // It sweeps the hub's own network (./probe.ts) and remembers who answers, then sweeps again every

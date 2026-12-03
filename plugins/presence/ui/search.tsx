@@ -1,4 +1,4 @@
-// "Find my phone" (O46, ADR-0086 decision 2; docs/design/v1-screens.md section 10, "Not set up"):
+// "Find my phone" (O46, ADR-0087 decision 2; docs/design/v1-screens.md section 10, "Not set up"):
 // one button, then one line per step of the search while it is on, read once a second from
 // presence.searchStatus and never otherwise. "Found it." comes with a name already filled and
 // Keep; a search that can't finish says what to do in one plain line, with Try again. Nothing of

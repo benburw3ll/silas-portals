@@ -1,6 +1,6 @@
 # Presence
 
-Whether the owner is home, from the owner's phone seen on the home Wi-Fi (#508, redone as O46, [ADR-0086](../../docs/adr/0086-presence-home-or-away.md)). It is the first of Silas's senses and follows their rules ([ADR-0036](../../docs/adr/0036-what-silas-may-sense.md)): off until the owner switches it on, no AI at run time, raw readings kept a day at most, and every part of it can be seen, deleted and paused. Silas's one read is `presence.status`: home or away, since when, and the pause (the owner's yes in #1083).
+Whether the owner is home, from the owner's phone seen on the home Wi-Fi (#508, redone as O46, [ADR-0087](../../docs/adr/0087-presence-home-or-away.md)). It is the first of Silas's senses and follows their rules ([ADR-0036](../../docs/adr/0036-what-silas-may-sense.md)): off until the owner switches it on, no AI at run time, raw readings kept a day at most, and every part of it can be seen, deleted and paused. Silas's one read is `presence.status`: home or away, since when, and the pause (the owner's yes in #1083).
 
 Presence also lists the owner's own Apple devices when the owner looks, with Play sound on each. That list never decides home or away, and nothing of it is kept.
 

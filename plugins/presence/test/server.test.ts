@@ -249,7 +249,7 @@ describe('the Presence portal', () => {
       ['apple', 'awayAfterMinutes', 'devices', 'home', 'paused', 'setup', 'since'].sort(),
     )
     // The named devices by short name and time only; the Apple sign-in by its state and times
-    // (ADR-0086 decision 8): no address, no Apple ID, no device of Apple's.
+    // (ADR-0087 decision 8): no address, no Apple ID, no device of Apple's.
     expect(Object.keys(status.output.shape.devices.element.shape).sort()).toEqual(['id', 'seenAt'])
     const apple = status.output.shape.apple.shape
     expect(Object.keys(apple).sort()).toEqual(['endedAt', 'since', 'state'])

@@ -8,7 +8,7 @@ answers' shapes and the error kinds are plugins/presence/server/apple/helper.ts'
 - stdout carries protocol lines only: anything a library prints goes to stderr, and core drops
   stderr unread. Logging is off, so nothing writes an Apple ID, a password, a code, a session, a
   name or a place there on purpose either.
-- The owner's own devices only (ADR-0086 decision 4): the account is asked without its family
+- The owner's own devices only (ADR-0087 decision 4): the account is asked without its family
   (`with_family=False`), so a family member's device is never listed or played. `devices` asks
   Apple to locate the devices once, when the owner looks; `playSound` plays Apple's sound on one
   of the account's own devices, by the id the list gave, and refuses any other id before Apple is
@@ -367,7 +367,7 @@ def _phone_service(apple_id: str, password: str | None, folder: str) -> Any:
         apple_id,
         password,
         cookie_directory=folder,
-        # The account's own devices only: Find My is asked with `fmly` off (ADR-0086 decision 4).
+        # The account's own devices only: Find My is asked with `fmly` off (ADR-0087 decision 4).
         with_family=False,
         # No background refresh, and no automatic one that asks a device to locate itself: the
         # list asks once, itself (phone_devices).

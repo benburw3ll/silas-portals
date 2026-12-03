@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The Devices card (O46, ADR-0086 decision 5): one row per Apple device with its battery, "here"
+// The Devices card (O46, ADR-0087 decision 5): one row per Apple device with its battery, "here"
 // or an age, Sound and Map; read when the body opens and on Refresh, never on a timer; no rows
 // while signed out; a failure as one plain line in its row; paused, nothing that asks Apple
 // does anything. Invented values only: Device A, Device B, Device C, at latitude 0, longitude 0.

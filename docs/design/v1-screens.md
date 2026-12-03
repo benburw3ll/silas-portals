@@ -325,7 +325,7 @@ The O38 issues build this section: the reads, the body, the moves, drag, the rai
 
 ## 10. Presence: home or away, and the Apple devices (O46)
 
-From [ADR-0086](../adr/0086-presence-home-or-away.md) and the owner's redo of 2026-12-03: the body reads like the Find My app's list. It says Home or Away, lists the owner's Apple devices with a Sound button each, and holds one row for the Apple sign-in. Nothing is typed that the app can find itself. It offers no automation, nudge, reminder or alert: the owner makes a rule on leaving by asking Silas, or in Lights. The mockup is exact for what is on the screen and its order, loose for spacing. The names are examples: code and tests use Device A, Device B and Device C.
+From [ADR-0087](../adr/0087-presence-home-or-away.md) and the owner's redo of 2026-12-03: the body reads like the Find My app's list. It says Home or Away, lists the owner's Apple devices with a Sound button each, and holds one row for the Apple sign-in. Nothing is typed that the app can find itself. It offers no automation, nudge, reminder or alert: the owner makes a rule on leaving by asking Silas, or in Lights. The mockup is exact for what is on the screen and its order, loose for spacing. The names are examples: code and tests use Device A, Device B and Device C.
 
 ```
 +- Presence --------------------------+

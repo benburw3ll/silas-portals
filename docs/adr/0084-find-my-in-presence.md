@@ -4,7 +4,7 @@
 - Date: 2026-12-02
 - Deciders: Benny (owner), drafted by Claude
 - Builds on: [0036](0036-what-silas-may-sense.md) (the senses' rules, all kept), [0077](0077-consent-by-class.md) (the class), [0004](0004-secrets.md) and [0016](0016-plugin-secrets-callbacks-blobs.md) (secrets), [0059](0059-outside-content-is-data.md) (outside text). It amends none of them.
-- Amended in part by: [0086](0086-presence-home-or-away.md), after the owner's redo of 2026-12-03. It replaces decisions 1 (the Apple devices are located and may play a sound, on the owner's press), 2 and 3 (one sign-in, one session), 5, 6 and 9 (nothing pulled on a timer, nothing of a device kept, a Map link in the body) and 8 and 10 (the items are removed). Decisions 4 and 7 stand.
+- Amended in part by: [0087](0087-presence-home-or-away.md), after the owner's redo of 2026-12-03. It replaces decisions 1 (the Apple devices are located and may play a sound, on the owner's press), 2 and 3 (one sign-in, one session), 5, 6 and 9 (nothing pulled on a timer, nothing of a device kept, a Map link in the body) and 8 and 10 (the items are removed). Decisions 4 and 7 stand.
 - Records: #1372, the first issue of O45 "Find My: where the phone and the items are".
 
 ## Context

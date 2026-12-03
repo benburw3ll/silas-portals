@@ -12,7 +12,7 @@ import { Latitude, Longitude } from '../../contract.ts'
 
 /**
  * The sign-in a helper request is for, in the helper's own protocol: `phone`, the one Apple
- * sign-in (ADR-0086 decision 6). The helper refuses any other.
+ * sign-in (ADR-0087 decision 6). The helper refuses any other.
  */
 export type AppleAccount = 'phone'
 
@@ -97,7 +97,7 @@ export const CodeAnswer = z.object({ session: Session })
 export type CodeAnswer = z.output<typeof CodeAnswer>
 
 /**
- * One of the account's own devices as Apple answered (ADR-0086 decision 4): never a family
+ * One of the account's own devices as Apple answered (ADR-0087 decision 4): never a family
  * member's. Its name and kind are outside text; its coordinates are a raw reading that goes to the
  * owner's body and nowhere else.
  */
@@ -151,7 +151,7 @@ export interface FindMyHelper {
   ): Promise<CodeAnswer>
   /**
    * Every device of the signed-in account's own (never a family member's), each with its name,
-   * kind, battery and last location, after asking Apple to locate them once (ADR-0086 decision 4).
+   * kind, battery and last location, after asking Apple to locate them once (ADR-0087 decision 4).
    */
   devices(input: { session: string }, signal?: AbortSignal): Promise<DevicesAnswer>
   /**

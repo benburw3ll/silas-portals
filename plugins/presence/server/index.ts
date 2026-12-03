@@ -6,13 +6,13 @@
 // Device addresses live only in the secret `presence.devices`: the tables, events, logs and
 // actions hold device ids, counts, switches and times.
 //
-// Set-up (O46, ADR-0086 decisions 2 and 3): the owner presses "Find my phone" in the body and the
+// Set-up (O46, ADR-0087 decisions 2 and 3): the owner presses "Find my phone" in the body and the
 // search (./search.ts) finds the phone on the home Wi-Fi; the owner keeps it under a short name,
 // which writes it into the secret. When no named device answers the usual look, the check sweeps
 // the hub's own network once (at most once a minute) and looks again, so a phone the router gave
 // a new address is still seen, and its new address is stored.
 //
-// Apple (O46, ADR-0086): the owner signs in to Apple in the body (./apple/sign-in.ts), and the
+// Apple (O46, ADR-0087): the owner signs in to Apple in the body (./apple/sign-in.ts), and the
 // helper (./apple/helper.ts) does the Apple part: the owner's own devices, read only when the owner
 // looks, and Play sound on the owner's press (./apple/devices.ts). Home or away never depends on
 // Apple. Every Apple action is the owner's alone.
@@ -90,7 +90,7 @@ const BAD_SECRET_STEP =
 export { DERIVED_KEEP_MS, RAW_KEEP_MS }
 
 /**
- * The secrets the removed items left (#1409, ADR-0086): their keys and their sign-in's session.
+ * The secrets the removed items left (#1409, ADR-0087): their keys and their sign-in's session.
  * The first state read or check after a start deletes them when held.
  */
 export const RETIRED_SECRETS = ['item-keys', 'apple-items'] as const
@@ -435,7 +435,7 @@ export function presencePlugin(options: PresenceOptions = {}) {
     const text = await ctx.secrets.get(DEVICES_SECRET)
     if (text !== null && parseDevices(text) === null) return needsSetup(BAD_SECRET_STEP)
     if (text === null) return needsSetup(SETUP_STEP)
-    // Home or away never depends on Apple (ADR-0086 decision 1): an ended Apple sign-in or a list
+    // Home or away never depends on Apple (ADR-0087 decision 1): an ended Apple sign-in or a list
     // that wasn't read shows in the body's Apple row, not here.
     if (pruneFailed)
       return failing("Old readings couldn't be deleted; the next hourly prune tries again.")

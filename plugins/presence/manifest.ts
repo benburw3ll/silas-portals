@@ -57,13 +57,13 @@ export const manifest = defineManifest({
       'presence.setPaused': 'never',
       'presence.setSettings': 'never',
       'presence.forget': 'never',
-      // The search for the phone and the named devices (ADR-0086 decision 2): the owner's alone,
+      // The search for the phone and the named devices (ADR-0087 decision 2): the owner's alone,
       // in the body. No other caller learns what is on the home network.
       'presence.searchStart': 'never',
       'presence.searchStatus': 'never',
       'presence.searchKeep': 'never',
       'presence.removeDevice': 'never',
-      // Apple (ADR-0086): the sign-in, the device list and Play sound are the owner's alone, in
+      // Apple (ADR-0087): the sign-in, the device list and Play sound are the owner's alone, in
       // the body.
       'presence.appleSignIn': 'never',
       'presence.appleSignOut': 'never',

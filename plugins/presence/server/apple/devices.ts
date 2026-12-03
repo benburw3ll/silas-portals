@@ -1,4 +1,4 @@
-// The owner's Apple devices (#1406, ADR-0086 decisions 4 to 6): the list read only when the
+// The owner's Apple devices (#1406, ADR-0087 decisions 4 to 6): the list read only when the
 // owner looks, Play sound only on the owner's press, and the daily touch that keeps the sign-in's
 // session fresh. Nothing of a device is kept: not in the database, a log line or an event. The
 // last good list is held in memory for a minute so a second look asks Apple nothing: a timer

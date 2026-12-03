@@ -39,7 +39,7 @@ export const changes = sqliteTable(
 
 /**
  * The portal's one settings row (id 1): the away time and the pause, and the Apple sign-in's:
- * whether Apple refused it, since when it has held and when Apple ended it (ADR-0086 decision 6).
+ * whether Apple refused it, since when it has held and when Apple ended it (ADR-0087 decision 6).
  * The session itself is a secret, never here.
  */
 export const settings = sqliteTable('presence_settings', {
@@ -48,7 +48,7 @@ export const settings = sqliteTable('presence_settings', {
   paused: integer('paused', { mode: 'boolean' }).notNull(),
   /** Apple refused the session: the owner has to sign in again. */
   applePhoneReauth: integer('apple_phone_reauth', { mode: 'boolean' }).notNull().default(false),
-  /** When the Apple sign-in's session began (ADR-0086 decision 6); null while none is held. */
+  /** When the Apple sign-in's session began (ADR-0087 decision 6); null while none is held. */
   appleSince: text('apple_since'),
   /** When Apple ended the last session; null unless it wants a new sign-in. */
   appleEndedAt: text('apple_ended_at'),
