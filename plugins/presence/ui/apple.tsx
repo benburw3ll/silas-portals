@@ -65,6 +65,14 @@ const STATE_WORD: Record<AppleState, string> = {
   reauth_needed: 'New code needed',
 }
 
+/** While Presence is paused nothing is asked of Apple: the card says so in one line. */
+export const PAUSED_LINE =
+  'Presence is paused, so nothing is asked of Apple until you switch it back on.'
+
+/** A 409 `paused` from core: Presence was paused while the call was on its way. */
+export const isPaused = (err: unknown): boolean =>
+  typeof err === 'object' && err !== null && 'code' in err && err.code === 'paused'
+
 /** Why a sign-in step didn't work, in plain words. */
 export const FAILED: Record<SignInFailure | 'unreached', string> = {
   refused: 'Apple refused that Apple ID or password.',
@@ -130,6 +138,8 @@ function SignInForm(props: {
   offline: boolean
   onSignedIn: () => void
   onCancel: () => void
+  /** Presence was paused on the way: the card reads the status again. */
+  onPaused: () => void
 }) {
   const core = useCore()
   const [appleId, setAppleId] = useState('')
@@ -137,7 +147,7 @@ function SignInForm(props: {
   const [code, setCode] = useState('')
   // Where Apple sent the code while the sign-in waits for it; null on the first step.
   const [sentTo, setSentTo] = useState<'device' | 'sms' | null>(null)
-  const [failure, setFailure] = useState<SignInFailure | 'unreached' | null>(null)
+  const [failure, setFailure] = useState<SignInFailure | 'unreached' | 'paused' | null>(null)
   const [busy, setBusy] = useState(false)
   const onCode = sentTo !== null
   const ready = onCode ? /^\d{6}$/.test(code) : appleId.trim().length >= 3 && password !== ''
@@ -157,15 +167,22 @@ function SignInForm(props: {
       ? { account: props.account, code }
       : { account: props.account, appleId, password }
     let out
+    let paused = false
     try {
       out = await core.call(appleSignIn, input)
-    } catch {
+    } catch (err) {
       out = null
+      paused = isPaused(err)
     }
     setBusy(false)
     if (!onCode) setPassword('')
     if (out === null) {
-      setFailure('unreached')
+      // Paused on the way: nothing was asked of Apple, and the sign-in starts over once resumed.
+      if (paused) {
+        forget()
+        props.onPaused()
+      }
+      setFailure(paused ? 'paused' : 'unreached')
       return
     }
     if (out.status === 'signed_in') {
@@ -256,7 +273,9 @@ function SignInForm(props: {
           Asking Apple. This can take a couple of minutes.
         </p>
       ) : null}
-      {failure === null ? null : (
+      {failure === null ? null : failure === 'paused' ? (
+        <p style={{ ...line, margin: 0 }}>{PAUSED_LINE}</p>
+      ) : (
         <p role="alert" style={{ ...alertLine, margin: 0 }}>
           {FAILED[failure]}
         </p>
@@ -315,12 +334,14 @@ function PhonePick(props: {
   deviceId: string | null
   steps: AppleSteps
   offline: boolean
+  /** While paused the devices aren't asked for: the pick is shown, not offered. */
+  paused: boolean
   onSave: (deviceId: string) => void
 }) {
   const { steps } = props
   const listed = steps.devices.data?.devices
   const picked = listed?.find((d) => d.id === props.deviceId)
-  if (!steps.choosing) {
+  if (!steps.choosing || props.paused) {
     return (
       <p style={{ ...row, margin: 0 }}>
         {/* A device's name is outside text (ADR-0059): shown as text, never followed. */}
@@ -331,9 +352,11 @@ function PhonePick(props: {
               ? 'A phone is chosen.'
               : `The phone: ${picked.name === '' ? 'a device with no name' : picked.name}`}
         </span>
-        <Button disabled={props.offline} onClick={steps.choosePhone}>
-          {props.deviceId === null ? 'Choose the phone' : 'Change'}
-        </Button>
+        {props.paused ? null : (
+          <Button disabled={props.offline} onClick={steps.choosePhone}>
+            {props.deviceId === null ? 'Choose the phone' : 'Change'}
+          </Button>
+        )}
       </p>
     )
   }
@@ -343,6 +366,8 @@ function PhonePick(props: {
         <p role="status" style={{ ...line, margin: 0 }}>
           Asking Apple for the account&apos;s devices. This can take a couple of minutes.
         </p>
+      ) : steps.devices.isError && isPaused(steps.devices.error) ? (
+        <p style={{ ...line, margin: 0 }}>{PAUSED_LINE}</p>
       ) : steps.devices.isError ? (
         <p role="alert" style={{ ...alertLine, margin: 0 }}>
           Apple didn&apos;t list the devices: {steps.devices.error.message}
@@ -371,7 +396,7 @@ function PhonePick(props: {
         </select>
       )}
       <p style={{ ...row, margin: 0 }}>
-        {steps.devices.isError ? (
+        {steps.devices.isError && !isPaused(steps.devices.error) ? (
           <Button disabled={props.offline} onClick={steps.choosePhone}>
             Try again
           </Button>
@@ -389,16 +414,17 @@ function AccountRow(props: {
   data: FindMy
   steps: AppleSteps
   offline: boolean
+  paused: boolean
   onChanged: () => void
 }) {
-  const { account, data, steps, offline } = props
+  const { account, data, steps, offline, paused } = props
   const view = data[account]
   const what = ACCOUNT_NAME[account].toLowerCase()
   const save = useAction(setSettings, { invalidates: [findMy, status] })
   const signOut = useAction(appleSignOut, { invalidates: [findMy, status] })
   const [confirming, setConfirming] = useState(false)
   const failed = [save, signOut].reduce((a, b) => (b.submittedAt > a.submittedAt ? b : a)).error
-  const signingIn = steps.signingIn === account && view.canSignIn
+  const signingIn = steps.signingIn === account && view.canSignIn && !paused
   // For the phone, a second account in Family Sharing first; for the items, never the main one.
   const advice =
     account === 'phone'
@@ -416,6 +442,7 @@ function AccountRow(props: {
           props.onChanged()
         }}
         onCancel={steps.stopSigningIn}
+        onPaused={props.onChanged}
       />
     )
   } else if (view.state === 'signed_in') {
@@ -455,6 +482,7 @@ function AccountRow(props: {
             deviceId={data.phone.deviceId}
             steps={steps}
             offline={offline}
+            paused={paused}
             onSave={(phoneDeviceId) => {
               save.mutate({ phoneDeviceId }, { onSuccess: steps.stopChoosing })
             }}
@@ -483,6 +511,13 @@ function AccountRow(props: {
           </Button>
         </p>
       </>
+    )
+  } else if (paused) {
+    // Paused wins over a sign-in that waits on a fix: nothing is asked of Apple either way.
+    body = (
+      <p style={{ ...line, margin: 0 }}>
+        {view.state === 'reauth_needed' ? 'Apple wants a new code.' : 'Not signed in.'}
+      </p>
     )
   } else if (!view.canSignIn) {
     body = (
@@ -548,29 +583,38 @@ export function AppleCard({ offline, steps }: { offline: boolean; steps: AppleSt
   const read = useQuery(findMy, {}, { refreshOn: [updated] })
   const now = useQuery(status, {}, { refreshOn: [updated] })
   const data = read.data
+  // Paused wins: no sign-in, no device list and no helper line until the owner resumes it.
+  const paused = now.data?.paused === true
   const onChanged = () => {
     void read.refetch()
     void now.refetch()
   }
   return (
     <Card title="Apple">
-      {data === undefined ? (
+      {data === undefined || now.data === undefined ? (
         <p style={line}>Loading…</p>
-      ) : !data.helper ? (
+      ) : !data.helper && !paused ? (
         <p style={line} data-testid="presence-no-helper">
           The Find My helper isn&apos;t in this build, so the phone and the items can&apos;t be read
           here.
         </p>
       ) : (
         <>
-          <p style={muted}>
-            Find My for the phone and the items: Presence only reads where Apple last saw them.
-          </p>
+          {paused ? (
+            <p style={line} data-testid="presence-apple-paused">
+              {PAUSED_LINE}
+            </p>
+          ) : (
+            <p style={muted}>
+              Find My for the phone and the items: Presence only reads where Apple last saw them.
+            </p>
+          )}
           <AccountRow
             account="phone"
             data={data}
             steps={steps}
             offline={offline}
+            paused={paused}
             onChanged={onChanged}
           />
           <AccountRow
@@ -578,6 +622,7 @@ export function AppleCard({ offline, steps }: { offline: boolean; steps: AppleSt
             data={data}
             steps={steps}
             offline={offline}
+            paused={paused}
             onChanged={onChanged}
           />
         </>

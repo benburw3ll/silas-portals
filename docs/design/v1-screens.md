@@ -358,6 +358,7 @@ From [ADR-0084](../adr/0084-find-my-in-presence.md) and the owner's picks of 202
 - **One row per item**, on a hairline: its label on a line of its own; under it, muted, where it is in the same three wordings and "reported 2 h ago" while its last report is under a day old. A time is the clock alone today, with the weekday this week and the date before that; times and ages are in the number face.
 - **Rename** turns the row into its name field with Save and Cancel (Escape cancels). **Remove** asks once more in the row's place: "Remove Item A? Its key is deleted too…", with "Yes, remove" and "Keep", which takes the keyboard.
 - **Steps instead of blanks:** while the items' sign-in needs a new code, "Apple wants a new code for the items." with "Sign in again" stands in place of the list. With no item and no key held, "No items yet." with "Add items from your export".
+- **While Presence is paused,** a step that would ask Apple (Sign in, Sign in again, Choose the phone) is said without its button; "Add items from your export" stays, as it only stores keys.
 
 ### Add items
 
@@ -372,8 +373,9 @@ From [ADR-0084](../adr/0084-find-my-in-presence.md) and the owner's picks of 202
 - **Off:** "Sign in" opens the Apple ID and the password (a password field, autocomplete off), then the six-digit code with where Apple sent it ("to your devices", "by text"). The code step sends the code alone: the password leaves the form with the first step's answer, whatever it is, and the Apple ID once Apple asks for the code. A failure is one plain line by its reason. A wrong code, or no answer from Apple, keeps the code step for another code; a sign-in that ended (it took too long, or too many codes were wrong) starts over at the Apple ID and password. A step can take a couple of minutes on a bad day: it says so, and its buttons stay off until Apple answers. Nothing typed is kept once signed in or cancelled.
 - **Signed in:** for the phone, "Choose the phone" asks Apple for the account's devices on that press only, and lists their names (outside text) in a picker; the pick and the minutes between pulls (5 to 30) save at once. For the items, the minutes between asks (15 to 60). "Sign out" asks first.
 - **New code needed:** "Apple wants a new code." with "Sign in again".
+- **Paused:** one line, "Presence is paused, so nothing is asked of Apple until you switch it back on.", in place of the card's first line. Each row keeps its chip, its minutes and "Sign out"; "Sign in", "Sign in again" and "Choose the phone" are not offered. Paused wins over the lines below for a sign-in that waits on a fix or a build with no helper, and a refusal because Presence was paused on the way shows the same line, not an error.
 - **Muted lines:** for the phone until it is signed in, try a second Apple Account in Family Sharing first; for the items, always, a second Apple Account and never the main one. A last pull or ask that failed says what failed in plain words, such as "Apple didn't answer in time".
-- **When a sign-in can't be done:** while the pinned library can't sign an account in (the items, as of 2026-12-02), its row says signing in waits on a fix to the library that reads Find My, after Apple changed its sign-in, and that the phone works; there is no form. With no helper in the build (a dev run), the whole card is one muted line.
+- **When a sign-in can't be done:** while the pinned library can't sign an account in (the items, as of 2026-12-02), its row says signing in waits on a fix to the library that reads Find My, after Apple changed its sign-in, and that the phone works; there is no form. With no helper in the build (a dev run), the whole card is one line.
 
 ### Where it lands
 

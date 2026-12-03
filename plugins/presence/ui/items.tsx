@@ -16,6 +16,7 @@ import {
   places,
   removeItem,
   renameItem,
+  status,
   updated,
   type FindMy,
   type Item,
@@ -109,15 +110,23 @@ function StepLine({ step, offline, testId }: { step: Step; offline: boolean; tes
   )
 }
 
-/** The phone's missing step, in order, or null once it can be followed. */
-function phoneStep(fm: FindMy, placeCount: number, steps: AppleSteps): Step | null {
+/**
+ * The phone's missing step, in order, or null once it can be followed. While paused a step that
+ * would ask Apple (signing in, listing the devices) is said without its button.
+ */
+function phoneStep(
+  fm: FindMy,
+  placeCount: number,
+  steps: AppleSteps,
+  paused: boolean,
+): Step | null {
   const { phone } = fm
   if (phone.state !== 'signed_in') {
     const again = phone.state === 'reauth_needed'
     const text = again
       ? 'Apple wants a new code for the phone.'
       : 'Sign in to Apple to follow the phone.'
-    if (!phone.canSignIn) return { text }
+    if (!phone.canSignIn || paused) return { text }
     return {
       text,
       button: {
@@ -129,8 +138,10 @@ function phoneStep(fm: FindMy, placeCount: number, steps: AppleSteps): Step | nu
     }
   }
   if (phone.deviceId === null) {
+    const text = 'Choose which device is the phone.'
+    if (paused) return { text }
     return {
-      text: 'Choose which device is the phone.',
+      text,
       button: { label: 'Choose the phone', act: steps.choosePhone, busy: steps.devices.isPending },
     }
   }
@@ -300,6 +311,9 @@ export function ItemsCard({ offline, steps }: { offline: boolean; steps: AppleSt
   const list = useQuery(items, {}, { refreshOn: [updated] })
   const read = useQuery(findMy, {}, { refreshOn: [updated] })
   const named = useQuery(places, {})
+  const state = useQuery(status, {}, { refreshOn: [updated] })
+  // While paused nothing is asked of Apple: the steps that would ask lose their buttons.
+  const paused = state.data?.paused === true
   const now = useNow()
   const when = useWhen(now)
   const [adding, setAdding] = useState(false)
@@ -309,7 +323,7 @@ export function ItemsCard({ offline, steps }: { offline: boolean; steps: AppleSt
 
   let phone: ReactNode = null
   if (fm?.helper === true) {
-    const step = phoneStep(fm, named.data?.places.length ?? 0, steps)
+    const step = phoneStep(fm, named.data?.places.length ?? 0, steps, paused)
     phone =
       step !== null ? (
         <StepLine step={step} offline={offline} testId="presence-phone" />
@@ -340,17 +354,19 @@ export function ItemsCard({ offline, steps }: { offline: boolean; steps: AppleSt
         testId="presence-items-step"
         offline={offline}
         step={
-          fm.items.canSignIn
-            ? {
-                text,
-                button: {
-                  label: 'Sign in again',
-                  act: () => {
-                    steps.signIn('items')
+          paused
+            ? { text }
+            : fm.items.canSignIn
+              ? {
+                  text,
+                  button: {
+                    label: 'Sign in again',
+                    act: () => {
+                      steps.signIn('items')
+                    },
                   },
-                },
-              }
-            : { text: `${text} Signing in waits on a fix to the library that reads Find My.` }
+                }
+              : { text: `${text} Signing in waits on a fix to the library that reads Find My.` }
         }
       />
     )

@@ -149,6 +149,7 @@ Find My has two cards ([`docs/design/v1-screens.md`](../../docs/design/v1-screen
   - Signed in: Sign out, which asks first. Under the phone, Choose the phone, which asks Apple for the devices on that press only, and the minutes between pulls; under the items, theirs.
   - New code needed: Sign in again.
   - It says when a sign-in waits on a fix to the pinned library, and when the build has no helper.
+  - Paused: one line says nothing is asked of Apple until Presence is switched back on, and wins over those two. Each row keeps its state and Sign out, with no Sign in, Sign in again or Choose the phone; the Items card's steps lose their sign-in and Choose the phone buttons, and Add items stays. A `paused` refusal that comes back anyway shows the same line.
 
 ## Data
 

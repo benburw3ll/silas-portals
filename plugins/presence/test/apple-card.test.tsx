@@ -4,7 +4,7 @@
 // helper and a sign-in that waits on a fix. Invented values only: Account A, Device A, Device B.
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { appleDevices, appleSignIn, setSettings } from '../contract.ts'
+import { appleDevices, appleSignIn, setSettings, status } from '../contract.ts'
 import { coreOf, findMyOf, show, statusOf } from './find-my-body.tsx'
 
 afterEach(() => {
@@ -181,5 +181,31 @@ describe('the Apple card', () => {
     expect(
       within(screen.getByTestId('presence-apple-phone')).getByRole('button', { name: 'Sign in' }),
     ).toBeTruthy()
+  })
+
+  it('offers nothing that asks Apple while Presence is paused, and keeps Sign out', async () => {
+    // A paused answer: the helper wasn't asked, so neither sign-in says it can sign in.
+    const fm = findMyOf({
+      phone: { state: 'signed_in', canSignIn: false },
+      items: { state: 'reauth_needed', canSignIn: false },
+    })
+    show(coreOf(() => fm).handle(status, () => ({ ...statusOf(fm), paused: true })))
+    expect((await screen.findByTestId('presence-apple-paused')).textContent).toMatch(
+      /paused, so nothing is asked of Apple/,
+    )
+    // The Items card's steps are said without their buttons.
+    expect((await screen.findByTestId('presence-items-step')).textContent).toBe(
+      'Apple wants a new code for the items.',
+    )
+    expect(screen.getByTestId('presence-phone').textContent).toBe(
+      'Choose which device is the phone.',
+    )
+    const asks = /^(Sign in|Sign in again|Choose the phone|Change)$/
+    expect(screen.queryAllByRole('button', { name: asks })).toEqual([])
+    expect(
+      within(screen.getByTestId('presence-apple-phone')).getByRole('button', { name: 'Sign out' }),
+    ).toBeTruthy()
+    // Paused wins over a sign-in that waits on a fix and the no-helper line.
+    expect(document.body.textContent).not.toMatch(/waits on a fix|helper isn't/)
   })
 })
