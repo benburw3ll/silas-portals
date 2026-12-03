@@ -11,7 +11,7 @@ export type Shelf = Cluster | 'none'
 export const SHELVES: readonly { id: Shelf; title: string }[] = [
   { id: 'home', title: 'Home' },
   { id: 'body', title: 'Body' },
-  { id: 'mind', title: 'Mind' },
+  { id: 'mind', title: 'Mind & tools' },
   { id: 'none', title: 'Not on the desktop' },
 ]
 

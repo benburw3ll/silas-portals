@@ -36,7 +36,7 @@ import styles from './Hub.module.css'
 import { InboxCard } from './Inbox.tsx'
 
 /** The column headings: the widgets' clusters (section 2), then the owner's own. */
-const CLUSTER_TITLE: Record<Cluster, string> = { home: 'Home', body: 'Body', mind: 'Mind' }
+const CLUSTER_TITLE: Record<Cluster, string> = { home: 'Home', body: 'Body', mind: 'Mind & tools' }
 
 const usesSun = (a: AutomationView) =>
   a.spec !== null && ('sun' in a.spec.trigger || (a.spec.conditions ?? []).some((c) => 'sun' in c))

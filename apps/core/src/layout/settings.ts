@@ -31,15 +31,28 @@ export const Cluster = z.enum(['home', 'body', 'mind'])
 export type Cluster = z.infer<typeof Cluster>
 export const CLUSTER_ORDER: readonly Cluster[] = ['home', 'body', 'mind']
 
-/** Core's default table (docs/design/v1-screens.md, section 2); a new portal goes to body. */
+/**
+ * Core's default table (docs/design/v1-screens.md, section 2): the house and what is in it under
+ * home, the owner's own body under body, everything else under mind ("Mind & tools"). A portal
+ * that isn't here goes to body, so a new portal adds its line; the owner can move any of them.
+ */
 export const DEFAULT_CLUSTERS: Readonly<Record<string, Cluster>> = {
   hue: 'home',
   ring: 'home',
+  echo: 'home',
+  presence: 'home',
+  'red-light': 'home',
   meal: 'body',
   weight: 'body',
   whoop: 'body',
   physique: 'body',
   'quit-that': 'body',
+  amazon: 'mind',
+  deals: 'mind',
+  github: 'mind',
+  people: 'mind',
+  photos: 'mind',
+  todo: 'mind',
   usage: 'mind',
 }
 

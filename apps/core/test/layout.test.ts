@@ -8,7 +8,7 @@ import { SCENE } from '../src/auth/scopes.ts'
 import { startCore } from '../src/core.ts'
 import { settings } from '../src/db/schema/core.ts'
 import { SCENE_CHANGED } from '../src/events/core-events.ts'
-import { DEFAULT_SCENE } from '../src/layout/settings.ts'
+import { clusterOf, DEFAULT_SCENE } from '../src/layout/settings.ts'
 import { LayoutError, LayoutStore, setScenePart } from '../src/layout/store.ts'
 import { setScene, showScene } from '../src/ops/layout.ts'
 import { tempHome, testApp, testConfig } from './helpers.ts'
@@ -517,5 +517,22 @@ describe('/v1/layout/hotkeys (#504)', () => {
       hotkeys: { bar: 'Super+Shift+Space', finding: 'Ctrl+Alt+F' },
     })
     expect(await status()).toMatchObject({ bar: 'ok', toggle: 'ok', finding: null })
+  })
+})
+
+describe('the portals’ default groups', () => {
+  it('puts each shipped portal under its own heading, the owner’s choice first, an unknown one under body', () => {
+    const groups = (ids: string[]) => ids.map((id) => clusterOf(id, {}))
+    expect(new Set(groups(['hue', 'ring', 'echo', 'presence', 'red-light']))).toEqual(
+      new Set(['home']),
+    )
+    expect(new Set(groups(['meal', 'weight', 'whoop', 'physique', 'quit-that']))).toEqual(
+      new Set(['body']),
+    )
+    expect(new Set(groups(['amazon', 'deals', 'github', 'people', 'photos', 'todo']))).toEqual(
+      new Set(['mind']),
+    )
+    expect(clusterOf('presence', { presence: 'body' })).toBe('body')
+    expect(clusterOf('zorb-jar', {})).toBe('body')
   })
 })
