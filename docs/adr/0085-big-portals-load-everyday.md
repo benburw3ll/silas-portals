@@ -4,6 +4,7 @@
 - Date: 2026-12-03
 - Deciders: the owner (#1176: "i want my portals to get much bigger than this"); drafted by Claude
 - Amends: [0058](0058-silas-tools-stay-bounded.md) decision 2 as [0063](0063-every-portal-in-reach.md) left it, and [0060](0060-portals-have-no-tool-cap.md) decision 4. The rest of all three stands.
+- Amended in part by: [0086](0086-timeline-by-the-day.md) (decision 3: Silas's four query tools go deferred on a turn that searches, unless the message reads as a pattern question)
 
 ## Context
 

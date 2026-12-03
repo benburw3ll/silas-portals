@@ -3,6 +3,7 @@
 - Status: Accepted (2026-12-03, in the pull request that builds it)
 - Date: 2026-12-03
 - Deciders: the owner (#105, the shared timeline of O6); drafted by Claude
+- Amends: [0085](0085-big-portals-load-everyday.md) decision 3 (decision 8 here: Silas's query tools may go deferred). The rest of it stands.
 
 ## Context
 
@@ -14,9 +15,10 @@ Silas's questions across portals (#107's query tools, the daily summary #108, th
 2. **Two core tables.** `timeline_metrics` holds one number per portal, metric, subject and owner day; `timeline_events` one row per moment, with its UTC `at`, its day, and an optional number and unit, its id a UUIDv7 from `at`. `metric` and `kind` hold the short name, and the catalog entry is `<id>.<name>`. `subject` is `''` (the portal itself) or an id, never a name. Numbers, ids and kinds only: no text, so nothing personal beyond what the numbers say. Each is in core's data catalog, classed per row by its entry. A row carries `updated_at` and no `created_at` (ADR-0020 rule 5): a rewrite replaces rows, so when one was first made says nothing.
 3. **The catalog is the gate.** A write is refused unless the portal's `knows.data` has a `metric` or `event` entry of that name, and the row's unit is the entry's. Non-finite values, days that aren't calendar days and subjects that aren't ids are refused. `fakeContext()` refuses the same way, from the same SDK checks. `pnpm check` refuses a string-literal name with no entry of its kind, a portal with entries and no backfill, and a backfill with no entries; a computed name is caught only when it runs.
 4. **The backfill hook.** `definePlugin({ timeline: { backfill(ctx, { from?, to? }) } })`. Core runs it once per home for each running portal that has one, in the background after it starts, and records that in `settings`; a portal switched on later runs at the start the switch brings, and a failure is logged and tried at the next start. `cli timeline backfill <id> [--from] [--to]` runs it again. It runs as a job does, with no AI.
-5. **Core's reads.** `Timeline.series` (a metric's days), `events` (a kind's moments) and `kinds` (every declared metric and kind of the running portals, with unit, class, rows and first and last day) are core's alone; no portal reads another's rows.
+5. **Core's reads.** `Timeline.series` (a metric's days), `events` (a kind's moments), `eventCounts` (a kind's count per day), `subjects` (the ids a kind has rows for) and `kinds` (every declared metric and kind of the running portals, with unit, class, rows and first and last day) are core's alone; no portal reads another's rows.
 6. **Retention.** `core.auditTrim` drops events more than 400 days old; metrics stay. There is no delete-a-portal's-data path yet (#116); when it lands, it deletes the portal's timeline rows too.
 7. **A new unit, `score`:** a number on its source's own scale, such as a strain score.
+8. **Silas's four query tools go deferred on a turn that searches, unless the message reads as a pattern question** (#107). `assistant.timeline`, `assistant.trend`, `assistant.compare` and `assistant.correlate` ride behind the tool search, named on core's own line after "more found by search", on a turn that already sends the search; `looksLikePattern()` (a fixed list of words such as "compare", "trend", "on days when", "average") loads them whole, and a turn with no search loads them whole too. This amends ADR-0085 decision 3, core's own tools are never deferred. Why: every loaded tool rides on every message, and the four are a pattern question's tools, rarely an ordinary turn's. A turn that sends no search keeps them loaded because deferring them there would add the search tool and its reservation (ADR-0058 decision 7) to that turn.
 
 ## Consequences
 
