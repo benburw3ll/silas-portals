@@ -1445,7 +1445,15 @@ export function mealPlugin() {
           describe: async ({ item, items, date }, ctx) => {
             const words = foodsOf({ item, items })
             if (date !== undefined) return `Tick ${words.join(', ')} on ${weekdayOf(date)} ${date}`
-            const names = await Promise.all(words.map((w) => dueName(ctx, w)))
+            // Of a list, only a food the words fit alone is ticked: the rest keep the words.
+            const day = items === undefined ? null : await dayView(ctx)
+            const names = await Promise.all(
+              words.map(async (w) => {
+                if (day === null) return await dueName(ctx, w)
+                const hits = matchesInDay(day, w)
+                return hits.length === 1 ? (hits[0]?.full ?? w) : w
+              }),
+            )
             return `Tick ${names.join(', ')}`
           },
         },

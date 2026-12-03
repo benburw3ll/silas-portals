@@ -174,6 +174,7 @@ const toDraft = (f: Found, rules: Rules): OfferDraft | null => {
     f.shipping === null || !Number.isFinite(f.shipping) || f.shipping < 0
       ? null
       : { minor: toMinor(f.shipping, currency), currency }
+  const coupon = text(f.coupon === null ? null : noLinks(f.coupon))
   const sure = Number.isFinite(f.confidence) ? Math.round(f.confidence) : 0
   const confidence = Math.min(Math.max(sure, 0), linked ? 100 : UNLINKED_CONFIDENCE)
   return {
@@ -183,7 +184,8 @@ const toDraft = (f: Found, rules: Rules): OfferDraft | null => {
     url: linked ? url : null,
     price,
     shipping,
-    coupon: text(f.coupon === null ? null : noLinks(f.coupon)),
+    // Said, so nobody takes it off again.
+    coupon: coupon !== null && f.priceIncludesCoupon ? `${coupon} (already in the price)` : coupon,
     couponMinor: couponMinor(f, price),
     size: text(f.size),
     quality: f.quality,

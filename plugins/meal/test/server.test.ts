@@ -766,8 +766,8 @@ describe('writing', () => {
     expect(ticked()).toHaveLength(4)
     await expect(run({ items: ['pizza'] })).rejects.toMatchObject({ code: 'no_match' })
     expect(a.contract.input.safeParse({}).success).toBe(false)
-    expect(await a.describe?.({ items: ['eggs', 'water'] }, f.ctx)).toBe(
-      'Tick Meal 1: Eggs (3), Water (2 l)',
+    expect(await a.describe?.({ items: ['eggs', 'water', 'toast'] }, f.ctx)).toBe(
+      'Tick Meal 1: Eggs (3), Water (2 l), toast',
     )
   })
 

@@ -125,7 +125,9 @@ describe('runHunt', () => {
       const [offer] = (await runHunt(request(), f.ctx)).offers
       if (offer === undefined) throw new Error('no offer')
       expect(landed(offer)).toEqual({ minor: end, currency: 'USD' })
-      expect(offer.coupon).toBe('SAVE, with its terms')
+      expect(offer.coupon).toBe(
+        `SAVE, with its terms${'priceIncludesCoupon' in over ? ' (already in the price)' : ''}`,
+      )
     },
   )
 

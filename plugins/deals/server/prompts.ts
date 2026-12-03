@@ -111,7 +111,7 @@ For each find:
 - quality: same, equal (the same ingredients or specs, shown), comparable (reviews or tests rate it as good) or unsure.
 - why: one or two short sentences: why it holds up, and what to check before buying (a doubtful seller, a code that ends soon, a membership).
 - confidence: 0 to 100, how sure the notes make the price and the match; under 50 when neither the price nor the link came from the store's own page.
-Merge a find reported twice. Leave out a find with no price, and one that costs more than the owner pays now per unit. List the best deals first.
+Merge a find reported twice. Leave out a find with no price, and one that costs more than the owner pays now per unit. List the best deals first, at most 12.
 summary: two or three plain sentences to the owner, as "you" and never "the owner": the best find and what it saves against what you pay now, or that nothing beat it. Never work out a price with a coupon the order can't use. Write why to them the same way. No markdown.
 product: the product's name, brand and size, when the notes make them clear; else null.`
 
