@@ -40,7 +40,7 @@ export interface HttpDeps {
   ai: AiService
   auto: Pick<AutomationsWiring, 'nudgeSettings'>
   doors: { alerts: AlertService }
-  brain: Pick<AssistantWiring, 'proposals' | 'confirms' | 'findings' | 'memory'>
+  brain: Pick<AssistantWiring, 'proposals' | 'confirms' | 'findings' | 'memory' | 'briefMark'>
   host: PluginHost
   daily: DailySummary
   engines: Pick<Engines, 'automations'>
@@ -111,6 +111,7 @@ export async function wireHttp(base: CoreBase, deps: HttpDeps): Promise<HttpWiri
     automations: deps.engines.automations,
     proposals: deps.brain.proposals,
     quiet: new QuietSwitch(db),
+    brief: deps.brain.briefMark,
     confirms: deps.brain.confirms,
     findings: deps.brain.findings,
     memory: deps.brain.memory,

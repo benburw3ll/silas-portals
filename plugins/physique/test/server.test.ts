@@ -2,11 +2,12 @@
 // export, and "Judge me" with its retry without references. Synthetic data only:
 // every "photo" is a few random bytes behind an image header, made here.
 import { ActionError, type ActionImpl, type AiRequest, type PluginDb } from '@silas/sdk'
-import { fakeContext } from '@silas/sdk/testing'
+import { fakeContext, type FakeTimeline } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { createHash, randomBytes } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { Dashboard } from '../contract.ts'
+import { manifest } from '../manifest.ts'
 import { joinedNote, physiquePlugin } from '../server/index.ts'
 import { checkins, files, inspiration, settings } from '../server/schema.ts'
 
@@ -116,10 +117,14 @@ function setup(
     lines.push(JSON.stringify({ obj, msg }))
   }
   let last: ReturnType<typeof fakeContext> | undefined
+  // One timeline for every context, as core keeps one per home (#105).
+  let timeline: FakeTimeline | undefined
   const make = (now: Date = NOW) => {
     last = fakeContext({
       now,
       db,
+      manifest,
+      ...(timeline === undefined ? {} : { timeline }),
       files: exported,
       blobs,
       log: { debug: log, info: log, warn: log, error: log },
@@ -130,6 +135,7 @@ function setup(
       ...(opts.json === undefined ? {} : { json: opts.json }),
       ...(opts.wants === undefined ? {} : { wants: opts.wants }),
     })
+    timeline ??= last.timeline
     return last
   }
   const action = (name: string): ActionImpl => {
@@ -204,6 +210,42 @@ describe('physique.checkins (v0.1’s physique_checkins)', () => {
     expect(
       ((await s.call('physique.checkins', { limit: 0 })).out.checkins as unknown[]).length,
     ).toBe(3)
+  })
+})
+
+describe('the shared timeline (#105)', () => {
+  const moment = (day: string, at: string) => ({
+    kind: 'checkin',
+    subject: '',
+    at,
+    day,
+    value: null,
+    unit: null,
+  })
+
+  it('puts a check-in on its day at its time, never a candid photo, and backfills the rest the same twice', async () => {
+    const s = setup()
+    await s.seed()
+    const { c } = await s.call('physique.addCheckin', { weight: 181, note: 'synthetic note' })
+    expect(c.timeline.events).toEqual([moment('2026-03-05', '2026-03-05T14:00:00.000Z')])
+    await s.call('physique.addCheckin', { weight: 181, kind: 'candid' })
+    expect(c.timeline.events).toHaveLength(1)
+    expect(c.timeline.metrics).toEqual([])
+
+    const hook = s.plugin.timeline
+    if (hook === null) throw new Error('no timeline hook')
+    await hook.backfill(s.make().ctx, {})
+    const once = c.timeline.events
+    await hook.backfill(s.make().ctx, {})
+    expect(c.timeline.events).toEqual(once)
+    // v0.1's entry with no saved_at is placed at noon of its day in the owner's zone.
+    expect(once).toEqual([
+      moment('2026-02-20', '2026-02-20T11:00:00.000Z'),
+      moment('2026-03-01', '2026-03-01T06:00:00.123Z'),
+      moment('2026-03-04', '2026-03-04T06:00:00.000Z'),
+      moment('2026-03-05', '2026-03-05T14:00:00.000Z'),
+    ])
+    expect(JSON.stringify(once)).not.toMatch(/synthetic|Week one|181/)
   })
 })
 

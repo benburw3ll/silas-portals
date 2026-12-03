@@ -23,6 +23,7 @@ import {
   AskOutput,
   ConfirmPressed,
   AssistantView,
+  BRIEF_DAYS,
   COACH_TONES,
   coreKey,
   DailyView,
@@ -30,6 +31,7 @@ import {
   TelegramView,
   useCoreGet,
   type AssistantSettings,
+  type BriefDay,
   type CoachTone,
 } from './api.ts'
 import page from './AssistantPage.module.css'
@@ -56,6 +58,7 @@ const SECTIONS = {
   telegram: 'Telegram',
   nudges: 'Nudges, for every portal',
   quiet: 'A portal gone quiet',
+  brief: 'Weekly brief',
 } as const
 type Section = keyof typeof SECTIONS
 
@@ -65,6 +68,7 @@ const MORE: readonly (readonly [Section, string])[] = [
   ['telegram', 'Telegram'],
   ['nudges', 'Nudges'],
   ['quiet', 'A portal gone quiet'],
+  ['brief', 'Weekly brief'],
 ]
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
@@ -198,6 +202,7 @@ export function SilasPage() {
               {open === 'telegram' && <TelegramCard />}
               {open === 'nudges' && <NudgesCard />}
               {open === 'quiet' && <QuietCheckCard />}
+              {open === 'brief' && <BriefCard draft={draft} setDraft={setDraft} />}
             </div>
           )}
         </div>
@@ -647,6 +652,80 @@ function LimitsCard({ draft, setDraft }: DraftProps) {
       <p className={styles.muted}>
         Every message counts against the AI caps, like any AI call: up to $0.50 a day for{' '}
         {draft.name.trim() === '' ? 'the assistant' : draft.name}.
+      </p>
+    </Card>
+  )
+}
+
+/** The weekly brief's switch, its own name and the words beside it (#147). */
+export const BRIEF_SWITCH = 'Send a weekly brief'
+const DAY_NAME: Record<BriefDay, string> = {
+  mon: 'Monday',
+  tue: 'Tuesday',
+  wed: 'Wednesday',
+  thu: 'Thursday',
+  fri: 'Friday',
+  sat: 'Saturday',
+  sun: 'Sunday',
+}
+const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/
+
+/**
+ * The weekly brief (#147): the one message Silas sends without being asked, off until the owner
+ * turns it on here, at the day and time set here. Part of the settings, so it saves with them.
+ */
+function BriefCard({ draft, setDraft }: DraftProps) {
+  const brief = draft.brief
+  const set = (patch: Partial<AssistantSettings['brief']>) => {
+    setDraft({ ...draft, brief: { ...brief, ...patch } })
+  }
+  return (
+    <Card title="Weekly brief">
+      <label className={styles.line}>
+        <Toggle
+          label={BRIEF_SWITCH}
+          checked={brief.on}
+          onChange={(on) => {
+            set({ on })
+          }}
+        />
+        {BRIEF_SWITCH}
+      </label>
+      <div className={styles.row}>
+        <label className={styles.field}>
+          Day
+          <select
+            value={brief.day}
+            onChange={(e) => {
+              const value = e.currentTarget.value
+              set({ day: BRIEF_DAYS.find((d) => d === value) ?? brief.day })
+            }}
+          >
+            {BRIEF_DAYS.map((d) => (
+              <option key={d} value={d}>
+                {DAY_NAME[d]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className={styles.field}>
+          Time
+          <input
+            type="time"
+            value={brief.at}
+            onChange={(e) => {
+              const at = e.currentTarget.value
+              if (CLOCK.test(at)) set({ at })
+            }}
+          />
+        </label>
+      </div>
+      <p className={styles.muted}>
+        Once a week at this day and time (your time zone), Silas sends one message to Telegram and
+        the desktop chat: the week against your goals, the nudges, what waits for your OK, and next
+        week&apos;s goals. One AI call, counted against your caps; with a cap reached or no Claude
+        key, a plain summary with no AI. Skipped when the PC was off more than 2 hours past the
+        time.
       </p>
     </Card>
   )

@@ -155,6 +155,9 @@ describe('the commands token (#504)', () => {
     // The chat that stays open (#1001): the desktop chat's own turns, and forgetting them.
     'GET /v1/commands/chat',
     'POST /v1/commands/chat/reset',
+    // The weekly brief in that chat (#147): whether it is unread, and marking it read.
+    'GET /v1/commands/brief',
+    'POST /v1/commands/brief/read',
   ]
 
   it('reaches the /v1/commands routes and is refused everywhere else', async () => {

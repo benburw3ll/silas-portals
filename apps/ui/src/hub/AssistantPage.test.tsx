@@ -4,7 +4,7 @@ import { CoreProvider } from '@silas/sdk/react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { AssistantSettings, AssistantView } from './api.ts'
-import { SilasPage } from './AssistantPage.tsx'
+import { BRIEF_SWITCH, SilasPage } from './AssistantPage.tsx'
 
 const SETTINGS: AssistantSettings = {
   name: 'Silas',
@@ -21,6 +21,7 @@ const SETTINGS: AssistantSettings = {
   },
   escalation: { on: true, words: ['why', 'compare'], longChars: 600, sticky: true },
   aboutMe: false,
+  brief: { on: false, day: 'sun', at: '18:00' },
 }
 
 /** Core's prompt for some settings, the way it lists rules and tools (synthetic). */
@@ -251,6 +252,7 @@ const SECTIONS = [
   'Telegram',
   'Nudges, for every portal',
   'A portal gone quiet',
+  'Weekly brief',
 ]
 
 /** Opens a section by its tile or its button, and gives its region. */
@@ -408,6 +410,24 @@ describe('the Assistant tab', () => {
       },
     ])
     expect(prompt().textContent).toContain('- Keep it very short.')
+    expect(screen.queryByRole('region', { name: 'Unsaved changes' })).toBeNull()
+  })
+
+  it('turns the weekly brief on at a day and time, off until then, and saves it with the settings (#147)', async () => {
+    const core = show()
+    const card = await open('Weekly brief')
+    const toggle = within(card).getByRole('switch', { name: BRIEF_SWITCH })
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+    expect(within(card).getByLabelText<HTMLSelectElement>('Day').value).toBe('sun')
+    expect(within(card).getByLabelText<HTMLInputElement>('Time').value).toBe('18:00')
+    fireEvent.click(toggle)
+    fireEvent.change(within(card).getByLabelText('Day'), { target: { value: 'mon' } })
+    fireEvent.change(within(card).getByLabelText('Time'), { target: { value: '08:30' } })
+    const bar = screen.getByRole('region', { name: 'Unsaved changes' })
+    fireEvent.click(within(bar).getByRole('button', { name: 'Save' }))
+    await waitFor(() => {
+      expect(core.patches).toEqual([{ ...SETTINGS, brief: { on: true, day: 'mon', at: '08:30' } }])
+    })
     expect(screen.queryByRole('region', { name: 'Unsaved changes' })).toBeNull()
   })
 

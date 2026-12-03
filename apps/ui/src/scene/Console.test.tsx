@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { consoleRects } from './console.ts'
-import { GLANCE_CHANGED } from './data.ts'
+import { GLANCE_CHANGED, SCENE_CHANGED } from './data.ts'
 import { Scene, type Rects } from './Scene.tsx'
 import { sceneCore, type SceneCoreOptions } from './testing.ts'
 
@@ -147,6 +147,44 @@ describe('the console (#697)', () => {
     await waitFor(() => {
       expect(strip().textContent).toContain('ALL CLEARNext: Zorbulon by 13:00 · T− 01:00:00')
     })
+  })
+
+  it('names an unread weekly brief while all is clear, opens the chat on its press, and never before a red portal (#147)', async () => {
+    let unread = true
+    const t = renderConsole({
+      setup: [],
+      brief: () => unread,
+      dues: { 'portal-b': { title: 'Zorbulon', at: minutes(60) } },
+    })
+    const ticker = await within(strip()).findByRole('button', { name: 'Weekly brief from Silas' })
+    // The chip is as it was: its words and its colour.
+    expect(chip().textContent).toBe('ALL CLEAR')
+    expect(chip().querySelector('[data-level]')?.getAttribute('data-level')).toBe('clear')
+    fireEvent.click(ticker)
+    expect(t.shell.bar).toHaveBeenCalledOnce()
+    expect(t.shell.focus).not.toHaveBeenCalled()
+    // The chat opened marks it read, and core publishes the scene: the next item is back.
+    unread = false
+    const changed = {
+      topic: SCENE_CHANGED,
+      description: 'test',
+      payload: z.object({}),
+      retain: true,
+    }
+    act(() => {
+      t.mock.emit(changed, {})
+    })
+    await waitFor(() => {
+      expect(strip().textContent).toContain('ALL CLEARNext: Zorbulon by 13:00')
+    })
+    expect(strip().textContent).not.toContain('Weekly brief')
+    cleanup()
+    // A red portal comes first, with the brief still unread.
+    renderConsole({ failing: ['portal-e'], brief: () => true })
+    await waitFor(() => {
+      expect(chip().textContent).toBe('1 RED')
+    })
+    expect(strip().textContent).not.toContain('Weekly brief')
   })
 
   it('lists the belt first, then by name, and says "Set up" on the row’s tooltip', async () => {

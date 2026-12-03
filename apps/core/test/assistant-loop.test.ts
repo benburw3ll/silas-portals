@@ -230,6 +230,11 @@ describe('the tool loop', () => {
       'assistant_setTiles',
       // Reading back the days (#1000): offered whatever portals a message touches.
       'assistant_days',
+      // The timeline's query tools (#107): whole, since the turn sends no search to defer them to.
+      'assistant_timeline',
+      'assistant_trend',
+      'assistant_compare',
+      'assistant_correlate',
     ])
     expect(first?.tool_choice).toEqual({ type: 'auto' })
     // Claude's turn goes back exactly as it came, then both results together.

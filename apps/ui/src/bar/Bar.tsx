@@ -19,9 +19,16 @@
 // the rail) and tells the page with two CSS variables, the gap to leave between its two parts
 // and how far the upper one starts from the left (Bar.module.css).
 //
+// The weekly brief (#147) is Silas's one turn of his own in this chat. The row asks core once a
+// minute whether one came: a brief the thread doesn't have yet joins its foot, and while it is
+// unread the row's control says "Chat · weekly brief". It never opens the chat or takes the
+// keyboard by itself; when the window gets the keyboard (the strip's "Weekly brief from Silas"
+// gives it) the chat opens with it, and the chat shown marks it read, for the row and the strip.
+//
 // Its token holds the `commands` scope: GET /v1/commands, POST /v1/commands/run, /plan,
-// /plan/:id/run and /plan/:id/cancel, GET /v1/commands/chat and POST /v1/commands/chat/reset, no
-// more. Nothing typed or shown is logged or kept in the browser's storage.
+// /plan/:id/run and /plan/:id/cancel, GET /v1/commands/chat, POST /v1/commands/chat/reset, GET
+// /v1/commands/brief and POST /v1/commands/brief/read, no more. Nothing typed or shown is logged
+// or kept in the browser's storage.
 import { Button } from '@silas/ui'
 import { CoreError } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
@@ -73,6 +80,13 @@ const ChatRead = z.object({
   plan: OpenPlan.nullable(),
 })
 const ChatReset = z.object({ cleared: z.boolean() })
+/** The last weekly brief in this chat (#147), and whether the chat was opened since it came. */
+const BriefRead = z.object({
+  unread: z.boolean(),
+  at: z.string().nullable(),
+  text: z.string().nullable(),
+})
+const BriefMarked = z.object({ read: z.boolean() })
 /** While a plan turn runs (#1070): the names of the portals its tools are in, nothing else. */
 const TurnNow = z.object({ running: z.boolean(), portals: z.array(z.string()) })
 
@@ -81,6 +95,10 @@ export const NO_MATCH = 'No command matches. Type / to list them all.'
 export const OFFLINE = 'Offline'
 /** How often the row asks which portals a running turn is in. */
 export const PROGRESS_MS = 800
+/** How often the row asks whether a weekly brief came: core's job looks once a minute. */
+export const BRIEF_MS = 60_000
+/** The row's Chat control while a weekly brief is unread (#147). */
+export const BRIEF_LABEL = 'Chat · weekly brief'
 
 /** While Silas works: the row's status with no portal named, and the thread's foot (#1069). */
 export const WORKING = 'Silas is working…'
@@ -221,6 +239,14 @@ export function Bar({ shell }: { shell: BarShell }) {
     refetchOnWindowFocus: false,
     refetchInterval: (q) => (q.state.status === 'error' ? 5000 : false),
   })
+  // The weekly brief (#147): asked once a minute, and again when the window gets the keyboard.
+  const brief = useQuery({
+    queryKey: ['bar', 'brief'],
+    queryFn: ({ signal }) => client.request('GET', '/v1/commands/brief', BriefRead, { signal }),
+    refetchInterval: BRIEF_MS,
+  })
+  const unread = brief.data?.unread === true
+  const { refetch: refetchBrief } = brief
   const offline = list.error instanceof CoreError && list.error.status === 0
   const [line, setLine] = useState('')
   const [picked, setPicked] = useState(0)
@@ -304,6 +330,47 @@ export function Bar({ shell }: { shell: BarShell }) {
     )
     setPlan((now) => now ?? (data.plan === null ? null : nextPlan(data.plan, 0, null)))
   }, [remembered.data])
+
+  // An unread brief joins the thread's foot once, after the thread was read: one core already
+  // remembered when the window opened is there, and is not added twice.
+  const briefAt = useRef<string | null>(null)
+  useEffect(() => {
+    const b = brief.data
+    if (b?.unread !== true || b.at === null || b.text === null) return
+    if (!seeded.current || briefAt.current === b.at) return
+    briefAt.current = b.at
+    const text = b.text
+    setEntries((now) =>
+      now.some((e) => e.kind === 'silas' && e.text === text)
+        ? now
+        : [...now, { key: nextKey(), kind: 'silas', text }],
+    )
+  }, [brief.data, remembered.data])
+
+  // The chat shown with an unread brief in it marks it read: the row's control and the strip's
+  // ticker stop naming it (core publishes the scene again).
+  useEffect(() => {
+    if (!chatShown || !unread) return
+    void client
+      .request('POST', '/v1/commands/brief/read', BriefMarked, { body: {} })
+      .then(() => refetchBrief())
+      .catch(() => undefined)
+  }, [chatShown, unread, client, refetchBrief])
+
+  // While a brief is unread, the window getting the keyboard opens the chat with it: the strip's
+  // "Weekly brief from Silas" gives it the keyboard. The brief's coming alone never does.
+  useEffect(() => {
+    if (!unread) return
+    const onFocus = () => {
+      setChatOpen(true)
+      setShown(null)
+      setHidden(true)
+    }
+    window.addEventListener('focus', onFocus)
+    return () => {
+      window.removeEventListener('focus', onFocus)
+    }
+  }, [unread])
 
   // The picked row stays in the list's view when the arrows move past its edge: every command
   // on a bare slash is taller than the window.
@@ -529,6 +596,8 @@ export function Bar({ shell }: { shell: BarShell }) {
       setPlan(null)
       setChatError(null)
       setRestarted(true)
+      // A brief still unread went with the chat (#147).
+      void refetchBrief()
     } catch (err) {
       setChatError(err instanceof CoreError ? err.message : String(err))
     }
@@ -806,7 +875,7 @@ export function Bar({ shell }: { shell: BarShell }) {
               field.current?.focus()
             }}
           >
-            {toSave > 0 ? `Chat · ${String(toSave)} to save` : 'Chat'}
+            {toSave > 0 ? `Chat · ${String(toSave)} to save` : unread ? BRIEF_LABEL : 'Chat'}
           </Button>
         )}
       </div>

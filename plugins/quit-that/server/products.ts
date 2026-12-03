@@ -28,6 +28,7 @@ import { addDays } from './days.ts'
 import type { HabitRow } from './habits.ts'
 import { byName, normalize, tidyName } from './names.ts'
 import { entries, habits, products, type PresetRow, type SizeRow } from './schema.ts'
+import { keepDays } from './timeline.ts'
 import { massFactor } from './units.ts'
 
 export type ProductRow = typeof products.$inferSelect
@@ -397,13 +398,16 @@ export async function changeProduct(
     })
   }
   let fixed = 0
+  /** The days whose doses a correction changes, for the shared timeline (#105). */
+  const fixedDays: string[] = []
   if (input.fixPast === true) {
     // A correction: each entry logged at a size takes the new figure for that size.
     const logged = await ctx.db
-      .select({ size: entries.size })
+      .select({ size: entries.size, day: entries.day })
       .from(entries)
       .where(and(eq(entries.productId, row.id), isNotNull(entries.size)))
     fixed = logged.length
+    fixedDays.push(...logged.map((e) => e.day))
     for (const size of new Set(logged.flatMap((e) => (e.size === null ? [] : [e.size])))) {
       writes.push(
         ctx.db
@@ -427,6 +431,7 @@ export async function changeProduct(
     },
     'product changed',
   )
+  await keepDays(ctx, fixedDays)
   changed(ctx, habit.id)
   return next
 }

@@ -1,5 +1,6 @@
 // One eval pass's data home: a new folder the harness makes itself, with the brain fixture's
-// synthetic fortnight and its rows for the six other everyday portals (#1149), every portal but
+// synthetic fortnight, its rows for the six other everyday portals (#1149) and made-up rows on
+// the shared timeline for the pattern questions (#107, timeline-seed.ts), every portal but
 // the dev example switched on, the dev key copied in from a dev home that already holds it, and
 // AI caps equal to what the run may still spend. Never the real data home, never a home the
 // harness didn't just make (it must not exist yet), and nothing personal: the fixture is made up
@@ -31,6 +32,7 @@ import {
   seedEverydayPortals,
 } from '../../apps/core/test/fixtures/brain-home.ts'
 import { loadFixtureHome } from '../../apps/core/test/fixtures/dev-home.ts'
+import { seedTimeline } from './timeline-seed.ts'
 
 /**
  * Left off in an eval home: the dev example, which no real home has, and the Echo, whose bridge
@@ -105,6 +107,8 @@ export async function makeEvalHome(
     const running = await switches.on()
     await migrate(db.sqlite, [CORE_MIGRATIONS, ...new PluginRegistry(running).migrationSources()])
     await seedEverydayPortals(db.plugins, today)
+    // Rows on the shared timeline before the fortnight, for the pattern questions (#107).
+    await seedTimeline(db, today)
     // Red Light's one rule is its goal's master: the write the owner's Set rule click makes.
     const ruled = running.find((p) => p.manifest.id === LIGHT_RULE.portal)
     if (ruled === undefined) throw new EvalHomeError(`${LIGHT_RULE.portal} is off: no light rule.`)

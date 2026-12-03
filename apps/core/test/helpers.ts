@@ -58,6 +58,7 @@ import {
 } from '../src/automations/engine.ts'
 import { createApp, type AppDeps } from '../src/http/app.ts'
 import { QuietSwitch } from '../src/coach/quiet.ts'
+import { BriefMark } from '../src/coach/brief.ts'
 import { memoryOn } from '../src/masters/masters.ts'
 import { portalMemory } from '../src/memory/portal.ts'
 import { MemoryStore } from '../src/memory/store.ts'
@@ -77,6 +78,7 @@ import { PluginHost } from '../src/plugins/host.ts'
 import { PluginRegistry } from '../src/plugins/registry.ts'
 import { PortalSwitches } from '../src/plugins/switches.ts'
 import { Scrubber } from '../src/secrets/scrubber.ts'
+import { Timeline } from '../src/timeline/timeline.ts'
 import { SecretStore } from '../src/secrets/store.ts'
 import { PluginCommands } from '../src/telegram/commands.ts'
 import { FakeTelegramClient } from '../src/telegram/fake-client.ts'
@@ -239,6 +241,8 @@ export interface TestApp {
   assistant: Assistant
   /** The daily summary (#108), in the profile's time zone (UTC). */
   daily: DailySummary
+  /** The shared timeline (#105): what each portal's ctx.timeline writes, and core's reads. */
+  timeline: Timeline
   telegram: TelegramService
   telegramStore: TelegramStore
   alerts: AlertService
@@ -425,6 +429,13 @@ export async function testApp(
   })
   // Portals' and automations' calls audited as in core (#157), and the owner's OK (ADR-0082).
   const audit = new CallAudit(db)
+  // The shared timeline (#105), as core wires it: each portal's ctx.timeline, core's reads across.
+  const timeline = new Timeline({
+    db,
+    log,
+    plugins: () => registry.plugins,
+    ...(opts.now === undefined ? {} : { now: opts.now }),
+  })
   const host = new PluginHost(registry, {
     bus,
     log,
@@ -435,6 +446,7 @@ export async function testApp(
     alerts,
     proposals,
     audit,
+    timeline,
     // An automation's OK (ADR-0082), read from the engine at each call, as core wires it.
     automationOk: async (id, run) =>
       automations === undefined ? false : await automations.okHolds(id, run),
@@ -469,6 +481,13 @@ export async function testApp(
         ruleChanges: { confirms, log },
         // Silas's memory tool (#152), as core wires it.
         memory: { store: memory, confirms, log },
+        // Silas's query tools over the shared timeline (#107), as core wires them.
+        timeline: {
+          timeline: () => timeline,
+          today: () => dayKey((opts.now ?? (() => new Date()))(), timeZone()),
+          consent,
+          log,
+        },
         // Read at call time: the engine is made below, when the test asks for it (#292).
         automations: {
           engine: () => automations,
@@ -675,6 +694,8 @@ export async function testApp(
     ...(automations === undefined ? {} : { automations }),
     proposals,
     quiet: new QuietSwitch(db),
+    // The weekly brief's mark (#147), over the same rows a test's own BriefMark reads.
+    brief: new BriefMark(db),
     confirms,
     findings,
     memory,
@@ -712,6 +733,7 @@ export async function testApp(
     layout,
     assistant,
     daily,
+    timeline,
     telegram,
     telegramStore,
     alerts,

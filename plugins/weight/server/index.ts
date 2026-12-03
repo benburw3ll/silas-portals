@@ -1,8 +1,9 @@
 // Weight on the server. weight.log saves weigh-ins into the database, which is the only copy
 // (ADR-0013). Only if the owner set export folders is the log also written there, in v0.1's
 // CSV format, after each log and nightly. /weight (#680) saves today's from Telegram through the
-// same saveWeighIn. weight.setGoal keeps the goal weight, which the widget and the `goal` card
-// measure the 7-day average against. Logs carry counts and states only, never weights.
+// same saveWeighIn, which also rewrites the day on the shared timeline (#105, server/timeline.ts).
+// weight.setGoal keeps the goal weight, which the widget and the `goal` card measure the 7-day
+// average against. Logs carry counts and states only, never weights.
 import { defineJob, definePlugin, implement, READY } from '@silas/sdk'
 import { dashboard, history, log, logged, setGoal, updated } from '../contract.ts'
 import { WEIGHT_TREND_VIEW, weightTrend } from '../glance.ts'
@@ -21,6 +22,7 @@ import {
 } from './save.ts'
 import * as stats from './stats.ts'
 import { weightCommand } from './telegram.ts'
+import { backfill } from './timeline.ts'
 
 export { localIso } from './save.ts'
 
@@ -44,7 +46,8 @@ export function weightPlugin() {
         }),
       ),
 
-      implement(log, async ({ weight, date }, ctx) => await saveWeighIn(ctx, { weight, date }), {
+      // A past day's weigh-in is replaced only with `replace` (#1398); today's without it.
+      implement(log, async (input, ctx) => await saveWeighIn(ctx, input), {
         // A held weigh-in in words (#1117): "Log 180.4 lb for today", in the owner's unit.
         describe: async (input, ctx) => await weighInLine(ctx, input),
       }),
@@ -57,6 +60,8 @@ export function weightPlugin() {
       implement(dashboard, async (_input, ctx) => await dashboardOf(ctx)),
     ],
     commands: [weightCommand()],
+    // Every weigh-in's day on the shared timeline (#105): its weight in kg and its `logged` moment.
+    timeline: { backfill },
     events: [updated, logged],
     jobs: [
       defineJob({

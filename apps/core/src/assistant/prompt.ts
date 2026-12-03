@@ -46,6 +46,22 @@ export const SET_TILES_ACTION = 'assistant.setTiles'
 export const PLAN_EDIT_ACTION = 'assistant.planEdit'
 /** Silas's read of every portal's daily lines over a stretch of days (ADR-0050, #1000). */
 export const DAYS_ACTION = 'assistant.days'
+/**
+ * Silas's questions over the shared timeline (#107): what it holds and one metric's days, a
+ * trend, a comparison and a link between two metrics. Core works the numbers out with no AI
+ * (`stats/`); Silas only explains them. Sent deferred unless a message looks like such a
+ * question (query-load.ts).
+ */
+export const TIMELINE_ACTION = 'assistant.timeline'
+export const TREND_ACTION = 'assistant.trend'
+export const COMPARE_ACTION = 'assistant.compare'
+export const CORRELATE_ACTION = 'assistant.correlate'
+export const QUERY_ACTIONS: readonly string[] = [
+  TIMELINE_ACTION,
+  TREND_ACTION,
+  COMPARE_ACTION,
+  CORRELATE_ACTION,
+]
 /** How the system prompt marks a portal whose tools a message doesn't carry (#140). */
 export const NOT_ATTACHED = 'tools not attached to this message'
 /** How the system prompt marks a portal that needs the owner to set it up first (#206). */
@@ -154,13 +170,15 @@ export const NEVER_CLAIM = `Never claim an action happened unless its tool call 
 /**
  * A report of something that just happened is a new entry (#1061): Silas stopped to ask "was that
  * the same one?" and the urge went unlogged. A new reading for a day that has one replaces it
- * (#1144): Silas read the history, found today's weigh-in and asked before replacing it, and asked
+ * (#1144), a past day's only when the message names that day: just after midnight, "this am" was
+ * read as the day before and replaced its weigh-in (#1398). Before #1144, Silas read the history,
+ * found today's weigh-in and asked before replacing it, and asked
  * "want me to log it?" for an urge waited out. A portal master's "wait for the owner's OK unless
  * they asked in this message" line (masters.ts `renderMaster`) read as covering a plain report, so
  * the rule says a report is that ask. A value that looks wrong is still questioned. In the prompt
  * whatever the settings.
  */
-export const LOG_REPORTS = `When {owner} reports something that just happened (an urge resisted, one had, a meal eaten, a weigh-in), that report is {owner} asking in this message for it to be logged: log it with the portal's tool straight away, even when the day already has an entry of that kind. Never ask first whether to log it, or whether it is the same one unless {owner}'s words say it may be, and don't read the history first to check. A new reading for a day that has one (a second weigh-in today, or one for yesterday) replaces it: log it, then say what it replaced. A duplicate is undone when {owner} asks. Only a value that looks wrong (a weight no person has, a likely typo) still gets one short question before it is logged.`
+export const LOG_REPORTS = `When {owner} reports something that just happened (an urge resisted, one had, a meal eaten, a weigh-in), that report is {owner} asking in this message for it to be logged: log it with the portal's tool straight away, even when the day already has an entry of that kind. Never ask first whether to log it, or whether it is the same one unless {owner}'s words say it may be, and don't read the history first to check. A new reading for a day that has one (a second weigh-in today, or one for a past day {owner}'s message names) replaces it: log it, then say what it replaced. A report that names no day is today's, even just after midnight. A duplicate is undone when {owner} asks. Only a value that looks wrong (a weight no person has, a likely typo) still gets one short question before it is logged.`
 
 /**
  * Chat memory keeps answers as text, so without core's record (notes.ts `ranBlock`) an earlier
@@ -254,6 +272,12 @@ export const DESKTOP_RULE = `Change the desktop's tiles with ${toolName(SET_TILE
 export const REPORT_RULE = `For a report or a look back over a stretch of days ("how was my week", "a weekly report", "when did I last …"), read the days first with ${toolName(DAYS_ACTION)}, which covers every portal without {owner} naming one (pass compare to set the stretch against the one before), then call at most three portals' own read tools for detail. Answer per portal in a line or two: what happened, what changed against the stretch before, and one thing worth a look. Leave out a portal with nothing to say, and never give a number that no tool gave you.`
 
 /**
+ * Patterns across days and portals (#107): core works the numbers out with no AI, and Silas
+ * explains them, never more than they say. In the prompt while the timeline tool is on.
+ */
+export const QUERY_RULE = `For a question about a pattern in {owner}'s data or one that spans portals ("do I sleep better on days I …", "is my weight going down", "weekdays or weekends"), work it out with ${toolName(TIMELINE_ACTION)} and the trend, compare and correlate tools, and answer only from what they return: quote the n and the strength they give, say one thing goes with another and never that it causes it, and when a result says there is too little data, say so plainly and give no finding.`
+
+/**
  * The built-in rules, worded for core's tool results; {owner} is the owner's name. The coach's
  * first, then v0.1's routing and safety rules with "portal" for "area". A line that names one of
  * core's own tools drops out while that tool isn't offered.
@@ -285,6 +309,7 @@ export const CORE_RULES: readonly string[] = [
   MAKE_AUTOMATION,
   DESKTOP_RULE,
   REPORT_RULE,
+  QUERY_RULE,
 ]
 
 /** The rule the prompt carries while a portal needs setup (#206); {owner} is the owner's name. */
@@ -307,6 +332,7 @@ const TOOL_LINES = [
   DESKTOP_ACTION,
   SET_TILES_ACTION,
   DAYS_ACTION,
+  TIMELINE_ACTION,
 ].map((a) => [a, toolName(a)] as const)
 
 /** Whether a rule may go in the prompt: every one of core's tools it names is offered. */
@@ -489,7 +515,7 @@ export const MORE_NAMES = 40
  * (ADR-0085): the names listed after MORE_BY_SEARCH are deferred too, and Silas searches for one
  * by its name before saying it can't.
  */
-export const MORE_LINE = `A portal's tools listed after "${MORE_BY_SEARCH}" are not loaded on this message either. When a request needs one, search for it by that name with ${TOOL_SEARCH.name}, then call it. Never say you can't do it before you have searched.`
+export const MORE_LINE = `Tools listed after "${MORE_BY_SEARCH}" are not loaded on this message either. When a request needs one, search for it by that name with ${TOOL_SEARCH.name}, then call it. Never say you can't do it before you have searched.`
 
 /** A portal's deferred tool names for its line: the first MORE_NAMES, then how many more. */
 const moreNames = (names: readonly string[]): string =>

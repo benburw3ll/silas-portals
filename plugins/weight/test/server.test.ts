@@ -72,7 +72,9 @@ describe('the weight plugin', () => {
       },
     ])
 
-    expect(await t.action('weight.log').run({ weight: 178.5, date: '2026-03-02' }, f.ctx)).toEqual({
+    // A past day's weigh-in is replaced when the call says so (#1398).
+    const again = { weight: 178.5, date: '2026-03-02', replace: true }
+    expect(await t.action('weight.log').run(again, f.ctx)).toEqual({
       unit: 'lb',
       saved: { date: '2026-03-02', weight: 178.5 },
       replaced: 179.6,
@@ -111,6 +113,43 @@ describe('the weight plugin', () => {
     })
   })
 
+  it('keeps a past day’s weigh-in unless the call says to replace it; today’s it replaces (#1398)', async () => {
+    const t = setup()
+    const f = t.make()
+    const run = (input: object) => t.action('weight.log').run(input, f.ctx)
+    await run({ weight: 181, date: '2026-03-04' })
+    await run({ weight: 180 })
+    const emitted = f.emitted.length
+    // "180.2 this am" taken as the day before: nothing saved, and the answer has that day's.
+    await expect(run({ weight: 180.2, date: '2026-03-04' })).rejects.toMatchObject({
+      code: 'day_has_weigh_in',
+      status: 409,
+      message: expect.stringContaining('2026-03-04 already has a weigh-in, 181 lb') as unknown,
+    })
+    expect(f.emitted).toHaveLength(emitted)
+    const series = async () =>
+      Dashboard.parse(await t.action('weight.dashboard').run({}, f.ctx)).series.map((p) => [
+        p.date,
+        p.weight,
+      ])
+    expect(await series()).toEqual([
+      ['2026-03-04', 181],
+      ['2026-03-05', 180],
+    ])
+    // Today's is replaced without asking (#1144), with or without its date.
+    expect(await run({ weight: 180.2 })).toMatchObject({ replaced: 180 })
+    expect(await run({ weight: 180.4, date: '2026-03-05' })).toMatchObject({ replaced: 180.2 })
+    // The owner named the day, or said yes: replaced.
+    expect(await run({ weight: 180.6, date: '2026-03-04', replace: true })).toMatchObject({
+      saved: { date: '2026-03-04', weight: 180.6 },
+      replaced: 181,
+    })
+    expect(await series()).toEqual([
+      ['2026-03-04', 180.6],
+      ['2026-03-05', 180.4],
+    ])
+  })
+
   it("refuses v0.1's out-of-range weights and future days", async () => {
     const t = setup()
     const run = (input: object) => t.action('weight.log').run(input, t.make().ctx)
@@ -147,7 +186,11 @@ describe('the weight plugin', () => {
       'Log 80.4 kg for today, 2026-03-05',
     )
     await a.run({ weight: 81, date: '2026-03-02' }, f.ctx)
+    // A past day's stays unless the call says to replace it (#1398), and the line says so.
     expect(await line({ weight: 80.2, date: '2026-03-02' })).toBe(
+      'Log 80.2 kg for 2026-03-02: it already has 81 kg, so this saves nothing',
+    )
+    expect(await line({ weight: 80.2, date: '2026-03-02', replace: true })).toBe(
       'Log 80.2 kg for 2026-03-02, in place of 81 kg',
     )
   })

@@ -106,6 +106,7 @@ import {
 import { entryImages, loadImage } from './photos-load.ts'
 import { readBodyChange } from './progress-read.ts'
 import { appearance, checkins, files, inspiration, progressReads, settings } from './schema.ts'
+import { backfill, keepDay } from './timeline.ts'
 
 const SETTINGS_ROW = 1
 const LB_PER_KG = 2.20462262
@@ -716,6 +717,8 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
     }
     await ctx.db.insert(checkins).values({ ord: all.length, data: JSON.stringify(entry) })
     ctx.log.info({ photos: names.length, weight: lbs !== null, kind }, 'check-in saved')
+    // A check-in is a moment on the shared timeline (#105); a candid photo leaves the day as it was.
+    if (kind === 'checkin') await keepDay(ctx, ctx.dayOf(now))
     await exportAll(ctx)
     changed(ctx)
     if (kind === 'checkin') {
@@ -1068,6 +1071,8 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
     manifest,
     knows: { dailyLine },
     glance,
+    // The shared timeline (#105, ADR-0086): a moment per check-in, from physique_checkins alone.
+    timeline: { backfill },
     // Nothing to connect: it works on an empty home (#206).
     status: () => READY,
     actions: [

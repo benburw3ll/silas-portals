@@ -10,6 +10,7 @@ import type { ListenerDef } from './listener.ts'
 import type { PluginManifest } from './manifest.ts'
 import type { PortalService } from './service.ts'
 import type { PortalStatusHook } from './status.ts'
+import type { PortalTimeline } from './timeline.ts'
 
 /**
  * Everything a plugin brings to core. Plugins are compiled in: scripts/gen-plugins.ts lists
@@ -66,6 +67,11 @@ export interface PluginDef {
    * a portal on FILE_KEEPERS has one; without one, core doesn't fetch such files at all.
    */
   readonly keepFile: FileKeeper | null
+  /**
+   * The timeline's backfill (#105, ADR-0086): rewrites the portal's timeline rows from its own
+   * tables. `pnpm check` asks for one exactly when the master declares a metric or an event kind.
+   */
+  readonly timeline: PortalTimeline | null
 }
 
 /**
@@ -166,6 +172,7 @@ export function definePlugin(def: {
   service?: PortalService
   keepPhoto?: PhotoKeeper
   keepFile?: FileKeeper
+  timeline?: PortalTimeline
 }): PluginDef {
   return {
     manifest: def.manifest,
@@ -184,5 +191,6 @@ export function definePlugin(def: {
     service: def.service ?? null,
     keepPhoto: def.keepPhoto ?? null,
     keepFile: def.keepFile ?? null,
+    timeline: def.timeline ?? null,
   }
 }

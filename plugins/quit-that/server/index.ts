@@ -103,6 +103,7 @@ import {
 } from './products.ts'
 import { buildSeries, seriesFrom } from './series.ts'
 import { quitCommand } from './telegram.ts'
+import { backfill, catchUp } from './timeline.ts'
 
 /** history's default range and its longest. */
 const HISTORY_DAYS = 14
@@ -169,9 +170,22 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
     }
   }
 
+  /**
+   * The shared timeline's quiet days (#105), from the same 5-minute job: once an owner's day (and
+   * after a restart) each habit's days are brought up to today, so a day with nothing logged reads
+   * 0. A failed catch-up is tried again at the next tick; it never stops the cues.
+   */
+  let caughtUpOn: string | null = null
+  async function keepTimeline(ctx: PluginContext): Promise<void> {
+    const today = ctx.dayOf(ctx.now())
+    if (caughtUpOn !== today && (await catchUp(ctx))) caughtUpOn = today
+  }
+
   return definePlugin({
     manifest,
     knows: { dailyLine, active: usedOn },
+    // The shared timeline (#105, ADR-0086): each habit's days and moments, by id, from its tables.
+    timeline: { backfill },
     // Nothing to connect: it works on an empty home (#206).
     status: () => READY,
     actions: [
@@ -542,12 +556,15 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
       defineJob({
         name: 'quit-that.cues',
         description:
-          "Starts the cue a quarter of an hour before a habit's usual hours, for habits with it on.",
+          "Starts the cue a quarter of an hour before a habit's usual hours, for habits with it on, and once a day brings each habit's timeline days up to today.",
         schedule: '*/5 * * * *',
         // A missed cue is gone: one late is no help before the hour.
         catchUp: false,
         quiet: true,
-        run: startCues,
+        run: async (ctx) => {
+          await keepTimeline(ctx)
+          await startCues(ctx)
+        },
       }),
       defineJob({
         name: 'quit-that.lookups',

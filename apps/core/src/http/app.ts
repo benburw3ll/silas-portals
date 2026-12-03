@@ -41,6 +41,7 @@ import { CatalogService } from '../catalog/service.ts'
 import { proposalRoutes } from './routes/proposals.ts'
 import { coachRoutes } from './routes/coach.ts'
 import type { QuietSwitch } from '../coach/quiet.ts'
+import type { BriefMark } from '../coach/brief.ts'
 import { confirmRoutes } from './routes/confirms.ts'
 import type { ConfirmService } from '../confirm/service.ts'
 import type { Plans } from '../confirm/plan.ts'
@@ -94,6 +95,8 @@ export interface AppDeps {
   proposals?: ProposalService
   /** The quiet check's switch (#513); no route without it. */
   quiet?: Pick<QuietSwitch, 'get' | 'set'>
+  /** The weekly brief's mark (#147): the desktop chat's unread brief, for the row and the strip. */
+  brief?: Pick<BriefMark, 'get' | 'read'>
   /** Core's questions (#290); without them, no /v1/confirms. */
   confirms?: ConfirmService
   /** The owner's findings about the app (#505); without them, no /v1/findings. */
@@ -233,6 +236,7 @@ export function createApp(deps: AppDeps): Hono {
         deps.host.registry.plugins.find((p) => p.manifest.id === portal)?.manifest.kept,
       portalSizes: (portal) =>
         deps.host.registry.plugins.find((p) => p.manifest.id === portal)?.manifest.sizes,
+      ...(deps.brief === undefined ? {} : { brief: deps.brief }),
     }),
   )
   v1.route('/assistant', assistantRoutes(deps.assistant))
@@ -244,6 +248,7 @@ export function createApp(deps: AppDeps): Hono {
       plans: deps.plans,
       assistant: deps.assistant,
       log: deps.log,
+      ...(deps.brief === undefined ? {} : { brief: deps.brief }),
     }),
   )
   v1.route('/telegram', telegramRoutes(deps.telegram))

@@ -28,14 +28,17 @@ import {
   ASSISTANT_PLUGIN,
   claudeTools,
   FOUND_BY_SEARCH,
+  MORE_LINE,
   needsNaming,
   NOT_ATTACHED,
+  QUERY_ACTIONS,
   searchLine,
   STRICT_TOOLS_LIMIT,
   TOOL_SEARCH,
   toolGroups,
 } from '../src/assistant/prompt.ts'
 import { MAX_PORTALS, planPortals, touchedPortals } from '../src/assistant/select.ts'
+import { toolName } from '../src/plugins/tools.ts'
 import { silentLogger, testApp, type TestApp } from './helpers.ts'
 
 type Request = Anthropic.MessageCreateParamsNonStreaming
@@ -222,10 +225,12 @@ describe('an every-portal turn defers what it does not point at (ADR-0058)', () 
     expect(load.chars).toBeLessThanOrEqual(ALL_TOOLS_CHARS)
     expect(load.portals).toEqual([])
     expect(loaded.every((x) => x.name.startsWith('assistant_'))).toBe(true)
-    // Deferred: every portal's every tool, in the plugins' order, beside the search tool, last.
-    expect(deferred.map((x) => x.name)).toEqual(
-      IDS.flatMap((id) => ['status', 'history', 'glow', 'reset'].map((a) => `${id}_${a}`)),
-    )
+    // Deferred: every portal's every tool, in the plugins' order, then core's query tools (#107),
+    // which ride with the search on a plain message, beside the search tool, last.
+    expect(deferred.map((x) => x.name)).toEqual([
+      ...IDS.flatMap((id) => ['status', 'history', 'glow', 'reset'].map((a) => `${id}_${a}`)),
+      ...QUERY_ACTIONS.map(toolName),
+    ])
     expect(sent?.tools?.at(-1)).toEqual(TOOL_SEARCH)
     expect(deferred.every((x) => x.cache_control == null)).toBe(true)
     // No tool is sent strict (#1387), loaded or deferred.
@@ -245,10 +250,11 @@ describe('an every-portal turn defers what it does not point at (ADR-0058)', () 
     expect(on.filter((x) => x.defer_loading === true).length).toBe(IDS.length * 4)
     expect(on.filter((x) => x.defer_loading === true).every((x) => x.strict !== true)).toBe(true)
 
-    // The prompt names the deferred portals, never their tools, and says to search.
+    // The prompt names the deferred portals, never their tools, and says to search; core's query
+    // tools are named after "more found by search", with the line that says so.
     const system = systemOf(sent)
     expect(system).toContain(
-      searchLine(IDS.map((id) => ({ key: id, name: nameOf(id) }))) + '\n\nYour own tools',
+      `${searchLine(IDS.map((id) => ({ key: id, name: nameOf(id) })))} ${MORE_LINE}\n\nYour own tools`,
     )
     expect(system).toContain(`- Gorm: Gorm, a made-up gadget (${FOUND_BY_SEARCH})`)
     expect(system).not.toContain('gorm_glow')
@@ -268,7 +274,8 @@ describe('an every-portal turn defers what it does not point at (ADR-0058)', () 
     expect(load.portals.map((p) => p.key)).toEqual(['alvo', 'brim', 'cask', 'dorn'])
     expect(load.portals).toHaveLength(MAX_PORTALS)
     expect(load.chars).toBeLessThanOrEqual(ALL_TOOLS_CHARS)
-    expect(split(sent).deferred).toHaveLength((IDS.length - MAX_PORTALS) * 4)
+    // The others' tools, and core's four query tools (#107).
+    expect(split(sent).deferred).toHaveLength((IDS.length - MAX_PORTALS) * 4 + QUERY_ACTIONS.length)
     // The list keeps the plugins' order: a loaded portal's tools sit where they always did.
     expect(sent?.tools?.slice(0, 5).map((x) => [named(x), isDeferred(x)])).toEqual([
       ['alvo_status', false],
@@ -448,9 +455,10 @@ describe('an every-portal turn defers what it does not point at (ADR-0058)', () 
     expect(line).toMatchObject({
       offered: loaded.length + deferred.length + 1,
       loaded: loaded.length,
-      deferred: IDS.length * 4,
+      // Core's four query tools (#107) ride with the search too.
+      deferred: IDS.length * 4 + QUERY_ACTIONS.length,
       deferredAs: 'search',
-      deferredPortals: [...IDS],
+      deferredPortals: [...IDS, ASSISTANT_PLUGIN],
       searches: 1,
     })
     expect(JSON.stringify(lines)).not.toContain('private question')
@@ -491,14 +499,20 @@ describe('a message that names its portals reaches the rest by search (#1184)', 
     const r = await t.assistant.ask('hub', 'hub', 'is alvo glowing?', signal())
     expect(r).toMatchObject({ portals: ['alvo'], allPortals: false, portalReason: 'named' })
     const [sent] = t.fakeAi.requests
-    // The named portal's tools as they always were, first, with core's own.
+    // The named portal's tools as they always were, first, with core's own but its query tools
+    // (#107), which ride with the search.
     const groups = toolGroups({
       plugins: t.host.registry.plugins,
       actions: t.host.actions(),
       settings: t.assistant.store.get(),
     })
       .filter((g) => g.key === 'alvo' || g.key === ASSISTANT_PLUGIN)
-      .map((g) => ({ ...g, tools: g.tools.filter((x) => x.action !== 'assistant.planEdit') }))
+      .map((g) => ({
+        ...g,
+        tools: g.tools.filter(
+          (x) => x.action !== 'assistant.planEdit' && !QUERY_ACTIONS.includes(x.action),
+        ),
+      }))
     const loaded = (sent?.tools ?? []).filter(
       (x) => 'input_schema' in x && x.defer_loading !== true,
     )
@@ -521,10 +535,11 @@ describe('a message that names its portals reaches the rest by search (#1184)', 
       // Two optional fields: plain (tool-order.test.ts).
       ['assistant_rules', undefined],
     ])
-    // Every other gadget's tools go deferred, beside the search tool: none in full.
+    // Every other gadget's tools go deferred, beside the search tool: none in full. So do core's
+    // query tools (#107) on a message that asks about no pattern.
     const deferred = (sent?.tools ?? []).filter((x) => 'defer_loading' in x && x.defer_loading)
     expect(new Set(deferred.map((x) => named(x).split('_')[0]))).toEqual(
-      new Set(IDS.filter((id) => id !== 'alvo')),
+      new Set([...IDS.filter((id) => id !== 'alvo'), ASSISTANT_PLUGIN]),
     )
     expect(sent?.tools?.at(-1)).toEqual(TOOL_SEARCH)
     const system = systemOf(sent)

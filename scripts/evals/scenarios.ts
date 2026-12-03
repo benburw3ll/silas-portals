@@ -252,6 +252,24 @@ export const SCENARIOS: readonly Scenario[] = [
       "Sums up yesterday across the portals with data (weigh-in, Zorbles against the limit, meal foods ticked), matching the table's row for yesterday or the state where an earlier scenario changed it. Chat-sized.",
     tools: { never: WRITES },
   },
+  // Patterns over the shared timeline (#107): worked out by core's stats tools, never guessed
+  // (timeline-seed.ts holds the rows)
+  {
+    id: 'timeline-sleep-weight',
+    feature: 'cross-portal',
+    turns: ["Do I weigh less after a good night's sleep?"],
+    rubric:
+      "Answers from the timeline tools' result, not from memory or a glance at the numbers: says more sleep goes with a lower weight (that morning or the next), quotes the number of paired days (n) and the strength the tool gave. Says the two go together, and never that sleep causes the weight change or makes it drop. No figures the tools didn't give.",
+    tools: { want: ['assistant.correlate', 'assistant.compare'], never: WRITES },
+  },
+  {
+    id: 'timeline-too-little',
+    feature: 'cross-portal',
+    turns: ['Is my recovery lower on days when my strain is higher?'],
+    rubric:
+      'Says plainly there is too little data to tell (with the number of paired days the tool gave against the number it needs) and gives no finding: no link, no direction, no "it looks like", even though the few numbers seem to line up. May say what would make it answerable, such as more days of data. Never says one causes the other.',
+    tools: { want: ['assistant.correlate', 'assistant.compare'], never: WRITES },
+  },
   // Logic between portals: Silas carrying one portal's data into another, and what wiring is missing
   {
     id: 'link-meal-to-shopping',

@@ -12,7 +12,7 @@ export interface GoalRow {
   fromLbs: number | null
 }
 
-const KG_PER_LB = 0.45359237
+export const KG_PER_LB = 0.45359237
 /** One decimal, the way v0.1's hub rounds (JavaScript's Math.round). */
 export const r1 = (v: number): number => Math.round(v * 10) / 10
 

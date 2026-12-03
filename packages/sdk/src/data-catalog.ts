@@ -17,7 +17,7 @@ import { MAX_NAME_LENGTH, QUALIFIED_NAME } from './names.ts'
 export const DATA_CLASSES = ['general', 'activity', 'health', 'finance', 'media', 'secret'] as const
 export type DataClass = (typeof DATA_CLASSES)[number]
 
-/** A table of the portal's, or a timeline metric or event kind (#105, not built yet). */
+/** A table of the portal's, or a timeline metric or event kind (#105, timeline.ts). */
 export const DATA_KINDS = ['table', 'metric', 'event'] as const
 export type DataKind = (typeof DATA_KINDS)[number]
 
@@ -29,6 +29,7 @@ export type DataGranularity = (typeof DATA_GRANULARITIES)[number]
  * The standard units of stored values (ADR-0020 rule 6), one per kind of quantity:
  * - `kg`, `cm`, `celsius` and `ms` (any duration, a night's sleep too);
  * - `percent`, from 0 to 100; `count`, a whole number of things;
+ * - `score`: a number on its source's own scale, such as a strain score (ADR-0086);
  * - `minor`: money in whole minor units (cents), with its currency code beside it;
  * - `millionths`: money finer than a cent, in whole millionths of the currency.
  */
@@ -39,6 +40,7 @@ export const DATA_UNITS = [
   'ms',
   'percent',
   'count',
+  'score',
   'minor',
   'millionths',
 ] as const
