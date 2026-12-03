@@ -1,28 +1,34 @@
-// Presence's Apple sign-ins for Find My (#1374, ADR-0084 decisions 2 and 3), after Ring's
-// (plugins/ring/server/sign-in.ts). The Apple ID and password go to the helper for one attempt
-// and are never kept; the six-digit code Apple sends comes on a second call within 10 minutes,
-// three codes at most, while the half-done sign-in waits in memory. Only the session is kept:
-// the secret `presence.apple-phone` or `presence.apple-items`, saved inside `ctx.secrets.rotate`
-// the moment the helper returns it, so a call that throws saves nothing. A session Apple
-// refuses later is deleted, and the account reads `reauth_needed` until the owner signs in
-// again. A log line names the account kind and the outcome, never the Apple ID, the password,
-// the code or the session.
+// Presence's Apple sign-in (#1374, ADR-0084 decision 2, one sign-in since ADR-0087 decision 6),
+// after Ring's (plugins/ring/server/sign-in.ts). The Apple ID and password go to the helper for
+// one attempt and are never kept; the six-digit code Apple sends comes on a second call within 10
+// minutes, three codes at most, while the half-done sign-in waits in memory. Only the session is
+// kept: the secret `presence.apple-phone`, saved inside `ctx.secrets.rotate` the moment the helper
+// returns it, so a call that throws saves nothing. A session Apple refuses later is deleted, and
+// the sign-in reads `reauth` with the time it ended until the owner signs in again. A log line
+// names the account kind and the outcome, never the Apple ID, the password, the code or the
+// session.
 import { ActionError, type PluginContext } from '@silas/sdk'
 import type { z } from 'zod'
-import type { AppleAccount, AppleState, appleSignIn, SignInFailure } from '../../contract.ts'
+import {
+  updated,
+  type AppleState,
+  type appleSignIn,
+  type SignInFailure,
+  type Status,
+} from '../../contract.ts'
 import { isPaused, saveSettings, type Settings } from '../store.ts'
 import {
   HelperError,
   helperErrorKind,
+  type AppleAccount,
   type FindMyHelper,
   type HelperErrorKind,
   type VersionAnswer,
 } from './helper.ts'
 
-/** Each account's session, a secret (short name): `presence.apple-phone`, `presence.apple-items`. */
+/** The sign-in's session, a secret (short name): `presence.apple-phone`. */
 export const SESSION_SECRETS = {
   phone: 'apple-phone',
-  items: 'apple-items',
 } as const satisfies Record<AppleAccount, string>
 
 /** How long a sign-in waits for its code. */
@@ -31,21 +37,13 @@ export const ATTEMPT_MS = 10 * 60_000
 /** Codes Apple may refuse in one sign-in, as the helper counts them: the last ends the attempt. */
 export const CODE_TRIES = 3
 
-/** The portal's step while Apple wants a new code for an account. */
-export const REAUTH_STEPS = {
-  phone: 'Sign in to Apple again for the phone',
-  items: 'Sign in to Apple again for the items',
-} as const satisfies Record<AppleAccount, string>
-
-export const ACCOUNTS: readonly AppleAccount[] = ['phone', 'items']
-
 type Input = z.output<typeof appleSignIn.input>
 type Answer = z.input<typeof appleSignIn.output>
 
 /** A sign-in call's step: the first, with the Apple ID and password, or the code alone. */
 type Step = { code: string } | { appleId: string; password: string }
 
-/** Which step a call is. The code step takes nothing but the account and the code. */
+/** Which step a call is. The code step takes nothing but the code. */
 function stepOf(input: Input): Step {
   if (input.code !== undefined) return { code: input.code }
   if (input.appleId === undefined || input.password === undefined) {
@@ -54,9 +52,15 @@ function stepOf(input: Input): Step {
   return { appleId: input.appleId, password: input.password }
 }
 
-/** The settings flag that says Apple refused an account's session. */
-const reauth = (account: AppleAccount, on: boolean): Partial<Settings> =>
-  account === 'phone' ? { applePhoneReauth: on } : { appleItemsReauth: on }
+/**
+ * What a sign-in, a sign-out or Apple's refusal writes: whether Apple refused the session, since
+ * when it has been held and when Apple ended it.
+ */
+const reauth = (on: boolean, at: string | null): Partial<Settings> => ({
+  applePhoneReauth: on,
+  appleSince: on || at === null ? null : at,
+  appleEndedAt: on ? at : null,
+})
 
 /** What the owner is told when the helper failed: its kind, cut to the answer's few words. */
 const failureOf = (kind: HelperErrorKind): SignInFailure =>
@@ -74,7 +78,7 @@ export class AppleSignIns {
     { pending: string; sentTo: 'device' | 'sms'; expires: number; refused: number }
   >()
   /** Moved on by each sign-in, sign-out and refusal: a call that began before one saves nothing. */
-  readonly #epoch: Record<AppleAccount, number> = { phone: 0, items: 0 }
+  readonly #epoch: Record<AppleAccount, number> = { phone: 0 }
   /** Sign-in steps and session calls running now. */
   #running = 0
   /** A sign-out asked for the helper to stop, and it hasn't yet: something waited on it. */
@@ -102,22 +106,42 @@ export class AppleSignIns {
 
   /** An account's state: signed in while its session is held; else whether Apple refused it. */
   async state(ctx: PluginContext, account: AppleAccount, s: Settings): Promise<AppleState> {
-    if (await ctx.secrets.has(SESSION_SECRETS[account])) return 'signed_in'
-    const refused = account === 'phone' ? s.applePhoneReauth : s.appleItemsReauth
-    return refused ? 'reauth_needed' : 'off'
+    if (await ctx.secrets.has(SESSION_SECRETS[account])) return 'signed-in'
+    return s.applePhoneReauth ? 'reauth' : 'off'
+  }
+
+  /**
+   * The Apple sign-in as `presence.status` shows it: its state, since when the held session has
+   * held and when Apple ended the last one. A session held from before `since` was kept gets the
+   * time of this read.
+   */
+  async apple(ctx: PluginContext, s: Settings): Promise<Status['apple']> {
+    const state = await this.state(ctx, 'phone', s)
+    if (state !== 'signed-in') {
+      return { state, since: null, endedAt: state === 'reauth' ? s.appleEndedAt : null }
+    }
+    return { state, since: await this.held(ctx, s), endedAt: null }
+  }
+
+  /** Since when the phone's session has held; one from before `since` was kept starts now. */
+  async held(ctx: PluginContext, s: Settings): Promise<string> {
+    if (s.appleSince !== null) return s.appleSince
+    const since = ctx.now().toISOString()
+    await saveSettings(ctx, { appleSince: since })
+    return since
   }
 
   /**
    * One step of a sign-in: the Apple ID and password first, then the code alone. A first step
-   * without both is refused (400); a code step uses nothing but the account and the code. Neither
-   * step runs while the portal is paused (409): nothing talks to Apple then (ADR-0084 decision 4).
+   * without both is refused (400); a code step uses nothing but the code. Neither step runs while
+   * the portal is paused (409): nothing talks to Apple then (ADR-0084 decision 4).
    */
   async signIn(ctx: PluginContext, input: Input): Promise<Answer> {
     const step = stepOf(input)
     if (await isPaused(ctx)) {
       throw new ActionError('paused', 'Presence is paused: resume it to sign in to Apple.', 409)
     }
-    return this.#busy(ctx, () => this.#step(ctx, input.account, step))
+    return this.#busy(ctx, () => this.#step(ctx, 'phone', step))
   }
 
   async #step(ctx: PluginContext, account: AppleAccount, step: Step): Promise<Answer> {
@@ -212,7 +236,7 @@ export class AppleSignIns {
     this.#epoch[account]++
     this.#attempts.delete(account)
     await ctx.secrets.delete(SESSION_SECRETS[account])
-    await saveSettings(ctx, reauth(account, false))
+    await saveSettings(ctx, reauth(false, null))
     ctx.log.info({ account, outcome: 'signed_out' }, 'presence Apple signed out')
     this.#stopWanted = true
     await this.#stopWhenIdle(ctx)
@@ -221,8 +245,8 @@ export class AppleSignIns {
   /**
    * Runs one helper call with an account's session; the session it answers is saved the moment
    * it returns. Null when the account is signed out, or was signed in or out while the call ran:
-   * nothing is saved then. A session Apple refused is deleted and the account reads
-   * `reauth_needed`; the HelperError goes on to the caller.
+   * nothing is saved then. A session Apple refused is deleted and the account reads `reauth`
+   * with the time; the HelperError goes on to the caller.
    */
   async useSession<T extends { session: string }>(
     ctx: PluginContext,
@@ -313,7 +337,7 @@ export class AppleSignIns {
 
   async #signedIn(ctx: PluginContext, account: AppleAccount): Promise<void> {
     this.#epoch[account]++
-    await saveSettings(ctx, reauth(account, false))
+    await saveSettings(ctx, reauth(false, ctx.now().toISOString()))
     ctx.log.info({ account, outcome: 'signed_in' }, 'presence Apple signed in')
   }
 
@@ -322,7 +346,10 @@ export class AppleSignIns {
     if (this.#epoch[account] !== epoch) return
     this.#epoch[account]++
     await ctx.secrets.delete(SESSION_SECRETS[account])
-    await saveSettings(ctx, reauth(account, true))
+    const at = ctx.now().toISOString()
+    await saveSettings(ctx, reauth(true, at))
     ctx.log.warn({ account, outcome: 'refused' }, 'presence Apple session refused')
+    // The body's Apple row reads it again: unless paused, when nothing is sent.
+    if (!(await isPaused(ctx))) ctx.emit(updated, { at })
   }
 }

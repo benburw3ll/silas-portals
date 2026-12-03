@@ -656,7 +656,6 @@ export async function testApp(
     findings,
     // /memory and "forget …" (#152).
     memory,
-    bus,
     // A proposal kept off Telegram goes as a neutral line (#112), as core builds it.
     consent,
   })

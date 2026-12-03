@@ -25,8 +25,7 @@ const VERSION = {
   helper: '1.0.0',
   python: '3.13.0',
   pyicloud: '0.0.0',
-  findmy: '0.0.0',
-  canSignIn: { phone: true, items: false },
+  canSignIn: { phone: true },
 }
 const DEVICES = {
   session: 'session-2',
@@ -34,7 +33,13 @@ const DEVICES = {
     {
       id: 'device-a',
       name: 'Device A',
-      location: { lat: 0, lon: 0, accuracyM: 10, at: '2026-01-01T00:00:00.000Z' },
+      kind: 'Phone',
+      battery: 80,
+      charging: false,
+      locatedAt: '2026-01-01T00:00:00.000Z',
+      lat: 0,
+      lon: 0,
+      canSound: true,
     },
   ],
 }
@@ -108,7 +113,7 @@ describe('processHelper', () => {
   it('starts the helper once, with an argument array, no shell and its own small environment', async () => {
     const { helper, started, made } = setup()
     expect(await helper.version()).toEqual(VERSION)
-    expect(await helper.devices({ session: 'session-1', deviceId: 'device-a' })).toEqual(DEVICES)
+    expect(await helper.devices({ session: 'session-1' })).toEqual(DEVICES)
 
     expect(started).toHaveLength(1)
     const [{ file, args, options, child }] = started as [(typeof started)[number]]
@@ -125,7 +130,7 @@ describe('processHelper', () => {
     })
     expect(child.requests).toEqual([
       { id: 1, op: 'version' },
-      { id: 2, op: 'devices', session: 'session-1', deviceId: 'device-a' },
+      { id: 2, op: 'devices', session: 'session-1' },
     ])
   })
 
@@ -150,7 +155,7 @@ describe('processHelper', () => {
     const { helper, started, log } = setup((req) =>
       req.op === 'version' ? ok(req.id, VERSION) : undefined,
     )
-    const late = kindOf(helper.devices({ session: 'session-1', deviceId: null }))
+    const late = kindOf(helper.devices({ session: 'session-1' }))
     await flush()
     await vi.advanceTimersByTimeAsync(1_000)
     expect(await late).toBe('timeout')
@@ -161,7 +166,7 @@ describe('processHelper', () => {
     expect(started).toHaveLength(2)
 
     const abort = new AbortController()
-    const aborted = kindOf(helper.devices({ session: 'session-1', deviceId: null }, abort.signal))
+    const aborted = kindOf(helper.devices({ session: 'session-1' }, abort.signal))
     await flush()
     abort.abort()
     expect(await aborted).toBe('timeout')
@@ -176,7 +181,7 @@ describe('processHelper', () => {
     const { helper, made, removed } = setup((req) =>
       req.op === 'version' ? ok(req.id, VERSION) : undefined,
     )
-    const late = kindOf(helper.devices({ session: 'session-1', deviceId: null }))
+    const late = kindOf(helper.devices({ session: 'session-1' }))
     await flush()
     expect(removed).toEqual([])
     await vi.advanceTimersByTimeAsync(1_000)
@@ -211,9 +216,7 @@ describe('processHelper', () => {
       child.stderr.write(said)
       return failed(req.id, 'apple-refused')
     })
-    const err = await helper
-      .devices({ session: 'session-1', deviceId: null })
-      .catch((e: unknown) => e)
+    const err = await helper.devices({ session: 'session-1' }).catch((e: unknown) => e)
     await flush()
 
     expect(err).toBeInstanceOf(HelperError)
@@ -242,7 +245,7 @@ describe('processHelper', () => {
     expect(await kindOf(signIn)).toBe('bad-answer')
     const code = helper.submitCode({ account: 'phone', pending: 'pending-1', code: '000000' })
     expect(await kindOf(code)).toBe('gone')
-    expect(await kindOf(helper.devices({ session: 'session-1', deviceId: null }))).toBe('exit')
+    expect(await kindOf(helper.devices({ session: 'session-1' }))).toBe('exit')
   })
 
   it('answers missing and starts nothing when the helper is not there', async () => {

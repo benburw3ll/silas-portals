@@ -99,18 +99,6 @@ export const NUDGE_DODGED = defineEvent({
   retain: false,
 })
 
-/**
- * The owner shared their location over Telegram and the presence portal took it (#509, ADR-0036
- * decision 6): when, and nothing else. Never where: the coordinates go only to the portal's
- * internal action. Not published when the portal is off or paused. Not retained.
- */
-export const LOCATION_SHARED = defineEvent({
-  topic: 'core.locationShared',
-  description: 'The owner shared a location over Telegram and the presence portal took it: when.',
-  payload: z.object({ at: z.iso.datetime() }),
-  retain: false,
-})
-
 /** Every event core publishes that portals, listeners and automations may name. */
 export const CORE_EVENT_CONTRACTS: readonly EventContract[] = [
   ALERT_ANSWERED,
@@ -118,7 +106,6 @@ export const CORE_EVENT_CONTRACTS: readonly EventContract[] = [
   NUDGE_STARTED,
   NUDGE_ENDED,
   NUDGE_DODGED,
-  LOCATION_SHARED,
 ]
 
 /** Core's event by its topic. */

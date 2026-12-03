@@ -323,60 +323,91 @@ The owner's words: the button "will go from [delete milestone] or issue and then
 
 The O38 issues build this section: the reads, the body, the moves, drag, the rail row's key, and Silas behind Run. #1305 turns the first build's list of milestones and its side pane into the board of columns and the panel; #1307 colours the board by state and redraws the panel with linked titles; #1308 writes a summary under each open issue's title on the owner's press; #1309 adds Delete issue and Delete milestone behind their in-place Are you sure?.
 
-## 10. Presence: the phone and the items (O45)
+## 10. Presence: home or away, and the Apple devices (O46)
 
-From [ADR-0084](../adr/0084-find-my-in-presence.md) and the owner's picks of 2026-12-02: Presence's body shows where the phone and the owner's Find My items are, by the places the owner named, and holds the two Apple sign-ins that read them. It never shows a coordinate or a map link, and offers no automation, nudge or reminder: the owner finds a thing in Apple's Find My app (#1378 closed), and makes an automation by asking Silas. Nothing in the body polls; each card reads its actions on open and on `presence.updated`. The names below are examples: code and tests use Place A, Device A, Item A and Item B.
+From [ADR-0087](../adr/0087-presence-home-or-away.md) and the owner's redo of 2026-12-03: the body reads like the Find My app's list. It says Home or Away, lists the owner's Apple devices with a Sound button each, and holds one row for the Apple sign-in. Nothing is typed that the app can find itself. It offers no automation, nudge, reminder or alert: the owner makes a rule on leaving by asking Silas, or in Lights. The mockup is exact for what is on the screen and its order, loose for spacing. The names are examples: code and tests use Device A, Device B and Device C.
 
 ```
- PRESENCE   Home since Tue 9:45
- ITEMS
- Phone  At Place A since 14:05 · seen 12 min ago
- ───────────────────────────────────────────────────
- Item A                                Rename  Remove
- At Place A since 14:05 · reported 2 h ago
- ───────────────────────────────────────────────────
- Item B                                Rename  Remove
- Not at a place you named
- Add items
- PLACES …
- APPLE
- Phone                                    [Signed in]
- The phone: Device A                           Change
- Look for the phone every                 [10 min ▾]
-                                             Sign out
- Items                                          [Off]
- Not signed in.                               Sign in
- Use a second Apple Account for the items, never your main one.
- WHAT IS KEPT …
++- Presence --------------------------+
+|   HOME              since 6:12 pm   |
+|   Away after 30 min off Wi-Fi       |
+|   Phone seen 2 min ago      [Pause] |
+|                                     |
+|   Devices                 [Refresh] |
+|   Phone     82%   here     [Sound]  |
+|   Watch     64%   here     [Sound]  |
+|   Earbuds    -    2 h ago  [Sound]  |
+|                                     |
+|   Apple   signed in     [Sign out]  |
+|                                     |
+|   What is kept                    > |
++-------------------------------------+
 ```
 
-### The Items card
+One column, in the pane and in the grown console alike (the body asks for 656 by 760): Now, Devices, Apple, What is kept. The body reads `presence.status` on open and on `presence.updated`, and the device list on open and on Refresh. Nothing in it runs on a timer except the search's own steps while a search is on.
 
-- **Its place:** after Now, before Places and the Apple card. Presence's cards stay one column in the pane and in the grown console (the body asks for 656 by 760).
-- **The phone's line** comes first: "Phone" and where it is, from its newest arrival at or departure from a named place: "At Place A since 14:05", "Left Place A at 09:10" or "Not at a place you named", then "seen 12 min ago" while its last location is under a day old.
-- **Until the phone can be followed**, the line is the one step it needs, in order, with one button: "Sign in" ("Sign in again" when Apple wants a new code), "Choose the phone", or "Add a place", which puts the keyboard in the Places card's Label. Sign in and Choose the phone open that part of the Apple card.
-- **One row per item**, on a hairline: its label on a line of its own; under it, muted, where it is in the same three wordings and "reported 2 h ago" while its last report is under a day old. A time is the clock alone today, with the weekday this week and the date before that; times and ages are in the number face.
-- **Rename** turns the row into its name field with Save and Cancel (Escape cancels). **Remove** asks once more in the row's place: "Remove Item A? Its key is deleted too…", with "Yes, remove" and "Keep", which takes the keyboard.
-- **Steps instead of blanks:** while the items' sign-in needs a new code, "Apple wants a new code for the items." with "Sign in again" stands in place of the list. With no item and no key held, "No items yet." with "Add items from your export".
-- **While Presence is paused,** a step that would ask Apple (Sign in, Sign in again, Choose the phone) is said without its button; "Add items from your export" stays, as it only stores keys.
+### Now
 
-### Add items
+- **Home or Away** is the largest text in the body, in capitals, with "since 6:12 pm" at the right in the number face. A time is the clock alone today, with the weekday this week and the date before that.
+- **"Away after 30 min off Wi-Fi."** The number is a control: a press turns it into a number field (1 to 180) that saves on Enter or on leaving the field (`presence.setSettings { awayAfterMinutes }`), and Escape puts the old number back. This is the wait an "after N minutes away" rule uses.
+- **"Phone seen 2 min ago"** is the named device's short name and its last sighting: "not seen yet" before the first. With more than one named device, the newest sighting.
+- **Pause** is the switch at the row's end. Switching it on is one press; nothing is looked for, kept or sent while it is on.
+- **Before the first sighting** of a kept device, the big word is "LOOKING" and the line under it says the first check runs within a minute.
 
-- **The fold** opens from "Add items" at the card's foot, or from the step's button. "Choose the export" takes the OpenTagViewer exporter's zip, or the item `.plist` files in it, several at once.
-- **The file is read in the body, and only there** (`plugins/presence/ui/export-file.ts`): the zip's own directory, its stored and deflated entries, and XML plists only. A pick of more than 64 files or 5 MB in all (refused before any of it is read), an entry over 64 KB, a zip of more than 400 entries, a binary plist ("This export holds binary plists, which can't be read here yet.") or a plist that declares an entity is refused with one plain line. Item files that don't read are counted: "1 file in it couldn't be read, so its item is left out." A name loses its control and direction characters before it is listed, so it can't reverse how the list reads.
-- **The names found** are listed, each ticked; a name is outside text, shown as text only. Then "Add n" (the primary button) and Cancel. Add sends only the ticked items' names and keys to `presence.importItems` and says "Added 2, updated 1."
-- **One muted line:** the file is read here, only the keys of the items added are kept, and the file is not. The keys leave the body's state once added or closed; the file's bytes never enter it.
+### Not set up
 
-### The Apple card
+In place of Now's lines, while no device is named:
 
-- **One row per sign-in,** "Phone" and "Items", each with a chip: "Off", "Signed in", or "New code needed" in amber, the one state that waits on the owner.
-- **Off:** "Sign in" opens the Apple ID and the password (a password field, autocomplete off), then the six-digit code with where Apple sent it ("to your devices", "by text"). The code step sends the code alone: the password leaves the form with the first step's answer, whatever it is, and the Apple ID once Apple asks for the code. A failure is one plain line by its reason. A wrong code, or no answer from Apple, keeps the code step for another code; a sign-in that ended (it took too long, or too many codes were wrong) starts over at the Apple ID and password. A step can take a couple of minutes on a bad day: it says so, and its buttons stay off until Apple answers. Nothing typed is kept once signed in or cancelled.
-- **Signed in:** for the phone, "Choose the phone" asks Apple for the account's devices on that press only, and lists their names (outside text) in a picker; the pick and the minutes between pulls (5 to 30) save at once. For the items, the minutes between asks (15 to 60). "Sign out" asks first.
-- **New code needed:** "Apple wants a new code." with "Sign in again".
-- **Paused:** one line, "Presence is paused, so nothing is asked of Apple until you switch it back on.", in place of the card's first line. Each row keeps its chip, its minutes and "Sign out"; "Sign in", "Sign in again" and "Choose the phone" are not offered. Paused wins over the lines below for a sign-in that waits on a fix or a build with no helper, and a refusal because Presence was paused on the way shows the same line, not an error.
-- **Muted lines:** for the phone until it is signed in, try a second Apple Account in Family Sharing first; for the items, always, a second Apple Account and never the main one. A last pull or ask that failed says what failed in plain words, such as "Apple didn't answer in time".
-- **When a sign-in can't be done:** while the pinned library can't sign an account in (the items, as of 2026-12-02), its row says signing in waits on a fix to the library that reads Find My, after Apple changed its sign-in, and that the phone works; there is no form. With no helper in the build (a dev run), the whole card is one line.
+- **One button, "Find my phone"** (the body's one primary button), over one muted line: Presence looks at the home Wi-Fi to see which device is the phone, and keeps no other device.
+- **Searching** shows one line per step of `presence.searchStatus`, read once a second while a search is on, the current step in the body's normal text and the finished ones muted:
+  - "Turn Wi-Fi off on your phone." (`turn-wifi-off`);
+  - "Now turn it back on." (`turn-wifi-on`);
+  - "Found it." with a name field already filled ("Phone") and **Keep** (`found`). Keep sends `presence.searchKeep` and the body becomes Now.
+- **A search that can't finish** says what to do in one plain line, with **Try again**:
+  - `rotating`: "Your phone uses a new Wi-Fi address each time it joins. In the phone's Wi-Fi settings for this network, set Private Wi-Fi Address to Fixed, then try again."
+  - `unclear`: "More than one device left the Wi-Fi just then. Try again, and switch off only the phone's Wi-Fi."
+  - `none`: "No other device answers on this PC's network. Put the phone on the same Wi-Fi as this PC, then try again."
+  - `expired`: "That took longer than three minutes. Try again."
+- The Devices and Apple cards are below it as in every other state: the Apple sign-in does not wait on the search.
+
+### Devices
+
+- **One row per Apple device**, on a hairline, in Apple's order: its name (outside text, shown as text only), its battery as a percentage or "-" when Apple gives none, then "here" or how long ago it was located ("2 h ago"; "not located" when Apple has no location), then **Sound**.
+- **Sound** calls `presence.playSound` for that row. While it runs the button reads "Sounding…" and every Sound button is off. A device that can't play one has no button.
+- **Map** follows Sound on a row that is located and not here: a link that opens Apple's map site at that spot in the owner's browser. Nothing is sent before the press.
+- **"here" waits on a home point.** Presence has none today (ADR-0087 decision 4), so every located row shows how long ago it was located, with Map.
+- **Refresh** at the card's head reads the list again. The list is read when the body opens and on Refresh, never on a timer; a second read inside a minute shows the same answer.
+- **Signed out:** no rows and no Refresh. One muted line: "Sign in to Apple below to list your devices."
+- **Apple did not answer:** the rows read last stay, and one plain line stands under the head: "Apple didn't answer. Refresh tries again." With no rows read yet, the line stands alone.
+
+### Apple
+
+One row.
+
+- **Signed out:** "Not signed in" with **Sign in**, which opens the form in the row's place: the Apple ID and the password (a password field, autocomplete off), then the six-digit code with where Apple sent it ("to your devices", "by text"). The code step sends the code alone. The Apple ID, the password and the code live only in the form's own state for the two steps; nothing typed is kept once signed in or cancelled. A step can take a couple of minutes on a bad day: it says so, and its buttons stay off until Apple answers.
+- **Signed in:** "Signed in since 28 Nov" with **Sign out**, which asks once in the row's place.
+- **Apple wants a new sign-in:** "Apple ended the sign-in on 14 Jan." with **Sign in**. Home or Away does not depend on it and carries on.
+- **With no helper in the build** (a dev run), the row is one line saying so, and there is no form.
+
+### What is kept
+
+A closed fold at the bottom. Open, it shows the counts and their oldest and newest times (sightings, arrivals and departures), the newest arrivals and departures, the named device with **Remove** (which asks once, and puts the body back to "Find my phone"), and **Delete everything** behind its confirmation.
+
+### The states, by name
+
+- **Not set up:** the "Find my phone" button; the tile and the rail row say "Find my phone".
+- **Searching:** the steps above.
+- **Home** and **Away:** the Now card, the word in the good tone at home and neutral away.
+- **Paused:** the big word is "PAUSED" with the pause switch on, and one muted line: nothing is looked for until it is switched back on. The device rows read before the pause stay; Refresh, Sound, Map and Sign in are shown without their action. Sign out stays.
+- **Apple signed out**, **Apple wants a new sign-in** and **Apple did not answer:** as the Devices and Apple cards say above.
+
+### Rules for the whole body
+
+- **A failure is one plain line in the row it belongs to,** in the body's normal text: no box, no warning colour, no icon. It is still announced to a screen reader (a polite live region).
+- **Colour carries state only:** the good tone on HOME, and the one primary button of the state (Find my phone, Keep, or the form's Sign in). Nothing is amber or red.
+- **No Places card, Items card, "Add items" fold, minutes control for Apple or device pick,** in any state.
+- **The compact tile and the rail row** say Home or Away and since when; paused, "Paused"; not set up, "Find my phone".
 
 ### Where it lands
 
-#1374 and #1375 build the Apple card, #1377 the fold and its reader, #1379 the Items card, the phone's line and the items' counts in "What is kept".
+#1405 builds the search and the sweep, #1406 the device list, Play sound and the one sign-in, #1408 this body, #1409 takes places and tags out, and #1410 proves a rule on leaving with the lights.

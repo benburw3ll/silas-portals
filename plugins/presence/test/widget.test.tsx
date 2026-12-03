@@ -1,180 +1,270 @@
 // @vitest-environment jsdom
-// The Presence widget (#508): home or away and since when, the pause switch, what is kept, and
-// "Delete everything" behind a confirmation; the places (#509). Invented values
-// only: Place A at latitude 0, longitude 0.
-import { CoreProvider } from '@silas/sdk/react'
-import { MockCore } from '@silas/sdk/testing'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import type { ReactNode } from 'react'
+// Presence's body (O46, docs/design/v1-screens.md section 10): "Find my phone" walked to Keep,
+// Home and Away with the away time changed in place, the pause, what is kept behind its fold, the
+// compact line, and no Places, Items, minutes or device pick in any state. Invented values only.
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  deletePlace,
+  appleDevices,
   forget,
   kept,
-  places,
-  savePlace,
+  removeDevice,
+  searchKeep,
+  searchStart,
+  searchStatus,
   setPaused,
-  status,
-  type Kept,
-  type Place,
+  setSettings,
+  updated,
+  type Search,
+  type SearchStep,
   type Status,
 } from '../contract.ts'
-import Widget from '../ui/index.tsx'
+import { compactOf } from '../ui/index.tsx'
+import { SEARCH_POLL_MS } from '../ui/search.tsx'
+import {
+  ago,
+  callsOf,
+  coreOf,
+  deviceOf,
+  HOUR,
+  KEPT,
+  NOT_SET_UP,
+  show,
+  SIGNED_IN,
+  statusOf,
+} from './body-core.tsx'
 
 afterEach(() => {
   cleanup()
 })
 
-const SINCE = '2026-01-02T03:04:00.000Z'
-const home: Status = {
-  home: true,
-  since: SINCE,
-  paused: false,
-  awayAfterMinutes: 12,
-  setup: null,
-  apple: { phone: 'off', items: 'off' },
-}
-const held = (count: number) => ({
-  count,
-  oldest: count === 0 ? null : SINCE,
-  newest: count === 0 ? null : SINCE,
-})
-const LEFT = '2026-01-02T05:06:00.000Z'
-const some: Kept = {
-  sightings: held(1),
-  changes: held(2),
-  fix: held(1),
-  itemReports: held(0),
-  itemChanges: held(0),
-  recent: [
-    { kind: 'left', at: LEFT, placeId: null },
-    { kind: 'arrived', at: SINCE, placeId: null },
-  ],
-}
-const none: Kept = {
-  sightings: held(0),
-  changes: held(0),
-  fix: held(0),
-  itemReports: held(0),
-  itemChanges: held(0),
-  recent: [],
-}
-
-const PLACE_A: Place = { id: 'place-a', label: 'Place A', lat: 0, lon: 0, radiusM: 150, home: true }
-
-function show(core: MockCore, wrap: (n: ReactNode) => ReactNode = (n) => n, list: Place[] = []) {
-  core.handle(places, () => ({ places: list }))
-  return render(
-    <CoreProvider client={core.client({ plugin: 'presence' })}>{wrap(<Widget />)}</CoreProvider>,
-  )
-}
-
-describe('the Presence widget', () => {
-  it('shows home since when, and what is kept: counts, and the arrivals and departures', async () => {
-    show(new MockCore().handle(status, () => home).handle(kept, () => some))
-    expect((await screen.findByTestId('presence-now')).textContent).toMatch(/^Home since /)
-    await screen.findByText(/^Arrivals and departures: 2, /)
-    expect(screen.getByText(/^Sightings \(a day at most\): 1, /)).toBeTruthy()
-    const rows = [...screen.getByTestId('presence-recent').querySelectorAll('li')]
-    expect(rows.map((li) => li.textContent.split(' ')[0])).toEqual(['Left', 'Arrived'])
+const nowCard = () => screen.getByTestId('presence-now')
+const wait = (ms: number) =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms)
   })
 
-  it('shows the setup step while no device is named', async () => {
-    const step = 'Name the devices that mean home.'
-    show(new MockCore().handle(status, () => ({ ...home, setup: step })).handle(kept, () => none))
-    await screen.findByText(step)
+describe("Presence's body", () => {
+  it('shows one button while no device is named, and walks the search to Keep', async () => {
+    let now = NOT_SET_UP
+    const steps: SearchStep[] = ['turn-wifi-on', 'found']
+    const core = coreOf(() => now)
+      .handle(searchStart, (): Search => ({ step: 'turn-wifi-off' }))
+      .handle(searchStatus, (): Search => ({ step: steps.shift() ?? 'found' }))
+      .handle(searchKeep, ({ id }) => {
+        now = statusOf({ since: null, devices: [{ id, seenAt: null }] })
+        return now
+      })
+      .handle(appleDevices, () => ({ devices: [], readAt: null, failed: null }))
+    show(core)
+    const find = await screen.findByRole('button', { name: 'Find my phone' })
+    // The one button in Now's place: no pause switch, no away time.
+    expect(within(nowCard()).getAllByRole('button')).toEqual([find])
+    expect(within(nowCard()).queryByRole('switch')).toBeNull()
+    // Nothing reads the search before the press.
+    await wait(SEARCH_POLL_MS + 200)
+    expect(callsOf(core, searchStatus)).toEqual([])
+    fireEvent.click(find)
+    await screen.findByText('Turn Wi-Fi off on your phone.')
+    await screen.findByText('Now turn it back on.', {}, { timeout: 3000 })
+    await screen.findByText('Found it.', {}, { timeout: 3000 })
+    // The finished steps are muted; the name is filled already.
+    const name = screen.getByLabelText<HTMLInputElement>('Name')
+    expect(name.value).toBe('Phone')
+    expect(screen.getByText('Turn Wi-Fi off on your phone.').getAttribute('style')).toMatch(
+      /text-muted/,
+    )
+    // At an ending step the body stops reading it.
+    await wait(SEARCH_POLL_MS + 300)
+    expect(callsOf(core, searchStatus)).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', { name: 'Keep' }))
+    await waitFor(() => {
+      expect(callsOf(core, searchKeep)).toEqual([{ id: 'Phone' }])
+    })
+    // The body becomes Now: looking for the kept phone's first sighting.
+    expect((await within(nowCard()).findByText('Looking')).closest('p')?.textContent).toBe(
+      'Looking',
+    )
+    expect(nowCard().textContent).toMatch(/The first check runs within a minute\./)
+    expect(nowCard().textContent).toMatch(/Phone not seen yet/)
+    // Signed out of Apple: the device list was never asked for.
+    expect(callsOf(core, appleDevices)).toEqual([])
+  }, 15_000)
+
+  it("says what to do in one plain line when a search can't finish, with Try again", async () => {
+    const answers: SearchStep[] = ['none', 'turn-wifi-off']
+    const core = coreOf(() => NOT_SET_UP)
+      .handle(searchStart, (): Search => ({ step: answers.shift() ?? 'turn-wifi-off' }))
+      .handle(searchStatus, (): Search => ({ step: 'rotating' }))
+    show(core)
+    fireEvent.click(await screen.findByRole('button', { name: 'Find my phone' }))
+    expect((await screen.findByTestId('presence-search-stuck')).textContent).toBe(
+      "No other device answers on this PC's network. Put the phone on the same Wi-Fi as this PC, then try again.",
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(
+      () => {
+        expect(screen.getByTestId('presence-search-stuck').textContent).toMatch(
+          /^Your phone uses a new Wi-Fi address each time it joins\./,
+        )
+      },
+      { timeout: 3000 },
+    )
+    expect(callsOf(core, searchStart)).toHaveLength(2)
+    expect(callsOf(core, searchStatus)).toHaveLength(1)
   })
 
-  it('pauses with the switch', async () => {
-    let now = home
-    const core = new MockCore()
-      .handle(status, () => now)
-      .handle(kept, () => some)
+  it('shows Home and Away, changes the away time in place, and pauses', async () => {
+    let now = statusOf()
+    const core = coreOf(() => now)
+      .handle(setSettings, ({ awayAfterMinutes }) => {
+        now = { ...now, awayAfterMinutes: awayAfterMinutes ?? now.awayAfterMinutes }
+        return now
+      })
       .handle(setPaused, ({ paused }) => {
-        now = { ...home, paused }
+        now = { ...now, paused }
         return now
       })
     show(core)
-    await screen.findByTestId('presence-now')
-    fireEvent.click(screen.getByRole('switch', { name: 'Paused' }))
-    await waitFor(() => {
-      expect(core.calls.find((c) => c.action === setPaused.name)?.input).toEqual({ paused: true })
-    })
-    await screen.findByText(/Paused: nothing is looked for or kept\./)
+    const home = await within(await screen.findByTestId('presence-now')).findByText('Home')
+    // The good tone at home; the since time beside it; the named device's last sighting.
+    expect(home.getAttribute('style')).toMatch(/tone-good/)
+    expect(nowCard().textContent).toMatch(/Homesince /)
+    expect(nowCard().textContent).toMatch(/Away after 12 min off Wi-Fi/)
+    expect(nowCard().textContent).toMatch(/Device A seen 2 min ago/)
+
+    // The number is the control: Enter saves, Escape puts the old number back, leaving saves.
+    const edit = () => {
+      fireEvent.click(screen.getByRole('button', { name: /^Away after \d+ minutes\. Change$/ }))
+      return screen.getByLabelText<HTMLInputElement>('Minutes off Wi-Fi before away')
+    }
+    let field = edit()
+    expect(field.value).toBe('12')
+    fireEvent.change(field, { target: { value: '30' } })
+    fireEvent.keyDown(field, { key: 'Enter' })
+    await screen.findByRole('button', { name: 'Away after 30 minutes. Change' })
+    field = edit()
+    fireEvent.change(field, { target: { value: '45' } })
+    fireEvent.keyDown(field, { key: 'Escape' })
+    expect(screen.getByRole('button', { name: 'Away after 30 minutes. Change' })).toBeTruthy()
+    field = edit()
+    fireEvent.change(field, { target: { value: '181' } })
+    fireEvent.blur(field)
+    field = edit()
+    fireEvent.change(field, { target: { value: '20' } })
+    fireEvent.blur(field)
+    await screen.findByRole('button', { name: 'Away after 20 minutes. Change' })
+    // Out of range or put back: never sent.
+    expect(callsOf(core, setSettings)).toEqual([{ awayAfterMinutes: 30 }, { awayAfterMinutes: 20 }])
+
+    // Away comes with presence.updated, in the neutral tone.
+    now = { ...now, home: false, since: ago(HOUR / 2) }
+    core.emit(updated, { at: new Date().toISOString() })
+    const away = await within(nowCard()).findByText('Away')
+    expect(away.getAttribute('style')).not.toMatch(/tone/)
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Pause' }))
+    await within(nowCard()).findByText('Paused')
+    expect(callsOf(core, setPaused)).toEqual([{ paused: true }])
+    expect(nowCard().textContent).toMatch(/Nothing is looked for until you switch it back on\./)
+    expect(screen.getByRole('switch', { name: 'Pause' }).getAttribute('aria-checked')).toBe('true')
   })
 
-  it('asks before "Delete everything", then deletes', async () => {
-    const core = new MockCore()
-      .handle(status, () => home)
-      .handle(kept, () => some)
-      .handle(forget, () => none)
+  it('keeps what is kept behind a closed fold, with Remove and Delete everything asking once', async () => {
+    let now = statusOf()
+    const core = coreOf(() => now)
+      .handle(removeDevice, () => {
+        now = NOT_SET_UP
+        return now
+      })
+      .handle(forget, () => KEPT)
     show(core)
-    fireEvent.click(await screen.findByRole('button', { name: 'Delete everything' }))
-    expect(screen.getByText(/The devices and settings stay\./)).toBeTruthy()
-    expect(core.calls.some((c) => c.action === forget.name)).toBe(false)
-    fireEvent.click(screen.getByRole('button', { name: 'Keep' }))
-    expect(screen.queryByText(/The devices and settings stay\./)).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Delete everything' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Delete everything' }))
+    const fold = await screen.findByRole('button', { name: /What is kept/ })
+    expect(fold.getAttribute('aria-expanded')).toBe('false')
+    // Closed, nothing of it is read.
+    await within(nowCard()).findByText('Home')
+    expect(callsOf(core, kept)).toEqual([])
+    fireEvent.click(fold)
     await waitFor(() => {
-      expect(core.calls.filter((c) => c.action === forget.name)).toHaveLength(1)
+      expect(screen.getByTestId('presence-kept').textContent).toMatch(
+        /Sightings, a day at most: 4, .+ to .+\.Arrivals and departures: 2, .+ to .+\./,
+      )
+    })
+    const recent = [...screen.getByTestId('presence-recent').querySelectorAll('li')]
+    expect(recent.map((li) => li.textContent.split(' ')[0])).toEqual(['Arrived', 'Left'])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete everything' }))
+    expect(callsOf(core, forget)).toEqual([])
+    fireEvent.click(screen.getByRole('button', { name: 'Keep' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete everything' }))
+    fireEvent.click(
+      within(screen.getByRole('alertdialog', { name: 'Delete everything' })).getByRole('button', {
+        name: 'Delete everything',
+      }),
+    )
+    await waitFor(() => {
+      expect(callsOf(core, forget)).toHaveLength(1)
+    })
+
+    const named = screen.getByRole('list', { name: 'Named devices' })
+    fireEvent.click(within(named).getByRole('button', { name: 'Remove' }))
+    const ask = screen.getByRole('alertdialog', { name: 'Remove Device A' })
+    expect(ask.textContent).toMatch(/Presence looks for a phone again\./)
+    expect(callsOf(core, removeDevice)).toEqual([])
+    fireEvent.click(within(ask).getByRole('button', { name: 'Remove' }))
+    await waitFor(() => {
+      expect(callsOf(core, removeDevice)).toEqual([{ id: 'Device A' }])
+    })
+    // The body goes back to "Find my phone".
+    await screen.findByRole('button', { name: 'Find my phone' })
+  })
+
+  it('says Home or Away and since when on the compact line, Paused, or Find my phone', () => {
+    const time = () => '6:12 PM'
+    expect(compactOf(statusOf(), false, time)).toEqual({
+      value: 'Home',
+      state: 'since 6:12 PM',
+      tone: 'good',
+    })
+    expect(compactOf(statusOf({ home: false }), false, time)).toMatchObject({
+      value: 'Away',
+      tone: 'neutral',
+    })
+    expect(compactOf(statusOf({ paused: true }), false, time).state).toBe('Paused')
+    expect(compactOf(NOT_SET_UP, false, time)).toEqual({
+      value: '--',
+      state: 'Find my phone',
+      tone: 'neutral',
     })
   })
 
-  it('lists the places, adds one from the form, and deletes one', async () => {
-    let list: Place[] = [PLACE_A]
-    const core = new MockCore()
-      .handle(status, () => home)
-      .handle(kept, () => ({
-        ...some,
-        recent: [{ kind: 'atPlace' as const, at: SINCE, placeId: PLACE_A.id }],
+  it('has no Places, Items, minutes for Apple or device pick in any state', async () => {
+    const signedIn = statusOf({ apple: SIGNED_IN })
+    const states: Status[] = [
+      NOT_SET_UP,
+      statusOf(),
+      signedIn,
+      { ...signedIn, paused: true },
+      statusOf({ apple: { state: 'reauth', since: null, endedAt: ago(HOUR) } }),
+    ]
+    for (const now of states) {
+      const core = coreOf(() => now).handle(appleDevices, () => ({
+        devices: [deviceOf()],
+        readAt: new Date().toISOString(),
+        failed: null,
       }))
-      .handle(savePlace, (input) => {
-        list = [...list, { ...PLACE_A, ...input, id: 'place-b' }]
-        return { places: list }
+      const view = show(core)
+      await screen.findByTestId('presence-now')
+      await waitFor(() => {
+        expect(screen.queryAllByText('Loading…')).toEqual([])
       })
-      .handle(deletePlace, ({ id }) => {
-        list = list.filter((p) => p.id !== id)
-        return { places: list }
-      })
-    core.handle(places, () => ({ places: list }))
-    render(
-      <CoreProvider client={core.client({ plugin: 'presence' })}>
-        <Widget />
-      </CoreProvider>,
-    )
-    // The name on its own line, the radius and "home" under it (#854).
-    expect((await screen.findByTestId('presence-places')).textContent).toMatch(
-      /^Place A\d+ m · home/,
-    )
-    await waitFor(() => {
-      expect(screen.getByTestId('presence-recent').textContent).toMatch(/^At Place A /)
-    })
-    const add = screen.getByRole<HTMLButtonElement>('button', { name: 'Add place' })
-    expect(add.disabled).toBe(true)
-    fireEvent.change(screen.getByLabelText('Label'), { target: { value: 'Place B' } })
-    fireEvent.change(screen.getByLabelText('Latitude'), { target: { value: '0.01' } })
-    fireEvent.change(screen.getByLabelText('Longitude'), { target: { value: '0' } })
-    expect(add.disabled).toBe(false)
-    fireEvent.click(add)
-    await waitFor(() => {
-      expect(core.calls.find((c) => c.action === savePlace.name)?.input).toEqual({
-        id: null,
-        label: 'Place B',
-        lat: 0.01,
-        lon: 0,
-        radiusM: 150,
-        home: false,
-      })
-    })
-    // Delete asks once more in the row's place: nothing goes on the first click.
-    fireEvent.click(screen.getByRole('button', { name: 'Delete Place A' }))
-    expect(core.calls.some((c) => c.action === deletePlace.name)).toBe(false)
-    fireEvent.click(screen.getByRole('button', { name: 'Yes, delete' }))
-    await waitFor(() => {
-      expect(core.calls.find((c) => c.action === deletePlace.name)?.input).toEqual({
-        id: 'place-a',
-      })
-    })
+      fireEvent.click(screen.getByRole('button', { name: /What is kept/ }))
+      expect(screen.queryAllByRole('combobox')).toEqual([])
+      expect(screen.queryAllByRole('listbox')).toEqual([])
+      expect(document.body.textContent).not.toMatch(
+        /Places|Add place|Items|Add items|\bevery\b|Choose the phone|Pick the phone|Look for/,
+      )
+      view.unmount()
+    }
   })
 })

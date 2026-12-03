@@ -11,17 +11,23 @@ export const manifest = defineManifest({
   scene: { glyph: 'house' },
   master: defineMaster({
     knows: {
-      catalog: ['Home or away and since when, read with presence.status: no place or device.'],
+      catalog: [
+        'Home or away since when, named devices last seen, the Apple sign-in state, by presence.status: no address.',
+        // How home or away is known, and how the owner's rule on leaving is made (#1410).
+        "Home or away comes from the owner's phone seen on the home Wi-Fi; nothing else decides it.",
+        'The away time: minutes with no sighting before presence.left (default 12), set in the Presence body.',
+        'A rule "after N minutes away" is an automation on presence.left: its wait is the away time, set in the body.',
+      ],
       // The data catalog (#106): every table is activity (ADR-0036), as its README and schema
       // record, the away minutes and the pause too.
       data: [
         {
           name: 'presence_changes',
           kind: 'table',
-          about: 'Each arrival and departure, home or a named place, with its time and day',
+          about: 'Each arrival home and departure, with its time and day',
           granularity: 'moment',
           class: 'activity',
-          readBy: ['presence.status', 'presence.kept', 'presence.findMy'],
+          readBy: ['presence.status', 'presence.kept'],
         },
         {
           name: 'presence_sightings',
@@ -29,59 +35,16 @@ export const manifest = defineManifest({
           about: 'When each named device was last seen on the home network, kept a day',
           granularity: 'latest',
           class: 'activity',
-          readBy: ['presence.kept'],
-        },
-        {
-          name: 'presence_fixes',
-          kind: 'table',
-          about:
-            'The last location the owner shared or Find My pulled: coordinates, accuracy and the place it is in',
-          granularity: 'latest',
-          class: 'activity',
-          readBy: ['presence.kept', 'presence.findMy'],
-        },
-        {
-          name: 'presence_places',
-          kind: 'table',
-          about: "The owner's named places: label, centre, radius and whether it counts as home",
-          granularity: 'latest',
-          class: 'activity',
-          readBy: ['presence.places'],
+          readBy: ['presence.status', 'presence.kept'],
         },
         {
           name: 'presence_settings',
           kind: 'table',
           about:
-            'The minutes with no sighting that count as away, whether the portal is paused, and the Find My settings',
+            'The minutes with no sighting that count as away, the pause, and when the Apple sign-in began or Apple ended it',
           granularity: 'latest',
           class: 'activity',
-          readBy: ['presence.status', 'presence.findMy'],
-        },
-        // Find My (O45, ADR-0084): no action that reads these is a tool.
-        {
-          name: 'presence_items',
-          kind: 'table',
-          about: "The owner's Find My items: the owner's label for each and when it was added",
-          granularity: 'latest',
-          class: 'activity',
-          readBy: ['presence.items'],
-        },
-        {
-          name: 'presence_item_reports',
-          kind: 'table',
-          about:
-            "Each item's last report: coordinates, accuracy and the place it is in, kept a day",
-          granularity: 'latest',
-          class: 'activity',
-          readBy: ['presence.kept', 'presence.items'],
-        },
-        {
-          name: 'presence_item_changes',
-          kind: 'table',
-          about: "Each item's arrival at and departure from a named place, with its time and day",
-          granularity: 'moment',
-          class: 'activity',
-          readBy: ['presence.kept', 'presence.items'],
+          readBy: ['presence.status'],
         },
       ],
     },
@@ -94,19 +57,18 @@ export const manifest = defineManifest({
       'presence.setPaused': 'never',
       'presence.setSettings': 'never',
       'presence.forget': 'never',
-      // The places are the owner's settings (ADR-0036 decision 5): no other caller reads them.
-      'presence.places': 'never',
-      'presence.savePlace': 'never',
-      'presence.deletePlace': 'never',
-      // Find My (ADR-0084): the Apple sign-ins are the owner's alone, in the body.
+      // The search for the phone and the named devices (ADR-0087 decision 2): the owner's alone,
+      // in the body. No other caller learns what is on the home network.
+      'presence.searchStart': 'never',
+      'presence.searchStatus': 'never',
+      'presence.searchKeep': 'never',
+      'presence.removeDevice': 'never',
+      // Apple (ADR-0087): the sign-in, the device list and Play sound are the owner's alone, in
+      // the body.
       'presence.appleSignIn': 'never',
       'presence.appleSignOut': 'never',
       'presence.appleDevices': 'never',
-      'presence.findMy': 'never',
-      'presence.items': 'never',
-      'presence.renameItem': 'never',
-      'presence.removeItem': 'never',
-      'presence.importItems': 'never',
+      'presence.playSound': 'never',
     },
   }),
   // Off in every home until the owner switches it on (ADR-0036 decision 1).

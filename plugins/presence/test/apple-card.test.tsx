@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
-// The body's Apple card (#1374, #1375): the sign-in's two steps, the phone picked from the
-// devices Apple lists on the owner's press, the minutes, and the lines for a build with no
-// helper and a sign-in that waits on a fix. Invented values only: Account A, Device A, Device B.
+// The Apple row (O46, ADR-0087 decision 6): one sign-in in two steps (the Apple ID and password,
+// then the code alone, neither kept), Sign out asking once, Apple ending the sign-in, a build with
+// no helper, and the pause. Invented values only: Account A and Device A.
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { appleDevices, appleSignIn, setSettings, status } from '../contract.ts'
-import { coreOf, findMyOf, show, statusOf } from './find-my-body.tsx'
+import { appleDevices, appleSignIn, appleSignOut, type Status } from '../contract.ts'
+import { ago, callsOf, coreOf, deviceOf, HOUR, show, SIGNED_IN, statusOf } from './body-core.tsx'
 
 afterEach(() => {
   cleanup()
@@ -17,41 +17,45 @@ const PASSWORD = ['made', 'up', 'words'].join('-')
 
 type Answer =
   | { status: 'code_needed'; sentTo: 'device' | 'sms' }
-  | { status: 'failed'; reason: 'bad_code' | 'expired' | 'no_answer' | 'refused' }
+  | { status: 'failed'; reason: 'bad_code' | 'expired' | 'no_answer' | 'refused' | 'no_helper' }
   | { status: 'signed_in' }
 
-/** A core whose sign-in answers in turn, signing the phone in on `signed_in`. */
+/** A core whose sign-in answers in turn, signing in on `signed_in`. */
 function signingCore(answers: (Answer | Promise<Answer>)[]) {
-  let fm = findMyOf()
-  const core = coreOf(() => fm).handle(appleSignIn, async () => {
-    const next = answers.shift()
-    if (next === undefined) throw new Error('asked once too often')
-    const answer = await next
-    if (answer.status === 'signed_in') fm = findMyOf({ phone: { state: 'signed_in' } })
-    return answer
-  })
-  return core
+  let now: Status = statusOf()
+  return coreOf(() => now)
+    .handle(appleSignIn, async () => {
+      const next = answers.shift()
+      if (next === undefined) throw new Error('asked once too often')
+      const answer = await next
+      if (answer.status === 'signed_in') now = statusOf({ apple: SIGNED_IN })
+      return answer
+    })
+    .handle(appleDevices, () => ({
+      devices: [deviceOf()],
+      readAt: new Date().toISOString(),
+      failed: null,
+    }))
 }
 
-const signIns = (core: ReturnType<typeof signingCore>) =>
-  core.calls.filter((c) => c.action === appleSignIn.name).map((c) => c.input)
+const apple = () => screen.getByTestId('presence-apple')
 
-/** Opens the phone's sign-in and sends the first step. */
-async function firstStep(phone: HTMLElement) {
-  fireEvent.change(within(phone).getByLabelText('Apple ID'), { target: { value: APPLE_ID } })
-  fireEvent.change(within(phone).getByLabelText('Password'), { target: { value: PASSWORD } })
-  fireEvent.click(within(phone).getByRole('button', { name: 'Sign in' }))
+/** Opens the form and sends the first step. */
+async function firstStep() {
+  fireEvent.change(within(apple()).getByLabelText('Apple ID'), { target: { value: APPLE_ID } })
+  fireEvent.change(within(apple()).getByLabelText('Password'), { target: { value: PASSWORD } })
+  fireEvent.click(within(apple()).getByRole('button', { name: 'Sign in' }))
   await waitFor(() => {
-    expect(within(phone).queryByRole('status')).toBeNull()
+    expect(within(apple()).queryByText(/couple of minutes/)).toBeNull()
   })
 }
 
-const sendCode = (phone: HTMLElement, code: string) => {
-  fireEvent.change(within(phone).getByLabelText('Code'), { target: { value: code } })
-  fireEvent.click(within(phone).getByRole('button', { name: 'Send the code' }))
+const sendCode = (code: string) => {
+  fireEvent.change(within(apple()).getByLabelText('Code'), { target: { value: code } })
+  fireEvent.click(within(apple()).getByRole('button', { name: 'Send the code' }))
 }
 
-describe('the Apple card', () => {
+describe('the Apple row', () => {
   it('signs in with the Apple ID and password, then the code alone, and keeps neither', async () => {
     // The first answer waits until the test lets it go, as Apple can for minutes.
     let answerFirst: (answer: Answer) => void = () => undefined
@@ -65,41 +69,47 @@ describe('the Apple card', () => {
       { status: 'signed_in' },
     ])
     show(core)
-    const phone = await screen.findByTestId('presence-apple-phone')
-    fireEvent.click(within(phone).getByRole('button', { name: 'Sign in' }))
-    const password = within(phone).getByLabelText<HTMLInputElement>('Password')
+    await within(await screen.findByTestId('presence-apple')).findByText('Not signed in')
+    fireEvent.click(within(apple()).getByRole('button', { name: 'Sign in' }))
+    const password = within(apple()).getByLabelText<HTMLInputElement>('Password')
     expect(password.type).toBe('password')
     expect(password.getAttribute('autocomplete')).toBe('off')
-    fireEvent.change(within(phone).getByLabelText('Apple ID'), { target: { value: APPLE_ID } })
+    fireEvent.change(within(apple()).getByLabelText('Apple ID'), { target: { value: APPLE_ID } })
     fireEvent.change(password, { target: { value: PASSWORD } })
-    fireEvent.click(within(phone).getByRole('button', { name: 'Sign in' }))
+    fireEvent.click(within(apple()).getByRole('button', { name: 'Sign in' }))
     // While Apple is asked, the step says it can take a while and nothing can be pressed.
-    expect((await within(phone).findByRole('status')).textContent).toMatch(/couple of minutes/)
+    await within(apple()).findByText(/couple of minutes/)
     expect(
-      within(phone).getByRole<HTMLButtonElement>('button', { name: /^Asking Apple/ }).disabled,
+      within(apple()).getByRole<HTMLButtonElement>('button', { name: /^Asking Apple/ }).disabled,
     ).toBe(true)
-    expect(within(phone).getByRole<HTMLButtonElement>('button', { name: 'Cancel' }).disabled).toBe(
-      true,
-    )
+    expect(
+      within(apple()).getByRole<HTMLButtonElement>('button', { name: 'Cancel' }).disabled,
+    ).toBe(true)
     answerFirst({ status: 'code_needed', sentTo: 'sms' })
     // The code step says where Apple sent it; a wrong code, or no answer, keeps the step.
-    await within(phone).findByText(/Apple sent a six-digit code by text\./)
-    sendCode(phone, '111111')
-    await within(phone).findByText(/That code wasn't right/)
-    sendCode(phone, '222222')
-    await within(phone).findByText(/Apple didn't answer\. Try again/)
-    sendCode(phone, '333333')
-    await within(phone).findByText('Signed in')
+    await within(apple()).findByText(/Apple sent a six-digit code by text\./)
+    sendCode('111111')
+    await within(apple()).findByText(/That code wasn't right/)
+    sendCode('222222')
+    await within(apple()).findByText(/Apple didn't answer\. Try again/)
+    sendCode('333333')
+    await waitFor(() => {
+      expect(apple().textContent).toMatch(/^Signed in since \S+/)
+    })
     // The code step carries the code alone: no password and no Apple ID.
-    expect(signIns(core)).toEqual([
-      { account: 'phone', appleId: APPLE_ID, password: PASSWORD },
-      { account: 'phone', code: '111111' },
-      { account: 'phone', code: '222222' },
-      { account: 'phone', code: '333333' },
+    expect(callsOf(core, appleSignIn)).toEqual([
+      { appleId: APPLE_ID, password: PASSWORD },
+      { code: '111111' },
+      { code: '222222' },
+      { code: '333333' },
     ])
-    expect(within(phone).queryByLabelText('Password')).toBeNull()
+    expect(within(apple()).queryByLabelText('Password')).toBeNull()
     expect(document.body.innerHTML).not.toContain(APPLE_ID)
     expect(document.body.innerHTML).not.toContain(PASSWORD)
+    // Signed in, the devices are listed.
+    await waitFor(() => {
+      expect(screen.getAllByTestId('presence-device')).toHaveLength(1)
+    })
   })
 
   it('empties the password with the first answer, and starts over when the sign-in ended', async () => {
@@ -109,103 +119,83 @@ describe('the Apple card', () => {
       { status: 'failed', reason: 'expired' },
     ])
     show(core)
-    const phone = await screen.findByTestId('presence-apple-phone')
-    fireEvent.click(within(phone).getByRole('button', { name: 'Sign in' }))
-    await firstStep(phone)
-    await within(phone).findByText(/Apple refused that Apple ID or password/)
-    expect(within(phone).getByLabelText<HTMLInputElement>('Password').value).toBe('')
-    await firstStep(phone)
-    await within(phone).findByText(/Apple sent a six-digit code to your devices\./)
-    fireEvent.change(within(phone).getByLabelText('Code'), { target: { value: '333333' } })
-    fireEvent.click(within(phone).getByRole('button', { name: 'Send the code' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in' }))
+    await firstStep()
+    await within(apple()).findByText(/Apple refused that Apple ID or password/)
+    expect(within(apple()).getByLabelText<HTMLInputElement>('Password').value).toBe('')
+    await firstStep()
+    await within(apple()).findByText(/Apple sent a six-digit code to your devices\./)
+    sendCode('333333')
     // That sign-in is over: back to the Apple ID and password, both empty, with the reason.
-    await within(phone).findByText(/That sign-in ended/)
-    expect(within(phone).getByLabelText<HTMLInputElement>('Apple ID').value).toBe('')
-    expect(within(phone).getByLabelText<HTMLInputElement>('Password').value).toBe('')
-    expect(within(phone).queryByLabelText('Code')).toBeNull()
-    expect(signIns(core)).toHaveLength(3)
+    await within(apple()).findByText(/That sign-in ended/)
+    expect(within(apple()).getByLabelText<HTMLInputElement>('Apple ID').value).toBe('')
+    expect(within(apple()).getByLabelText<HTMLInputElement>('Password').value).toBe('')
+    expect(within(apple()).queryByLabelText('Code')).toBeNull()
+    expect(callsOf(core, appleSignIn)).toHaveLength(3)
+    // Cancel closes the form; nothing typed stays.
+    fireEvent.change(within(apple()).getByLabelText('Apple ID'), { target: { value: APPLE_ID } })
+    fireEvent.click(within(apple()).getByRole('button', { name: 'Cancel' }))
+    expect(within(apple()).queryByRole('form')).toBeNull()
+    expect(document.body.innerHTML).not.toContain(APPLE_ID)
   })
 
-  it('picks the phone from the devices Apple lists on press, and saves it and the minutes', async () => {
-    const fm = findMyOf({ phone: { state: 'signed_in' }, items: { state: 'signed_in' } })
-    const core = coreOf(() => fm)
-      .handle(appleDevices, () => ({
-        devices: [
-          { id: 'device-a', name: 'Device A' },
-          { id: 'device-b', name: '<b>Device B</b>' },
-        ],
-      }))
-      .handle(setSettings, () => statusOf(fm))
+  it('signs out after asking once, and says when Apple ended the sign-in', async () => {
+    let now: Status = statusOf({ apple: SIGNED_IN })
+    const core = coreOf(() => now)
+      .handle(appleDevices, () => ({ devices: [], readAt: null, failed: null }))
+      .handle(appleSignOut, () => {
+        now = statusOf()
+        return now
+      })
+    const view = show(core)
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }))
+    const ask = screen.getByRole('alertdialog', { name: 'Sign out of Apple' })
+    fireEvent.click(within(ask).getByRole('button', { name: 'Keep' }))
+    expect(callsOf(core, appleSignOut)).toEqual([])
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }))
+    fireEvent.click(
+      within(screen.getByRole('alertdialog', { name: 'Sign out of Apple' })).getByRole('button', {
+        name: 'Sign out',
+      }),
+    )
+    await within(apple()).findByText('Not signed in')
+    expect(callsOf(core, appleSignOut)).toEqual([{}])
+    view.unmount()
+
+    show(coreOf(() => statusOf({ apple: { state: 'reauth', since: null, endedAt: ago(HOUR) } })))
+    await screen.findByTestId('presence-apple')
+    await waitFor(() => {
+      expect(apple().textContent).toMatch(/^Apple ended the sign-in on .+\.Sign in$/)
+    })
+    expect(within(apple()).getByRole('button', { name: 'Sign in' })).toBeTruthy()
+    // Home or Away doesn't depend on it.
+    expect(within(screen.getByTestId('presence-now')).getByText('Home')).toBeTruthy()
+  })
+
+  it('is one line in a build with no helper, with no form', async () => {
+    const core = signingCore([{ status: 'failed', reason: 'no_helper' }])
     show(core)
-    const phone = await screen.findByTestId('presence-apple-phone')
-    // Apple is asked for the devices only on the owner's press.
-    expect(core.calls.some((c) => c.action === appleDevices.name)).toBe(false)
-    fireEvent.click(within(phone).getByRole('button', { name: 'Choose the phone' }))
-    const pick = await within(phone).findByRole('combobox', { name: 'The phone' })
-    // A device's name is outside text: shown as text, never as markup.
-    expect(within(pick).getByRole('option', { name: '<b>Device B</b>' })).toBeTruthy()
-    expect(pick.querySelector('b')).toBeNull()
-    fireEvent.change(pick, { target: { value: 'device-a' } })
-    await waitFor(() => {
-      expect(core.calls.some((c) => c.action === setSettings.name)).toBe(true)
-    })
-    fireEvent.change(within(phone).getByRole('combobox', { name: 'Look for the phone every' }), {
-      target: { value: '15' },
-    })
-    const items = screen.getByTestId('presence-apple-items')
-    fireEvent.change(within(items).getByRole('combobox', { name: 'Ask for the items every' }), {
-      target: { value: '30' },
-    })
-    await waitFor(() => {
-      expect(core.calls.filter((c) => c.action === setSettings.name).map((c) => c.input)).toEqual([
-        { phoneDeviceId: 'device-a' },
-        { findMyMinutes: 15 },
-        { itemsMinutes: 30 },
-      ])
-    })
-    expect(core.calls.filter((c) => c.action === appleDevices.name)).toHaveLength(1)
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in' }))
+    await firstStep()
+    expect((await screen.findByTestId('presence-no-helper')).textContent).toMatch(/no Apple helper/)
+    expect(screen.queryByRole('form', { name: 'Sign in to Apple' })).toBeNull()
+    expect(within(apple()).queryAllByRole('button')).toEqual([])
+    expect(document.body.innerHTML).not.toContain(PASSWORD)
   })
 
-  it("says plainly when the helper isn't in this build, or a sign-in waits on a fix", async () => {
-    const none = show(coreOf(() => findMyOf({ helper: false })))
-    await screen.findByTestId('presence-no-helper')
-    expect(screen.queryByRole('form', { name: /^Sign in to Apple/ })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull()
-    none.unmount()
-    show(coreOf(() => findMyOf({ items: { canSignIn: false } })))
-    const items = await screen.findByTestId('presence-apple-items')
-    expect(items.textContent).toMatch(
-      /waits on a fix to the library that reads Find My.+ The phone works\./,
-    )
-    expect(within(items).queryByRole('button', { name: 'Sign in' })).toBeNull()
-    expect(
-      within(screen.getByTestId('presence-apple-phone')).getByRole('button', { name: 'Sign in' }),
-    ).toBeTruthy()
-  })
+  it('shows Sign in without its action while paused, and keeps Sign out', async () => {
+    const core = coreOf(() => statusOf({ paused: true }))
+    const view = show(core)
+    const signIn = await within(
+      await screen.findByTestId('presence-apple'),
+    ).findByRole<HTMLButtonElement>('button', { name: 'Sign in' })
+    expect(signIn.disabled).toBe(true)
+    view.unmount()
 
-  it('offers nothing that asks Apple while Presence is paused, and keeps Sign out', async () => {
-    // A paused answer: the helper wasn't asked, so neither sign-in says it can sign in.
-    const fm = findMyOf({
-      phone: { state: 'signed_in', canSignIn: false },
-      items: { state: 'reauth_needed', canSignIn: false },
-    })
-    show(coreOf(() => fm).handle(status, () => ({ ...statusOf(fm), paused: true })))
-    expect((await screen.findByTestId('presence-apple-paused')).textContent).toMatch(
-      /paused, so nothing is asked of Apple/,
-    )
-    // The Items card's steps are said without their buttons.
-    expect((await screen.findByTestId('presence-items-step')).textContent).toBe(
-      'Apple wants a new code for the items.',
-    )
-    expect(screen.getByTestId('presence-phone').textContent).toBe(
-      'Choose which device is the phone.',
-    )
-    const asks = /^(Sign in|Sign in again|Choose the phone|Change)$/
-    expect(screen.queryAllByRole('button', { name: asks })).toEqual([])
-    expect(
-      within(screen.getByTestId('presence-apple-phone')).getByRole('button', { name: 'Sign out' }),
-    ).toBeTruthy()
-    // Paused wins over a sign-in that waits on a fix and the no-helper line.
-    expect(document.body.textContent).not.toMatch(/waits on a fix|helper isn't/)
+    show(coreOf(() => statusOf({ paused: true, apple: SIGNED_IN })))
+    const signOut = await within(
+      await screen.findByTestId('presence-apple'),
+    ).findByRole<HTMLButtonElement>('button', { name: 'Sign out' })
+    expect(signOut.disabled).toBe(false)
   })
 })

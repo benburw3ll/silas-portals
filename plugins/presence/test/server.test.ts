@@ -46,7 +46,11 @@ describe('the Presence portal', () => {
       { topic: 'presence.left', payload: { at: T0.toISOString() } },
       { topic: 'presence.updated', payload: { at: minutes(12).toISOString() } },
     ])
-    expect(await h.call(status, {})).toMatchObject({ home: false, since: T0.toISOString() })
+    expect(await h.call(status, {})).toMatchObject({
+      home: false,
+      since: T0.toISOString(),
+      devices: [{ id: 'Device A', seenAt: T0.toISOString() }],
+    })
     // Back again: one sighting is enough.
     h.emitted.length = 0
     h.probe.here = true
@@ -132,9 +136,6 @@ describe('the Presence portal', () => {
     expect(left).toEqual({
       sightings: empty,
       changes: empty,
-      fix: empty,
-      itemReports: empty,
-      itemChanges: empty,
       recent: [],
     })
     expect(h.dropped).toEqual(['presence.state'])
@@ -245,18 +246,23 @@ describe('the Presence portal', () => {
     ])
     expect(manifest.master?.may?.['presence.status']).toBe('auto')
     expect(Object.keys(status.output.shape).sort()).toEqual(
-      ['apple', 'awayAfterMinutes', 'home', 'paused', 'setup', 'since'].sort(),
+      ['apple', 'awayAfterMinutes', 'devices', 'home', 'paused', 'setup', 'since'].sort(),
     )
-    // Find My adds only each sign-in's state (ADR-0084 decision 6): three words, no Apple ID.
+    // The named devices by short name and time only; the Apple sign-in by its state and times
+    // (ADR-0087 decision 8): no address, no Apple ID, no device of Apple's.
+    expect(Object.keys(status.output.shape.devices.element.shape).sort()).toEqual(['id', 'seenAt'])
     const apple = status.output.shape.apple.shape
-    expect(Object.keys(apple).sort()).toEqual(['items', 'phone'])
-    expect(apple.phone.options).toEqual(['off', 'signed_in', 'reauth_needed'])
-    expect(apple.items.options).toEqual(['off', 'signed_in', 'reauth_needed'])
+    expect(Object.keys(apple).sort()).toEqual(['endedAt', 'since', 'state'])
+    expect(apple.state.options).toEqual(['off', 'signed-in', 'reauth'])
     for (const name of [
       'presence.kept',
       'presence.forget',
       'presence.setPaused',
       'presence.setSettings',
+      'presence.searchStart',
+      'presence.searchStatus',
+      'presence.searchKeep',
+      'presence.removeDevice',
     ]) {
       const action = plugin.actions.find((a) => a.contract.name === name)
       expect(action?.contract.automatable, name).toBe(false)

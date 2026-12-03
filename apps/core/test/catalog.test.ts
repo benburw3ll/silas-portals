@@ -178,7 +178,6 @@ describe('the catalog (#291)', () => {
       'core.nudgeStarted',
       'core.nudgeEnded',
       'core.nudgeDodged',
-      'core.locationShared',
     ])
     expect(z1.actions.map((a) => [a.name, a.automatable, a.may])).toEqual([
       ['zorbulon.glow', true, 'ask'],

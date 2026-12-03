@@ -8,7 +8,13 @@
 // text only the helper reads, a device's name is outside text (ADR-0059), a location is a raw
 // reading (ADR-0036 decision 2).
 import { z } from 'zod'
-import { Latitude, Longitude, type AppleAccount, type ItemKey } from '../../contract.ts'
+import { Latitude, Longitude } from '../../contract.ts'
+
+/**
+ * The sign-in a helper request is for, in the helper's own protocol: `phone`, the one Apple
+ * sign-in (ADR-0087 decision 6). The helper refuses any other.
+ */
+export type AppleAccount = 'phone'
 
 /**
  * Why a request failed:
@@ -65,24 +71,14 @@ const OutsideName = z
       .slice(0, 100),
   )
 
-/** Where something was and when: a raw reading. */
-export const HelperLocation = z.object({
-  lat: Latitude,
-  lon: Longitude,
-  accuracyM: z.number().min(0).max(1_000_000).nullable(),
-  at: z.iso.datetime(),
-})
-export type HelperLocation = z.output<typeof HelperLocation>
-
 export const VersionAnswer = z.object({
   /** The helper's own version. */
   helper: z.string().max(40),
   python: z.string().max(40),
-  /** The pinned libraries' versions; null when one didn't import. */
+  /** The pinned library's version; null when it didn't import. */
   pyicloud: z.string().max(40).nullable(),
-  findmy: z.string().max(40).nullable(),
-  /** Which accounts the pinned libraries can sign in today (ADR-0084 decision 10). */
-  canSignIn: z.object({ phone: z.boolean(), items: z.boolean() }),
+  /** Whether the pinned library can sign in today (ADR-0084 decision 10). */
+  canSignIn: z.object({ phone: z.boolean() }),
 })
 export type VersionAnswer = z.output<typeof VersionAnswer>
 
@@ -100,14 +96,23 @@ export type SignInAnswer = z.output<typeof SignInAnswer>
 export const CodeAnswer = z.object({ session: Session })
 export type CodeAnswer = z.output<typeof CodeAnswer>
 
+/**
+ * One of the account's own devices as Apple answered (ADR-0087 decision 4): never a family
+ * member's. Its name and kind are outside text; its coordinates are a raw reading that goes to the
+ * owner's body and nowhere else.
+ */
 export const HelperDevice = z.object({
   id: z.string().min(1).max(200),
   name: OutsideName,
-  /**
-   * Its last location as Find Devices has it, for the device the request named only; null for
-   * every other and when it has none. Never asked for anew.
-   */
-  location: HelperLocation.nullable(),
+  /** Apple's word for the model (its display name), or empty. */
+  kind: OutsideName,
+  battery: z.int().min(0).max(100).nullable(),
+  charging: z.boolean().nullable(),
+  /** When Apple last located it; null with no location. */
+  locatedAt: z.iso.datetime().nullable(),
+  lat: Latitude.nullable(),
+  lon: Longitude.nullable(),
+  canSound: z.boolean(),
 })
 export type HelperDevice = z.output<typeof HelperDevice>
 
@@ -118,30 +123,9 @@ export const DevicesAnswer = z.object({
 })
 export type DevicesAnswer = z.output<typeof DevicesAnswer>
 
-export const HelperItemReport = z.object({
-  /** The item's id, as the request named it. */
-  id: z.string().min(1).max(64),
-  /** Its newest report; null when the network has none for it. */
-  report: HelperLocation.nullable(),
-  /** Where its key index stands now, when the helper learned it: saved with its key. */
-  aligned: z
-    .object({ at: z.iso.datetime(), index: z.int().min(0).max(10_000_000) })
-    .nullable()
-    .default(null),
-})
-export type HelperItemReport = z.output<typeof HelperItemReport>
-
-export const ItemReportsAnswer = z.object({
-  session: Session,
-  reports: z.array(HelperItemReport).max(64),
-})
-export type ItemReportsAnswer = z.output<typeof ItemReportsAnswer>
-
-/** One item to ask the network about: its id here and its key material. */
-export interface HelperItem {
-  id: string
-  key: ItemKey
-}
+/** What `playSound` and `touch` answer: the session's new state, nothing of a device. */
+export const SessionAnswer = z.object({ session: Session })
+export type SessionAnswer = z.output<typeof SessionAnswer>
 
 /**
  * The helper's requests. Each one rejects with a HelperError and nothing else. A request that
@@ -166,19 +150,20 @@ export interface FindMyHelper {
     signal?: AbortSignal,
   ): Promise<CodeAnswer>
   /**
-   * The phone account's devices by id and name, as Find Devices has them, and the last location
-   * of the named device only: every other entry, a family member's among them, answers none and
-   * its location is never read (ADR-0036 decision 3). A null `deviceId` asks for names alone.
+   * Every device of the signed-in account's own (never a family member's), each with its name,
+   * kind, battery and last location, after asking Apple to locate them once (ADR-0087 decision 4).
    */
-  devices(
-    input: { session: string; deviceId: string | null },
+  devices(input: { session: string }, signal?: AbortSignal): Promise<DevicesAnswer>
+  /**
+   * Apple's Find My sound on one of the account's own devices. An id that isn't one of them is
+   * refused (`bad-answer`) before Apple is asked to play anything.
+   */
+  playSound(
+    input: { session: string; deviceId: string },
     signal?: AbortSignal,
-  ): Promise<DevicesAnswer>
-  /** Each item's newest report from the Find My network, asked with the items account. */
-  itemReports(
-    input: { session: string; items: readonly HelperItem[] },
-    signal?: AbortSignal,
-  ): Promise<ItemReportsAnswer>
+  ): Promise<SessionAnswer>
+  /** Restores the session and answers it refreshed; reads no device and no location. */
+  touch(input: { session: string }, signal?: AbortSignal): Promise<SessionAnswer>
   /** Stops the helper if it runs: on a pause and when core stops. Safe to call twice. */
   stop(): Promise<void>
 }
@@ -191,7 +176,8 @@ export function missingHelper(): FindMyHelper {
     signIn: missing,
     submitCode: missing,
     devices: missing,
-    itemReports: missing,
+    playSound: missing,
+    touch: missing,
     stop: () => Promise.resolve(),
   }
 }

@@ -1,41 +1,52 @@
-// A fake Find My helper for every Presence test (O45): it answers from synthetic fixtures
-// (Device A, Item A, latitude 0 and longitude 0), counts what it was asked, and never starts a
-// process or reaches Apple. A test sets what Apple "has" (the devices, the reports, the code it
-// expects) and what goes wrong next (`fail`).
+// A fake Find My helper for every Presence test (O45, O46): it answers from synthetic fixtures
+// (Device A, latitude 0 and longitude 0), counts what it was asked, and never starts a
+// process or reaches Apple. A test sets what Apple "has" (the devices, the code it
+// expects) and what goes wrong next (`fail`). Like the helper, it plays a sound only on one of the
+// account's own devices. That the real helper never lists a family member's device is its staged
+// self-test's to prove (helper/main.py, `_own_devices_hold`), against a stub in place of Apple.
 import {
   HelperError,
+  type AppleAccount,
   type CodeAnswer,
   type DevicesAnswer,
   type FindMyHelper,
   type HelperDevice,
   type HelperErrorKind,
-  type HelperItem,
-  type HelperLocation,
-  type ItemReportsAnswer,
+  type SessionAnswer,
   type SignInAnswer,
   type VersionAnswer,
 } from '../server/apple/helper.ts'
-import type { AppleAccount } from '../contract.ts'
 
 /** The code the fake Apple "sent". */
 export const FAKE_CODE = '000000'
 
-/** A location at latitude 0 and longitude 0, taken at `at`. */
-export const fakeLocation = (at: Date, lat = 0, lon = 0): HelperLocation => ({
+/** A device of the fake account's own, with its battery and a location. */
+export const fakeDevice = (
+  id: string,
+  name: string,
+  at: Date,
+  lat: number | null = 0,
+  lon: number | null = 0,
+): HelperDevice => ({
+  id,
+  name,
+  kind: 'Phone',
+  battery: 80,
+  charging: false,
+  locatedAt: lat === null ? null : at.toISOString(),
   lat,
   lon,
-  accuracyM: 10,
-  at: at.toISOString(),
+  canSound: true,
 })
 
 /**
- * One request the fake got: its name, its account when it had one, and the device a devices
+ * One request the fake got: its name, its account when it had one, and the device a playSound
  * request named. Never a secret of its input.
  */
 export interface FakeCall {
-  op: 'version' | 'signIn' | 'submitCode' | 'devices' | 'itemReports' | 'stop'
+  op: 'version' | 'signIn' | 'submitCode' | 'devices' | 'playSound' | 'touch' | 'stop'
   account?: AppleAccount
-  deviceId?: string | null
+  deviceId?: string
 }
 
 export class FakeHelper implements FindMyHelper {
@@ -48,15 +59,13 @@ export class FakeHelper implements FindMyHelper {
   /** Whether a sign-in needs the code; false signs in at the first step. */
   needsCode = true
   /** Which accounts can sign in (ADR-0084 decision 10). */
-  canSignIn = { phone: true, items: true }
-  /** What Find Devices lists. */
-  deviceList: HelperDevice[] = [{ id: 'device-a', name: 'Device A', location: null }]
-  /** Each item's newest report, by item id; an item with none answers null. */
-  reports = new Map<string, HelperLocation>()
-  /** Where each item's key index stands, by item id: answered as its `aligned`. */
-  aligned = new Map<string, { at: string; index: number }>()
-  /** The items the last itemReports asked about. */
-  asked: HelperItem[] = []
+  canSignIn = { phone: true }
+  /** The account's own devices, as Find My lists them. */
+  deviceList: HelperDevice[] = [
+    fakeDevice('device-a', 'Device A', new Date('2026-01-02T03:00:00.000Z')),
+  ]
+  /** The devices a sound was played on, by id. */
+  readonly played: string[] = []
   /** Runs inside a request, before it answers: a test pauses the portal here. */
   during: (() => Promise<void>) | null = null
   #sessions = 0
@@ -86,7 +95,6 @@ export class FakeHelper implements FindMyHelper {
       helper: '0.0.0',
       python: '3.13.0',
       pyicloud: '0.0.0',
-      findmy: '0.0.0',
       canSignIn: { ...this.canSignIn },
     }
   }
@@ -129,32 +137,28 @@ export class FakeHelper implements FindMyHelper {
     this.#pending.clear()
   }
 
-  /** As the helper does: a location for the device asked for only, none for the others. */
-  async devices(input: { session: string; deviceId: string | null }): Promise<DevicesAnswer> {
-    await this.#take({ op: 'devices', account: 'phone', deviceId: input.deviceId }, [input.session])
-    return {
-      session: this.#session('phone'),
-      devices: this.deviceList.map((d) => ({
-        ...d,
-        location: d.id === input.deviceId ? d.location : null,
-      })),
-    }
+  /** As the helper does: the account's own devices, asked without the family. */
+  async devices(input: { session: string }): Promise<DevicesAnswer> {
+    await this.#take({ op: 'devices', account: 'phone' }, [input.session])
+    return { session: this.#session('phone'), devices: this.deviceList.map((d) => ({ ...d })) }
   }
 
-  async itemReports(input: {
-    session: string
-    items: readonly HelperItem[]
-  }): Promise<ItemReportsAnswer> {
-    await this.#take({ op: 'itemReports', account: 'items' }, [input.session])
-    this.asked = [...input.items]
-    return {
-      session: this.#session('items'),
-      reports: input.items.map((item) => ({
-        id: item.id,
-        report: this.reports.get(item.id) ?? null,
-        aligned: this.aligned.get(item.id) ?? null,
-      })),
-    }
+  /** As the helper does: an id that isn't one of the account's own is refused, unplayed. */
+  async playSound(input: { session: string; deviceId: string }): Promise<SessionAnswer> {
+    await this.#take({ op: 'playSound', account: 'phone', deviceId: input.deviceId }, [
+      input.session,
+    ])
+    const device = this.deviceList.find((d) => d.id === input.deviceId)
+    if (device === undefined) throw new HelperError('bad-answer')
+    if (!device.canSound) throw new HelperError('unsupported')
+    this.played.push(device.id)
+    return { session: this.#session('phone') }
+  }
+
+  /** Restores the session: reads no device. */
+  async touch(input: { session: string }): Promise<SessionAnswer> {
+    await this.#take({ op: 'touch', account: 'phone' }, [input.session])
+    return { session: this.#session('phone') }
   }
 
   /** A stopped helper starts anew on its next request, holding no half-done sign-in. */
@@ -164,15 +168,3 @@ export class FakeHelper implements FindMyHelper {
     return Promise.resolve()
   }
 }
-
-/** A synthetic key: the right shapes, and bytes that are no key of anything. */
-export const fakeKey = (n = 1) => ({
-  privateKey: Buffer.alloc(28, n).toString('base64'),
-  sharedSecret: Buffer.alloc(32, n + 1).toString('base64'),
-  secondarySharedSecret: Buffer.alloc(32, n + 2).toString('base64'),
-  pairedAt: '2026-01-01T00:00:00.000Z',
-  identifier: `00000000-0000-4000-8000-00000000000${String(n % 10)}`,
-  model: null,
-  alignedAt: null,
-  alignedIndex: null,
-})
