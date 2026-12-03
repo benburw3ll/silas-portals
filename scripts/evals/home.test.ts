@@ -1,15 +1,19 @@
 // The eval home as a pass gets it (#1149), made with the fake AI client: every portal the
 // coverage check counts is on, the six everyday portals have their rows, Red Light's rule is on
-// its goal's master, and each past day's daily lines were built with those portals on.
+// its goal's master, each past day's daily lines were built with those portals on, and the
+// shared timeline holds what the pattern scenarios ask about (#107).
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { openDatabase } from '../../apps/core/src/db/client.ts'
+import { createLogger } from '../../apps/core/src/log.ts'
 import { MasterStore } from '../../apps/core/src/masters/masters.ts'
 import { resolvePaths } from '../../apps/core/src/paths.ts'
 import { PLUGINS } from '../../apps/core/src/plugins/plugins.gen.ts'
 import { PortalSwitches } from '../../apps/core/src/plugins/switches.ts'
+import { correlate } from '../../apps/core/src/stats/correlate.ts'
+import { Timeline } from '../../apps/core/src/timeline/timeline.ts'
 import {
   AMAZON_ORDERS,
   DAYS,
@@ -21,6 +25,7 @@ import {
   TODO_TASKS,
 } from '../../apps/core/test/fixtures/brain-home.ts'
 import { evalPortals, makeEvalHome } from './home.ts'
+import { FEW_DAYS, seededStretches, SLEEP_DAYS } from './timeline-seed.ts'
 
 const dirs: string[] = []
 
@@ -80,6 +85,30 @@ describe('the eval home', () => {
       expect(Object.keys(JSON.parse(row?.lines ?? '{}') as object)).toEqual(
         expect.arrayContaining(['red-light']),
       )
+
+      // The timeline's rows for the pattern questions (#107): sleep and weight strongly linked
+      // the same day and the next; strain and recovery too few to link.
+      const timeline = new Timeline({
+        db,
+        log: createLogger({ level: 'fatal', stdout: false }),
+        plugins: () => [],
+      })
+      const { sleep, few } = seededStretches(today)
+      const read = async (portal: string, metric: string, from: string, to: string) =>
+        await timeline.series({ portal, metric, from, to })
+      const sleepRows = await read('whoop', 'sleep', sleep.from, sleep.to)
+      const weightRows = await read('weight', 'weight', sleep.from, sleep.to)
+      expect(sleepRows).toHaveLength(SLEEP_DAYS)
+      for (const lag of [0, 1]) {
+        expect(correlate(sleepRows, weightRows, lag)).toMatchObject({
+          strength: 'strong',
+          direction: 'opposite',
+          tooLittleData: false,
+        })
+      }
+      const strain = await read('whoop', 'strain', few.from, few.to)
+      const recovery = await read('whoop', 'recovery', few.from, few.to)
+      expect(correlate(strain, recovery, 0)).toMatchObject({ n: FEW_DAYS, tooLittleData: true })
     } finally {
       db.close()
     }
