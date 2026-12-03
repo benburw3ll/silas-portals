@@ -346,7 +346,8 @@ export const appleSignIn = defineAction({
   mutates: true,
   tool: false,
   automatable: false,
-  timeoutMs: 90_000,
+  // Past the helper's own limit for a step (version, then sign-in or code), so it answers first.
+  timeoutMs: 150_000,
 })
 
 export const appleSignOut = defineAction({
@@ -376,7 +377,8 @@ export const appleDevices = defineAction({
   output: z.object({ devices: z.array(AppleDevice).max(MAX_APPLE_DEVICES) }),
   tool: false,
   automatable: false,
-  timeoutMs: 90_000,
+  // Past the helper's own 90 seconds for the list, so it answers first.
+  timeoutMs: 120_000,
 })
 
 /** An arrival at or a departure from a named place, by the place's id. */

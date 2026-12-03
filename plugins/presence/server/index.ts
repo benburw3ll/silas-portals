@@ -45,6 +45,7 @@ import {
   left,
   leftPlace,
   atPlace,
+  MAX_ITEMS,
   MAX_PLACES,
   MAX_RECENT,
   places as placesAction,
@@ -61,7 +62,7 @@ import { manifest } from '../manifest.ts'
 import { FindMyAsks } from './apple/find-my.ts'
 import { dropKey, importKeys, readKeys } from './apple/item-keys.ts'
 import type { FindMyHelper } from './apple/helper.ts'
-import { processHelper } from './apple/process.ts'
+import { PER_ITEM_MS, processHelper } from './apple/process.ts'
 import { ACCOUNTS, AppleSignIns, REAUTH_STEPS } from './apple/sign-in.ts'
 import { takeFix } from './fixes.ts'
 import * as itemRows from './items.ts'
@@ -564,7 +565,9 @@ export function presencePlugin(options: PresenceOptions = {}) {
         schedule: '* * * * *',
         catchUp: false,
         quiet: true,
-        timeoutMs: 3 * MINUTE_MS,
+        // Longer than the helper's own limit for the most items (its minute, plus PER_ITEM_MS
+        // for each), with a minute to spare, so the helper ends a slow ask first.
+        timeoutMs: 60_000 + PER_ITEM_MS * MAX_ITEMS + 60_000,
         run: (ctx) => asks.pollItems(ctx),
       }),
       defineJob({
