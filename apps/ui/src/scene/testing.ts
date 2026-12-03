@@ -45,6 +45,8 @@ export interface SceneCoreOptions {
   /** A line view of the portal's own under another id, by portal (#703): core lists no free
    * `line` for it and answers that path 404, as for the example's `today`. */
   lineViews?: Record<string, string>
+  /** Whether a weekly brief waits unread (#147), as core's scene answer says; asked at each read. */
+  brief?: () => boolean
 }
 
 /** The client, the mock behind it, and every request it made as "METHOD /path". */
@@ -97,6 +99,7 @@ export function sceneCore(opts: SceneCoreOptions = {}): {
             ...(opts.kept === undefined ? {} : { kept: { ids: opts.kept } }),
           },
           ...(opts.bar === undefined ? {} : { bar: opts.bar }),
+          ...(opts.brief === undefined ? {} : { brief: { unread: opts.brief() } }),
         }),
       )
     }

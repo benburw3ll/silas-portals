@@ -101,20 +101,27 @@ export interface ConsoleStatus {
   time: Date | null
   /** What the ticker counts from: `T+` since an overdue time, `T−` to the next; null for none. */
   count: { sign: '+' | '−'; at: Date } | null
+  /** The ticker names the unread weekly brief (#147), and its press opens the chat. */
+  brief?: true
 }
 
 const QUIET = { counted: [], portal: null, name: '', words: '', time: null, count: null }
 
+/** The ticker while a weekly brief is unread and nothing wants the owner (#147). */
+export const BRIEF_TICKER = 'Weekly brief from Silas'
+
 /**
  * The strip's status from the portals in rail order, their `due` views, whether core is reached
  * and the time now: red for a `bad` tone (a failing portal has it), else waiting for a `warn` tone
- * (one that needs setup has it), else all clear with the nearest due item still to come.
+ * (one that needs setup has it), else all clear with the unread weekly brief (#147), else with the
+ * nearest due item still to come. The brief never changes the chip.
  */
 export function consoleStatus(
   portals: Portal[],
   dues: (Due & { portal: string })[],
   online: boolean,
   now: Date,
+  brief = false,
 ): ConsoleStatus {
   if (!online) return { ...QUIET, level: 'offline', chip: 'OFFLINE' }
   const on = portals.filter((p) => !p.state.off)
@@ -133,6 +140,7 @@ export function consoleStatus(
   }
   const next = nextDue(dues, now)
   const clear = { level: 'clear', chip: 'ALL CLEAR' } as const
+  if (brief) return { ...QUIET, ...clear, name: BRIEF_TICKER, brief: true }
   if (next === undefined) return { ...QUIET, ...clear }
   return { ...QUIET, ...clear, name: next.title, time: next.at, count: { sign: '−', at: next.at } }
 }

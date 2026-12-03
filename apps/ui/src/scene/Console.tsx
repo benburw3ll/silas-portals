@@ -7,7 +7,8 @@
 // page places it by the same rule and keeps its own open state. It reads only what the scene
 // page reads, writes nothing to core, calls no portal and reads no art slot. A rail row is a
 // portal's glyph and name, with no value, dot or key. The status chip, while it counts portals,
-// opens a list of them with their reasons (chip.tsx).
+// opens a list of them with their reasons (chip.tsx). While all is clear, the ticker names an
+// unread weekly brief (#147), and its press opens the chat; the chip stays as it is.
 import { KeepGlyph, LineText, Num } from '@silas/ui'
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { chipLabel, chipListTitle, ChipListPanel, useChipList } from './chip.tsx'
@@ -186,7 +187,7 @@ export function Console({
     const d = dueOf(dueRead[i] ?? null)
     return d === null ? [] : [{ ...d, portal: v.portal }]
   })
-  const status = consoleStatus(rail, dues, data.online, now)
+  const status = consoleStatus(rail, dues, data.online, now, data.brief === true)
   const chipRef = useRef<HTMLButtonElement>(null)
   const chipListRef = useRef<HTMLDivElement>(null)
   const chipList = useChipList(status.counted.length, open, chipRef, chipListRef)
@@ -233,6 +234,8 @@ export function Console({
     rows[to]?.focus()
   }
   const { count } = status
+  // "Next: " goes before the next due item while all is clear; never before the weekly brief.
+  const lead = status.level === 'clear' && status.brief !== true ? 'Next: ' : ''
   /** "T+ 00:01:30" since an overdue time, "T− 01:30:00" to the next; '' with nothing to count. */
   const counted =
     count === null
@@ -240,7 +243,7 @@ export function Console({
       : `T${count.sign} ${count.sign === '+' ? span(count.at, now) : span(now, count.at)}`
   const ticker = status.name !== '' && (
     <>
-      {status.level === 'clear' && 'Next: '}
+      {lead}
       <b>{status.name}</b>
       {status.words !== '' && ` · ${status.words}`}
       {status.time !== null && (
@@ -264,7 +267,7 @@ export function Console({
       ? OFFLINE_LINE
       : status.name === ''
         ? undefined
-        : `${status.level === 'clear' ? 'Next: ' : ''}${status.name}` +
+        : `${lead}${status.name}` +
           (status.words === '' ? '' : ` · ${status.words}`) +
           (status.time === null ? '' : ` by ${clockTime(status.time)}`) +
           (counted === '' ? '' : ` · ${counted}`)
@@ -353,7 +356,18 @@ export function Console({
               onOpen={(id) => void openRow(id)}
             />
           )}
-          {status.portal === null ? (
+          {status.brief === true ? (
+            // The weekly brief (#147): its press gives the prompt the keyboard, which opens the
+            // chat with the brief in it. The brief's coming alone never opens it.
+            <button
+              type="button"
+              className={styles.ticker}
+              title={tickerTitle}
+              onClick={() => void shell.bar?.()}
+            >
+              {ticker}
+            </button>
+          ) : status.portal === null ? (
             <span className={styles.ticker} title={tickerTitle}>
               {status.level === 'offline' ? OFFLINE_LINE : ticker}
             </span>

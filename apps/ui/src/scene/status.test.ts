@@ -1,7 +1,7 @@
 // The console's status rule (#697), on a fake clock: noon on an invented day, in this machine's zone.
 import { describe, expect, it } from 'vitest'
 import type { Portal, PortalState } from './data.ts'
-import { beltSummary, consoleStatus, span, wanting } from './status.ts'
+import { beltSummary, BRIEF_TICKER, consoleStatus, span, wanting } from './status.ts'
 
 const NOW = new Date(2000, 0, 1, 12, 0, 0)
 const at = (h: number, m: number, s = 0) => new Date(2000, 0, 1, h, m, s)
@@ -56,6 +56,30 @@ describe('the console status rule (#697)', () => {
     expect(s.count?.sign).toBe('−')
     expect(span(NOW, s.count?.at ?? NOW)).toBe('01:30:00')
     expect(consoleStatus([portal('a', 'good')], [], true, NOW)).toMatchObject({ name: '' })
+  })
+
+  it('names an unread weekly brief only while all is clear, and never changes the chip (#147)', () => {
+    const dues = [due('a', 'Nearest one', at(13, 30))]
+    expect(consoleStatus([portal('a', 'good')], dues, true, NOW, true)).toMatchObject({
+      level: 'clear',
+      chip: 'ALL CLEAR',
+      name: BRIEF_TICKER,
+      brief: true,
+      portal: null,
+      count: null,
+    })
+    // Read: the next due item again.
+    expect(consoleStatus([portal('a', 'good')], dues, true, NOW, false)).toMatchObject({
+      name: 'Nearest one',
+    })
+    // A red or waiting portal comes first, and core away says nothing of it.
+    const red = consoleStatus([portal('b', 'bad')], [], true, NOW, true)
+    expect(red).toMatchObject({ level: 'red', chip: '1 RED', name: 'Example b' })
+    expect(red.brief).toBeUndefined()
+    expect(
+      consoleStatus([portal('c', 'warn', 'Set up')], [], true, NOW, true).brief,
+    ).toBeUndefined()
+    expect(consoleStatus([portal('a', 'good')], [], false, NOW, true)).toMatchObject({ name: '' })
   })
 
   it('says OFFLINE while core cannot be reached, whatever the portals said', () => {

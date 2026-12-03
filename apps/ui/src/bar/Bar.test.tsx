@@ -11,6 +11,7 @@ import { clock, GONE_LINE, LEFT_OUT, OUTSIDE_MARK, RESULT_MARKS, TILE_MARKS } fr
 import {
   ABOVE_EDGE,
   Bar,
+  BRIEF_LABEL,
   LINE_H,
   matching,
   MAX_LINES,
@@ -50,6 +51,8 @@ interface Mock {
   run?: () => Response
   /** What a command's run answers, instead of the glowing reply; one that waits, too. */
   command?: () => Response | Promise<Response>
+  /** The last weekly brief (#147); none by default. Its read marks it read here. */
+  brief?: { unread: boolean; at: string | null; text: string | null }
 }
 
 const json = (body: unknown, status = 200) =>
@@ -69,9 +72,16 @@ function mockCore(mock: Mock = {}) {
     if (path === '/v1/commands/chat') {
       return Promise.resolve(json(mock.chat ?? { turns: [], plan: null }))
     }
+    if (path === '/v1/commands/brief') {
+      return Promise.resolve(json(mock.brief ?? { unread: false, at: null, text: null }))
+    }
     calls.push({ path, body })
     if (path === '/v1/commands/chat/reset') {
       return Promise.resolve(json({ cleared: true, cancelled: true }))
+    }
+    if (path === '/v1/commands/brief/read') {
+      if (mock.brief !== undefined) mock.brief = { ...mock.brief, unread: false }
+      return Promise.resolve(json({ read: true }))
     }
     if (path === '/v1/commands/run') {
       const answered = mock.command?.()
@@ -1127,5 +1137,50 @@ describe('the chat above the prompt (#1001)', () => {
     fireEvent.keyDown(t.field, { key: 'Escape' })
     expect(screen.queryByRole('log')).toBeNull()
     expect(screen.queryByRole('button', { name: /^Chat/ })).toBeNull()
+  })
+})
+
+describe('the weekly brief in the chat (#147)', () => {
+  const BRIEF = 'A zorbulon week, in brief.'
+  const turn = { who: 'owner', at: '2030-01-05T10:00:00.000Z', text: 'The blorp glowed.' }
+  const articles = () =>
+    within(screen.getByRole('log'))
+      .getAllByRole('article')
+      .map((e) => e.textContent)
+  const focusWindow = () => {
+    fireEvent(window, new FocusEvent('focus'))
+  }
+
+  it('says "Chat · weekly brief" while unread, opens the chat when the window gets the keyboard, and marks it read', async () => {
+    const brief = { unread: true, at: '2030-01-06T18:00:00.000Z', text: BRIEF }
+    const t = show({ chat: { turns: [turn], plan: null }, brief })
+    await screen.findByRole('button', { name: BRIEF_LABEL })
+    // Its coming alone opens nothing and marks nothing.
+    expect(screen.queryByRole('log')).toBeNull()
+    expect(t.calls).toEqual([])
+    // The strip's ticker gives the window the keyboard: the chat opens, the brief at its foot.
+    focusWindow()
+    await screen.findByRole('log')
+    expect(articles()).toEqual([turn.text, BRIEF])
+    await waitFor(() => {
+      expect(t.calls).toEqual([{ path: '/v1/commands/brief/read', body: {} }])
+    })
+    // Read: the row says Chat again, and the keyboard alone opens nothing.
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    await screen.findByRole('button', { name: 'Chat' })
+    focusWindow()
+    expect(screen.queryByRole('log')).toBeNull()
+    expect(t.calls).toHaveLength(1)
+  })
+
+  it('shows a brief core already remembered once, and opens it from the row', async () => {
+    const brief = { unread: true, at: '2030-01-06T18:00:00.000Z', text: BRIEF }
+    const silas = { who: 'silas', at: brief.at, text: BRIEF }
+    const t = show({ chat: { turns: [turn, silas], plan: null }, brief })
+    fireEvent.click(await screen.findByRole('button', { name: BRIEF_LABEL }))
+    expect(articles()).toEqual([turn.text, BRIEF])
+    await waitFor(() => {
+      expect(t.calls).toEqual([{ path: '/v1/commands/brief/read', body: {} }])
+    })
   })
 })
