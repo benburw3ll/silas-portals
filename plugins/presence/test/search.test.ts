@@ -62,6 +62,8 @@ describe('the search for the phone', () => {
     const sweeps = h.probe.sweeps
     await h.clock.tick(SEARCH_MS)
     expect(h.probe.sweeps).toBe(sweeps)
+    // Every sweep of the search was given the kept device's stored address, as the check's are.
+    expect(h.probe.preferred).toEqual(Array.from({ length: sweeps }, () => [IP]))
     // Removing a device takes it and its sightings out; the last one deletes the secret.
     h.probe.here = true
     await h.run('presence.check', T0)

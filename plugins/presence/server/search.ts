@@ -44,13 +44,18 @@ export const realClock: SearchClock = {
   },
 }
 
-/** Sweeps the hub's own network: every device there, in memory. */
-export type Sweep = (signal: AbortSignal) => Promise<Neighbour[]>
+/**
+ * Sweeps the hub's own network: every device there, in memory. `prefer`: the named devices'
+ * stored addresses, so it asks the same adapter as the check (hubNetwork).
+ */
+export type Sweep = (signal: AbortSignal, prefer: readonly string[]) => Promise<Neighbour[]>
 
 /** One search while it watches. */
 interface Watch {
   readonly startedAt: number
   readonly abort: AbortController
+  /** The named devices' stored addresses, handed to each sweep. */
+  readonly prefer: readonly string[]
   /** Still settling who is there. */
   settling: boolean
   /** The devices it watches leave, by hardware address: each one's missed sweeps in a row. */
@@ -103,7 +108,7 @@ export class PhoneSearch {
    * Sweeps, remembers who answers and starts watching. One at a time: refused while one watches.
    * The caller refuses it while paused.
    */
-  async start(ctx: PluginContext): Promise<Search> {
+  async start(ctx: PluginContext, prefer: readonly string[] = []): Promise<Search> {
     this.#expireIfDue()
     if (this.#step === 'turn-wifi-off' || this.#step === 'turn-wifi-on') {
       throw new ActionError('busy', 'A search is already on.', 409)
@@ -119,6 +124,7 @@ export class PhoneSearch {
     const watch: Watch = {
       startedAt,
       abort: new AbortController(),
+      prefer,
       settling: true,
       base: new Map(),
       known: new Set(),
@@ -131,7 +137,7 @@ export class PhoneSearch {
     this.#step = 'turn-wifi-off'
     let first: Neighbour[]
     try {
-      first = await sweep(AbortSignal.any([ctx.signal, watch.abort.signal]))
+      first = await sweep(AbortSignal.any([ctx.signal, watch.abort.signal]), watch.prefer)
     } catch (err) {
       // A pause meanwhile already ended it.
       if (this.#watch !== watch) return this.status()
@@ -157,7 +163,7 @@ export class PhoneSearch {
     if (this.#watch !== watch || this.#expireIfDue() || this.#sweep === null) return
     let now: Neighbour[]
     try {
-      now = await this.#sweep(watch.abort.signal)
+      now = await this.#sweep(watch.abort.signal, watch.prefer)
     } catch (err) {
       if (this.#watch !== watch) return
       this.#log?.warn({ error: errorName(err) }, 'presence search sweep failed')

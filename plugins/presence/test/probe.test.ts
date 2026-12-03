@@ -98,12 +98,18 @@ describe('the probe', () => {
   })
 
   // The hub's home network must be a private range (RFC 1918), so these adapters use made-up
-  // private addresses; the public ones are documentation ranges (RFC 5737).
-  const v4 = (address: string, netmask: string, internal = false): NetworkInterfaceInfo => ({
+  // private addresses; the public ones are documentation ranges (RFC 5737). Each adapter has a
+  // documentation hardware address (RFC 7042) unless a test says it has none.
+  const v4 = (
+    address: string,
+    netmask: string,
+    internal = false,
+    mac = '00:00:5e:00:53:f0',
+  ): NetworkInterfaceInfo => ({
     address,
     netmask,
     family: 'IPv4',
-    mac: '00:00:00:00:00:00',
+    mac,
     internal,
     cidr: null,
   })
@@ -131,6 +137,21 @@ describe('the probe', () => {
       'Wi-Fi': [v4('10.20.0.2', '255.255.255.0')],
     })
     expect(net?.own).toBe('10.20.0.2')
+  })
+
+  it("picks the home LAN over the PC's own hotspot, and skips an adapter with no hardware address", () => {
+    // Mobile Hotspot's default /24 would outrank a home network on 10/8 by its range alone.
+    const hotspot = hubNetwork({
+      'Local Area Connection* 3': [v4('192.168.137.1', '255.255.255.0')],
+      'Wi-Fi': [v4('10.20.0.2', '255.255.255.0')],
+    })
+    expect(hotspot?.own).toBe('10.20.0.2')
+    // A tunnel's adapter has no ARP table to read, whatever its name.
+    const tunnel = hubNetwork({
+      'Ethernet 4': [v4('192.168.201.2', '255.255.255.0', false, '00:00:00:00:00:00')],
+      'Wi-Fi': [v4('10.20.0.2', '255.255.255.0')],
+    })
+    expect(tunnel?.own).toBe('10.20.0.2')
   })
 
   it('sweeps nothing on a machine with only public or shared addresses', () => {

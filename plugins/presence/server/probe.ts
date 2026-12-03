@@ -141,8 +141,15 @@ export interface HubNetwork {
   readonly targets: readonly string[]
 }
 
-/** Adapters that are no home network: Hyper-V and WSL switches, virtual machines, tunnels. */
-const VIRTUAL = /vethernet|virtual|vmware|vbox|hyper-v|wsl|loopback|tailscale|zerotier|vpn/i
+/**
+ * Adapters that are no home network: Hyper-V and WSL switches, virtual machines, tunnels, and
+ * "Local Area Connection* N", the PC's own Mobile Hotspot, Internet Connection Sharing or Wi-Fi
+ * Direct (192.168.137.1/24 by default, which would outrank a home network on 10/8).
+ */
+const VIRTUAL =
+  /vethernet|virtual|vmware|vbox|hyper-v|wsl|loopback|tailscale|zerotier|vpn|^local area connection\*/i
+/** The hardware address a tunnel adapter reports: it has no ARP table to read. */
+const NO_HARDWARE = '00:00:00:00:00:00'
 
 const asNumber = (ip: string): number =>
   ip.split('.').reduce((n, octet) => n * 256 + Number(octet), 0)
@@ -169,12 +176,12 @@ const slash24 = (ip: string): number => Math.floor(asNumber(ip) / 256)
 
 /**
  * The network the sweep asks (ADR-0087 decision 3): the hub's own home network only. An adapter
- * is skipped, never picked, when it is a loopback, virtual or tunnel one by its name, or its
- * address isn't in a private range, or its mask is longer than /30 (a VPN's one-address link has
- * no other host). Of the rest, one whose /24 holds a `prefer` address (a named device's stored
- * one) comes first, then by the private range's rank, then in the adapters' order. The pick is
- * narrowed to the /24 its address is in when the adapter's own network is wider. Null when no
- * adapter is left.
+ * is skipped, never picked, when it is a loopback, virtual, tunnel or hotspot one by its name, or
+ * it has no hardware address (a tunnel's), or its address isn't in a private range, or its mask is
+ * longer than /30 (a VPN's one-address link has no other host). Of the rest, one whose /24 holds
+ * a `prefer` address (a named device's stored one) comes first, then by the private range's rank,
+ * then in the adapters' order. The pick is narrowed to the /24 its address is in when the
+ * adapter's own network is wider. Null when no adapter is left.
  */
 export function hubNetwork(
   interfaces: NodeJS.Dict<NetworkInterfaceInfo[]> = networkInterfaces(),
@@ -186,6 +193,7 @@ export function hubNetwork(
     if (infos === undefined || VIRTUAL.test(name)) continue
     for (const info of infos) {
       if (info.family !== 'IPv4' || info.internal) continue
+      if (info.mac === NO_HARDWARE) continue
       if (!IPV4.test(info.address) || !IPV4.test(info.netmask)) continue
       const ranked = rank(info.address)
       if (ranked === null || maskBits(info.netmask) > 30) continue

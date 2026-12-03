@@ -494,7 +494,13 @@ export function presencePlugin(options: PresenceOptions = {}) {
         if (await paused(ctx)) {
           throw new ActionError('paused', 'Presence is paused: resume it to search.', 409)
         }
-        return search.start(ctx)
+        // The kept devices' stored addresses: a search for another one asks the adapter the
+        // check asks.
+        const named = parseDevices(await ctx.secrets.get(DEVICES_SECRET)) ?? []
+        return search.start(
+          ctx,
+          named.flatMap((d) => (d.ip === null ? [] : [d.ip])),
+        )
       }),
       implement(searchStatus, () => search.status()),
       implement(searchKeep, ({ id }, ctx) =>
