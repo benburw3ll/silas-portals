@@ -36,15 +36,18 @@ export const PLANS: Readonly<Record<Depth, HuntPlan>> = {
     angles: ['stores', 'generics'],
     searches: 3,
     fetches: 0,
-    maxTokens: 2_000,
+    // As high as it goes with six quick hunts still in the per-portal daily cap (#1391).
+    maxTokens: 6_000,
     structureModel: 'claude-haiku-5-5',
-    structureMaxTokens: 3_000,
+    structureMaxTokens: 4_000,
   },
   deep: {
     model: 'claude-haiku-5-5',
     angles: ['stores', 'coupons', 'bulk', 'generics'],
     // 3 searches and 1 fetch per angle keep a deep hunt (about $0.25 worst case) under the per-portal daily cap,
     // and each angle's call under Haiku's long-context line; four angles still give it depth.
+    // More tokens would cross that line, and a deep hunt would no longer fit the day after a quick
+    // one ("Search harder").
     searches: 3,
     fetches: 1,
     maxTokens: 3_000,

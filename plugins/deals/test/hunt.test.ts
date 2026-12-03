@@ -101,6 +101,19 @@ describe('runHunt', () => {
     expect(f.asked[0]?.web?.blockedDomains).toEqual(['shop-b.example'])
   })
 
+  it('keeps a search that was cut off, and says the hunt is partial (#1391)', async () => {
+    let n = 0
+    const f = fakeContext({
+      reply: () => ({ ...searched(), ...(++n === 1 ? { stopReason: 'max_tokens' } : {}) }),
+      json: structured([found()]),
+    })
+    const out = await runHunt(request(), f.ctx)
+    expect(out.offers).toHaveLength(1)
+    expect(out.summary).toBe(
+      'Shop B has it for 4.99. This hunt is partial: the stores search was cut off.',
+    )
+  })
+
   it('fails when the first search hits the AI cap', async () => {
     const f = fakeContext({
       reply: () => {

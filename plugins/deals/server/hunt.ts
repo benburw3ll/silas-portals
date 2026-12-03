@@ -23,6 +23,8 @@ const EFFORT = 'low'
 const MAX_SOURCES = 80
 /** The most avoided hosts the searches are told to skip. */
 const MAX_BLOCKED = 20
+/** Stop reasons of a search that ended before it was done: no tokens left, or a pause not resumed. */
+const CUT_OFF: ReadonlySet<string> = new Set(['max_tokens', 'pause_turn'])
 
 // What the structuring call writes. Loose on purpose (structured outputs only describe limits):
 // the code below checks and clamps every value.
@@ -164,7 +166,8 @@ export async function runHunt(req: HuntRequest, ctx: PluginContext): Promise<Hun
     costUsd += reply.usd
   }
 
-  let stopped = ''
+  /** What the hunt missed, in words. */
+  const gaps: string[] = []
   for (const [i, angle] of anglesFor(req.depth, req.generics).entries()) {
     let reply: AiReply
     try {
@@ -184,15 +187,20 @@ export async function runHunt(req: HuntRequest, ctx: PluginContext): Promise<Hun
       // A cap or a missing key on the first call fails the hunt; later, keep what was found.
       if (i === 0 || !(err instanceof ActionError)) throw err
       ctx.log.warn({ angle, code: err.code }, 'a hunt angle failed; keeping what was found')
-      stopped = ` The ${angle} search and any after it did not run (${err.message}), so this hunt is partial.`
+      gaps.push(`the ${angle} search and any after it did not run (${err.message})`)
       break
     }
     count(reply)
+    if (CUT_OFF.has(reply.stopReason)) {
+      ctx.log.warn({ angle, stop: reply.stopReason }, 'a hunt angle was cut off')
+      gaps.push(`the ${angle} search was cut off`)
+    }
     for (const s of reply.web?.sources ?? []) sources.add(s.url)
     if (reply.text.trim() !== '') notes.push({ angle, text: reply.text })
   }
+  const partial = gaps.length === 0 ? '' : ` This hunt is partial: ${gaps.join('; ')}.`
   if (notes.length === 0) {
-    const summary = `The hunt found nothing it could check.${stopped}`
+    const summary = `The hunt found nothing it could check.${partial}`
     return { summary, offers: [], product: null, searches, costUsd }
   }
 
@@ -230,7 +238,7 @@ export async function runHunt(req: HuntRequest, ctx: PluginContext): Promise<Hun
   const p = reply.output.product
   const name = p?.name.trim() ?? ''
   return {
-    summary: `${noLinks(reply.output.summary)}${stopped}`.trim(),
+    summary: `${noLinks(reply.output.summary)}${partial}`.trim(),
     offers,
     product: p === null || name === '' ? null : { name, brand: text(p.brand), size: text(p.size) },
     searches,
