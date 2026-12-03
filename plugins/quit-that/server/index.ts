@@ -103,6 +103,7 @@ import {
 } from './products.ts'
 import { buildSeries, seriesFrom } from './series.ts'
 import { quitCommand } from './telegram.ts'
+import { backfill } from './timeline.ts'
 
 /** history's default range and its longest. */
 const HISTORY_DAYS = 14
@@ -172,6 +173,8 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
   return definePlugin({
     manifest,
     knows: { dailyLine, active: usedOn },
+    // The shared timeline (#105, ADR-0086): each habit's days and moments, by id, from its tables.
+    timeline: { backfill },
     // Nothing to connect: it works on an empty home (#206).
     status: () => READY,
     actions: [

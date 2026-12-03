@@ -43,6 +43,7 @@ import {
   productsOf,
 } from './products.ts'
 import { entries, habits, type BenefitRow, type PresetRow } from './schema.ts'
+import { keepDays, keepDosed, keepFrom } from './timeline.ts'
 
 export { normalize, wordForms } from './names.ts'
 
@@ -395,6 +396,10 @@ export async function update(
   delete set.recentLines
   delete set.presets
   await ctx.db.batch([ctx.db.update(habits).set(set).where(eq(habits.id, id)), ...productWrites])
+  // The shared timeline (#105): a restarted plan moves today's limit, from today on (the days
+  // before keep the limit they had); a new unit moves the dose of every day with an amount.
+  if (input.plan !== undefined || limitByChanged) await keepDays(ctx, [next.planStart])
+  if (next.amountUnit !== row.amountUnit) await keepDosed(ctx, id)
   next.presets = presetsOf(await productsOf(ctx, [id]), next.amountUnit)
   ctx.log.info(
     {
@@ -661,6 +666,7 @@ export async function logUses(
   ])) as [{ id: number }[], ...unknown[]]
   const ids = saved.map((s) => s.id)
   ctx.log.info({ habit: row.id, product: use.productId, uses: ids.length }, 'uses logged')
+  await keepFrom(ctx, day)
   changed(ctx, row.id)
   // The limit of a day never moves with its own entries; the count and the dose climb a use each.
   const limit = before?.limit ?? null
@@ -758,6 +764,7 @@ export async function logEntry(
     { habit: row.id, kind: input.kind, backdated: input.at !== undefined, preset: method !== null },
     'entry logged',
   )
+  await keepFrom(ctx, day)
   changed(ctx, row.id)
   const after = (await daysOf(ctx, row, day, day))[0]
   const count = after?.total ?? 0
@@ -784,7 +791,12 @@ export async function undoEntry(
   entryId: number,
 ): Promise<{ undone: boolean; message: string }> {
   const [entry] = await ctx.db
-    .select({ id: entries.id, habitId: entries.habitId, createdAt: entries.createdAt })
+    .select({
+      id: entries.id,
+      habitId: entries.habitId,
+      day: entries.day,
+      createdAt: entries.createdAt,
+    })
     .from(entries)
     .where(eq(entries.id, entryId))
   if (entry === undefined) return { undone: false, message: 'Already undone.' }
@@ -797,6 +809,7 @@ export async function undoEntry(
   }
   await ctx.db.delete(entries).where(eq(entries.id, entryId))
   ctx.log.info({ habit: entry.habitId }, 'entry undone')
+  await keepFrom(ctx, entry.day)
   changed(ctx, entry.habitId)
   return { undone: true, message: 'Undone.' }
 }
