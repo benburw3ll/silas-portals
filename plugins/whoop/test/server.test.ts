@@ -3,11 +3,12 @@
 // snapshot and the same requests. The rest covers the token: refreshing, a 401, a refused grant,
 // and signing in again. Synthetic data only.
 import type { ActionImpl } from '@silas/sdk'
-import { fakeContext, type FakeContextOptions } from '@silas/sdk/testing'
+import { fakeContext, type FakeContextOptions, type FakeTimeline } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import { Dashboard, Snapshot } from '../contract.ts'
+import { manifest } from '../manifest.ts'
 import { API, TOKEN_URL, type Fetch } from '../server/api.ts'
 import { CONNECT_STEP, whoopPlugin } from '../server/index.ts'
 import { days, snapshots } from '../server/schema.ts'
@@ -113,14 +114,21 @@ function setup(
   const log = (obj: object, msg?: string) => {
     lines.push(JSON.stringify({ obj, msg }))
   }
-  const make = (now = NOW) =>
-    fakeContext({
+  // One timeline for every context, as core keeps one per home (#105).
+  let timeline: FakeTimeline | undefined
+  const make = (now = NOW) => {
+    const c = fakeContext({
       now,
       db,
       secrets,
+      manifest,
       log: { debug: log, info: log, warn: log, error: log },
+      ...(timeline === undefined ? {} : { timeline }),
       ...(opts.loopback === undefined ? {} : { loopback: opts.loopback }),
     })
+    timeline ??= c.timeline
+    return c
+  }
   const action = (name: string): ActionImpl => {
     const found = plugin.actions.find((a) => a.contract.name === name)
     if (found === undefined) throw new Error(name)
@@ -310,6 +318,61 @@ describe('whoop.days', () => {
       seed: { client: CLIENT },
     })
     await expect(read(s)).rejects.toMatchObject({ code: 'not_set_up', step: CONNECT_STEP })
+  })
+})
+
+describe('the shared timeline (#105)', () => {
+  it('copies the days a fetch changed in the catalog’s units, and a backfill run twice copies every kept day', async () => {
+    const s = setup(fakeWhoop(golden('typical.api.json') as ApiScenario).http)
+    // A day kept from an earlier snapshot, outside this one's 7: the fetch leaves it alone.
+    await s.make().ctx.db.insert(days).values({
+      date: '2026-03-01',
+      recovery: 70,
+      strain: 8,
+      sleepHours: 6.5,
+      sleepPct: 75,
+      updatedAt: '2026-03-02T00:00:00.000Z',
+    })
+    const c = await s.job('whoop.fetch')
+    const fetched = c.timeline.metrics
+    expect([...new Set(fetched.map((r) => r.day))]).toEqual([
+      '2026-03-04',
+      '2026-03-06',
+      '2026-03-08',
+      '2026-03-09',
+      '2026-03-10',
+    ])
+    const row = (metric: string, day: string, value: number, unit: string) => ({
+      metric,
+      subject: '',
+      day,
+      value,
+      unit,
+    })
+    expect(fetched.filter((r) => r.day === '2026-03-10')).toEqual([
+      row('recovery', '2026-03-10', 67, 'percent'),
+      row('sleep', '2026-03-10', 25_632_000, 'ms'),
+      row('sleep_performance', '2026-03-10', 88, 'percent'),
+    ])
+    expect(fetched.filter((r) => r.day === '2026-03-08')).toEqual([
+      row('recovery', '2026-03-08', 33, 'percent'),
+      row('strain', '2026-03-08', 10.8, 'score'),
+    ])
+    expect(c.timeline.events).toEqual([])
+
+    const hook = s.plugin.timeline
+    if (hook === null) throw new Error('no timeline hook')
+    await hook.backfill(s.make().ctx, {})
+    const once = c.timeline.metrics
+    await hook.backfill(s.make().ctx, {})
+    expect(c.timeline.metrics).toEqual(once)
+    expect(once).toEqual([
+      row('recovery', '2026-03-01', 70, 'percent'),
+      row('sleep', '2026-03-01', 23_400_000, 'ms'),
+      row('sleep_performance', '2026-03-01', 75, 'percent'),
+      row('strain', '2026-03-01', 8, 'score'),
+      ...fetched,
+    ])
   })
 })
 
