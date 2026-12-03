@@ -183,7 +183,9 @@ describe('a big portal loads its everyday tools (ADR-0085, #1176)', () => {
     const results = resultsOf(second)
     expect(results.map((x) => x.tool_use_id)).toEqual([(found[2] as Anthropic.ToolUseBlock).id])
     expect(results[0]?.is_error).toBeUndefined()
-    expect(JSON.parse(String(results[0]?.content))).toMatchObject({ value: 150 })
+    const content = results[0]?.content
+    expect(typeof content).toBe('string')
+    expect(JSON.parse(content as string)).toMatchObject({ value: 150 })
     // Every round sends the same tools.
     expect(second?.tools).toEqual(first?.tools)
   })
