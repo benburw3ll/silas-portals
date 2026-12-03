@@ -2,7 +2,7 @@
 
 The Python program that does Presence's Apple part (ADR-0084 decision 4, #1373). Presence starts it on the first request (`server/apple/process.ts`) and speaks JSON lines with it: a request per line on stdin, an answer per line on stdout. The answers' shapes and the error kinds are in `server/apple/helper.ts`.
 
-- **Ops:** `version` and `selfTest` (both offline), `signIn`, `submitCode`, `devices` (the phone account, through pyicloud), `itemReports` (the items account, through FindMy.py).
+- **Ops:** `version` and `selfTest` (both offline), `signIn`, `submitCode`, `devices` (the phone account, through pyicloud; a location only for the `deviceId` the request names, never for another device), `itemReports` (the items account, through FindMy.py).
 - **Read-only:** it only reads the last location Apple already has. It never asks a device to locate itself, play a sound, show a message or enter lost mode.
 - **Keeps nothing:** a session is opaque text it makes and reads (the Apple ID and the library's state, never the password). Core gives each helper a temp folder of its own and removes it once the helper has ended, however it ended; a cookie folder inside it is deleted after the request too, and one core couldn't remove goes at a later helper's start. A sign-in waiting for its code stays in the helper's memory for 10 minutes at most, without the password: pyicloud holds it as a live connection, which can't be rebuilt from text.
 - **A mistyped code:** a refused code answers `apple-refused` and keeps the sign-in for another, three refused codes in all; an outage (`apple-failed`) keeps it without counting. A code for a sign-in the helper no longer holds answers `gone`: the owner starts again.
