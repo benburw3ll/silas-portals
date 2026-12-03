@@ -214,11 +214,13 @@ def _expire() -> None:
 
 
 def _causes(err: BaseException) -> list[BaseException]:
+    """The error and what led to it. `__context__` too: pyicloud answers an outage during a
+    restore with a fresh "No password set" raised inside its `except`, and the 503 is only there."""
     chain: list[BaseException] = []
     cur: BaseException | None = err
     while cur is not None and cur not in chain:
         chain.append(cur)
-        cur = cur.__cause__
+        cur = cur.__cause__ or cur.__context__
     return chain
 
 
@@ -234,7 +236,8 @@ def _codes(err: BaseException) -> list[int]:
 def _unreachable(err: BaseException) -> bool:
     """No answer, an outage or a limit: never a refusal, whatever the library calls it."""
     for e in _causes(err):
-        if isinstance(e, (OSError, TimeoutError)):
+        # An HTTP error is an OSError too, and holds Apple's answer: its code decides, below.
+        if isinstance(e, (OSError, TimeoutError)) and getattr(e, "response", None) is None:
             return True
         if type(e).__name__ in {
             "ConnectionError",
@@ -596,8 +599,8 @@ def item_reports(session: Any, items: Any) -> dict[str, Any]:
     if not isinstance(state, dict):
         raise Failure("apple-refused")
     fm = _findmy()
-    libs = _anisette()
-    account = fm.AppleAccount.from_json(state, anisette_libs_path=libs)
+    _anisette()  # `unsupported` while the items are off or Apple's libraries aren't staged
+    account = fm.AppleAccount.from_json(state, anisette_libs_path=ANISETTE_LIBS)
     try:
         reports: list[dict[str, Any]] = []
         # One item at a time, never concurrently: the account that polls is the one Apple may lock.
@@ -640,9 +643,54 @@ def version() -> dict[str, Any]:
     }
 
 
+def _kinds_hold() -> bool:
+    """Whether the pinned pyicloud's own exceptions still read as the right kinds. A wrong
+    `apple-refused` deletes the owner's session, so every build asks this of the pin it stages."""
+    import requests
+
+    _, ex = _pyicloud()
+
+    def raised(status: int | None, restore: bool) -> Exception:
+        try:
+            try:
+                try:
+                    if status is None:
+                        raise requests.ConnectionError("no network")
+                    response = requests.Response()
+                    response.status_code = status
+                    raise requests.HTTPError(str(status), response=response)
+                except requests.HTTPError as err:
+                    raise ex.PyiCloudAPIResponseException("synthetic", code=status) from err
+            except Exception as error:  # noqa: BLE001
+                if not restore:
+                    raise
+                try:
+                    raise ex.PyiCloudFailedLoginException("synthetic", error) from error
+                except ex.PyiCloudFailedLoginException:
+                    # What a restore with no password ends in: the first failure is the context.
+                    raise ex.PyiCloudFailedLoginException("No password set")
+        except Exception as final:  # noqa: BLE001
+            return final
+
+    cases = [
+        (raised(503, True), "apple-failed"),
+        (raised(429, True), "apple-failed"),
+        (raised(None, True), "apple-failed"),
+        (raised(401, True), "apple-refused"),
+        (raised(421, True), "apple-refused"),
+        (raised(401, False), "apple-refused"),
+        (raised(500, False), "apple-failed"),
+        (ex.PyiCloudFailedLoginException("No password set"), "apple-refused"),
+    ]
+    return all(_phone_kind(err) == want for err, want in cases)
+
+
 def self_test() -> dict[str, Any]:
-    """Proves both libraries load and the items' key path works, with synthetic material only."""
+    """Proves both libraries load, the phone's error kinds hold and the items' key path works,
+    with synthetic material only."""
     _pyicloud()
+    if not _kinds_hold():
+        raise Failure("unsupported")
     key = {
         "privateKey": base64.b64encode(bytes(range(1, 29))).decode("ascii"),
         "sharedSecret": base64.b64encode(bytes([2]) * 32).decode("ascii"),
@@ -709,7 +757,20 @@ def answer(line: str) -> dict[str, Any]:
         return {"id": req["id"], "ok": False, "error": (_items_kind if items else _phone_kind)(err)}
 
 
+def _sweep() -> None:
+    """Deletes cookie folders an earlier helper left: a helper killed on a timeout skips its
+    `finally`. Only ones older than a sign-in may wait, so a helper running beside this one
+    keeps its own."""
+    try:
+        for old in Path(tempfile.gettempdir()).glob("silas-findmy-*"):
+            if time.time() - old.stat().st_mtime > PENDING_SECONDS:
+                shutil.rmtree(old, ignore_errors=True)
+    except OSError:
+        pass
+
+
 def main() -> None:
+    _sweep()
     try:
         while True:
             line = sys.stdin.readline()
