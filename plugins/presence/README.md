@@ -1,6 +1,6 @@
 # Presence
 
-Whether the owner is home, from a named device seen on the home network (#508). It is the first of Silas's senses and follows their rules ([ADR-0036](../../docs/adr/0036-what-silas-may-sense.md)): off until the owner switches it on, no AI at run time, raw readings kept a day at most, and every part of it can be seen, deleted and paused. Silas gets no tool from it until #112 lands.
+Whether the owner is home, from a named device seen on the home network (#508). It is the first of Silas's senses and follows their rules ([ADR-0036](../../docs/adr/0036-what-silas-may-sense.md)): off until the owner switches it on, no AI at run time, raw readings kept a day at most, and every part of it can be seen, deleted and paused. Silas's one read is `presence.status` (home or away and since when, the owner's yes in #1083).
 
 ## Setup
 
@@ -54,7 +54,7 @@ No event, log line or answer holds a device's address, a coordinate or a place's
 
 ## Actions
 
-None is a tool for Silas (ADR-0036 decision 2).
+One is a tool for Silas: `presence.status` (#1083), which holds no place, coordinate or device. Every other action is the widget's.
 
 - `presence.status`: home or away, since when, the pause, the away time, and the setup step while there is one.
 - `presence.kept`: what is kept: the sightings and the last location fix as a count and their oldest and newest times, never their values; the arrivals and departures, home and places', as a count with their times, and the newest 20 of them (kind, time and place id).
