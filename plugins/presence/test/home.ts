@@ -7,6 +7,7 @@ import { testDb } from '@silas/sdk/testing/db'
 import type { z } from 'zod'
 import plugin, { DEVICES_SECRET, presencePlugin } from '../server/index.ts'
 import type { Device, Probe } from '../server/probe.ts'
+import { FakeHelper } from './fake-helper.ts'
 
 export const T0 = new Date('2026-01-02T03:04:00.000Z')
 export const MAC = '00-00-5e-00-53-01'
@@ -32,13 +33,16 @@ export class FakeProbe implements Probe {
 }
 
 /** One home: a database, the secret, a fake probe, and every emit and log line it makes. */
-export function home(opts: { named?: string | null; db?: PluginDb; probe?: FakeProbe } = {}) {
+export function home(
+  opts: { named?: string | null; db?: PluginDb; probe?: FakeProbe; helper?: FakeHelper } = {},
+) {
   const db = opts.db ?? testDb(plugin.migrations)
   const stored = new Map<string, string>()
   const named = opts.named === undefined ? NAMED : opts.named
   if (named !== null) stored.set(DEVICES_SECRET, named)
   const probe = opts.probe ?? new FakeProbe()
-  const def = presencePlugin({ probe })
+  const helper = opts.helper ?? new FakeHelper()
+  const def = presencePlugin({ probe, helper })
   const emitted: { topic: string; payload: unknown }[] = []
   const dropped: string[] = []
   const lines: string[] = []
@@ -79,5 +83,5 @@ export function home(opts: { named?: string | null; db?: PluginDb; probe?: FakeP
     return contract.output.parse(await action.run(checked, at(now))) as z.output<C['output']>
   }
   const statusOf = async (now = T0) => await def.status?.(at(now))
-  return { db, def, probe, emitted, dropped, lines, at, run, call, statusOf, stored }
+  return { db, def, probe, helper, emitted, dropped, lines, at, run, call, statusOf, stored }
 }

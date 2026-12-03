@@ -6,12 +6,14 @@
 /** A secret's name within its plugin: lowercase words joined by "." or "-", like "tokens". */
 export const SECRET_NAME = /^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$/
 
-/** How `set` treats the secret's earlier values. */
+/** How `set` and `rotate` treat the secret's earlier values. */
 export interface SecretSetOptions {
   /**
-   * Core's log scrubber forgets this secret's earlier values and masks only the new one. For
-   * state a portal rewrites often (a bridge's commissioning state), so the scrubber doesn't grow
-   * with every write. Never for tokens: without it, every earlier value stays masked.
+   * Once the new value is saved, core's log scrubber forgets this secret's earlier values and
+   * masks only the new one, so the scrubber doesn't grow with every write. Right only for a
+   * value that is dead the moment the new one exists: state a portal rewrites often (a bridge's
+   * commissioning state), or a session whose every answer replaces it. Never for a token an
+   * earlier value of which may still work: without it, every earlier value stays masked.
    */
   replace?: boolean
 }
@@ -25,7 +27,13 @@ export interface PluginSecrets {
   /**
    * Reads, refreshes and writes one secret with no other rotation of it in between, for tokens
    * that change on every refresh. `refresh` gets the current value (null if none) and returns
-   * the new one, which is saved the moment it returns, so a rotated token is never lost.
+   * the new one, which is saved the moment it returns, so a rotated token is never lost; a
+   * `refresh` that throws saves nothing. `options` are `set`'s: by default every earlier value
+   * stays masked in the log.
    */
-  rotate(name: string, refresh: (current: string | null) => Promise<string>): Promise<string>
+  rotate(
+    name: string,
+    refresh: (current: string | null) => Promise<string>,
+    options?: SecretSetOptions,
+  ): Promise<string>
 }

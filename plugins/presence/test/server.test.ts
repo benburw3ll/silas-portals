@@ -129,7 +129,14 @@ describe('the Presence portal', () => {
     expect((await h.call(kept, {})).changes.count).toBe(1)
     const left: Kept = await h.call(forget, {}, minutes(1))
     const empty = { count: 0, oldest: null, newest: null }
-    expect(left).toEqual({ sightings: empty, changes: empty, fix: empty, recent: [] })
+    expect(left).toEqual({
+      sightings: empty,
+      changes: empty,
+      fix: empty,
+      itemReports: empty,
+      itemChanges: empty,
+      recent: [],
+    })
     expect(h.dropped).toEqual(['presence.state'])
     expect(await h.call(status, {})).toMatchObject({
       home: false,
@@ -238,8 +245,13 @@ describe('the Presence portal', () => {
     ])
     expect(manifest.master?.may?.['presence.status']).toBe('auto')
     expect(Object.keys(status.output.shape).sort()).toEqual(
-      ['awayAfterMinutes', 'home', 'paused', 'setup', 'since'].sort(),
+      ['apple', 'awayAfterMinutes', 'home', 'paused', 'setup', 'since'].sort(),
     )
+    // Find My adds only each sign-in's state (ADR-0084 decision 6): three words, no Apple ID.
+    const apple = status.output.shape.apple.shape
+    expect(Object.keys(apple).sort()).toEqual(['items', 'phone'])
+    expect(apple.phone.options).toEqual(['off', 'signed_in', 'reauth_needed'])
+    expect(apple.items.options).toEqual(['off', 'signed_in', 'reauth_needed'])
     for (const name of [
       'presence.kept',
       'presence.forget',

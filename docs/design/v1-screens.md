@@ -322,3 +322,61 @@ The owner's words: the button "will go from [delete milestone] or issue and then
 ### Where it lands
 
 The O38 issues build this section: the reads, the body, the moves, drag, the rail row's key, and Silas behind Run. #1305 turns the first build's list of milestones and its side pane into the board of columns and the panel; #1307 colours the board by state and redraws the panel with linked titles; #1308 writes a summary under each open issue's title on the owner's press; #1309 adds Delete issue and Delete milestone behind their in-place Are you sure?.
+
+## 10. Presence: the phone and the items (O45)
+
+From [ADR-0084](../adr/0084-find-my-in-presence.md) and the owner's picks of 2026-12-02: Presence's body shows where the phone and the owner's Find My items are, by the places the owner named, and holds the two Apple sign-ins that read them. It never shows a coordinate or a map link, and offers no automation, nudge or reminder: the owner finds a thing in Apple's Find My app (#1378 closed), and makes an automation by asking Silas. Nothing in the body polls; each card reads its actions on open and on `presence.updated`. The names below are examples: code and tests use Place A, Device A, Item A and Item B.
+
+```
+ PRESENCE   Home since Tue 9:45
+ ITEMS
+ Phone  At Place A since 14:05 · seen 12 min ago
+ ───────────────────────────────────────────────────
+ Item A                                Rename  Remove
+ At Place A since 14:05 · reported 2 h ago
+ ───────────────────────────────────────────────────
+ Item B                                Rename  Remove
+ Not at a place you named
+ Add items
+ PLACES …
+ APPLE
+ Phone                                    [Signed in]
+ The phone: Device A                           Change
+ Look for the phone every                 [10 min ▾]
+                                             Sign out
+ Items                                          [Off]
+ Not signed in.                               Sign in
+ Use a second Apple Account for the items, never your main one.
+ WHAT IS KEPT …
+```
+
+### The Items card
+
+- **Its place:** after Now, before Places and the Apple card. Presence's cards stay one column in the pane and in the grown console (the body asks for 656 by 760).
+- **The phone's line** comes first: "Phone" and where it is, from its newest arrival at or departure from a named place: "At Place A since 14:05", "Left Place A at 09:10" or "Not at a place you named", then "seen 12 min ago" while its last location is under a day old.
+- **Until the phone can be followed**, the line is the one step it needs, in order, with one button: "Sign in" ("Sign in again" when Apple wants a new code), "Choose the phone", or "Add a place", which puts the keyboard in the Places card's Label. Sign in and Choose the phone open that part of the Apple card.
+- **One row per item**, on a hairline: its label on a line of its own; under it, muted, where it is in the same three wordings and "reported 2 h ago" while its last report is under a day old. A time is the clock alone today, with the weekday this week and the date before that; times and ages are in the number face.
+- **Rename** turns the row into its name field with Save and Cancel (Escape cancels). **Remove** asks once more in the row's place: "Remove Item A? Its key is deleted too…", with "Yes, remove" and "Keep", which takes the keyboard.
+- **Steps instead of blanks:** while the items' sign-in needs a new code, "Apple wants a new code for the items." with "Sign in again" stands in place of the list. With no item and no key held, "No items yet." with "Add items from your export".
+- **While Presence is paused,** a step that would ask Apple (Sign in, Sign in again, Choose the phone) is said without its button; "Add items from your export" stays, as it only stores keys.
+
+### Add items
+
+- **The fold** opens from "Add items" at the card's foot, or from the step's button. "Choose the export" takes the OpenTagViewer exporter's zip, or the item `.plist` files in it, several at once.
+- **The file is read in the body, and only there** (`plugins/presence/ui/export-file.ts`): the zip's own directory, its stored and deflated entries, and XML plists only. A pick of more than 64 files or 5 MB in all (refused before any of it is read), an entry over 64 KB, a zip of more than 400 entries, a binary plist ("This export holds binary plists, which can't be read here yet.") or a plist that declares an entity is refused with one plain line. Item files that don't read are counted: "1 file in it couldn't be read, so its item is left out." A name loses its control and direction characters before it is listed, so it can't reverse how the list reads.
+- **The names found** are listed, each ticked; a name is outside text, shown as text only. Then "Add n" (the primary button) and Cancel. Add sends only the ticked items' names and keys to `presence.importItems` and says "Added 2, updated 1."
+- **One muted line:** the file is read here, only the keys of the items added are kept, and the file is not. The keys leave the body's state once added or closed; the file's bytes never enter it.
+
+### The Apple card
+
+- **One row per sign-in,** "Phone" and "Items", each with a chip: "Off", "Signed in", or "New code needed" in amber, the one state that waits on the owner.
+- **Off:** "Sign in" opens the Apple ID and the password (a password field, autocomplete off), then the six-digit code with where Apple sent it ("to your devices", "by text"). The code step sends the code alone: the password leaves the form with the first step's answer, whatever it is, and the Apple ID once Apple asks for the code. A failure is one plain line by its reason. A wrong code, or no answer from Apple, keeps the code step for another code; a sign-in that ended (it took too long, or too many codes were wrong) starts over at the Apple ID and password. A step can take a couple of minutes on a bad day: it says so, and its buttons stay off until Apple answers. Nothing typed is kept once signed in or cancelled.
+- **Signed in:** for the phone, "Choose the phone" asks Apple for the account's devices on that press only, and lists their names (outside text) in a picker; the pick and the minutes between pulls (5 to 30) save at once. For the items, the minutes between asks (15 to 60). "Sign out" asks first.
+- **New code needed:** "Apple wants a new code." with "Sign in again".
+- **Paused:** one line, "Presence is paused, so nothing is asked of Apple until you switch it back on.", in place of the card's first line. Each row keeps its chip, its minutes and "Sign out"; "Sign in", "Sign in again" and "Choose the phone" are not offered. Paused wins over the lines below for a sign-in that waits on a fix or a build with no helper, and a refusal because Presence was paused on the way shows the same line, not an error.
+- **Muted lines:** for the phone until it is signed in, try a second Apple Account in Family Sharing first; for the items, always, a second Apple Account and never the main one. A last pull or ask that failed says what failed in plain words, such as "Apple didn't answer in time".
+- **When a sign-in can't be done:** while the pinned library can't sign an account in (the items, as of 2026-12-02), its row says signing in waits on a fix to the library that reads Find My, after Apple changed its sign-in, and that the phone works; there is no form. With no helper in the build (a dev run), the whole card is one line.
+
+### Where it lands
+
+#1374 and #1375 build the Apple card, #1377 the fold and its reader, #1379 the Items card, the phone's line and the items' counts in "What is kept".

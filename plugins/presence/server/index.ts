@@ -10,6 +10,9 @@
 // the owner shares over Telegram through the internal `presence.fix` (ADR-0036 decision 6). The
 // last fix is the one raw row it keeps (24 hours at most); entering and leaving a place are
 // derived rows, and a place marked home sets the same home state the network check does.
+//
+// Find My (O45, ADR-0084): the owner signs in to Apple in the body (./apple/sign-in.ts), and the
+// helper (./apple/helper.ts) does the Apple part. Every Find My action is the owner's alone.
 import { randomUUIDv7 } from 'node:crypto'
 import {
   ActionError,
@@ -22,17 +25,27 @@ import {
   type PluginContext,
   type PortalStatus,
 } from '@silas/sdk'
-import { and, asc, count, desc, eq, gte, inArray, lt, max, min } from 'drizzle-orm'
+import { and, count, desc, eq, gte, inArray, lt, max, min } from 'drizzle-orm'
 import {
+  appleDevices,
+  appleSignIn,
+  appleSignOut,
   arrived,
-  atPlace,
-  DEFAULT_AWAY_AFTER_MINUTES,
   deletePlace,
+  findMy,
   fix,
   forget,
+  importItems,
+  itemAtPlace,
+  itemLeftPlace,
+  items,
   kept,
+  removeItem,
+  renameItem,
   left,
   leftPlace,
+  atPlace,
+  MAX_ITEMS,
   MAX_PLACES,
   MAX_RECENT,
   places as placesAction,
@@ -43,22 +56,32 @@ import {
   status,
   updated,
   type Kept,
-  type Place,
   type Status,
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
+import { FindMyAsks } from './apple/find-my.ts'
+import { dropKey, importKeys, readKeys } from './apple/item-keys.ts'
+import type { FindMyHelper } from './apple/helper.ts'
+import { PER_ITEM_MS, processHelper } from './apple/process.ts'
+import { ACCOUNTS, AppleSignIns, REAUTH_STEPS } from './apple/sign-in.ts'
+import { takeFix } from './fixes.ts'
+import * as itemRows from './items.ts'
 import { parseDevices, windowsProbe, type Device, type Probe } from './probe.ts'
-import { placeOf } from './places.ts'
+import { changes, fixes, itemChanges, itemReports, places, sightings } from './schema.ts'
 import {
-  changes,
-  FIX_ROW,
-  fixes,
-  HOME_KINDS,
-  places,
-  settings,
-  SETTINGS_ROW,
-  sightings,
-} from './schema.ts'
+  currentPlace,
+  currentState,
+  DERIVED_KEEP_MS,
+  hasPlace,
+  isPaused,
+  iso,
+  MINUTE_MS,
+  placeList,
+  RAW_KEEP_MS,
+  readSettings,
+  saveSettings,
+  type Settings,
+} from './store.ts'
 
 /** The secret (short name) that names the devices: `presence.devices`. */
 export const DEVICES_SECRET = 'devices'
@@ -68,77 +91,9 @@ export const SETUP_STEP =
 const BAD_SECRET_STEP =
   "presence.devices doesn't read as a list of devices: store it again with `cli secrets set presence.devices`."
 
-const MINUTE_MS = 60_000
-/** Raw readings: a day at most (ADR-0036 decision 3). Reads ignore older ones whatever the prune did. */
-export const RAW_KEEP_MS = 24 * 60 * MINUTE_MS
-/** How much older the fix before a live update may be and still agree with it (#509). */
-const LIVE_AGREE_MS = 30 * MINUTE_MS
-/** Derived rows: 400 days. */
-export const DERIVED_KEEP_MS = 400 * 24 * 60 * MINUTE_MS
+export { DERIVED_KEEP_MS, RAW_KEEP_MS }
 
-const iso = (ms: number) => new Date(ms).toISOString()
 const errorName = (err: unknown) => (err instanceof Error ? err.name : typeof err)
-
-interface Settings {
-  awayAfterMinutes: number
-  paused: boolean
-}
-
-/** The settings row, or the defaults before the owner changed one. */
-async function readSettings(ctx: PluginContext): Promise<Settings> {
-  const [row] = await ctx.db
-    .select({ awayAfterMinutes: settings.awayAfterMinutes, paused: settings.paused })
-    .from(settings)
-  return row ?? { awayAfterMinutes: DEFAULT_AWAY_AFTER_MINUTES, paused: false }
-}
-
-async function saveSettings(ctx: PluginContext, patch: Partial<Settings>): Promise<void> {
-  const at = ctx.now().toISOString()
-  const values = { ...(await readSettings(ctx)), ...patch }
-  await ctx.db
-    .insert(settings)
-    .values({ id: SETTINGS_ROW, ...values, createdAt: at, updatedAt: at })
-    .onConflictDoUpdate({ target: settings.id, set: { ...patch, updatedAt: at } })
-}
-
-/** Home or away from the last arrival or departure; away with no `since` before the first. */
-async function currentState(ctx: PluginContext): Promise<{ home: boolean; since: string | null }> {
-  const [last] = await ctx.db
-    .select({ kind: changes.kind, at: changes.at })
-    .from(changes)
-    .where(inArray(changes.kind, [...HOME_KINDS]))
-    // A departure dated at the last sighting can share its arrival's `at`: the later write wins.
-    .orderBy(desc(changes.at), desc(changes.createdAt), desc(changes.id))
-    .limit(1)
-  return last === undefined
-    ? { home: false, since: null }
-    : { home: last.kind === 'arrived', since: last.at }
-}
-
-/** The named place the owner is at, from the last place change; null when none. */
-async function currentPlace(ctx: PluginContext): Promise<string | null> {
-  const [last] = await ctx.db
-    .select({ kind: changes.kind, placeId: changes.placeId })
-    .from(changes)
-    .where(inArray(changes.kind, ['atPlace', 'leftPlace']))
-    .orderBy(desc(changes.at), desc(changes.createdAt), desc(changes.id))
-    .limit(1)
-  return last?.kind === 'atPlace' ? last.placeId : null
-}
-
-const placeList = async (ctx: PluginContext): Promise<{ places: Place[] }> => ({
-  places: await ctx.db
-    .select({
-      id: places.id,
-      label: places.label,
-      lat: places.lat,
-      lon: places.lon,
-      radiusM: places.radiusM,
-      home: places.home,
-    })
-    .from(places)
-    .orderBy(asc(places.label), asc(places.id)),
-})
 
 /** The newest sighting of a named device within the last 24 hours, or null. */
 async function lastSighting(
@@ -172,6 +127,16 @@ async function keptOf(ctx: PluginContext): Promise<Kept> {
   const [f] = await ctx.db
     .select({ count: count(), oldest: min(fixes.takenAt), newest: max(fixes.takenAt) })
     .from(fixes)
+  const [ir] = await ctx.db
+    .select({
+      count: count(),
+      oldest: min(itemReports.reportedAt),
+      newest: max(itemReports.reportedAt),
+    })
+    .from(itemReports)
+  const [ic] = await ctx.db
+    .select({ count: count(), oldest: min(itemChanges.at), newest: max(itemChanges.at) })
+    .from(itemChanges)
   const held = (r: typeof s) => ({
     count: r?.count ?? 0,
     oldest: r?.oldest ?? null,
@@ -183,17 +148,32 @@ async function keptOf(ctx: PluginContext): Promise<Kept> {
     .from(changes)
     .orderBy(desc(changes.at), desc(changes.createdAt), desc(changes.id))
     .limit(MAX_RECENT)
-  return { sightings: held(s), changes: held(c), fix: held(f), recent }
+  return {
+    sightings: held(s),
+    changes: held(c),
+    fix: held(f),
+    itemReports: held(ir),
+    itemChanges: held(ic),
+    recent,
+  }
 }
 
 export interface PresenceOptions {
   /** How it looks for the devices; the Windows probe by default. */
   probe?: Probe
+  /**
+   * The Find My helper (ADR-0084); tests pass the fake. By default the one that ships with the
+   * app (`processHelper()`), which starts nothing until it is asked and answers `missing` where
+   * no helper is staged.
+   */
+  helper?: FindMyHelper
 }
 
-/** The plugin, with its probe passed in so tests use a fake. */
+/** The plugin, with its probe and helper passed in so tests use fakes. */
 export function presencePlugin(options: PresenceOptions = {}) {
   const probe = options.probe ?? windowsProbe()
+  const helper = options.helper ?? processHelper()
+  const signIns = new AppleSignIns(helper)
   // What the last check and prune left, for the status hook (#206). In memory: a database that
   // fails can't hold that it failed.
   let probeFailed = false
@@ -214,7 +194,7 @@ export function presencePlugin(options: PresenceOptions = {}) {
     return next
   }
 
-  const paused = async (ctx: PluginContext) => (await readSettings(ctx)).paused
+  const paused = isPaused
 
   /** Puts the stored state on the bus when it isn't there yet: after a start, a resume or a change. */
   const announce = (ctx: PluginContext, now: { home: boolean; since: string | null }) => {
@@ -225,15 +205,32 @@ export function presencePlugin(options: PresenceOptions = {}) {
     published = key
   }
 
+  /** Find My's pulls and asks, and what the body reads of them. */
+  const asks = new FindMyAsks({ helper, signIns, serial, announce })
+
+  /** The items, each with whether a key is held for it. */
+  const itemList = async (ctx: PluginContext) =>
+    itemRows.itemList(ctx, new Set((await readKeys(ctx)).keys()))
+
   /** Set up: a device the network check looks for, or a place a shared location can be in. */
   const setUp = async (ctx: PluginContext, devices: readonly Device[] | null) =>
-    devices !== null || (await ctx.db.select({ id: places.id }).from(places).limit(1)).length > 0
+    devices !== null || (await hasPlace(ctx))
 
   const view = async (ctx: PluginContext): Promise<Status> => {
     const s = await readSettings(ctx)
     const devices = parseDevices(await ctx.secrets.get(DEVICES_SECRET))
     const now = await currentState(ctx)
-    return { ...now, ...s, setup: (await setUp(ctx, devices)) ? null : SETUP_STEP }
+    return {
+      ...now,
+      // Named one by one: Silas reads this answer, and the settings row holds Find My's too.
+      awayAfterMinutes: s.awayAfterMinutes,
+      paused: s.paused,
+      setup: (await setUp(ctx, devices)) ? null : SETUP_STEP,
+      apple: {
+        phone: await signIns.state(ctx, 'phone', s),
+        items: await signIns.state(ctx, 'items', s),
+      },
+    }
   }
 
   const check = async (ctx: PluginContext): Promise<void> => {
@@ -312,101 +309,6 @@ export function presencePlugin(options: PresenceOptions = {}) {
     ctx.log.info({ kind: change.kind, devices: seen.length }, 'presence changed')
   }
 
-  /**
-   * A location fix from core (#509). Kept only while on and not paused, with a place named, and
-   * when it was taken within the last day. A single share counts at once; a live share's update
-   * moves the owner only when the fix before it was live, in the same place and at most half an
-   * hour older, so one stray fix changes nothing; a fix less sure than the place's radius moves
-   * nothing either. Entering or leaving a place marked home sets home or away, as the network
-   * check does: one state, whichever sees the change first. The fix replaces the one before it.
-   */
-  const takeFix = async (
-    input: { lat: number; lon: number; accuracyM?: number | undefined; live: boolean; at: string },
-    ctx: PluginContext,
-  ): Promise<{ kept: boolean; placeId: string | null }> => {
-    const none = { kept: false, placeId: null }
-    // Core gave up on a call that waited too long: it told the owner nothing was kept.
-    ctx.signal.throwIfAborted()
-    if (await paused(ctx)) return none
-    const named = (await placeList(ctx)).places
-    if (named.length === 0) return none
-    const now = ctx.now()
-    const takenMs = Math.min(Date.parse(input.at), now.getTime())
-    if (now.getTime() - takenMs > RAW_KEEP_MS) return none
-    const at = now.toISOString()
-    const q = placeOf(input, named)?.id ?? null
-    const [prev] = await ctx.db
-      .select({ live: fixes.live, placeId: fixes.placeId, takenAt: fixes.takenAt })
-      .from(fixes)
-      .where(gte(fixes.takenAt, iso(now.getTime() - RAW_KEEP_MS)))
-    const stored = await currentPlace(ctx)
-    // A place deleted since is no longer one the owner is at.
-    const p = named.some((pl) => pl.id === stored) ? stored : null
-    const agrees =
-      prev !== undefined &&
-      prev.live &&
-      prev.placeId === q &&
-      takenMs - Date.parse(prev.takenAt) <= LIVE_AGREE_MS
-    const area = named.find((pl) => pl.id === (q ?? p))
-    const sure =
-      input.accuracyM === undefined || area === undefined || input.accuracyM <= area.radiusM
-    const moved = q !== p && sure && (!input.live || agrees)
-    const homes = new Set(named.filter((pl) => pl.home).map((pl) => pl.id))
-    const before = await currentState(ctx)
-    let home: 'arrived' | 'left' | null = null
-    if (moved) {
-      const isHome = q !== null && homes.has(q)
-      if (isHome && !before.home) home = 'arrived'
-      else if (p !== null && homes.has(p) && !isHome && before.home) home = 'left'
-    }
-    const fixRow = {
-      lat: input.lat,
-      lon: input.lon,
-      accuracyM: input.accuracyM ?? null,
-      live: input.live,
-      placeId: q,
-      takenAt: iso(takenMs),
-      updatedAt: at,
-    }
-    // Ids sorted, so a departure and an arrival written in one millisecond keep their order.
-    const ids = [randomUUIDv7(), randomUUIDv7(), randomUUIDv7()].sort()
-    const change = (kind: 'arrived' | 'left' | 'atPlace' | 'leftPlace', placeId: string | null) =>
-      ctx.db.insert(changes).values({
-        id: ids.shift() ?? randomUUIDv7(),
-        kind,
-        at,
-        day: ctx.dayOf(now),
-        placeId,
-        createdAt: at,
-        updatedAt: at,
-      })
-    const rows = [
-      ctx.db
-        .insert(fixes)
-        .values({ id: FIX_ROW, ...fixRow, createdAt: at })
-        .onConflictDoUpdate({ target: fixes.id, set: fixRow }),
-      ...(moved && p !== null ? [change('leftPlace', p)] : []),
-      ...(moved && q !== null ? [change('atPlace', q)] : []),
-      ...(home === null ? [] : [change(home, null)]),
-    ]
-    // Read again just before the write: a fix that comes while paused is dropped unread.
-    ctx.signal.throwIfAborted()
-    if (await paused(ctx)) return none
-    // The fix and the changes it makes land together, or none of them does.
-    await ctx.db.batch(rows)
-    // And before publishing: a paused portal publishes nothing new.
-    if (!moved || (await paused(ctx))) return { kept: true, placeId: q }
-    if (home !== null) {
-      announce(ctx, { home: home === 'arrived', since: at })
-      ctx.emit(home === 'arrived' ? arrived : left, { at })
-    }
-    if (p !== null) ctx.emit(leftPlace, { placeId: p, at })
-    if (q !== null) ctx.emit(atPlace, { placeId: q, at })
-    ctx.emit(updated, { at })
-    ctx.log.info({ entered: q !== null, left: p !== null, home }, 'presence place changed')
-    return { kept: true, placeId: q }
-  }
-
   /** One arrival or departure row, as the owner's change to a place writes it. */
   const stayRow = (
     ctx: PluginContext,
@@ -442,6 +344,8 @@ export function presencePlugin(options: PresenceOptions = {}) {
         ctx.db.delete(sightings).where(lt(sightings.seenAt, iso(now - RAW_KEEP_MS))),
         ctx.db.delete(changes).where(lt(changes.at, iso(now - DERIVED_KEEP_MS))),
         ctx.db.delete(fixes).where(lt(fixes.takenAt, iso(now - RAW_KEEP_MS))),
+        ctx.db.delete(itemReports).where(lt(itemReports.reportedAt, iso(now - RAW_KEEP_MS))),
+        ctx.db.delete(itemChanges).where(lt(itemChanges.at, iso(now - DERIVED_KEEP_MS))),
       ])
       pruneFailed = false
     } catch (err) {
@@ -456,10 +360,24 @@ export function presencePlugin(options: PresenceOptions = {}) {
     const text = await ctx.secrets.get(DEVICES_SECRET)
     if (text !== null && parseDevices(text) === null) return needsSetup(BAD_SECRET_STEP)
     if (!(await setUp(ctx, parseDevices(text)))) return needsSetup(SETUP_STEP)
+    const s = await readSettings(ctx)
+    for (const account of ACCOUNTS) {
+      if ((await signIns.state(ctx, account, s)) === 'reauth_needed') {
+        return needsSetup(REAUTH_STEPS[account])
+      }
+    }
     if (pruneFailed)
       return failing("Old readings couldn't be deleted; the next hourly prune tries again.")
     if (probeFailed)
       return failing("The network check didn't run; the next one tries again in a minute.")
+    const phone = asks.error('phone')
+    if (phone !== null) {
+      return failing(`Find My didn't answer for the phone (${phone}); the next pull tries again.`)
+    }
+    const items = asks.error('items')
+    if (items !== null) {
+      return failing(`Find My didn't answer for the items (${items}); the next ask tries again.`)
+    }
     return READY
   }
 
@@ -481,6 +399,9 @@ export function presencePlugin(options: PresenceOptions = {}) {
             ctx.db.delete(sightings),
             ctx.db.delete(changes),
             ctx.db.delete(fixes),
+            // The items are the owner's settings, like the places: only their reports and moves go.
+            ctx.db.delete(itemReports),
+            ctx.db.delete(itemChanges),
           ])
           // The rows are gone first: the retained state goes after them.
           ctx.dropRetained(state)
@@ -494,16 +415,30 @@ export function presencePlugin(options: PresenceOptions = {}) {
         await saveSettings(ctx, { paused: on })
         // A pause is a break in looking, and ends a failed look's `failing`.
         lookingSince = null
-        if (on) probeFailed = false
+        if (on) {
+          probeFailed = false
+          asks.clear()
+          // The helper stops with the pause (ADR-0084 decision 4); the next ask starts it.
+          await helper.stop()
+        }
         ctx.log.info({ paused: on }, on ? 'presence paused' : 'presence resumed')
         return view(ctx)
       }),
-      implement(setSettings, async ({ awayAfterMinutes }, ctx) => {
-        await saveSettings(ctx, { awayAfterMinutes })
-        ctx.log.info({ awayAfterMinutes }, 'presence away time set')
+      // A patch: only the settings given are written.
+      implement(setSettings, async (input, ctx) => {
+        const patch: Partial<Settings> = {}
+        if (input.awayAfterMinutes !== undefined) patch.awayAfterMinutes = input.awayAfterMinutes
+        if (input.findMyMinutes !== undefined) patch.findMyMinutes = input.findMyMinutes
+        if (input.itemsMinutes !== undefined) patch.itemsMinutes = input.itemsMinutes
+        if (input.phoneDeviceId !== undefined) patch.phoneDeviceId = input.phoneDeviceId
+        if (Object.keys(patch).length > 0) await saveSettings(ctx, patch)
+        // Apple's device id stays out of the log: only whether one is picked.
+        const { phoneDeviceId, ...minutes } = input
+        const device = phoneDeviceId === undefined ? {} : { device: phoneDeviceId !== null }
+        ctx.log.info({ ...minutes, ...device }, 'presence settings set')
         return view(ctx)
       }),
-      implement(fix, (input, ctx) => serial(() => takeFix(input, ctx))),
+      implement(fix, (input, ctx) => serial(() => takeFix(ctx, input, announce))),
       implement(placesAction, (_input, ctx) => placeList(ctx)),
       implement(savePlace, ({ id, ...place }, ctx) =>
         serial(async () => {
@@ -567,8 +502,40 @@ export function presencePlugin(options: PresenceOptions = {}) {
           return placeList(ctx)
         }),
       ),
+      implement(appleSignIn, (input, ctx) => signIns.signIn(ctx, input)),
+      implement(appleSignOut, async ({ account }, ctx) => {
+        await signIns.signOut(ctx, account)
+        asks.clear(account)
+        return view(ctx)
+      }),
+      implement(appleDevices, (_input, ctx) => asks.devices(ctx)),
+      implement(findMy, (_input, ctx) => asks.view(ctx)),
+      implement(items, (_input, ctx) => itemList(ctx)),
+      implement(renameItem, ({ id, label }, ctx) =>
+        serial(async () => {
+          await itemRows.renameItem(ctx, id, label)
+          return itemList(ctx)
+        }),
+      ),
+      implement(removeItem, ({ id }, ctx) =>
+        serial(async () => {
+          await itemRows.removeItem(ctx, id)
+          // Its key goes with it.
+          await dropKey(ctx, id)
+          if (!(await paused(ctx))) ctx.emit(updated, { at: ctx.now().toISOString() })
+          return itemList(ctx)
+        }),
+      ),
+      // In the queue: an import, a removal and a poll's key update never write the keys at once.
+      implement(importItems, (input, ctx) =>
+        serial(async () => {
+          const counts = await importKeys(ctx, input)
+          if (!(await paused(ctx))) ctx.emit(updated, { at: ctx.now().toISOString() })
+          return counts
+        }),
+      ),
     ],
-    events: [updated, arrived, left, state, atPlace, leftPlace],
+    events: [updated, arrived, left, state, atPlace, leftPlace, itemAtPlace, itemLeftPlace],
     jobs: [
       defineJob({
         name: 'presence.check',
@@ -581,9 +548,35 @@ export function presencePlugin(options: PresenceOptions = {}) {
         run: (ctx) => serial(() => check(ctx)),
       }),
       defineJob({
+        name: 'presence.phonePull',
+        description:
+          "Every minute, pulls the phone's last location from Find My when its minutes have passed: only while signed in, with a device picked and a place named.",
+        schedule: '* * * * *',
+        catchUp: false,
+        quiet: true,
+        // The helper's own timeouts end a request first, also when the pull waits behind a
+        // sign-in in the helper's queue. Behind a long ask for many items it fails once as
+        // `timeout` and is asked again a minute later.
+        timeoutMs: 5 * MINUTE_MS,
+        run: (ctx) => asks.pullPhone(ctx),
+      }),
+      defineJob({
+        name: 'presence.itemsPoll',
+        description:
+          "Every minute, asks the Find My network for the items' newest reports when their minutes have passed: only while signed in with a key held.",
+        schedule: '* * * * *',
+        catchUp: false,
+        quiet: true,
+        // Longer than the helper's own limit for the most items (its minute, plus PER_ITEM_MS
+        // for each), with four minutes to spare for a sign-in or a pull ahead of it in the
+        // helper's queue, so the helper ends a slow ask first.
+        timeoutMs: 60_000 + PER_ITEM_MS * MAX_ITEMS + 4 * MINUTE_MS,
+        run: (ctx) => asks.pollItems(ctx),
+      }),
+      defineJob({
         name: 'presence.prune',
         description:
-          'Every hour, deletes sightings older than 24 hours and arrivals and departures older than 400 days.',
+          "Every hour, deletes sightings, the last fix and the items' reports older than 24 hours, and arrivals and departures older than 400 days.",
         schedule: '17 * * * *',
         timeoutMs: 60_000,
         run: prune,

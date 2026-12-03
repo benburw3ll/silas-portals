@@ -21,7 +21,7 @@ export const manifest = defineManifest({
           about: 'Each arrival and departure, home or a named place, with its time and day',
           granularity: 'moment',
           class: 'activity',
-          readBy: ['presence.status', 'presence.kept'],
+          readBy: ['presence.status', 'presence.kept', 'presence.findMy'],
         },
         {
           name: 'presence_sightings',
@@ -34,10 +34,11 @@ export const manifest = defineManifest({
         {
           name: 'presence_fixes',
           kind: 'table',
-          about: 'The last location the owner shared: coordinates, accuracy and the place it is in',
+          about:
+            'The last location the owner shared or Find My pulled: coordinates, accuracy and the place it is in',
           granularity: 'latest',
           class: 'activity',
-          readBy: ['presence.kept'],
+          readBy: ['presence.kept', 'presence.findMy'],
         },
         {
           name: 'presence_places',
@@ -51,10 +52,36 @@ export const manifest = defineManifest({
           name: 'presence_settings',
           kind: 'table',
           about:
-            'The minutes with no sighting that count as away, and whether the portal is paused',
+            'The minutes with no sighting that count as away, whether the portal is paused, and the Find My settings',
           granularity: 'latest',
           class: 'activity',
-          readBy: ['presence.status'],
+          readBy: ['presence.status', 'presence.findMy'],
+        },
+        // Find My (O45, ADR-0084): no action that reads these is a tool.
+        {
+          name: 'presence_items',
+          kind: 'table',
+          about: "The owner's Find My items: the owner's label for each and when it was added",
+          granularity: 'latest',
+          class: 'activity',
+          readBy: ['presence.items'],
+        },
+        {
+          name: 'presence_item_reports',
+          kind: 'table',
+          about:
+            "Each item's last report: coordinates, accuracy and the place it is in, kept a day",
+          granularity: 'latest',
+          class: 'activity',
+          readBy: ['presence.kept', 'presence.items'],
+        },
+        {
+          name: 'presence_item_changes',
+          kind: 'table',
+          about: "Each item's arrival at and departure from a named place, with its time and day",
+          granularity: 'moment',
+          class: 'activity',
+          readBy: ['presence.kept', 'presence.items'],
         },
       ],
     },
@@ -71,6 +98,15 @@ export const manifest = defineManifest({
       'presence.places': 'never',
       'presence.savePlace': 'never',
       'presence.deletePlace': 'never',
+      // Find My (ADR-0084): the Apple sign-ins are the owner's alone, in the body.
+      'presence.appleSignIn': 'never',
+      'presence.appleSignOut': 'never',
+      'presence.appleDevices': 'never',
+      'presence.findMy': 'never',
+      'presence.items': 'never',
+      'presence.renameItem': 'never',
+      'presence.removeItem': 'never',
+      'presence.importItems': 'never',
     },
   }),
   // Off in every home until the owner switches it on (ADR-0036 decision 1).

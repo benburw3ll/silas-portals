@@ -32,6 +32,7 @@ const home: Status = {
   paused: false,
   awayAfterMinutes: 12,
   setup: null,
+  apple: { phone: 'off', items: 'off' },
 }
 const held = (count: number) => ({
   count,
@@ -43,12 +44,21 @@ const some: Kept = {
   sightings: held(1),
   changes: held(2),
   fix: held(1),
+  itemReports: held(0),
+  itemChanges: held(0),
   recent: [
     { kind: 'left', at: LEFT, placeId: null },
     { kind: 'arrived', at: SINCE, placeId: null },
   ],
 }
-const none: Kept = { sightings: held(0), changes: held(0), fix: held(0), recent: [] }
+const none: Kept = {
+  sightings: held(0),
+  changes: held(0),
+  fix: held(0),
+  itemReports: held(0),
+  itemChanges: held(0),
+  recent: [],
+}
 
 const PLACE_A: Place = { id: 'place-a', label: 'Place A', lat: 0, lon: 0, radiusM: 150, home: true }
 

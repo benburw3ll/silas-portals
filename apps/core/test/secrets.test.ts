@@ -182,6 +182,15 @@ describe('a replace write (condition 7)', () => {
     expect(masked(states[0] ?? '')).toBe(states[0])
   })
 
+  it('a replace rotation forgets the value it replaced and masks the new one', async () => {
+    const [first, second] = [state(), state()]
+    const zorbulon = pluginSecrets(store, 'zorbulon')
+    await zorbulon.rotate('session', () => Promise.resolve(first), { replace: true })
+    await zorbulon.rotate('session', () => Promise.resolve(second), { replace: true })
+    expect(masked(first, second)).toBe(`${first} [secret]`)
+    expect(await zorbulon.get('session')).toBe(second)
+  })
+
   it('masks the base64-wrapped state as one value, never a label inside it', async () => {
     const label = 'Zorbulon Lamp'
     const wrapped = Buffer.from(JSON.stringify({ node: { nodeLabel: label } })).toString('base64')
