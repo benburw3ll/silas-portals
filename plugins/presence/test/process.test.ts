@@ -1,14 +1,18 @@
 // The Find My helper as a process (#1373), against a fake child: no test starts Python or
 // reaches Apple. Synthetic data only: Device A, at latitude 0 and longitude 0.
-import { join } from 'node:path'
+import { existsSync } from 'node:fs'
+import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HelperError } from '../server/apple/helper.ts'
 import {
   findHelper,
+  HELPER_TIMEOUTS,
   IDLE_MS,
   processHelper,
   PYTHON_FLAGS,
+  systemTemp,
   type HelperPaths,
+  type HelperTemp,
   type ProcessHelperOptions,
 } from '../server/apple/process.ts'
 import { failed, fakeSpawn, ok, type Respond } from './fake-child.ts'
@@ -43,18 +47,41 @@ const answers: Respond = (req) =>
       ? ok(req.id, DEVICES)
       : undefined
 
+/** Temp folders by name only: made and removed in a list, never on disk. */
+function fakeTemp(): { temp: HelperTemp; made: string[]; removed: string[] } {
+  const made: string[] = []
+  const removed: string[] = []
+  return {
+    made,
+    removed,
+    temp: {
+      make: () => {
+        const folder = join('C:\\', 'temp', `silas-findmy-${String(made.length + 1)}`)
+        made.push(folder)
+        return Promise.resolve(folder)
+      },
+      remove: (folder) => {
+        removed.push(folder)
+        return Promise.resolve()
+      },
+    },
+  }
+}
+
 function setup(respond: Respond = answers, options: ProcessHelperOptions = {}) {
   const fake = fakeSpawn(respond)
+  const { temp, made, removed } = fakeTemp()
   const log: string[] = []
   const helper = processHelper({
     locate: () => paths,
     spawn: fake.spawn,
     env: { SystemRoot: 'C:\\Windows', TEMP: 'C:\\Temp', PATH: 'C:\\Tools', SILAS_HOME: 'C:\\home' },
+    temp,
     timeouts: { version: 1_000, devices: 1_000 },
     log: (line) => log.push(line),
     ...options,
   })
-  return { helper, log, started: fake.started }
+  return { helper, log, started: fake.started, made, removed }
 }
 
 /** The kind a request failed with, or "answered". */
@@ -79,7 +106,7 @@ afterEach(() => {
 
 describe('processHelper', () => {
   it('starts the helper once, with an argument array, no shell and its own small environment', async () => {
-    const { helper, started } = setup()
+    const { helper, started, made } = setup()
     expect(await helper.version()).toEqual(VERSION)
     expect(await helper.devices({ session: 'session-1' })).toEqual(DEVICES)
 
@@ -88,11 +115,13 @@ describe('processHelper', () => {
     expect(file).toBe(paths.python)
     expect(args).toEqual([...PYTHON_FLAGS, paths.script])
     expect(options).toMatchObject({ shell: false, windowsHide: true })
-    // Core's PATH and data home stay with core.
+    // Core's PATH, data home and temp folder stay with core: the helper's temp folder is its own.
+    expect(made).toHaveLength(1)
     expect(options.env).toEqual({
       PYTHON_KEYRING_BACKEND: 'keyring.backends.null.Keyring',
       SystemRoot: 'C:\\Windows',
-      TEMP: 'C:\\Temp',
+      TEMP: made[0],
+      TMP: made[0],
     })
     expect(child.requests).toEqual([
       { id: 1, op: 'version' },
@@ -116,6 +145,8 @@ describe('processHelper', () => {
   })
 
   it('kills the helper when a request runs past its timeout or is aborted, and answers timeout', async () => {
+    // Apple's sign-in asks version and then signIn inside one action of 150 s.
+    expect(HELPER_TIMEOUTS.version + HELPER_TIMEOUTS.signIn).toBeLessThan(150_000)
     const { helper, started, log } = setup((req) =>
       req.op === 'version' ? ok(req.id, VERSION) : undefined,
     )
@@ -139,6 +170,33 @@ describe('processHelper', () => {
       "The Find My helper's devices failed: timeout.",
       "The Find My helper's devices failed: timeout.",
     ])
+  })
+
+  it("removes each helper's own temp folder once it has ended: killed on a timeout, or stopped", async () => {
+    const { helper, made, removed } = setup((req) =>
+      req.op === 'version' ? ok(req.id, VERSION) : undefined,
+    )
+    const late = kindOf(helper.devices({ session: 'session-1' }))
+    await flush()
+    expect(removed).toEqual([])
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(await late).toBe('timeout')
+    await flush()
+    expect(removed).toEqual([made[0]])
+
+    await helper.version()
+    expect(made).toHaveLength(2)
+    await helper.stop()
+    expect(removed).toEqual([made[0], made[1]])
+
+    // The real one: a fresh folder under the system's temp folder, gone after stop().
+    const real = setup(answers, { temp: systemTemp })
+    await real.helper.version()
+    const folder = real.started[0]?.options.env?.TEMP ?? ''
+    expect(basename(folder)).toMatch(/^silas-findmy-/)
+    expect(existsSync(folder)).toBe(true)
+    await real.helper.stop()
+    expect(existsSync(folder)).toBe(false)
   })
 
   it('drops what the helper writes to stderr: only the kind reaches the log and the error', async () => {
@@ -169,23 +227,27 @@ describe('processHelper', () => {
     expect(everything).not.toContain('0.000000')
   })
 
-  it('answers exit when the helper ends first, and bad-answer for a wrong shape or a kind of its own', async () => {
+  it('answers exit when the helper ends first, gone as the helper says it, and bad-answer for a wrong shape or a kind of its own', async () => {
     const { helper } = setup((req, child) => {
       if (req.op === 'version') return ok(req.id, { helper: '1.0.0' })
       if (req.op === 'signIn') return failed(req.id, 'timeout')
+      if (req.op === 'submitCode') return failed(req.id, 'gone')
       child.crash()
       return undefined
     })
     expect(await kindOf(helper.version())).toBe('bad-answer')
     const signIn = helper.signIn({ account: 'phone', appleId: 'a@example.invalid', password: 'pw' })
     expect(await kindOf(signIn)).toBe('bad-answer')
+    const code = helper.submitCode({ account: 'phone', pending: 'pending-1', code: '000000' })
+    expect(await kindOf(code)).toBe('gone')
     expect(await kindOf(helper.devices({ session: 'session-1' }))).toBe('exit')
   })
 
   it('answers missing and starts nothing when the helper is not there', async () => {
-    const { helper, started } = setup(answers, { locate: () => null })
+    const { helper, started, made } = setup(answers, { locate: () => null })
     expect(await kindOf(helper.version())).toBe('missing')
     expect(started).toHaveLength(0)
+    expect(made).toHaveLength(0)
 
     const app = join('C:\\', 'app')
     const node = join(app, 'node.exe')
@@ -198,7 +260,13 @@ describe('processHelper', () => {
     expect(findHelper({}, node, 'win32', have(python, script))).toEqual({ python, script })
     expect(findHelper({}, node, 'win32', have(python))).toBeNull()
     expect(findHelper({}, node, 'linux', have(python, script))).toBeNull()
-    const dev = findHelper({ SILAS_FINDMY_PYTHON: python }, node, 'win32', () => true)
+    // The staged pair wins whenever it is there: no variable picks another Python.
+    const other = join('C:\\', 'elsewhere', 'python.exe')
+    const set = { SILAS_FINDMY_PYTHON: other }
+    expect(findHelper(set, node, 'win32', () => true)).toEqual({ python, script })
+    // Only without it does a dev run's python.exe count, with the repo's script.
+    const dev = findHelper(set, node, 'win32', (path) => path !== python)
+    expect(dev?.python).toBe(other)
     expect(dev?.script.endsWith(join('presence', 'helper', 'main.py'))).toBe(true)
   })
 

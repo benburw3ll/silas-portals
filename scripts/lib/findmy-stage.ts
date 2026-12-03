@@ -204,6 +204,25 @@ export function formatLock(wheels: readonly LockedWheel[]): string {
 export const tooNew = (uploaded: string, now: Date, days = MIN_AGE_DAYS): boolean =>
   now.getTime() - Date.parse(uploaded) < days * 24 * 60 * 60 * 1000
 
+/**
+ * Why the pinned Python can't be locked yet, from the Last-Modified python.org sends with its
+ * embeddable zip; null when it is old enough. A missing or unreadable date counts as too new.
+ */
+export function pythonTooNew(
+  version: string,
+  lastModified: string | null,
+  now: Date,
+  days = MIN_AGE_DAYS,
+): string | null {
+  const published = lastModified === null ? Number.NaN : Date.parse(lastModified)
+  if (Number.isNaN(published)) {
+    return `python.org sent no date for Python ${version}, so its age can't be checked.`
+  }
+  if (!tooNew(new Date(published).toISOString(), now, days)) return null
+  const age = (now.getTime() - published) / (24 * 60 * 60 * 1000)
+  return `Python ${version} was published ${age.toFixed(1)} days ago: under ${String(days)} days.`
+}
+
 /** Where pip puts console-script launchers under `--target`. Nothing runs them: staging removes both. */
 export const LAUNCHER_DIRS = ['bin', 'Scripts'] as const
 

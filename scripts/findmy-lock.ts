@@ -3,7 +3,8 @@
 // pip resolves on the pinned embeddable Python itself (run from its pinned wheel), wheels only,
 // skipping anything uploaded under 3 days ago (`--uploaded-prior-to`). Each resolved file is then
 // checked against PyPI's own record: the same SHA-256, and an upload time at least 3 days old, or
-// nothing is written. The pinned pip wheel's upload time is checked the same way.
+// nothing is written. The pinned pip wheel's upload time is checked the same way, and so is the
+// pinned Python's, by the date python.org sends with its embeddable zip.
 import { spawnSync } from 'node:child_process'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -22,6 +23,7 @@ import {
   MIN_AGE_DAYS,
   parseLock,
   PYPI_FILES_HOST,
+  pythonTooNew,
   readReport,
   tooNew,
   wheelFits,
@@ -57,6 +59,16 @@ if (process.platform !== 'win32') {
 const pins = await readPins()
 const now = new Date()
 const cache = cacheDir()
+
+// The pinned Python's age, asked of python.org every run: the cached zip says nothing about it.
+const pythonHead = await fetch(pins.python.url, { method: 'HEAD', redirect: 'error' })
+if (!pythonHead.ok) {
+  throw new Error(
+    `python.org answered ${String(pythonHead.status)} for Python ${pins.python.version}.`,
+  )
+}
+const pythonAge = pythonTooNew(pins.python.version, pythonHead.headers.get('last-modified'), now)
+if (pythonAge !== null) throw new Error(pythonAge)
 
 const pipRecord = await pypiFile('pip', pins.pip.version, fileOf(pins.pip.url))
 if (pipRecord.sha256 !== pins.pip.sha256) throw new Error("pins.json's pip SHA-256 isn't PyPI's.")

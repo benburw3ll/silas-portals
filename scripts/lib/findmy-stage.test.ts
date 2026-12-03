@@ -5,6 +5,7 @@ import {
   parseLock,
   parsePins,
   pthText,
+  pythonTooNew,
   tooNew,
   wheelFits,
   withoutLaunchers,
@@ -109,5 +110,15 @@ describe('the staged Python', () => {
     const now = new Date('2026-01-10T00:00:00.000Z')
     expect(tooNew('2026-01-08T00:00:00.000Z', now)).toBe(true)
     expect(tooNew('2026-01-07T00:00:00.000Z', now)).toBe(false)
+  })
+
+  it('refuses a Python python.org published under 3 days ago, or one it gives no date for', () => {
+    const now = new Date('2026-01-10T00:00:00.000Z')
+    expect(pythonTooNew('3.13.0', 'Wed, 07 Jan 2026 00:00:00 GMT', now)).toBeNull()
+    expect(pythonTooNew('3.13.0', 'Thu, 08 Jan 2026 12:00:00 GMT', now)).toBe(
+      'Python 3.13.0 was published 1.5 days ago: under 3 days.',
+    )
+    expect(pythonTooNew('3.13.0', null, now)).toMatch(/no date for Python 3\.13\.0/)
+    expect(pythonTooNew('3.13.0', 'yesterday', now)).toMatch(/no date/)
   })
 })

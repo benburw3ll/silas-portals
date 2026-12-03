@@ -4,12 +4,16 @@
 //
 // - It starts on the first request: `spawn` with an argument array, no shell, no window, and a
 //   small environment of its own, never core's.
+// - Each helper gets a temp folder of its own, made before it starts and removed once it has
+//   ended, however it ended: pyicloud's cookies live there, never in the user's temp folder.
 // - Every request has its own timeout. One that runs past it, or is aborted, kills the helper.
 // - The helper's stderr is drained and dropped: nothing it writes there reaches a log, an error or
 //   an answer. A failure is its kind and nothing else (helper.ts).
 // - It stops after 10 idle minutes, and on `stop()`; the next request starts it again.
 import { spawn, type SpawnOptions } from 'node:child_process'
 import { existsSync } from 'node:fs'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { Readable, Writable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
@@ -53,26 +57,37 @@ export type HelperOp = 'version' | 'signIn' | 'submitCode' | 'devices' | 'itemRe
 /** Python's switches: isolated (no user site, no PYTHON* variables), no bytecode, UTF-8 pipes. */
 export const PYTHON_FLAGS: readonly string[] = ['-I', '-B', '-X', 'utf8']
 
-/** How long each request may take. Apple's sign-in and Find Devices are slow on a bad day. */
+/**
+ * How long each request may take. `presence.appleSignIn` asks `version` and then `signIn` inside
+ * one action of 150 s, so the two fit in it with room to spare.
+ */
 export const HELPER_TIMEOUTS: Readonly<Record<HelperOp, number>> = {
-  version: 60_000,
-  signIn: 120_000,
-  submitCode: 120_000,
+  version: 30_000,
+  signIn: 90_000,
+  submitCode: 90_000,
   devices: 90_000,
   itemReports: 60_000,
 }
 /** itemReports asks for one item at a time: each one adds this much to its timeout. */
 export const PER_ITEM_MS = 20_000
 export const IDLE_MS = 10 * 60_000
+/** How long `stop()` waits for the helper to end and its temp folder to go. */
+const STOP_WAIT_MS = 5_000
 /** The longest answer line read before the helper counts as broken. */
 const MAX_LINE = 4 * 1024 * 1024
 
-/** The only variables the helper gets: Windows' own folders, the temp folder, keyring off. */
-const PASSED_ENV = ['SystemRoot', 'SystemDrive', 'windir', 'TEMP', 'TMP', 'SILAS_FINDMY_OFFLINE']
+/** The only variables the helper gets from core's: Windows' own folders and the offline switch. */
+const PASSED_ENV = ['SystemRoot', 'SystemDrive', 'windir', 'SILAS_FINDMY_OFFLINE']
 
-export function helperEnv(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+/** The helper's environment: those few of core's, its own temp folder, and keyring off. */
+export function helperEnv(
+  temp: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Record<string, string> {
   const out: Record<string, string> = {
     PYTHON_KEYRING_BACKEND: 'keyring.backends.null.Keyring',
+    TEMP: temp,
+    TMP: temp,
   }
   for (const name of PASSED_ENV) {
     const value = env[name]
@@ -81,11 +96,29 @@ export function helperEnv(env: NodeJS.ProcessEnv = process.env): Record<string, 
   return out
 }
 
+/** Makes a helper's own temp folder, and removes it once that helper has ended. */
+export interface HelperTemp {
+  make(): Promise<string>
+  remove(folder: string): Promise<void>
+}
+
+/** The prefix main.py's sweep knows: a folder core couldn't remove goes when a helper next starts. */
+export const TEMP_PREFIX = 'silas-findmy-'
+
+/** A fresh folder under the system's temp folder. */
+export const systemTemp: HelperTemp = {
+  make: () => mkdtemp(join(tmpdir(), TEMP_PREFIX)),
+  // Windows holds a file for a moment after the process that had it open has ended.
+  remove: (folder) => rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }),
+}
+
 /**
- * The helper's Python and script. In dev, SILAS_FINDMY_PYTHON names a python.exe (a staged
- * `findmy\python\python.exe` has the packages) and the script is the repo's. Otherwise both are in
- * `findmy\` beside the Node that runs core: the installed app runs core on the stage's own
- * node.exe. Null when they aren't there, and always off Windows.
+ * The helper's Python and script: the pair staged in `findmy\` beside the Node that runs core
+ * (the installed app runs core on the stage's own node.exe) whenever both are there. Only when
+ * they aren't, SILAS_FINDMY_PYTHON may name a python.exe for a dev run (a staged
+ * `findmy\python\python.exe` has the packages), with the repo's script: so no variable can
+ * choose the Python the installed app hands an Apple password to. Null when neither is there,
+ * and always off Windows.
  */
 export function findHelper(
   env: NodeJS.ProcessEnv = process.env,
@@ -94,14 +127,17 @@ export function findHelper(
   exists: (path: string) => boolean = existsSync,
 ): HelperPaths | null {
   if (platform !== 'win32') return null
+  const staged = {
+    python: join(dirname(execPath), 'findmy', 'python', 'python.exe'),
+    script: join(dirname(execPath), 'findmy', 'helper', 'main.py'),
+  }
+  if (exists(staged.python) && exists(staged.script)) return staged
   const dev = env.SILAS_FINDMY_PYTHON
-  const paths =
-    dev !== undefined && dev !== ''
-      ? { python: dev, script: fileURLToPath(new URL('../../helper/main.py', import.meta.url)) }
-      : {
-          python: join(dirname(execPath), 'findmy', 'python', 'python.exe'),
-          script: join(dirname(execPath), 'findmy', 'helper', 'main.py'),
-        }
+  if (dev === undefined || dev === '') return null
+  const paths = {
+    python: dev,
+    script: fileURLToPath(new URL('../../helper/main.py', import.meta.url)),
+  }
   return exists(paths.python) && exists(paths.script) ? paths : null
 }
 
@@ -111,6 +147,8 @@ export interface ProcessHelperOptions {
   spawn?: SpawnHelper
   /** The environment the helper's own is picked from; by default core's. */
   env?: NodeJS.ProcessEnv
+  /** Each helper's own temp folder; by default a fresh one under the system's temp folder. */
+  temp?: HelperTemp
   timeouts?: Partial<Record<HelperOp, number>>
   idleMs?: number
   /** Where a failure is told: one line with the request and its kind, nothing else. */
@@ -123,6 +161,7 @@ const FROM_HELPER = new Set<HelperErrorKind>([
   'apple-failed',
   'unsupported',
   'bad-answer',
+  'gone',
 ])
 
 const Envelope = z.union([
@@ -142,10 +181,13 @@ class ProcessHelper implements FindMyHelper {
   readonly #locate: () => HelperPaths | null
   readonly #spawn: SpawnHelper
   readonly #env: NodeJS.ProcessEnv
+  readonly #temp: HelperTemp
   readonly #timeouts: Record<HelperOp, number>
   readonly #idleMs: number
   readonly #log: (line: string) => void
   #child: HelperChild | null = null
+  /** Settles once the last helper started has ended and its temp folder is gone. */
+  #gone: Promise<void> = Promise.resolve()
   #buffer = ''
   #waiting: Waiting | null = null
   #nextId = 1
@@ -156,6 +198,7 @@ class ProcessHelper implements FindMyHelper {
     this.#locate = options.locate ?? (() => findHelper())
     this.#spawn = options.spawn ?? nodeSpawn
     this.#env = options.env ?? process.env
+    this.#temp = options.temp ?? systemTemp
     this.#timeouts = { ...HELPER_TIMEOUTS, ...options.timeouts }
     this.#idleMs = options.idleMs ?? IDLE_MS
     this.#log = options.log ?? (() => undefined)
@@ -200,11 +243,17 @@ class ProcessHelper implements FindMyHelper {
     )
   }
 
-  stop(): Promise<void> {
+  /** Kills the helper, then waits a little for it to end and its temp folder to go. */
+  async stop(): Promise<void> {
     this.#clearIdle()
     this.#waiting?.fail('exit', false)
     this.#kill()
-    return Promise.resolve()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const waited = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, STOP_WAIT_MS)
+    })
+    await Promise.race([this.#gone, waited])
+    clearTimeout(timer)
   }
 
   /** Queues the request behind the one before it: the helper answers one at a time. */
@@ -236,30 +285,23 @@ class ProcessHelper implements FindMyHelper {
     return result
   }
 
-  #exchange<S extends z.ZodType>(
+  async #exchange<S extends z.ZodType>(
     op: HelperOp,
     payload: Record<string, unknown>,
     schema: S,
     signal: AbortSignal | undefined,
     timeoutMs: number,
   ): Promise<z.output<S>> {
+    if (signal?.aborted === true) throw new HelperError('timeout')
+    const paths = this.#locate()
+    if (paths === null) throw new HelperError('missing')
+    let child: HelperChild
+    try {
+      child = await this.#start(paths)
+    } catch {
+      throw new HelperError('missing')
+    }
     return new Promise((resolve, reject) => {
-      if (signal?.aborted === true) {
-        reject(new HelperError('timeout'))
-        return
-      }
-      const paths = this.#locate()
-      if (paths === null) {
-        reject(new HelperError('missing'))
-        return
-      }
-      let child: HelperChild
-      try {
-        child = this.#start(paths)
-      } catch {
-        reject(new HelperError('missing'))
-        return
-      }
       const id = this.#nextId++
       let done = false
       const settle = (): void => {
@@ -297,21 +339,44 @@ class ProcessHelper implements FindMyHelper {
           fail(FROM_HELPER.has(kind) ? kind : 'bad-answer', false)
         },
       }
+      // Aborted while the helper was starting.
+      if (signal?.aborted === true) {
+        onAbort()
+        return
+      }
       child.stdin?.write(`${JSON.stringify({ id, op, ...payload })}\n`)
     })
   }
 
-  #start(paths: HelperPaths): HelperChild {
+  async #start(paths: HelperPaths): Promise<HelperChild> {
     if (this.#child !== null) return this.#child
-    const child = this.#spawn(paths.python, [...PYTHON_FLAGS, paths.script], {
-      cwd: dirname(paths.script),
-      env: helperEnv(this.#env),
-      shell: false,
-      windowsHide: true,
-      stdio: ['pipe', 'pipe', 'pipe'],
-    })
+    const temp = await this.#temp.make()
+    let child: HelperChild
+    try {
+      child = this.#spawn(paths.python, [...PYTHON_FLAGS, paths.script], {
+        cwd: dirname(paths.script),
+        env: helperEnv(temp, this.#env),
+        shell: false,
+        windowsHide: true,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      })
+    } catch (err) {
+      await this.#temp.remove(temp).catch(() => undefined)
+      throw err
+    }
     this.#child = child
     this.#buffer = ''
+    // The temp folder goes once the process is really gone: when it exits, however that came
+    // about, or when it never started. main.py's sweep takes one this couldn't remove.
+    const ended = new Promise<void>((resolve) => {
+      child.on('exit', () => {
+        resolve()
+      })
+      child.on('error', () => {
+        resolve()
+      })
+    })
+    this.#gone = ended.then(() => this.#temp.remove(temp)).catch(() => undefined)
     child.stdout?.setEncoding('utf8')
     child.stdout?.on('data', (chunk: string) => {
       if (this.#child === child) this.#read(chunk)
@@ -321,14 +386,14 @@ class ProcessHelper implements FindMyHelper {
     for (const stream of [child.stdin, child.stdout, child.stderr]) {
       stream?.on('error', () => undefined)
     }
-    const ended = (): void => {
+    const lost = (): void => {
       if (this.#child !== child) return
       this.#child = null
       this.#clearIdle()
       this.#waiting?.fail('exit', false)
     }
-    child.on('exit', ended)
-    child.on('error', ended)
+    child.on('exit', lost)
+    child.on('error', lost)
     return child
   }
 

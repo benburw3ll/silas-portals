@@ -15,7 +15,11 @@ answers' shapes and the error kinds are plugins/presence/server/apple/helper.ts'
   is a fresh temp folder, deleted after the request and at exit. The one exception is a sign-in
   waiting for its code (`pending`): pyicloud keeps that half-done sign-in in memory (a live
   websocket to Apple and a prover's state), so it can't be rebuilt from text. It stays in this
-  process's memory for 10 minutes at most, without the password, keyed by `pending`.
+  process's memory for 10 minutes at most, without the password, keyed by `pending`, and
+  through two refused codes: the third lets it go. A code for one it no longer holds answers
+  `gone`.
+- Core gives each helper a temp folder of its own and removes it after; the helper's own temp
+  folders live inside it.
 - With SILAS_FINDMY_OFFLINE=1 every socket is refused before a library is imported: `version`
   and `selfTest` answer without the network (the build's check).
 """
@@ -177,9 +181,14 @@ class _Pending:
     folder: str | None
     expires: float
     state: dict[str, Any] = field(default_factory=dict)
+    refused: int = 0
 
 
 _pending: dict[str, _Pending] = {}
+
+# A mistyped code can be typed again: a sign-in stays held through two refused codes, and the
+# third lets it go. pyicloud's own command line gives the same three tries on one service.
+CODE_TRIES = 3
 
 
 def _hold(account: str, folder: str | None, **state: Any) -> str:
@@ -188,25 +197,47 @@ def _hold(account: str, folder: str | None, **state: Any) -> str:
     return _pack({"v": 1, "kind": "pending", "account": account, "ref": ref})
 
 
-def _take(text: Any, account: str) -> _Pending:
-    """The sign-in `pending` names, taken out: a code is good for one attempt. One that is gone
-    (the helper restarted, or 10 minutes passed) answers `apple-refused`: sign in again."""
-    value = _unpack(text, "pending")
-    entry = _pending.pop(str(value.get("ref")), None)
+def _held(text: Any, account: str) -> tuple[str, _Pending]:
+    """The sign-in `pending` names, still held for its code. One this helper doesn't hold (it
+    started anew, 10 minutes passed, three codes were refused, or it is the other account's)
+    answers `gone`: the owner starts the sign-in again."""
+    try:
+        value = _unpack(text, "pending")
+    except Failure as err:
+        raise Failure("gone" if err.kind == "apple-refused" else err.kind) from err
+    ref = value.get("ref")
+    entry = _pending.get(ref) if isinstance(ref, str) else None
     if entry is None or entry.account != account or value.get("account") != account:
-        if entry is not None and entry.folder is not None:
-            _remove(entry.folder)
-        raise Failure("apple-refused")
-    return entry
+        raise Failure("gone")
+    return ref, entry
+
+
+def _let_go(ref: str) -> None:
+    """Drops a held sign-in, with its cookie folder and its connection."""
+    entry = _pending.pop(ref, None)
+    if entry is None:
+        return
+    if entry.folder is not None:
+        _remove(entry.folder)
+    if "account" in entry.state:
+        _close(entry.state["account"])
+
+
+def _refused(ref: str) -> Failure:
+    """A code Apple refused: counted, and the sign-in is let go on the third."""
+    entry = _pending.get(ref)
+    if entry is not None:
+        entry.refused += 1
+        if entry.refused >= CODE_TRIES:
+            _let_go(ref)
+    return Failure("apple-refused")
 
 
 def _expire() -> None:
     now = time.monotonic()
     for ref, entry in list(_pending.items()):
         if entry.expires <= now:
-            del _pending[ref]
-            if entry.folder is not None:
-                _remove(entry.folder)
+            _let_go(ref)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -413,15 +444,29 @@ def phone_sign_in(apple_id: str, password: str) -> dict[str, Any]:
 
 
 def phone_submit_code(pending: Any, code: str) -> dict[str, Any]:
-    entry = _take(pending, "phone")
+    """The code for a held sign-in. A refused code keeps it for another try (three in all); an
+    outage says nothing about the code and keeps it as it was. pyicloud 2026.11.2 takes a second
+    `validate_2fa_code` on the same service: a refused SMS code is sent the same way again, and a
+    refused trusted-device code closes the bridge, so the next goes to Apple's trusted-device
+    code check, as pyicloud's own command line does for its three tries."""
+    ref, entry = _held(pending, "phone")
+    api = entry.state["api"]
     try:
-        api = entry.state["api"]
-        if not api.validate_2fa_code(code):
-            raise Failure("apple-refused")
+        accepted = api.validate_2fa_code(code)
+    except Exception as err:
+        if _phone_kind(err) == "apple-refused":
+            raise _refused(ref) from err
+        raise
+    if not accepted:
+        raise _refused(ref)
+    # Apple took the code: the half-done sign-in is spent, whatever comes next.
+    _pending.pop(ref, None)
+    try:
         if not api.is_trusted_session:
             api.trust_session()
         if not api.is_trusted_session:
-            raise Failure("apple-refused")
+            # The code was good but Apple won't trust the session: only a new sign-in helps.
+            raise Failure("gone")
         assert entry.folder is not None
         return {"session": _phone_session(entry.state["apple_id"], entry.folder)}
     finally:
@@ -538,15 +583,22 @@ def items_sign_in(apple_id: str, password: str) -> dict[str, Any]:
 
 
 def items_submit_code(pending: Any, code: str) -> dict[str, Any]:
-    entry = _take(pending, "items")
+    """The same three tries as the phone's. Never run against Apple: the items answer
+    `unsupported` before this while ITEMS_SIGN_IN is off."""
+    ref, entry = _held(pending, "items")
     fm = _findmy()
-    account = entry.state["account"]
     try:
-        if entry.state["method"].submit(code) != fm.LoginState.LOGGED_IN:
-            raise Failure("apple-refused")
-        return {"session": _items_session(account)}
+        state = entry.state["method"].submit(code)
+    except Exception as err:
+        if _items_kind(err) == "apple-refused":
+            raise _refused(ref) from err
+        raise
+    if state != fm.LoginState.LOGGED_IN:
+        raise _refused(ref)
+    try:
+        return {"session": _items_session(entry.state["account"])}
     finally:
-        _close(account)
+        _let_go(ref)
 
 
 def _b64(value: Any, low: int, high: int) -> bytes:
@@ -685,11 +737,43 @@ def _kinds_hold() -> bool:
     return all(_phone_kind(err) == want for err, want in cases)
 
 
+def _codes_hold() -> bool:
+    """Whether a mistyped code can be typed again, offline, with a stub in place of Apple: two
+    refused codes keep the sign-in, an outage between them counts for nothing, the third refused
+    code lets it go and the next answers `gone`, as does a sign-in this helper never held."""
+
+    class Stub:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def validate_2fa_code(self, _code: str) -> bool:
+            self.calls += 1
+            if self.calls == 2:
+                raise ConnectionError("synthetic outage")
+            return False
+
+    def submit(text: str) -> Any:
+        req = {"id": 1, "op": "submitCode", "account": "phone", "pending": text, "code": "000000"}
+        return answer(json.dumps(req)).get("error")
+
+    stub = Stub()
+    pending = _hold("phone", None, api=stub, apple_id="synthetic")
+    kinds = [submit(pending) for _ in range(5)]
+    never = _pack({"v": 1, "kind": "pending", "account": "phone", "ref": "0" * 32})
+    return (
+        kinds == ["apple-refused", "apple-failed", "apple-refused", "apple-refused", "gone"]
+        and stub.calls == 4
+        and all(entry.state.get("api") is not stub for entry in _pending.values())
+        and submit(never) == "gone"
+        and submit("not-a-pending!") == "gone"
+    )
+
+
 def self_test() -> dict[str, Any]:
-    """Proves both libraries load, the phone's error kinds hold and the items' key path works,
-    with synthetic material only."""
+    """Proves both libraries load, the phone's error kinds hold, a mistyped code can be typed
+    again and the items' key path works, with synthetic material only."""
     _pyicloud()
-    if not _kinds_hold():
+    if not _kinds_hold() or not _codes_hold():
         raise Failure("unsupported")
     key = {
         "privateKey": base64.b64encode(bytes(range(1, 29))).decode("ascii"),
@@ -733,6 +817,8 @@ def handle(req: dict[str, Any]) -> dict[str, Any]:
         if not code.isascii() or not code.isdigit():
             raise _bad()
         if account == "items":
+            if not ITEMS_SIGN_IN:
+                raise Failure("unsupported")
             return items_submit_code(req.get("pending"), code)
         return phone_submit_code(req.get("pending"), code)
     if op == "devices":
@@ -758,15 +844,20 @@ def answer(line: str) -> dict[str, Any]:
 
 
 def _sweep() -> None:
-    """Deletes cookie folders an earlier helper left: a helper killed on a timeout skips its
-    `finally`. Only ones older than a sign-in may wait, so a helper running beside this one
-    keeps its own."""
-    try:
-        for old in Path(tempfile.gettempdir()).glob("silas-findmy-*"):
-            if time.time() - old.stat().st_mtime > PENDING_SECONDS:
-                shutil.rmtree(old, ignore_errors=True)
-    except OSError:
-        pass
+    """The second line behind core, which gives each helper a temp folder of its own
+    (silas-findmy-*) and removes it once the helper has ended. One core couldn't remove sits
+    beside this helper's own: deleted here when untouched for longer than a helper lives idle,
+    so a helper running beside this one keeps its folder. Cookie folders an older helper left in
+    a shared temp folder go the same way."""
+    here = Path(tempfile.gettempdir())
+    roots = [here, here.parent] if here.name.startswith("silas-findmy-") else [here]
+    for root in roots:
+        try:
+            for old in root.glob("silas-findmy-*"):
+                if old != here and time.time() - old.stat().st_mtime > 2 * PENDING_SECONDS:
+                    shutil.rmtree(old, ignore_errors=True)
+        except OSError:
+            pass
 
 
 def main() -> None:
