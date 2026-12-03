@@ -99,7 +99,7 @@ export const status = defineAction({
   name: 'presence.status',
   label: 'Show whether the owner is home',
   description:
-    'Whether the owner is home or away, since when, and whether the portal is paused. For Silas, the widget and other portals: no place, coordinate or device.',
+    'Whether the owner is home or away, since when, and whether the portal is paused. For Silas, the widget and other portals: no place, coordinate or address.',
   input: z.object({}),
   output: Status,
 })

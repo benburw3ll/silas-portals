@@ -35,12 +35,14 @@ The first needs a signal that keeps working with no one tending it. The second n
 **3. A named device that is not seen may be looked for at a new address.**
 
 - When no named device answered the usual look, the check makes the addresses of the hub's own network answer once (a sweep) and looks again. A named hardware address found at a new address counts as a sighting, and the stored address is updated in the secret.
+- Replaces the check's look at the stored address alone (#508), which never saw again a phone the router had moved.
 - Its limits: the hub's own IPv4 network only, never wider than 254 addresses; at most one sweep a minute; none while paused or before a device is named; no process per address, no shell and no admin rights; and the table it reads is filtered to the named hardware addresses as before.
 
 **4. Apple devices are read only when the owner looks.**
 
 - The list is read when the body opens and when the owner presses Refresh. No timer reads a device or a location.
-- Nothing of a device is kept: not in the database, a log or an event. The answer goes to the owner's own body and nowhere else. It holds each device's name, kind, battery, when and whether it is near home, and its coordinates for the body's Map link, which opens Apple's map site in the owner's browser on a press.
+- Nothing of a device is kept: not in the database, a log or an event. The answer goes to the owner's own body and nowhere else. It holds each device's name, kind, battery, when it was located, and its coordinates for the body's Map link, which opens Apple's map site in the owner's browser on a press.
+- Whether a device is near home is not said yet: a portal cannot read a home point (the profile's location is rounded and closed to portals), so the answer's `here` is empty until the owner decides how Presence may learn one.
 - Only the owner's own devices: never a family member's.
 - This amends ADR-0036 decision 2 for that one answer: it holds a raw reading, a device's coordinates, and it is closed to every caller but the owner's body (`may: 'never'`, not a tool, not automatable).
 - Reading the list asks Apple to locate the devices once. Replaces ADR-0084 decisions 1 (read-only, never asks a device to locate itself), 5 (a pulled location kept as the fix row), 6 (no coordinate or map link on any screen) and 9 (the timed pulls).

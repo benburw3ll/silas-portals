@@ -375,6 +375,7 @@ In place of Now's lines, while no device is named:
 - **One row per Apple device**, on a hairline, in Apple's order: its name (outside text, shown as text only), its battery as a percentage or "-" when Apple gives none, then "here" or how long ago it was located ("2 h ago"; "not located" when Apple has no location), then **Sound**.
 - **Sound** calls `presence.playSound` for that row. While it runs the button reads "Sounding…" and every Sound button is off. A device that can't play one has no button.
 - **Map** follows Sound on a row that is located and not here: a link that opens Apple's map site at that spot in the owner's browser. Nothing is sent before the press.
+- **"here" waits on a home point.** Presence has none today (ADR-0087 decision 4), so every located row shows how long ago it was located, with Map.
 - **Refresh** at the card's head reads the list again. The list is read when the body opens and on Refresh, never on a timer; a second read inside a minute shows the same answer.
 - **Signed out:** no rows and no Refresh. One muted line: "Sign in to Apple below to list your devices."
 - **Apple did not answer:** the rows read last stay, and one plain line stands under the head: "Apple didn't answer. Refresh tries again." With no rows read yet, the line stands alone.
