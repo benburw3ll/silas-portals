@@ -219,16 +219,29 @@ export const check = defineAction({
   name: 'meal.check',
   label: 'Tick a food',
   description:
-    'Meal plan: tick off a food or pin on the meal day in progress ("ate my rice", "had the chicken"), or with date on a day already ended, within the calendar\'s four weeks ("I did take my vitamin yesterday", "I had the rice on Monday"): that day\'s record, the perfect days and the streak change with it. Pass a distinctive part of its text as meal_today shows it, or "Folder: text" for a food in a folder. When the result has `ask`, do what it says at the end of your reply.',
-  input: z.object({
-    item: z.string().min(1).max(200).describe("Part of the food's text"),
-    date: z.iso
-      .date()
-      .optional()
-      .describe(
-        'The meal day to tick it on, YYYY-MM-DD, when the owner names a day already ended ("yesterday", "on Monday"): work it out from the date of the message. Leave it out for today: that ticks the meal day in progress, which runs until 04:00. Never a day after the meal day in progress.',
-      ),
-  }),
+    'Meal plan: tick off a food or pin on the meal day in progress ("ate my rice", "had the chicken"), or with date on a day already ended, within the calendar\'s four weeks ("I did take my vitamin yesterday", "I had the rice on Monday"): that day\'s record, the perfect days and the streak change with it. Pass a distinctive part of its text as meal_today shows it, or "Folder: text" for a food in a folder. Several foods in one message go in one call, as `items`; say which of them the result could not tick. When the result has `ask`, do what it says at the end of your reply.',
+  input: z
+    .object({
+      item: z.string().min(1).max(200).optional().describe("Part of the food's text: one food"),
+      items: z
+        .array(z.string().min(1).max(200))
+        .min(1)
+        .max(20)
+        .optional()
+        .describe(
+          "Several foods in place of item, each by a part of its text, in the owner's words",
+        ),
+      date: z.iso
+        .date()
+        .optional()
+        .describe(
+          'The meal day to tick it on, YYYY-MM-DD, when the owner names a day already ended ("yesterday", "on Monday"): work it out from the date of the message. Leave it out for today: that ticks the meal day in progress, which runs until 04:00. Never a day after the meal day in progress.',
+        ),
+    })
+    .refine(
+      (i) => i.item !== undefined || i.items !== undefined,
+      'Name a food, or several in items.',
+    ),
   output: Result.extend({
     ask: z
       .string()

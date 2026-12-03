@@ -17,8 +17,8 @@ const PROMPT_TOKENS = 1_000
 /**
  * The most a hunt of this depth can cost, in US dollars, search fees included, at core's prices.
  * Each angle is one call with web tools: every search or opened page is a step, and each step
- * reads all that came before, so its prompt grows by STEP_TOKENS a step. Then one call turns the
- * findings into offers.
+ * reads all that came before, so its prompt grows by STEP_TOKENS a step, and what Claude wrote so
+ * far is read again. Then one call turns the findings into offers.
  */
 export const huntCeilingUsd = async (
   ai: Estimator,
@@ -28,7 +28,7 @@ export const huntCeilingUsd = async (
   const plan = PLANS[depth]
   const angles = anglesFor(depth, generics).length
   const steps = plan.searches + plan.fetches
-  let prompt = 0
+  let prompt = steps * plan.maxTokens
   for (let k = 0; k <= steps; k++) prompt += PROMPT_TOKENS + k * STEP_TOKENS
   const [angle, structure] = await Promise.all([
     ai.estimateUsd({

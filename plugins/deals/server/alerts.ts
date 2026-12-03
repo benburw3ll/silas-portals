@@ -19,13 +19,22 @@ import { emitUpdated, getHunt, linkItem, queueHunt } from './store.ts'
 const TOP = 3
 const MAX_SUMMARY_CHARS = 700
 
-/** One offer as a plain line: store, landed price, savings, the coupon, the link. */
+/** The store as a link to its product page, or its name alone. A ")" would end the link early. */
+const storeLink = ({ store, url }: Offer): string =>
+  url === null
+    ? `**${store}**`
+    : `**[${store.replace(/[[\]\n]/g, ' ').trim()}](${url.replace(/\(/g, '%28').replace(/\)/g, '%29')})**`
+
+/** One offer as a plain line: the store as a link, landed price, savings, the coupon. */
 export function offerLine(o: Offer): string {
-  const parts = [`**${o.store}**`, formatMoney(o.landed)]
+  const parts = [storeLink(o), formatMoney(o.landed)]
   if (o.savingsPct !== null && o.savingsPct > 0)
     parts.push(`${String(Math.round(o.savingsPct))}% less`)
-  if (o.coupon !== null) parts.push(`with ${o.coupon}`)
-  if (o.url !== null) parts.push(o.url)
+  // "with" only when the price has it taken off (#1186); else it is a coupon to look at.
+  if (o.coupon !== null) {
+    const used = o.landed.minor < o.price.minor + (o.shipping?.minor ?? 0)
+    parts.push(used ? `with ${o.coupon}` : `coupon: ${o.coupon}`)
+  }
   return `- ${parts.join(', ')}`
 }
 

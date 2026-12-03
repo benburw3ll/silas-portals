@@ -1,0 +1,63 @@
+// The hunt's messages (#1160): each find is its store as a link. Synthetic stores only.
+import { describe, expect, it } from 'vitest'
+import type { Hunt, Offer } from '../contract.ts'
+import { resultsText } from '../server/alerts.ts'
+
+const usd = (minor: number) => ({ minor, currency: 'USD' })
+
+const offer = (over: Partial<Offer>): Offer => ({
+  id: 'o1',
+  huntId: 'h1',
+  kind: 'same',
+  title: 'Example Oats 24 oz',
+  store: 'Shop B',
+  url: 'https://shop-b.example/p/oats',
+  price: usd(499),
+  shipping: null,
+  coupon: null,
+  size: '24 oz',
+  landed: usd(499),
+  unitPrice: null,
+  savings: null,
+  savingsPct: null,
+  quality: 'same',
+  why: 'The same oats.',
+  confidence: 90,
+  seenAt: '2026-03-04T10:00:00.000Z',
+  ...over,
+})
+
+const hunt = (offers: Offer[]): Hunt => ({
+  id: 'h1',
+  query: 'Example Oats 24 oz',
+  itemId: null,
+  depth: 'quick',
+  generics: true,
+  status: 'done',
+  askedVia: 'telegram',
+  baseline: { price: null, store: null, size: null },
+  summary: 'Shop B is the best find.',
+  offers,
+  best: null,
+  searches: 6,
+  costUsd: 0.04,
+  error: null,
+  createdAt: '2026-03-04T10:00:00.000Z',
+  finishedAt: '2026-03-04T10:01:00.000Z',
+})
+
+describe('the results of a hunt', () => {
+  it('shows each find as its store linked, and no address outside a link', () => {
+    const text = resultsText(
+      hunt([
+        offer({}),
+        offer({ store: 'Shop [C]', url: 'https://shop-c.example/p/oats_(24_oz)' }),
+        offer({ store: 'Shop D', url: null }),
+      ]),
+    )
+    expect(text).toContain('[Shop B](https://shop-b.example/p/oats)')
+    expect(text).toContain('(https://shop-c.example/p/oats_%2824_oz%29)')
+    expect(text).toContain('**Shop D**')
+    expect(text.replace(/\[[^\]\n]+\]\(https:[^\s)]+\)/g, '')).not.toContain('https://')
+  })
+})

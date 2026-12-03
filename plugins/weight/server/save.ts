@@ -168,6 +168,9 @@ export async function saveWeighIn(
   unit: 'kg' | 'lb'
   saved: { date: string; weight: number }
   replaced?: number
+  streak: number
+  avg7?: number
+  avg7Change?: number
 }> {
   const unit = unitOf(ctx)
   const lbs = stats.toLbs(weight, unit)
@@ -195,9 +198,12 @@ export async function saveWeighIn(
     count: rows.length + (prev === undefined ? 1 : 0),
   })
   ctx.emit(logged, { day, replaced: prev !== undefined, at: now.toISOString() })
+  const after = [...rows.filter((r) => r.day !== day), { day, lbs, loggedAt }]
   return {
     unit,
     saved: { date: day, weight: stats.toUnit(lbs, unit) },
     ...(prev === undefined ? {} : { replaced: stats.toUnit(prev.lbs, unit) }),
+    streak: stats.streakOf(after, today),
+    ...stats.average7Change(after, today, unit),
   }
 }

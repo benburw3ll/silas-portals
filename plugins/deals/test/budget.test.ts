@@ -25,6 +25,13 @@ describe('hunt ceilings', () => {
     expect(await huntCeilingUsd(ai, 'deep', true)).toBeGreaterThan(quick)
   })
 
+  it('leaves room in the default day for six quick hunts, or a quick one and a deep one (#1391)', async () => {
+    expect((await budgetOf(usage(), ai)).quickHuntsLeft).toBe(6)
+    const both =
+      (await huntCeilingUsd(ai, 'quick', true)) + (await huntCeilingUsd(ai, 'deep', true))
+    expect(fits(usage(), both, { sweep: false })).toEqual({ ok: true })
+  })
+
   it("follows core's price for the hunt's models, with no table of its own (#1153)", async () => {
     /** A stubbed price per million tokens, the same for every model, and a cent a search. */
     const priced =

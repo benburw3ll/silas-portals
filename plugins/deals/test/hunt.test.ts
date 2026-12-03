@@ -2,6 +2,7 @@ import { ActionError, type AiReply, type AiRequest } from '@silas/sdk'
 import { fakeContext } from '@silas/sdk/testing'
 import { describe, expect, it } from 'vitest'
 import { runHunt } from '../server/hunt.ts'
+import { landed } from '../server/money.ts'
 import type { HuntRequest } from '../server/types.ts'
 
 const request = (over: Partial<HuntRequest> = {}): HuntRequest => ({
@@ -36,6 +37,10 @@ const found = (over: Record<string, unknown> = {}) => ({
   coupon: null,
   couponOff: null,
   couponPct: null,
+  couponMin: null,
+  couponCap: null,
+  couponFirstOrder: false,
+  priceIncludesCoupon: false,
   size: '24 oz',
   quality: 'same',
   why: 'The same oats for less.',
@@ -84,6 +89,48 @@ describe('runHunt', () => {
     expect(out.offers[0]).toMatchObject({ url: null, confidence: 40 })
   })
 
+  it('speaks to the owner as "you", whatever the model wrote (#1160)', async () => {
+    const f = fakeContext({
+      reply: searched,
+      json: () => ({
+        ...structured([found({ why: "The owner pays more now, and the owner isn't a member." })])(),
+        summary: "The owner's price was not given. Shop B beats what the owner pays.",
+      }),
+    })
+    const out = await runHunt(request(), f.ctx)
+    expect(out.summary).toBe('Your price was not given. Shop B beats what you pay.')
+    expect(out.offers[0]?.why).toBe("You pay more now, and you aren't a member.")
+  })
+
+  it.each([
+    ['an order under its minimum', { price: 32.28, couponOff: 20, couponMin: 49 }, 3228],
+    [
+      'a price that has it off already',
+      { price: 29.05, couponPct: 18, priceIncludesCoupon: true },
+      2905,
+    ],
+    ['a percent, up to its cap', { price: 70, couponPct: 35, couponCap: 20 }, 5000],
+    [
+      'a first order only',
+      { price: 70, couponPct: 35, couponCap: 20, couponFirstOrder: true },
+      7000,
+    ],
+  ])(
+    'takes a coupon off once, and only when the order can use it: %s (#1186)',
+    async (_w, over, end) => {
+      const f = fakeContext({
+        reply: searched,
+        json: structured([found({ coupon: 'SAVE, with its terms', ...over })]),
+      })
+      const [offer] = (await runHunt(request(), f.ctx)).offers
+      if (offer === undefined) throw new Error('no offer')
+      expect(landed(offer)).toEqual({ minor: end, currency: 'USD' })
+      expect(offer.coupon).toBe(
+        `SAVE, with its terms${'priceIncludesCoupon' in over ? ' (already in the price)' : ''}`,
+      )
+    },
+  )
+
   it('drops avoided stores and finds the owner marked wrong', async () => {
     const f = fakeContext({
       reply: searched,
@@ -99,6 +146,19 @@ describe('runHunt', () => {
     )
     expect(out.offers.map((o) => o.store)).toEqual(['Shop D'])
     expect(f.asked[0]?.web?.blockedDomains).toEqual(['shop-b.example'])
+  })
+
+  it('keeps a search that was cut off, and says the hunt is partial (#1391)', async () => {
+    let n = 0
+    const f = fakeContext({
+      reply: () => ({ ...searched(), ...(++n === 1 ? { stopReason: 'max_tokens' } : {}) }),
+      json: structured([found()]),
+    })
+    const out = await runHunt(request(), f.ctx)
+    expect(out.offers).toHaveLength(1)
+    expect(out.summary).toBe(
+      'Shop B has it for 4.99. This hunt is partial: the stores search was cut off.',
+    )
   })
 
   it('fails when the first search hits the AI cap', async () => {
