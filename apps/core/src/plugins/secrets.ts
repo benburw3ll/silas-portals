@@ -23,6 +23,7 @@ export function pluginSecrets(store: SecretStore, id: string): PluginSecrets {
     set: async (name, value, options) =>
       store.set(named(name), value, { replace: options?.replace === true }),
     delete: async (name) => store.delete(named(name)),
-    rotate: async (name, refresh) => store.rotate(named(name), refresh),
+    rotate: async (name, refresh, options) =>
+      store.rotate(named(name), refresh, { replace: options?.replace === true }),
   }
 }

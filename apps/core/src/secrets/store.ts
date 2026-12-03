@@ -19,12 +19,13 @@ function checkName(name: string): void {
   }
 }
 
-/** How `set` treats the secret's earlier values in the log scrubber. */
+/** How `set` and `rotate` treat the secret's earlier values in the log scrubber. */
 export interface SetOptions {
   /**
-   * Forget this secret's earlier values and keep masking only the new one: for state rewritten
-   * often (the Echo bridge's commissioning state). Never for tokens: without it, every earlier
-   * value stays masked for the life of the process.
+   * Forget this secret's earlier values and keep masking only the new one: for a value that is
+   * dead the moment the new one exists (the Echo bridge's commissioning state, a Find My
+   * session). Never for a token an earlier value of which may still work: without it, every
+   * earlier value stays masked for the life of the process.
    */
   replace?: boolean
 }
@@ -137,14 +138,19 @@ export class SecretStore {
   /**
    * Read, refresh and write one secret with no other rotation of it in between. `refresh` gets
    * the current value and returns the new one (for example after a token refresh call); the
-   * new value is written the moment it is returned, so a rotated token is not lost.
+   * new value is written the moment it is returned, so a rotated token is not lost. By default
+   * a rotated token's old value stays masked for the life of the process; with `replace` the
+   * scrubber forgets it once the new one is written, as `set` does.
    */
-  async rotate(name: string, refresh: (current: string | null) => Promise<string>): Promise<string> {
+  async rotate(
+    name: string,
+    refresh: (current: string | null) => Promise<string>,
+    options: SetOptions = {},
+  ): Promise<string> {
     checkName(name)
-    // Never a replace: a rotated token's old value stays masked for the life of the process.
     return inTurn(this.#locks, name, async () => {
       const next = await refresh(await this.get(name))
-      await this.set(name, next)
+      await this.set(name, next, options)
       return next
     })
   }
