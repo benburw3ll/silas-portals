@@ -5,11 +5,27 @@ import { useOwner } from '@silas/sdk/react'
 import { formatAge } from '@silas/ui'
 import type { CSSProperties, ReactNode } from 'react'
 
-/** The body's normal text. */
-export const text: CSSProperties = { margin: 0, color: 'var(--wb-text)' }
+/** The body's normal text: 13 px, the console's text size (desktop-console.md, "Type scale"). */
+export const text: CSSProperties = { margin: 0, fontSize: 13, color: 'var(--wb-text)' }
 export const muted: CSSProperties = { margin: 0, fontSize: 12, color: 'var(--wb-text-muted)' }
-export const row: CSSProperties = { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }
-export const stack: CSSProperties = { display: 'grid', gap: 8, minWidth: 0 }
+/** A line of text and controls; a paragraph's own margins never add to the card's spacing. */
+export const row: CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: 8,
+  minWidth: 0,
+  margin: 0,
+  fontSize: 13,
+}
+export const stack: CSSProperties = { display: 'grid', gap: 8, minWidth: 0, fontSize: 13 }
+/** A card's head in the console's words: 10.5 px capitals, tracked, muted (as Card's title). */
+export const label: CSSProperties = {
+  fontSize: 10.5,
+  fontWeight: 600,
+  letterSpacing: '0.09em',
+  textTransform: 'uppercase',
+  color: 'var(--wb-text-muted)',
+}
 /** A list with no bullets. */
 export const list: CSSProperties = { listStyle: 'none', margin: 0, padding: 0 }
 /** One row of a list, under a hairline from the one before it. */

@@ -130,15 +130,20 @@ export function NowCard({
   if (data === undefined) {
     body = <p style={muted}>Loading…</p>
   } else {
+    // The switch says what it does beside it, as the mockup's [Pause]; a press on the word
+    // switches it too.
     const toggle = (
-      <Toggle
-        checked={data.paused}
-        label="Pause"
-        disabled={offline || pause.isPending}
-        onChange={(paused) => {
-          pause.mutate({ paused })
-        }}
-      />
+      <label style={{ ...row, flex: 'none', cursor: 'pointer' }}>
+        <span style={muted}>Pause</span>
+        <Toggle
+          checked={data.paused}
+          label="Pause"
+          disabled={offline || pause.isPending}
+          onChange={(paused) => {
+            pause.mutate({ paused })
+          }}
+        />
+      </label>
     )
     if (data.paused) {
       body = (

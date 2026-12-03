@@ -7,7 +7,7 @@
 // storage or the URL) and are gone once signed in or cancelled.
 import { useAction, useCore, useQuery } from '@silas/sdk/react'
 import { Button, Card, Num } from '@silas/ui'
-import { useState } from 'react'
+import { useState, type CSSProperties } from 'react'
 import {
   appleDevices,
   appleSignIn,
@@ -29,7 +29,6 @@ import {
   muted,
   quiet,
   row,
-  ruled,
   stack,
   text,
   useTimes,
@@ -111,6 +110,23 @@ export function useDeviceList(data: Status | undefined, formNoHelper: boolean) {
 }
 export type DeviceList = ReturnType<typeof useDeviceList>
 
+/**
+ * A device's row, on a hairline: its name, then its battery, where it is and its controls, each
+ * in a column of its own so every row lines up, as in the Find My app's list.
+ */
+const deviceRow: CSSProperties = {
+  display: 'grid',
+  gridTemplateColumns: 'minmax(0, 1fr) 40px 76px 120px',
+  // As tall as a row with Sound, so a row without it is no shorter.
+  gridTemplateRows: 'minmax(26px, auto)',
+  alignItems: 'center',
+  columnGap: 10,
+  rowGap: 4,
+  padding: '7px 0',
+  borderTop: '1px solid var(--wb-card-border)',
+}
+const actions: CSSProperties = { display: 'flex', alignItems: 'center', gap: 2 }
+
 function DeviceRow(props: {
   device: AppleDevice
   at: number
@@ -124,14 +140,14 @@ function DeviceRow(props: {
   const d = props.device
   const located = d.lat !== null && d.lon !== null ? { ...d, lat: d.lat, lon: d.lon } : null
   return (
-    <li style={ruled} data-testid="presence-device">
-      <span style={{ ...clipped, ...text, flex: 1 }} title={nameOf(d)}>
+    <li style={deviceRow} data-testid="presence-device">
+      <span style={{ ...clipped, ...text }} title={nameOf(d)}>
         {nameOf(d)}
       </span>
-      <span style={{ ...muted, width: 40, textAlign: 'right' }}>
+      <span style={{ ...muted, textAlign: 'right' }}>
         <Num>{d.battery === null ? '-' : `${String(d.battery)}%`}</Num>
       </span>
-      <span style={{ ...muted, width: 84 }}>
+      <span style={muted}>
         {d.here === true ? (
           'here'
         ) : d.locatedAt === null ? (
@@ -140,32 +156,39 @@ function DeviceRow(props: {
           <Num>{agoText(d.locatedAt, props.at)}</Num>
         )}
       </span>
-      {d.canSound ? (
-        <Button
-          style={quiet}
-          disabled={props.still || props.sounding !== null}
-          aria-label={`Play a sound on ${nameOf(d)}`}
-          onClick={props.onSound}
-        >
-          {props.sounding === d.id ? 'Sounding…' : 'Sound'}
-        </Button>
-      ) : null}
-      {located === null || d.here === true ? null : props.still ? (
-        <span style={{ ...quiet, ...muted, opacity: 0.35 }} aria-disabled="true">
-          Map
+      {/* Sound, then Map: a column of their own, so a row without them keeps the others in line. */}
+      <span style={actions}>
+        {d.canSound ? (
+          <Button
+            style={quiet}
+            disabled={props.still || props.sounding !== null}
+            aria-label={`Play a sound on ${nameOf(d)}`}
+            onClick={props.onSound}
+          >
+            {props.sounding === d.id ? 'Sounding…' : 'Sound'}
+          </Button>
+        ) : null}
+        {located === null || d.here === true ? null : props.still ? (
+          <span style={{ ...quiet, ...muted, opacity: 0.35 }} aria-disabled="true">
+            Map
+          </span>
+        ) : (
+          <a
+            href={mapLink(located)}
+            target="_blank"
+            rel="noreferrer noopener"
+            aria-label={`${nameOf(d)} on a map`}
+            style={{ ...quiet, fontSize: 12, textDecoration: 'none' }}
+          >
+            Map
+          </a>
+        )}
+      </span>
+      {props.failed ? (
+        <span style={{ gridColumn: '1 / -1' }}>
+          <Failure>Apple didn&apos;t answer.</Failure>
         </span>
-      ) : (
-        <a
-          href={mapLink(located)}
-          target="_blank"
-          rel="noreferrer noopener"
-          aria-label={`${nameOf(d)} on a map`}
-          style={{ ...quiet, fontSize: 12, textDecoration: 'none' }}
-        >
-          Map
-        </a>
-      )}
-      {props.failed ? <Failure>Apple didn&apos;t answer.</Failure> : null}
+      ) : null}
     </li>
   )
 }

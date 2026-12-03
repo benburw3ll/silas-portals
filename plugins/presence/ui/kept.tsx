@@ -6,7 +6,7 @@ import { useAction, useQuery } from '@silas/sdk/react'
 import { Button, Card, Num } from '@silas/ui'
 import { useId, useState, type ReactNode } from 'react'
 import { forget, kept, removeDevice, status, updated, type Kept, type Status } from '../contract.ts'
-import { Failure, list, muted, quiet, row, ruled, stack, text, useTimes } from './shared.tsx'
+import { Failure, label, list, muted, quiet, row, ruled, stack, text, useTimes } from './shared.tsx'
 
 type Held = Kept['sightings']
 
@@ -78,10 +78,17 @@ export function KeptCard({ data, offline }: { data: Status | undefined; offline:
             setOpen(!open)
           }}
         >
-          <span style={text}>What is kept</span>
+          {/* Headed as the cards above it are: Devices, Apple, What is kept. */}
+          <span style={label}>What is kept</span>
           <span
             aria-hidden
-            style={{ display: 'inline-block', transform: open ? 'rotate(90deg)' : undefined }}
+            style={{
+              display: 'inline-block',
+              fontSize: 14,
+              lineHeight: 1,
+              color: 'var(--wb-text-muted)',
+              transform: open ? 'rotate(90deg)' : undefined,
+            }}
           >
             ›
           </span>
