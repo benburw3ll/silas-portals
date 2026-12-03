@@ -107,6 +107,7 @@ import {
 } from './checkout.ts'
 import { parseOrderCsv, type ParseResult } from './csv.ts'
 import { amazonGlance } from './glance.ts'
+import { HINT_WORDS } from './hint-words.ts'
 import { historyView, readHistory, type HistoryView } from './history.ts'
 import { lineWrites } from './lines.ts'
 import {
@@ -1571,12 +1572,15 @@ export function amazonPlugin(opts: AmazonOptions = {}) {
       await staleOnce(ctx)
       return portalStatus(ctx)
     },
-    // A message with one of the owner's product words ("broccoli") gets this portal's tools (#140).
-    terms: async (ctx) =>
-      productTerms(
+    // A message with one of the owner's product words ("broccoli") gets this portal's tools (#140),
+    // and so do "shop" and "shopping": hints, which load nothing beside a named portal (#1388).
+    terms: async (ctx) => [
+      ...productTerms(
         (await loadShop(ctx)).products.map((p) => p.name),
         300,
       ),
+      ...HINT_WORDS,
+    ],
     actions: [
       implement(overview, async (_input, ctx) => {
         const shop = await loadShop(ctx)

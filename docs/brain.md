@@ -28,7 +28,7 @@ All three end in `Assistant.ask()` in `assistant/assistant.ts`. It checks the da
 
 `touchedPortals()` in `assistant/select.ts` picks the portals a message is about, once, before the first round:
 
-1. **Named:** `namedPortals()` looks for each portal's name, id and keywords, through one typo ("ligfhts" is lights), and for terms from the owner's data, such as a room, matched exactly. A term of a portal that reads an outside service (a product's name) is only a hint (ADR-0063). The chat's portals of the last 10 minutes join what a message names. A reply takes the portals of the message it quotes (`ChatMemory.quotedFrom()`, no AI).
+1. **Named:** `namedPortals()` looks for each portal's name, id and keywords, through one typo ("ligfhts" is lights), and for terms from the owner's data, such as a room, matched exactly. A term of a portal that reads an outside service (a product's name) is only a hint (ADR-0063). A hint loads its portal only when the message names no other; beside a named portal it loads nothing, and tool search finds that portal if the turn needs it (#1388). The chat's portals of the last 10 minutes join what a message names. A reply takes the portals of the message it quotes (`ChatMemory.quotedFrom()`, no AI).
 2. **A follow-up:** naming none within 10 minutes of the last turn keeps that turn's portals.
 3. **The router:** only a message with neither gets one small call to the cheapest model (`aiRouter()`), under the AI caps.
 

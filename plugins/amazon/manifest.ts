@@ -11,19 +11,9 @@ export const manifest = defineManifest({
   // Wide: Shop beside Orders, two columns of the 340 px body.
   sizes: { compact: { width: 380 }, wide: { width: 732, height: 800 }, tile: 1 },
   // Words besides the name that mean this portal: a message with one of them gets its tools. The
-  // owner's own product words ("broccoli", "oat milk") come from definePlugin's terms.
-  keywords: [
-    'order',
-    'orders',
-    'cart',
-    'basket',
-    'reorder',
-    'groceries',
-    'grocery',
-    'shopping',
-    'shop',
-    'buy',
-  ],
+  // owner's own product words ("broccoli", "oat milk") come from definePlugin's terms, and so do
+  // "shop" and "shopping" (server/hint-words.ts, #1388): hints, which a To-do message outweighs.
+  keywords: ['order', 'orders', 'cart', 'basket', 'reorder', 'groceries', 'grocery', 'buy'],
   // Its own line (#1037): the day's line, else what is arriving, the cart or the last order, so
   // the console's rail never calls a portal holding orders "No data yet" (server/glance.ts).
   scene: { glyph: 'parcel', glance: [{ id: 'line', label: 'At a glance', shape: 'line' }] },

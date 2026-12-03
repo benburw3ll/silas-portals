@@ -9,6 +9,7 @@ import { Assistant, notAttachedLine } from '../src/assistant/assistant.ts'
 import { ChatMemory } from '../src/assistant/memory.ts'
 import {
   aiRouter,
+  hintedPortals,
   namedPortals,
   ROUTER_MAX_TOKENS,
   touchedPortals,
@@ -17,8 +18,11 @@ import {
 import { aiUsage } from '../src/db/schema/core.ts'
 import { PLUGINS } from '../src/plugins/plugins.gen.ts'
 import { silentLogger, testApp } from './helpers.ts'
+import { manifest as amazonManifest } from '../../../plugins/amazon/manifest.ts'
+import { HINT_WORDS } from '../../../plugins/amazon/server/hint-words.ts'
 import { mealPlugin } from '../../../plugins/meal/server/index.ts'
 import { quitThatPlugin } from '../../../plugins/quit-that/server/index.ts'
+import { manifest as todoManifest } from '../../../plugins/todo/manifest.ts'
 import { weightPlugin } from '../../../plugins/weight/server/index.ts'
 import { whoopPlugin } from '../../../plugins/whoop/server/index.ts'
 
@@ -386,6 +390,83 @@ describe("a portal's words match their forms (#1066)", () => {
     expect(wordMatches('strainer', 'strain')).toBe(false)
     // "eaten" names Meal once, and "later" adds nothing.
     expect(named('eaten later')).toEqual(['meal'])
+  })
+})
+
+describe('a hint beside a named portal loads nothing (#1388)', () => {
+  // The real manifests' names and keywords, and the hint words Amazon's terms hook adds, so a
+  // generic word moved back into Amazon's keywords shows up here.
+  const real = [weightPlugin().manifest, todoManifest, amazonManifest].map((m) => ({
+    id: m.id,
+    name: m.name,
+    about: m.description,
+    keywords: m.keywords ?? [],
+  }))
+  // Made-up products someone once ordered, as the store's terms hook could give them.
+  const terms = new Map([['amazon', ['zibble crisps', 'zibble', 'frobnut butter', ...HINT_WORDS]]])
+  // Both read an outside service: their terms are hints, never names (#1184).
+  const weak = new Set(['amazon', 'todo'])
+  const touched = (text: string, recent: readonly string[] | null = null) =>
+    touchedPortals({
+      text,
+      portals: real,
+      terms,
+      weak,
+      recent,
+      router: () => {
+        throw new Error('a message these words place never reaches the router')
+      },
+    })
+  const hinted = (text: string) => hintedPortals(text, real, terms, weak)
+
+  it('loads Weight alone for a weigh-in that mentions a food someone once ordered', async () => {
+    const text = 'weighed 81.2 kg after the zibble crisps'
+    expect(hinted(text)).toEqual(['amazon'])
+    expect(await touched(text)).toMatchObject({
+      ids: ['weight'],
+      reason: 'named',
+      named: ['weight'],
+      // A hint that loads nothing doesn't count toward escalation.
+      typed: 1,
+      kept: ['weight'],
+    })
+  })
+
+  it('still loads Amazon for its own words: a cart or an order', async () => {
+    expect(await touched('put it in my cart')).toMatchObject({ ids: ['amazon'], reason: 'named' })
+    expect(await touched('where is my order')).toMatchObject({ ids: ['amazon'], reason: 'named' })
+  })
+
+  it('loads To-do and not Amazon for adding to the shopping list', async () => {
+    expect(amazonManifest.keywords ?? []).not.toContain('shopping')
+    for (const text of [
+      'add oat milk to the shopping list',
+      'add frobnut butter to the shopping list',
+    ]) {
+      // "shopping" is one of Amazon's hint words: it points there, and To-do outweighs it.
+      expect(hinted(text)).toEqual(['amazon'])
+      expect(await touched(text)).toMatchObject({
+        ids: ['todo'],
+        reason: 'named',
+        named: ['todo'],
+        typed: 1,
+        kept: ['todo'],
+      })
+    }
+  })
+
+  it('loads Amazon as a hint, with the chat’s recent portals, when "shopping" is all there is', async () => {
+    expect(await touched('any shopping later?')).toMatchObject({
+      ids: ['amazon'],
+      reason: 'hint',
+      named: ['amazon'],
+      typed: 1,
+    })
+    expect(await touched('any shopping later?', ['weight'])).toMatchObject({
+      ids: ['weight', 'amazon'],
+      reason: 'hint',
+      kept: ['amazon', 'weight'],
+    })
   })
 })
 
