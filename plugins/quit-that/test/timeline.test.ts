@@ -130,4 +130,41 @@ describe('the shared timeline (#105)', () => {
     ])
     expect(JSON.stringify(once)).not.toMatch(/Zorbles|Quibbles/i)
   })
+
+  it('reads 0 on a tracked habit’s quiet days, nothing before it began, and the 5-minute job fills them to today', async () => {
+    const { instance, db, at, call, rows } = setup()
+    const on = (day: number) => new Date(Date.UTC(2026, 2, day, 10))
+    const { id } = await call(addHabit, { name: 'Zorbles', amountUnit: 'mg' }, at(on(1)).ctx)
+    await call(log, { habit: 'Zorbles', amount: 10 }, at(on(1)).ctx)
+    await call(log, { habit: 'Zorbles', amount: 20 }, at(on(4)).ctx)
+    const cues = instance.jobs.find((j) => j.name === 'quit-that.cues')
+    if (cues === undefined) throw new Error('quit-that.cues')
+    await cues.run(at(on(6)).job)
+    const uses = rows()
+      .metrics.filter((r) => r.metric === 'uses')
+      .map((r) => [r.day, r.value])
+    expect(uses).toEqual([
+      ['2026-03-01', 1],
+      ['2026-03-02', 0],
+      ['2026-03-03', 0],
+      ['2026-03-04', 1],
+      ['2026-03-05', 0],
+      ['2026-03-06', 0],
+    ])
+    // A quiet day: no limit while the plan measures its first week, and a dose of 0 in kg.
+    expect(rows().metrics.filter((r) => r.day === '2026-03-02')).toEqual([
+      metric('dose', id, '2026-03-02', 0, 'kg'),
+      metric('uses', id, '2026-03-02', 0, 'count'),
+      metric('waits', id, '2026-03-02', 0, 'count'),
+    ])
+
+    const fresh = fakeContext({ now: on(6), db, manifest, owner: { timeZone: 'UTC' } })
+    const hook = instance.timeline
+    if (hook === null) throw new Error('no timeline hook')
+    await hook.backfill(fresh.ctx, {})
+    const once = fresh.timeline.metrics
+    await hook.backfill(fresh.ctx, {})
+    expect(fresh.timeline.metrics).toEqual(once)
+    expect(once).toEqual(rows().metrics)
+  })
 })

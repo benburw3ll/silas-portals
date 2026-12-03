@@ -3,8 +3,12 @@
 // logged dose in kg when the habit counts in a mass unit; a `had` or `waited` moment per entry.
 // Ids and numbers only: no name, product, note or text reaches a row (ADR-0083). A copy rewritten
 // whole from quit_that_entries and quit_that_habits, so a log, an undo, a correction, a backfill
-// and a re-run all leave the same rows. A habit's rows are on the days it has entries; a day with
-// none rewrites to nothing. Logs hold counts, never a value.
+// and a re-run all leave the same rows. Logs hold counts, never a value.
+//
+// A habit is tracked from the day it began (the day it was added, or its first entry's when one
+// was logged back before that) to the day it was archived, or on. A tracked day with no entries
+// reads 0 uses and 0 waits, so a quiet day, and a habit the owner has stopped, is a number the
+// query tools can compare; days before it began, and after it was archived, have no rows.
 import {
   inTimelineRange,
   isTimelineDay,
@@ -12,7 +16,7 @@ import {
   type TimelineDayWriter,
   type TimelineRange,
 } from '@silas/sdk'
-import { and, asc, eq, gte, inArray, isNotNull, lt } from 'drizzle-orm'
+import { and, asc, eq, gte, inArray, lt, min } from 'drizzle-orm'
 import { tidy } from './amount.ts'
 import { dayRange } from './days.ts'
 import { planFor } from './plan.ts'
@@ -31,6 +35,8 @@ const habitColumns = {
   planStart: habits.planStart,
   limitBy: habits.limitBy,
   amountUnit: habits.amountUnit,
+  createdAt: habits.createdAt,
+  archivedAt: habits.archivedAt,
 }
 const entryColumns = {
   habitId: entries.habitId,
@@ -43,26 +49,53 @@ const entryColumns = {
 type HabitPart = Awaited<ReturnType<typeof readHabits>>[number]
 type EntryPart = Awaited<ReturnType<typeof readEntries>>[number]
 
-const readHabits = (ctx: PluginContext, ids?: readonly string[]) =>
-  ctx.db
-    .select(habitColumns)
-    .from(habits)
-    .where(ids === undefined ? undefined : inArray(habits.id, [...ids]))
-    .orderBy(asc(habits.sort), asc(habits.createdAt))
+const readHabits = (ctx: PluginContext) =>
+  ctx.db.select(habitColumns).from(habits).orderBy(asc(habits.sort), asc(habits.createdAt))
 
 const readEntries = (ctx: PluginContext, where?: ReturnType<typeof eq>) =>
   ctx.db.select(entryColumns).from(entries).where(where).orderBy(asc(entries.at), asc(entries.id))
 
-/** A habit with its entries by day and its uses per day, which the plan's limit reads. */
+/** Each habit's first entry's day. */
+async function firstDays(ctx: PluginContext): Promise<Map<string, string>> {
+  const rows = await ctx.db
+    .select({ habitId: entries.habitId, day: min(entries.day) })
+    .from(entries)
+    .groupBy(entries.habitId)
+  return new Map(rows.flatMap((r) => (r.day === null ? [] : [[r.habitId, r.day] as const])))
+}
+
+/** A habit with the days it is tracked on, its entries by day and its uses per day. */
 interface Kept {
   habit: HabitPart
+  /** The day it began. */
+  from: string
+  /** The day it was archived (its last), or null while it is tracked. */
+  until: string | null
   byDay: Map<string, EntryPart[]>
   uses: Map<string, number>
 }
 
-function keep(list: readonly HabitPart[], rows: readonly EntryPart[]): Kept[] {
+function keep(
+  ctx: PluginContext,
+  list: readonly HabitPart[],
+  firsts: ReadonlyMap<string, string>,
+  rows: readonly EntryPart[],
+): Kept[] {
   const kept = new Map(
-    list.map((habit): [string, Kept] => [habit.id, { habit, byDay: new Map(), uses: new Map() }]),
+    list.map((habit): [string, Kept] => {
+      const added = ctx.dayOf(new Date(habit.createdAt))
+      const first = firsts.get(habit.id) ?? added
+      return [
+        habit.id,
+        {
+          habit,
+          from: first < added ? first : added,
+          until: habit.archivedAt === null ? null : ctx.dayOf(new Date(habit.archivedAt)),
+          byDay: new Map(),
+          uses: new Map(),
+        },
+      ]
+    }),
   )
   for (const e of rows) {
     const k = kept.get(e.habitId)
@@ -72,6 +105,13 @@ function keep(list: readonly HabitPart[], rows: readonly EntryPart[]): Kept[] {
   }
   return [...kept.values()]
 }
+
+const tracked = (k: Kept, day: string): boolean =>
+  day >= k.from && (k.until === null || day <= k.until)
+
+/** The days a habit is tracked on, up to `today`. */
+const trackedDays = (k: Kept, today: string): string[] =>
+  dayRange(k.from, k.until !== null && k.until < today ? k.until : today)
 
 /**
  * The plan's limit on `day`, as the habit's history reads it (habits.ts daysOf()): none before the
@@ -91,21 +131,21 @@ function limitOn({ habit, uses }: Kept, day: string): number | null {
 }
 
 /**
- * The day's dose in kg (ADR-0020's one unit for mass): the amounts its uses were logged with, in
- * the habit's unit, when that unit is a mass (mcg, mg, g, kg). None when no use carries an amount
- * or the habit counts in anything else; a use with no amount adds nothing.
+ * The day's dose in kg (ADR-0020's one unit for mass), for a habit counted in a mass unit (mcg,
+ * mg, g, kg): the amounts its uses were logged with, 0 on a day with no use. None for a habit
+ * counted in anything else, or on a day whose uses carry no amount; a use with none adds nothing.
  */
 function doseKg(habit: HabitPart, had: readonly EntryPart[]): number | null {
   const mg = mgIn(habit.amountUnit)
   const logged = had.flatMap((e) => (e.amount === null ? [] : [e.amount]))
-  if (mg === null || logged.length === 0) return null
+  if (mg === null || (had.length > 0 && logged.length === 0)) return null
   return (tidy(logged.reduce((sum, a) => sum + a, 0)) * mg) / MG_PER_KG
 }
 
 function writeRows(w: TimelineDayWriter, day: string, kept: readonly Kept[]): void {
   for (const k of kept) {
-    const list = k.byDay.get(day)
-    if (list === undefined) continue
+    const list = k.byDay.get(day) ?? []
+    if (list.length === 0 && !tracked(k, day)) continue
     const subject = k.habit.id
     const had = list.filter((e) => e.kind === 'had')
     w.metric('uses', had.length, { subject })
@@ -121,10 +161,13 @@ function writeRows(w: TimelineDayWriter, day: string, kept: readonly Kept[]): vo
   }
 }
 
-/** Rewrites one owner day from the tables: its entries, and the uses before it the limit reads. */
+/**
+ * Rewrites one owner day from the tables: every habit tracked on it (with its entries, or 0), and
+ * the uses before it that the plan's limit reads.
+ */
 async function writeDay(ctx: PluginContext, day: string): Promise<void> {
+  const list = await readHabits(ctx)
   const today = await readEntries(ctx, eq(entries.day, day))
-  const list = await readHabits(ctx, [...new Set(today.map((e) => e.habitId))])
   const planned = list.filter((h) => h.limitBy === 'uses' && h.planStart <= day)
   const from = planned.map((h) => h.planStart).sort()[0]
   const before =
@@ -144,7 +187,7 @@ async function writeDay(ctx: PluginContext, day: string): Promise<void> {
               lt(entries.day, day),
             ),
           )
-  const kept = keep(list, [...before, ...today])
+  const kept = keep(ctx, list, await firstDays(ctx), [...before, ...today])
   await ctx.timeline.rewriteDay(day, (w) => {
     writeRows(w, day, kept)
   })
@@ -152,7 +195,7 @@ async function writeDay(ctx: PluginContext, day: string): Promise<void> {
 
 /**
  * Rewrites the days a change touched. A failure never fails the change: it is logged with counts,
- * and the day waits for its next change or `cli timeline backfill quit-that`.
+ * and the day waits for the next catch-up, its next change or `cli timeline backfill quit-that`.
  */
 export async function keepDays(ctx: PluginContext, days: Iterable<string>): Promise<void> {
   const list = [...new Set(days)].filter(isTimelineDay).sort()
@@ -172,22 +215,21 @@ export async function keepDays(ctx: PluginContext, days: Iterable<string>): Prom
 
 /**
  * After a use or an urge is logged or undone on `day`: that day and each one after it to today,
- * since a use on an earlier day (a backdated log, at most a week back) can move a later limit.
+ * since a use on an earlier day (a backdated log, at most a week back) can move a later limit, and
+ * one logged before the habit was added moves the day it began.
  */
 export async function keepFrom(ctx: PluginContext, day: string): Promise<void> {
   const today = ctx.dayOf(ctx.now())
   await keepDays(ctx, isTimelineDay(day) && day < today ? dayRange(day, today) : [day])
 }
 
-/** After a habit's unit changed: every day its uses carry an amount on, whose dose it moved. */
-export async function keepDosed(ctx: PluginContext, habitId: string): Promise<void> {
+/** After a habit's unit changed: every day it is tracked on, whose dose (or its 0) it moved. */
+export async function keepHabit(ctx: PluginContext, habitId: string): Promise<void> {
   let days: string[]
   try {
-    const rows = await ctx.db
-      .selectDistinct({ day: entries.day })
-      .from(entries)
-      .where(and(eq(entries.habitId, habitId), isNotNull(entries.amount)))
-    days = rows.map((r) => r.day)
+    const kept = keep(ctx, await readHabits(ctx), await firstDays(ctx), [])
+    const k = kept.find((x) => x.habit.id === habitId)
+    days = k === undefined ? [] : trackedDays(k, ctx.dayOf(ctx.now()))
   } catch (err) {
     ctx.log.warn({ habit: habitId, kind: (err as Error).name }, 'Quit That timeline not written')
     return
@@ -196,13 +238,44 @@ export async function keepDosed(ctx: PluginContext, habitId: string): Promise<vo
 }
 
 /**
- * The timeline's backfill: every day with an entry within `range`, oldest first, each from every
- * habit (archived ones too: their history stays) and every entry, as writeDay() reads them.
+ * Brings every habit's days up to today (#105): each tracked day the timeline has no `uses` row
+ * for, such as the quiet days since the last log, or the days the hub was off. A job calls it once
+ * a day; answers whether it got through, and never throws.
+ */
+export async function catchUp(ctx: PluginContext): Promise<boolean> {
+  try {
+    const today = ctx.dayOf(ctx.now())
+    const kept = keep(ctx, await readHabits(ctx), await firstDays(ctx), [])
+    const from = kept.map((k) => k.from).sort()[0]
+    if (from === undefined || from > today) return true
+    const have = await ctx.timeline.read({ metric: 'uses', from, to: today })
+    const seen = new Set(have.map((r) => `${r.subject}/${r.day}`))
+    const missing = kept.flatMap((k) =>
+      trackedDays(k, today).filter((d) => !seen.has(`${k.habit.id}/${d}`)),
+    )
+    if (missing.length > 0) {
+      await keepDays(ctx, missing)
+      ctx.log.info({ days: new Set(missing).size }, 'Quit That timeline caught up')
+    }
+    return true
+  } catch (err) {
+    ctx.log.warn({ kind: (err as Error).name }, 'Quit That timeline not caught up')
+    return false
+  }
+}
+
+/**
+ * The timeline's backfill: every day within `range` that a habit is tracked on or has an entry on,
+ * up to today, oldest first, each from every habit (archived ones too: their history stays) and
+ * every entry, as writeDay() reads them.
  */
 export async function backfill(ctx: PluginContext, range: TimelineRange): Promise<void> {
+  const today = ctx.dayOf(ctx.now())
   const rows = await readEntries(ctx)
-  const kept = keep(await readHabits(ctx), rows)
-  const days = [...new Set(rows.map((e) => e.day))]
+  const kept = keep(ctx, await readHabits(ctx), await firstDays(ctx), rows)
+  const days = [
+    ...new Set([...rows.map((e) => e.day), ...kept.flatMap((k) => trackedDays(k, today))]),
+  ]
     .filter((d) => isTimelineDay(d) && inTimelineRange(d, range))
     .sort()
   for (const day of days) {

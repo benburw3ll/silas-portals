@@ -127,7 +127,7 @@ export const manifest = defineManifest({
         {
           name: 'quit-that.uses',
           kind: 'metric',
-          about: "A habit's uses on a day it has entries, by the habit's id",
+          about: "A habit's uses each day it is tracked, 0 on a quiet day, by the habit's id",
           unit: 'count',
           granularity: 'day',
           class: 'health',
@@ -136,7 +136,8 @@ export const manifest = defineManifest({
         {
           name: 'quit-that.waits',
           kind: 'metric',
-          about: "Urges waited out on a day a habit has entries, by the habit's id",
+          about:
+            "Urges waited out each day a habit is tracked, 0 on a quiet day, by the habit's id",
           unit: 'count',
           granularity: 'day',
           class: 'health',
@@ -145,8 +146,7 @@ export const manifest = defineManifest({
         {
           name: 'quit-that.limit',
           kind: 'metric',
-          about:
-            "The step-down plan's daily limit of uses, on a day the habit has entries and a limit",
+          about: "The step-down plan's daily limit of uses, on each tracked day it gives one",
           unit: 'count',
           granularity: 'day',
           class: 'health',
@@ -155,7 +155,8 @@ export const manifest = defineManifest({
         {
           name: 'quit-that.dose',
           kind: 'metric',
-          about: "The day's logged dose of a habit counted in a mass unit, by the habit's id",
+          about:
+            "The day's logged dose of a habit counted in a mass unit, 0 on a quiet day, by its id",
           unit: 'kg',
           granularity: 'day',
           class: 'health',
