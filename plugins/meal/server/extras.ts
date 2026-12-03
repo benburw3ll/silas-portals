@@ -1,12 +1,28 @@
 // Extra food (#1344): what the owner ate that isn't on the plan, a row each in meal_extras, kept
-// so the extras can be analysed once more days are tracked. A meal day with any ends as a fail
-// day (End day and the 04:00 turn, in ./index.ts). This file holds the reads, the times and the
-// counts; nothing here writes. Logs never carry a food or a reason.
+// so the extras can be analysed once more days are tracked. A meal day with any that isn't a cheat
+// meal ends as a fail day (End day and the 04:00 turn, in ./index.ts). This file holds the reads,
+// the times and the counts; nothing here writes. Logs never carry a food or a reason.
 import type { PluginContext } from '@silas/sdk'
 import { and, asc, eq, gte, lte } from 'drizzle-orm'
-import { DAYS, EXTRA_REASONS, type Day, type Extra, type ExtraReason } from '../contract.ts'
-import { extras } from './schema.ts'
-import { addDays, DAY_TURNS_AT_HOUR, localSeconds, weekdayOf, type RecordExtra } from './week.ts'
+import {
+  DAYS,
+  EXTRA_REASONS,
+  type Day,
+  type Extra,
+  type ExtraFood,
+  type ExtraReason,
+  type OffPlanWeek,
+} from '../contract.ts'
+import { kcalOf } from './estimate.ts'
+import { extras, failDays } from './schema.ts'
+import {
+  addDays,
+  DAY_TURNS_AT_HOUR,
+  localSeconds,
+  mondayOf,
+  weekdayOf,
+  type RecordExtra,
+} from './week.ts'
 
 export interface ExtraRow {
   id: string
@@ -17,6 +33,26 @@ export interface ExtraRow {
   /** UTC, or null when no time is known. */
   eatenAt: string | null
   createdAt: string
+  /** The allowed cheat meal, which never makes its day a fail day. */
+  cheat: boolean
+  /** Null until estimated. */
+  foods: ExtraFood[] | null
+}
+
+/** The extras that count against their day: every one that isn't a cheat meal. */
+export const counting = <T extends { cheat: boolean }>(rows: readonly T[]): T[] =>
+  rows.filter((r) => !r.cheat)
+
+/**
+ * The days a cheat meal excuses: one was logged and the day isn't a fail day. Such a day never
+ * ends a streak, perfect or not, since the meal it replaced stays unticked.
+ */
+export async function excusedDays(ctx: PluginContext): Promise<Set<string>> {
+  const days = await ctx.db.select({ day: extras.day }).from(extras).where(eq(extras.cheat, true))
+  const failed = new Set(
+    (await ctx.db.select({ date: failDays.date }).from(failDays)).map((f) => f.date),
+  )
+  return new Set(days.map((d) => d.day).filter((d) => !failed.has(d)))
 }
 
 /** A meal day's extras, oldest first. */
@@ -53,6 +89,9 @@ export function extraView(row: ExtraRow, timeZone: string): Extra {
     food: row.food,
     reason: reasonOf(row.reason),
     time: localOf(row, timeZone)?.slice(11, 16) ?? null,
+    cheat: row.cheat,
+    kcal: kcalOf(row.foods),
+    foods: row.foods,
   }
 }
 
@@ -68,6 +107,7 @@ export const recordExtras = (rows: readonly ExtraRow[], timeZone: string): Recor
     food: row.food,
     reason: reasonOf(row.reason),
     at: localOf(row, timeZone),
+    ...(row.cheat ? { cheat: true as const } : {}),
   }))
 
 /**
@@ -115,7 +155,61 @@ export function eatenAtOn(day: string, time: string, timeZone: string): Date {
   return utcOfLocal(`${date}T${time}:00`, timeZone)
 }
 
-/** The counts meal.extras answers with: by reason, by weekday and by hour of the owner's clock. */
+/** The most weeks `offPlanWeeks` answers with: 84 days, which weight.history gives day by day. */
+export const MAX_WEEKS = 12
+
+/**
+ * Each week's food off the plan beside its average weight, from the Monday `from` to the week of
+ * `to`. A week's average, not a morning's weigh-in: one morning is mostly water.
+ */
+export function offPlanWeeks(
+  from: string,
+  to: string,
+  rows: readonly { day: string; cheat: boolean; kcal: number | null }[],
+  weighIns: ReadonlyMap<string, number> | null,
+): OffPlanWeek[] {
+  const weeks: OffPlanWeek[] = []
+  for (let week = from; week <= to; week = addDays(week, 7)) {
+    const mine = rows.filter((r) => mondayOf(r.day) === week)
+    const sum = (cheat: boolean) =>
+      mine.filter((r) => r.cheat === cheat).reduce((n, r) => n + (r.kcal ?? 0), 0)
+    const weights = [...(weighIns ?? [])].filter(([d]) => mondayOf(d) === week).map(([, w]) => w)
+    weeks.push({
+      week,
+      extraKcal: sum(false),
+      cheatKcal: sum(true),
+      unestimated: mine.filter((r) => r.kcal === null).length,
+      avgWeight:
+        weights.length === 0
+          ? null
+          : Math.round((weights.reduce((n, w) => n + w, 0) / weights.length) * 10) / 10,
+    })
+  }
+  return weeks
+}
+
+/** The most foods meal.extras names. */
+const MAX_FOODS = 10
+
+/** The foods eaten most, by name in any case, the most calories first among equals. */
+function foodsEaten(rows: readonly ExtraRow[]) {
+  const seen = new Map<string, { name: string; count: number; kcal: number }>()
+  for (const f of rows.flatMap((r) => r.foods ?? [])) {
+    const key = f.name.toLowerCase()
+    const had = seen.get(key) ?? { name: f.name, count: 0, kcal: 0 }
+    seen.set(key, {
+      ...had,
+      count: had.count + 1,
+      kcal: had.kcal + Math.round(f.amount * f.kcalEach),
+    })
+  }
+  return [...seen.values()].sort((a, b) => b.count - a.count || b.kcal - a.kcal).slice(0, MAX_FOODS)
+}
+
+/**
+ * The counts meal.extras answers with: the foods eaten most, and how many by reason, by weekday
+ * and by hour of the owner's clock.
+ */
 export function extrasStats(rows: readonly ExtraRow[], timeZone: string) {
   const reasons = new Map<ExtraReason | 'none', number>()
   const weekdays = new Map<Day, number>()
@@ -129,6 +223,8 @@ export function extrasStats(rows: readonly ExtraRow[], timeZone: string) {
   }
   return {
     count: rows.length,
+    cheats: rows.filter((r) => r.cheat).length,
+    foods: foodsEaten(rows),
     daysWithExtras: new Set(rows.map((r) => r.day)).size,
     reasons: [...reasons]
       .map(([reason, count]) => ({ reason, count }))

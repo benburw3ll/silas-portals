@@ -65,13 +65,25 @@ function tally<V>(start: () => V) {
   }
 }
 
-export function historyStats(records: readonly unknown[], from?: string, to?: string): Stats {
+/** `excused` are the days a cheat meal excuses: the best streak steps over them. */
+export function historyStats(
+  records: readonly unknown[],
+  from?: string,
+  to?: string,
+  excused: ReadonlySet<string> = new Set(),
+): Stats {
   const { days, leftOut } = daysIn(records, from, to)
   const perfectDates = new Set(days.filter((d) => d.perfect).map((d) => d.date))
+  const joined = (date: string): boolean => {
+    let d = addDays(date, -1)
+    while (excused.has(d) && !perfectDates.has(d)) d = addDays(d, -1)
+    return perfectDates.has(d)
+  }
   let bestStreak = 0
   let run = 0
   for (const d of days) {
-    run = d.perfect ? (perfectDates.has(addDays(d.date, -1)) ? run + 1 : 1) : 0
+    if (d.perfect) run = joined(d.date) ? run + 1 : 1
+    else if (!excused.has(d.date)) run = 0
     bestStreak = Math.max(bestStreak, run)
   }
 

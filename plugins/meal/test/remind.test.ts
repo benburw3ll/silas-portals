@@ -65,6 +65,7 @@ describe('the meal master', () => {
       remindOptional: false,
       trainingAt: null,
       trainingAskAfter: null,
+      cheatDay: null,
     })
     expect(master.nudges?.map((n) => n.name)).toEqual(['meal.unticked', 'meal.training'])
     expect(master.nudges?.[1]).toMatchObject({

@@ -115,7 +115,7 @@ export const manifest = defineManifest({
         {
           name: 'meal_extras',
           kind: 'table',
-          about: 'The extra food the owner logged, off the plan: what, when and why',
+          about: 'The extra food and cheat meals the owner logged: what, when, why and calories',
           granularity: 'moment',
           class: 'health',
           readBy: [
@@ -123,6 +123,7 @@ export const manifest = defineManifest({
             'meal.today',
             'meal.add_extra',
             'meal.remove_extra',
+            'meal.mark_cheat',
             'meal.recent',
           ],
         },
@@ -156,6 +157,12 @@ export const manifest = defineManifest({
         .nullable()
         .default(null)
         .describe("From this time, food you log in chat asks if training isn't logged"),
+      // Food off the plan on this weekday is the cheat meal: recorded, and never a fail day.
+      cheatDay: z
+        .enum(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'])
+        .nullable()
+        .default(null)
+        .describe('Cheat meal day'),
     }),
     nudges: [
       // The text comes from the portal at send time (knows.nudgeText, #780): the foods and pins

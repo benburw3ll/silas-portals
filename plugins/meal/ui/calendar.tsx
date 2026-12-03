@@ -523,6 +523,57 @@ function TrainingRows({ training }: { training: Recent['training'] }) {
   )
 }
 
+/** Calories off the plan, week by week, beside the week's average weight; nothing with none. */
+function OffPlan({ weeks, unit }: { weeks: Recent['weeks']; unit: Unit }) {
+  if (weeks.every((w) => w.extraKcal + w.cheatKcal + w.unestimated === 0)) return null
+  const cell: CSSProperties = { ...muted, fontSize: 12, textAlign: 'right' }
+  return (
+    <section aria-label="Off the plan, by week" style={{ ...card, marginTop: 10 }}>
+      <div style={{ ...label, marginBottom: 6 }}>Off the plan, by week</div>
+      <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+        <thead>
+          <tr style={label}>
+            {['Week of', 'Extra', 'Cheat meal', 'Weight'].map((h, i) => (
+              <th
+                key={h}
+                scope="col"
+                style={{ fontWeight: 400, padding: '2px 0', textAlign: i === 0 ? 'left' : 'right' }}
+              >
+                {h}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {weeks.map((w) => (
+            <tr key={w.week}>
+              <th
+                scope="row"
+                style={{ fontWeight: 400, fontSize: 12, padding: '3px 0', textAlign: 'left' }}
+              >
+                {partsOf(w.week).month} {partsOf(w.week).dom}
+              </th>
+              <td style={cell}>
+                <Num>{w.extraKcal === 0 ? '–' : w.extraKcal}</Num>
+              </td>
+              <td style={cell}>
+                <Num>{w.cheatKcal === 0 ? '–' : w.cheatKcal}</Num>
+              </td>
+              <td style={cell}>
+                <Num>{w.avgWeight ?? '–'}</Num>
+                {w.avgWeight !== null && unit !== null && ` ${unit}`}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p style={{ ...label, margin: '6px 0 0' }}>
+        Estimated calories, and the week's average weight.
+      </p>
+    </section>
+  )
+}
+
 function Key({ swatch, children }: { swatch: CSSProperties; children: ReactNode }) {
   return (
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
@@ -610,6 +661,7 @@ export function History(props: { page?: boolean; date: string; onDate: (date: st
         ))}
       </div>
       <TrainingRows training={r.training} />
+      <OffPlan weeks={r.weeks} unit={r.weightUnit} />
       {!logged ? (
         <p style={{ ...muted, fontSize: 12, margin: '12px 2px 0' }}>
           No days logged yet. Each morning the day before lands here, and Silas reads the same
