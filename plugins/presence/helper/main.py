@@ -1,0 +1,730 @@
+"""The Find My helper (ADR-0084 decision 4, #1373).
+
+Presence starts it (plugins/presence/server/apple/process.ts) and speaks JSON lines with it:
+one request per line on stdin, `{"id": n, "op": ..., ...}`, and one answer per line on stdout,
+`{"id": n, "ok": true, "answer": {...}}` or `{"id": n, "ok": false, "error": "<kind>"}`. The
+answers' shapes and the error kinds are plugins/presence/server/apple/helper.ts's.
+
+- stdout carries protocol lines only: anything a library prints goes to stderr, and core drops
+  stderr unread. Logging is off, so nothing writes an Apple ID, a password, a code, a session, a
+  key, a name or a place there on purpose either.
+- It only reads the last location Apple already has. It never asks a device to locate itself,
+  play a sound, show a message or enter lost mode.
+- A session is opaque text this file makes and reads: the Apple ID and the library's own state,
+  never the password. The helper keeps nothing between runs: the cookie folder a library needs
+  is a fresh temp folder, deleted after the request and at exit. The one exception is a sign-in
+  waiting for its code (`pending`): pyicloud keeps that half-done sign-in in memory (a live
+  websocket to Apple and a prover's state), so it can't be rebuilt from text. It stays in this
+  process's memory for 10 minutes at most, without the password, keyed by `pending`.
+- With SILAS_FINDMY_OFFLINE=1 every socket is refused before a library is imported: `version`
+  and `selfTest` answer without the network (the build's check).
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+
+# Before anything else: stdout is the protocol's own, and a library that prints goes to stderr.
+_PROTOCOL = sys.stdout
+sys.stdout = sys.stderr
+for _stream in (sys.stdin, _PROTOCOL, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
+    except (AttributeError, ValueError):
+        pass
+# No keyring: nothing of the sign-in may land in Windows' credential store.
+os.environ["PYTHON_KEYRING_BACKEND"] = "keyring.backends.null.Keyring"
+
+_NETWORK_EVENTS = frozenset({
+    "socket.__new__",
+    "socket.connect",
+    "socket.getaddrinfo",
+    "socket.gethostbyname",
+    "socket.gethostbyaddr",
+})
+
+
+def _refuse_network(event: str, _args: tuple[object, ...]) -> None:
+    if event in _NETWORK_EVENTS:
+        raise OSError("The network is off for the Find My helper (SILAS_FINDMY_OFFLINE).")
+
+
+if os.environ.get("SILAS_FINDMY_OFFLINE") == "1":
+    # An audit hook can't be removed or gone around: every socket a library tries is refused.
+    sys.addaudithook(_refuse_network)
+
+import base64  # noqa: E402
+import binascii  # noqa: E402
+import json  # noqa: E402
+import logging  # noqa: E402
+import re  # noqa: E402
+import secrets  # noqa: E402
+import shutil  # noqa: E402
+import tempfile  # noqa: E402
+import time  # noqa: E402
+import warnings  # noqa: E402
+from dataclasses import dataclass, field  # noqa: E402
+from datetime import datetime, timezone  # noqa: E402
+from importlib import metadata  # noqa: E402
+from pathlib import Path  # noqa: E402
+from typing import Any  # noqa: E402
+
+logging.disable(logging.CRITICAL)
+warnings.simplefilter("ignore")
+
+HELPER_VERSION = "1.0.0"
+
+# FindMy.py 0.10.2 can't sign a new account in: its issue 286 is open and the fix (its PR 279)
+# isn't released (ADR-0084 decision 10). Until a release with the fix is pinned, the items'
+# sign-in answers `unsupported` before anything is sent to Apple. Everything below that uses
+# FindMy.py's account is written to its documented API and has never run against Apple.
+ITEMS_SIGN_IN = False
+
+# The items' sign-in also needs Apple's own libraries for the device identity ("anisette"),
+# staged by the build and pinned by hash (ADR-0084 decision 4), never fetched at run time and
+# never from someone else's server. No build stages them yet, so the items answer `unsupported`.
+ANISETTE_LIBS = Path(__file__).resolve().parent.parent / "anisette" / "libs.bin"
+
+PENDING_SECONDS = 600
+MAX_ITEMS = 64
+MAX_DEVICES = 200
+
+
+class Failure(Exception):
+    """A request's failure, as the one kind core may see."""
+
+    def __init__(self, kind: str) -> None:
+        super().__init__(kind)
+        self.kind = kind
+
+
+def _bad() -> Failure:
+    return Failure("bad-answer")
+
+
+# ---------------------------------------------------------------------------------------------
+# The libraries, imported on first use: a failed import answers null in `version`.
+
+_imported: dict[str, Any] = {}
+
+
+def _pyicloud() -> Any:
+    if "pyicloud" not in _imported:
+        import pyicloud  # noqa: PLC0415
+        from pyicloud import exceptions  # noqa: PLC0415
+
+        _imported["pyicloud"] = (pyicloud, exceptions)
+    return _imported["pyicloud"]
+
+
+def _findmy() -> Any:
+    if "findmy" not in _imported:
+        import findmy  # noqa: PLC0415
+
+        _imported["findmy"] = findmy
+    return _imported["findmy"]
+
+
+def _version_of(dist: str, load: Any) -> str | None:
+    try:
+        load()
+        return metadata.version(dist)[:40]
+    except Exception:  # noqa: BLE001 - any import failure means the library isn't usable
+        return None
+
+
+# ---------------------------------------------------------------------------------------------
+# Opaque text: a session, or a sign-in waiting for its code.
+
+
+def _pack(value: dict[str, Any]) -> str:
+    text = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return base64.b64encode(text.encode("ascii")).decode("ascii")
+
+
+def _unpack(text: Any, kind: str) -> dict[str, Any]:
+    """Opaque text back to its value. Text that isn't one of this helper's can never be used:
+    it answers `apple-refused`, so core deletes it and asks for a new sign-in."""
+    if not isinstance(text, str) or not 0 < len(text) <= 400_000:
+        raise _bad()
+    try:
+        value = json.loads(base64.b64decode(text, validate=True))
+    except (binascii.Error, ValueError) as err:
+        raise Failure("apple-refused") from err
+    if not isinstance(value, dict) or value.get("v") != 1 or value.get("kind") != kind:
+        raise Failure("apple-refused")
+    return value
+
+
+_folders: set[str] = set()
+
+
+def _folder() -> str:
+    folder = tempfile.mkdtemp(prefix="silas-findmy-")
+    _folders.add(folder)
+    return folder
+
+
+def _remove(folder: str) -> None:
+    shutil.rmtree(folder, ignore_errors=True)
+    _folders.discard(folder)
+
+
+@dataclass
+class _Pending:
+    account: str
+    folder: str | None
+    expires: float
+    state: dict[str, Any] = field(default_factory=dict)
+
+
+_pending: dict[str, _Pending] = {}
+
+
+def _hold(account: str, folder: str | None, **state: Any) -> str:
+    ref = secrets.token_hex(16)
+    _pending[ref] = _Pending(account, folder, time.monotonic() + PENDING_SECONDS, dict(state))
+    return _pack({"v": 1, "kind": "pending", "account": account, "ref": ref})
+
+
+def _take(text: Any, account: str) -> _Pending:
+    """The sign-in `pending` names, taken out: a code is good for one attempt. One that is gone
+    (the helper restarted, or 10 minutes passed) answers `apple-refused`: sign in again."""
+    value = _unpack(text, "pending")
+    entry = _pending.pop(str(value.get("ref")), None)
+    if entry is None or entry.account != account or value.get("account") != account:
+        if entry is not None and entry.folder is not None:
+            _remove(entry.folder)
+        raise Failure("apple-refused")
+    return entry
+
+
+def _expire() -> None:
+    now = time.monotonic()
+    for ref, entry in list(_pending.items()):
+        if entry.expires <= now:
+            del _pending[ref]
+            if entry.folder is not None:
+                _remove(entry.folder)
+
+
+# ---------------------------------------------------------------------------------------------
+# What a failure was.
+
+
+def _causes(err: BaseException) -> list[BaseException]:
+    chain: list[BaseException] = []
+    cur: BaseException | None = err
+    while cur is not None and cur not in chain:
+        chain.append(cur)
+        cur = cur.__cause__
+    return chain
+
+
+def _codes(err: BaseException) -> list[int]:
+    codes: list[int] = []
+    for e in _causes(err):
+        for code in (getattr(e, "code", None), getattr(getattr(e, "response", None), "status_code", None)):
+            if isinstance(code, int) and not isinstance(code, bool):
+                codes.append(code)
+    return codes
+
+
+def _unreachable(err: BaseException) -> bool:
+    """No answer, an outage or a limit: never a refusal, whatever the library calls it."""
+    for e in _causes(err):
+        if isinstance(e, (OSError, TimeoutError)):
+            return True
+        if type(e).__name__ in {
+            "ConnectionError",
+            "Timeout",
+            "ReadTimeout",
+            "ConnectTimeout",
+            "PyiCloudConnectionException",
+            "ClientConnectionError",
+            "ServerTimeoutError",
+            "EmptyResponseError",
+        }:
+            return True
+    return any(code == 429 or code >= 500 for code in _codes(err))
+
+
+def _phone_kind(err: Exception) -> str:
+    if isinstance(err, Failure):
+        return err.kind
+    if _unreachable(err):
+        return "apple-failed"
+    try:
+        _, ex = _pyicloud()
+    except Exception:  # noqa: BLE001
+        return "unsupported"
+    if isinstance(err, ex.PyiCloudEndpointGoneException):
+        return "unsupported"
+    if isinstance(
+        err,
+        (
+            ex.PyiCloudFailedLoginException,
+            ex.PyiCloud2FARequiredException,
+            ex.PyiCloud2SARequiredException,
+            ex.PyiCloudAuthRequiredException,
+            ex.PyiCloudNoStoredPasswordAvailableException,
+        ),
+    ):
+        return "apple-refused"
+    if isinstance(err, ex.PyiCloudAPIResponseException) and any(
+        code in {401, 403, 421, 450} for code in _codes(err)
+    ):
+        return "apple-refused"
+    return "apple-failed"
+
+
+def _items_kind(err: Exception) -> str:
+    if isinstance(err, Failure):
+        return err.kind
+    if _unreachable(err):
+        return "apple-failed"
+    try:
+        fm = _findmy()
+    except Exception:  # noqa: BLE001
+        return "unsupported"
+    if isinstance(err, (fm.InvalidCredentialsError, fm.UnauthorizedError)):
+        return "apple-refused"
+    # A stored session without a password can't log in again by itself: sign in anew.
+    if isinstance(err, ValueError) and "password" in str(err):
+        return "apple-refused"
+    return "apple-failed"
+
+
+# ---------------------------------------------------------------------------------------------
+# Small checks on what core sent.
+
+
+def _text(req: dict[str, Any], key: str, low: int, high: int) -> str:
+    value = req.get(key)
+    if not isinstance(value, str) or not low <= len(value) <= high:
+        raise _bad()
+    return value
+
+
+def _account(req: dict[str, Any]) -> str:
+    value = req.get("account")
+    if value not in ("phone", "items"):
+        raise _bad()
+    return str(value)
+
+
+def _iso(dt: datetime) -> str:
+    return dt.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _when(value: Any) -> datetime:
+    if not isinstance(value, str):
+        raise _bad()
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as err:
+        raise _bad() from err
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+
+
+def _location(lat: Any, lon: Any, accuracy: Any, at: datetime | None) -> dict[str, Any] | None:
+    """A raw reading in the answer's shape, or None when any part of it doesn't hold."""
+    numbers = (int, float)
+    if at is None or not isinstance(lat, numbers) or not isinstance(lon, numbers):
+        return None
+    if isinstance(lat, bool) or isinstance(lon, bool):
+        return None
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return None
+    acc = accuracy if isinstance(accuracy, numbers) and not isinstance(accuracy, bool) else None
+    if acc is not None and not 0 <= acc <= 1_000_000:
+        acc = None
+    return {"lat": float(lat), "lon": float(lon), "accuracyM": acc, "at": _iso(at)}
+
+
+# ---------------------------------------------------------------------------------------------
+# The phone account: Find Devices, through pyicloud.
+
+
+def _stem(apple_id: str) -> str:
+    """pyicloud names its files after the Apple ID's word characters (session.py)."""
+    return "".join(c for c in apple_id if re.match(r"\w", c))
+
+
+def _phone_session(apple_id: str, folder: str) -> str:
+    """The session as text: the library's two files under neutral names. Sorted, so the same
+    state is the same text."""
+    base = Path(folder) / _stem(apple_id)
+    try:
+        data = json.loads(base.with_suffix(".session").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    try:
+        lines = base.with_suffix(".cookiejar").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        lines = []
+    head = [line for line in lines[:1] if line.startswith("#")]
+    cookies = "\n".join(head + sorted(line for line in lines[len(head) :] if line.strip()))
+    return _pack({"v": 1, "kind": "phone", "appleId": apple_id, "data": data, "cookies": cookies})
+
+
+def _phone_service(apple_id: str, password: str | None, folder: str) -> Any:
+    pyicloud, _ = _pyicloud()
+    return pyicloud.PyiCloudService(
+        apple_id,
+        password,
+        cookie_directory=folder,
+        with_family=True,
+        # No background refresh, and no refresh that asks a device to locate itself.
+        refresh_interval=None,
+        locate=False,
+        authenticate=False,
+    )
+
+
+def phone_sign_in(apple_id: str, password: str) -> dict[str, Any]:
+    folder = _folder()
+    held = False
+    try:
+        api = _phone_service(apple_id, password, folder)
+        api.authenticate()
+        if api.requires_2fa:
+            method = api.two_factor_delivery_method
+            if method == "security_key":
+                raise Failure("unsupported")
+            api._password_raw = None  # noqa: SLF001 - the code step never needs it again
+            pending = _hold("phone", folder, api=api, apple_id=apple_id)
+            held = True
+            return {
+                "status": "code_needed",
+                "pending": pending,
+                "sentTo": "sms" if method == "sms" else "device",
+            }
+        if api.requires_2sa or not api.is_trusted_session:
+            raise Failure("unsupported")
+        return {"status": "signed_in", "session": _phone_session(apple_id, folder)}
+    finally:
+        if not held:
+            _remove(folder)
+
+
+def phone_submit_code(pending: Any, code: str) -> dict[str, Any]:
+    entry = _take(pending, "phone")
+    try:
+        api = entry.state["api"]
+        if not api.validate_2fa_code(code):
+            raise Failure("apple-refused")
+        if not api.is_trusted_session:
+            api.trust_session()
+        if not api.is_trusted_session:
+            raise Failure("apple-refused")
+        assert entry.folder is not None
+        return {"session": _phone_session(entry.state["apple_id"], entry.folder)}
+    finally:
+        if entry.folder is not None:
+            _remove(entry.folder)
+
+
+def _device(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    device_id = raw.get("id")
+    if not isinstance(device_id, str) or not device_id:
+        return None
+    name = raw.get("name")
+    loc = raw.get("location")
+    location = None
+    if isinstance(loc, dict):
+        stamp = loc.get("timeStamp")
+        at = None
+        if isinstance(stamp, (int, float)) and not isinstance(stamp, bool) and stamp > 0:
+            try:
+                at = datetime.fromtimestamp(stamp / 1000, tz=timezone.utc)
+            except (OverflowError, OSError, ValueError):
+                at = None
+        location = _location(loc.get("latitude"), loc.get("longitude"), loc.get("horizontalAccuracy"), at)
+    return {
+        "id": device_id[:200],
+        "name": name[:1000] if isinstance(name, str) else "",
+        "location": location,
+    }
+
+
+def phone_devices(session: Any) -> dict[str, Any]:
+    state = _unpack(session, "phone")
+    apple_id = state.get("appleId")
+    data = state.get("data")
+    cookies = state.get("cookies")
+    if not isinstance(apple_id, str) or not isinstance(data, dict) or not isinstance(cookies, str):
+        raise Failure("apple-refused")
+    _, ex = _pyicloud()
+    folder = _folder()
+    try:
+        base = Path(folder) / _stem(apple_id)
+        base.with_suffix(".session").write_text(json.dumps(data), encoding="utf-8")
+        if cookies:
+            base.with_suffix(".cookiejar").write_text(cookies + "\n", encoding="utf-8")
+        api = _phone_service(apple_id, None, folder)
+        api.authenticate()
+        if api.requires_2fa or api.requires_2sa or not api.is_trusted_session:
+            raise Failure("apple-refused")
+        try:
+            manager = api.devices
+        except ex.PyiCloudNoDevicesException:
+            manager = None
+        devices: list[dict[str, Any]] = []
+        if manager is not None:
+            # Built without a monitor, it answers from its first fetch: reading never refreshes.
+            if not manager.is_alive:
+                raise Failure("unsupported")
+            for device in list(manager.devices.values())[:MAX_DEVICES]:
+                shaped = _device(getattr(device, "_content", None))
+                if shaped is not None:
+                    devices.append(shaped)
+        return {"session": _phone_session(apple_id, folder), "devices": devices}
+    finally:
+        _remove(folder)
+
+
+# ---------------------------------------------------------------------------------------------
+# The items account: the Find My network, through FindMy.py. Never run against Apple yet.
+
+
+def _anisette() -> Any:
+    if not ITEMS_SIGN_IN or not ANISETTE_LIBS.is_file():
+        raise Failure("unsupported")
+    return _findmy().LocalAnisetteProvider(libs_path=ANISETTE_LIBS)
+
+
+def _items_session(account: Any) -> str:
+    state = account.to_json()
+    state["account"]["password"] = None  # never kept: the session is the tokens alone
+    return _pack({"v": 1, "kind": "items", "state": state})
+
+
+def _close(account: Any) -> None:
+    try:
+        account._evt_loop.run_until_complete(account.close())  # noqa: SLF001
+    except Exception:  # noqa: BLE001 - closing is best effort
+        pass
+
+
+def items_sign_in(apple_id: str, password: str) -> dict[str, Any]:
+    fm = _findmy()
+    account = fm.AppleAccount(_anisette())
+    state = account.login(apple_id, password)
+    if state == fm.LoginState.REQUIRE_2FA:
+        methods = account.get_2fa_methods()
+        device = [m for m in methods if isinstance(m, fm.SyncTrustedDeviceSecondFactor)]
+        sms = [m for m in methods if isinstance(m, fm.SyncSmsSecondFactor)]
+        method = (device or sms or [None])[0]
+        if method is None:
+            _close(account)
+            raise Failure("unsupported")
+        method.request()
+        # FindMy.py logs in again with the password after the code: it stays for this sign-in.
+        pending = _hold("items", None, account=account, method=method)
+        return {"status": "code_needed", "pending": pending, "sentTo": "device" if device else "sms"}
+    try:
+        if state != fm.LoginState.LOGGED_IN:
+            raise Failure("apple-refused")
+        return {"status": "signed_in", "session": _items_session(account)}
+    finally:
+        _close(account)
+
+
+def items_submit_code(pending: Any, code: str) -> dict[str, Any]:
+    entry = _take(pending, "items")
+    fm = _findmy()
+    account = entry.state["account"]
+    try:
+        if entry.state["method"].submit(code) != fm.LoginState.LOGGED_IN:
+            raise Failure("apple-refused")
+        return {"session": _items_session(account)}
+    finally:
+        _close(account)
+
+
+def _b64(value: Any, low: int, high: int) -> bytes:
+    if not isinstance(value, str):
+        raise _bad()
+    try:
+        raw = base64.b64decode(value, validate=True)
+    except binascii.Error as err:
+        raise _bad() from err
+    if not low <= len(raw) <= high:
+        raise _bad()
+    return raw
+
+
+def accessory_from_key(key: Any) -> Any:
+    """One item's FindMyAccessory from its key material (contract.ts's ItemKey)."""
+    if not isinstance(key, dict):
+        raise _bad()
+    aligned_at = key.get("alignedAt")
+    aligned_index = key.get("alignedIndex")
+    return _findmy().FindMyAccessory(
+        master_key=_b64(key.get("privateKey"), 28, 28),
+        skn=_b64(key.get("sharedSecret"), 16, 64),
+        sks=_b64(key.get("secondarySharedSecret"), 16, 64),
+        paired_at=_when(key.get("pairedAt")),
+        name=None,
+        model=key.get("model") if isinstance(key.get("model"), str) else None,
+        identifier=key.get("identifier") if isinstance(key.get("identifier"), str) else None,
+        alignment_date=_when(aligned_at) if aligned_at is not None else None,
+        alignment_index=aligned_index if isinstance(aligned_index, int) else None,
+    )
+
+
+def _aligned(accessory: Any, key: dict[str, Any]) -> dict[str, Any] | None:
+    """Where the item's key index stands now, when the fetch moved it; None otherwise."""
+    state = accessory.to_json()
+    date, index = state.get("alignment_date"), state.get("alignment_index")
+    if not isinstance(date, str) or not isinstance(index, int) or not 0 <= index <= 10_000_000:
+        return None
+    at = _iso(datetime.fromisoformat(date))
+    if index == key.get("alignedIndex") and at == key.get("alignedAt"):
+        return None
+    return {"at": at, "index": index}
+
+
+def item_reports(session: Any, items: Any) -> dict[str, Any]:
+    if not isinstance(items, list) or len(items) > MAX_ITEMS:
+        raise _bad()
+    state = _unpack(session, "items").get("state")
+    if not isinstance(state, dict):
+        raise Failure("apple-refused")
+    fm = _findmy()
+    libs = _anisette()
+    account = fm.AppleAccount.from_json(state, anisette_libs_path=libs)
+    try:
+        reports: list[dict[str, Any]] = []
+        # One item at a time, never concurrently: the account that polls is the one Apple may lock.
+        for item in items:
+            if not isinstance(item, dict):
+                raise _bad()
+            item_id = item.get("id")
+            if not isinstance(item_id, str) or not 1 <= len(item_id) <= 64:
+                raise _bad()
+            key = item.get("key")
+            try:
+                accessory = accessory_from_key(key)
+            except (ValueError, TypeError):
+                # A key FindMy.py can't use (a shared secret of another length) has no report.
+                reports.append({"id": item_id, "report": None, "aligned": None})
+                continue
+            report = account.fetch_location(accessory)
+            location = None
+            if report is not None:
+                location = _location(
+                    report.latitude, report.longitude, report.horizontal_accuracy, report.timestamp
+                )
+            reports.append({"id": item_id, "report": location, "aligned": _aligned(accessory, key)})
+        return {"session": _items_session(account), "reports": reports}
+    finally:
+        _close(account)
+
+
+# ---------------------------------------------------------------------------------------------
+# version and selfTest: what the helper is made of, offline.
+
+
+def version() -> dict[str, Any]:
+    return {
+        "helper": HELPER_VERSION,
+        "python": ".".join(str(part) for part in sys.version_info[:3]),
+        "pyicloud": _version_of("pyicloud", _pyicloud),
+        "findmy": _version_of("FindMy", _findmy),
+        "canSignIn": {"phone": True, "items": ITEMS_SIGN_IN},
+    }
+
+
+def self_test() -> dict[str, Any]:
+    """Proves both libraries load and the items' key path works, with synthetic material only."""
+    _pyicloud()
+    key = {
+        "privateKey": base64.b64encode(bytes(range(1, 29))).decode("ascii"),
+        "sharedSecret": base64.b64encode(bytes([2]) * 32).decode("ascii"),
+        "secondarySharedSecret": base64.b64encode(bytes([3]) * 32).decode("ascii"),
+        "pairedAt": "2026-01-01T00:00:00.000Z",
+        "identifier": "00000000-0000-4000-8000-000000000001",
+        "model": None,
+        "alignedAt": None,
+        "alignedIndex": None,
+    }
+    accessory = accessory_from_key(key)
+    derived = accessory.keys_at(1)
+    if len(derived) != 3 or not all(len(k.hashed_adv_key_bytes) == 32 for k in derived):
+        raise Failure("unsupported")
+    return {"pyicloud": True, "findmy": True, "keysDerived": len(derived)}
+
+
+# ---------------------------------------------------------------------------------------------
+# The loop.
+
+
+def handle(req: dict[str, Any]) -> dict[str, Any]:
+    op = req.get("op")
+    if op == "version":
+        return version()
+    if op == "selfTest":
+        return self_test()
+    if op == "signIn":
+        account = _account(req)
+        apple_id = _text(req, "appleId", 3, 200)
+        password = _text(req, "password", 1, 200)
+        if account == "items":
+            if not ITEMS_SIGN_IN:
+                raise Failure("unsupported")
+            return items_sign_in(apple_id, password)
+        return phone_sign_in(apple_id, password)
+    if op == "submitCode":
+        account = _account(req)
+        code = _text(req, "code", 6, 6)
+        if not code.isascii() or not code.isdigit():
+            raise _bad()
+        if account == "items":
+            return items_submit_code(req.get("pending"), code)
+        return phone_submit_code(req.get("pending"), code)
+    if op == "devices":
+        return phone_devices(req.get("session"))
+    if op == "itemReports":
+        return item_reports(req.get("session"), req.get("items"))
+    raise _bad()
+
+
+def answer(line: str) -> dict[str, Any]:
+    try:
+        req = json.loads(line)
+    except ValueError:
+        return {"id": None, "ok": False, "error": "bad-answer"}
+    if not isinstance(req, dict) or not isinstance(req.get("id"), int):
+        return {"id": None, "ok": False, "error": "bad-answer"}
+    _expire()
+    try:
+        return {"id": req["id"], "ok": True, "answer": handle(req)}
+    except Exception as err:  # noqa: BLE001 - every failure answers its kind, and nothing else
+        items = req.get("op") == "itemReports" or req.get("account") == "items"
+        return {"id": req["id"], "ok": False, "error": (_items_kind if items else _phone_kind)(err)}
+
+
+def main() -> None:
+    try:
+        while True:
+            line = sys.stdin.readline()
+            if line == "":
+                break
+            if not line.strip():
+                continue
+            out = answer(line)
+            _PROTOCOL.write(json.dumps(out, separators=(",", ":"), ensure_ascii=True) + "\n")
+            _PROTOCOL.flush()
+    finally:
+        _pending.clear()
+        for folder in list(_folders):
+            _remove(folder)
+
+
+if __name__ == "__main__":
+    main()

@@ -6,8 +6,9 @@
 //          scene in the console, the only desktop (ADR-0039), with nothing to set first.
 //          `--portals <n>` adds n synthetic stand-in portals (#395), dev homes only.
 //   build  bundles core with the UI, builds the shell for release and puts a runnable copy in
-//          apps/desktop/dist/: SilasPortals.exe, core\ (the bundle, the UI inside it) and node.exe
-//          (this Node).
+//          apps/desktop/dist/: SilasPortals.exe, core\ (the bundle, the UI inside it), node.exe
+//          (this Node) and findmy\ (the Find My helper with its pinned Python, which must answer
+//          with the network off: scripts/findmy-stage.ts, ADR-0084).
 //          core\build.json says which commit it is (scripts/lib/build-stamp.ts), shell.json which
 //          shell (scripts/lib/shell-stamp.ts), and install.cmd installs it (docs/install.md).
 //   check  cargo fmt --check, clippy with warnings as errors, and the Rust tests (as CI does).
@@ -20,6 +21,7 @@ import { copyFile, cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'vite'
+import { stageFindMy } from './findmy-stage.ts'
 import { BUILD_FILE, gitIn, type BuildStamp } from './lib/build-stamp.ts'
 import { selftestReport } from './lib/selftest-report.ts'
 import { SHELL_FILE, shellStamp } from './lib/shell-stamp.ts'
@@ -114,6 +116,10 @@ switch (command) {
     await copyFile(join(targetDir, 'release', 'silas-portals.exe'), join(out, 'SilasPortals.exe'))
     await cp(join(repo, 'apps', 'core', 'dist'), join(out, 'core'), { recursive: true })
     await copyFile(process.execPath, join(out, 'node.exe'))
+    // The Find My helper beside core\, which finds it beside node.exe. Staging fails unless the
+    // staged helper answers `version` and `selfTest` with the network off.
+    const findmy = await stageFindMy(join(out, 'findmy'))
+    console.log(`Staged findmy\\ (${(findmy / 2 ** 20).toFixed(1)} MB).`)
     // The bundle step stamped core\ before anything was built; the staged folder carries it.
     const stamp = JSON.parse(await readFile(join(out, 'core', BUILD_FILE), 'utf8')) as BuildStamp
     // Which shell this is, so a change only in core\ installs without stopping it (#198).
@@ -128,7 +134,7 @@ switch (command) {
     // Written last, so a stage that has its launcher has everything else.
     await writeFile(join(out, 'install.cmd'), INSTALL_CMD)
     console.log(
-      `Built ${join(out, 'SilasPortals.exe')} (build ${stamp.id}), with core\\ and node.exe beside it.`,
+      `Built ${join(out, 'SilasPortals.exe')} (build ${stamp.id}), with core\\, node.exe and findmy\\ beside it.`,
     )
     console.log(`The owner installs it with:  & "${join(out, 'install.cmd')}"  (docs/install.md)`)
     break
