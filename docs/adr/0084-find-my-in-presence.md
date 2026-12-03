@@ -1,7 +1,7 @@
 # 0084. Find My in Presence: the Apple sign-ins, the helper and what is kept
 
 - Status: Accepted 2026-12-02 (the owner picked "Phone and items" that day: the hub may hold Apple sign-ins and run a Python helper that ships with the app; and ADR-0036's limits stand)
-- Date: 2026-12-03
+- Date: 2026-12-02
 - Deciders: Benny (owner), drafted by Claude
 - Builds on: [0036](0036-what-silas-may-sense.md) (the senses' rules, all kept), [0077](0077-consent-by-class.md) (the class), [0004](0004-secrets.md) and [0016](0016-plugin-secrets-callbacks-blobs.md) (secrets), [0059](0059-outside-content-is-data.md) (outside text). It amends none of them.
 - Records: #1372, the first issue of O45 "Find My: where the phone and the items are".
@@ -13,7 +13,7 @@ The owner wants Presence to know where their phone and their Find My items are, 
 - **Apple offers no Find My API.** Two unofficial routes exist, each kept working by one maintained Python project:
   - pyicloud reads iCloud's Find Devices, which lists an account's devices, and its family's, with each one's last location;
   - FindMy.py reads the Find My network, where an item's reports are encrypted to keys only the owner's account holds.
-- **Both sign-ins break.** They involve SRP, a two-factor code and, for the network, a Mac-like device identity ("anisette"). Apple changed them twice since 2026-10-12. On 2026-12-03 pyicloud 2026.11.2 signs in, and FindMy.py 0.10.2 can't sign a new account in: its issue 286 is open and the fix, its PR 279, is not released.
+- **Both sign-ins break.** They involve SRP, a two-factor code and, for the network, a Mac-like device identity ("anisette"). Apple changed them twice since 2026-10-12. On 2026-12-02 pyicloud 2026.11.2 signs in, and FindMy.py 0.10.2 can't sign a new account in: its issue 286 is open and the fix, its PR 279, is not released.
 - **ADR-0036 has no rule for either need.** It says how a sense keeps what it reads. It doesn't cover an outside account held on the hub, or a second language runtime shipped with the app.
 - **The hub PC has no Python.** Core runs on the stage's own `node.exe`, and `pnpm desktop build` stages everything the app runs.
 - **A TypeScript port** of the two sign-ins would be this repo's to fix every time Apple changes them.
@@ -32,7 +32,7 @@ The owner wants Presence to know where their phone and their Find My items are, 
 - `presence.apple-phone` and `presence.apple-items`: one session each, as the helper returned it. A session holds the Apple ID and Apple's cookies and tokens, never the password. It is saved with `ctx.secrets.rotate` the moment the helper returns a new state, and deleted on sign out and when Apple refuses it.
 - `presence.item-keys`: one JSON value, each item's id with its key material, replaced as a whole.
 - The password and the code are used for one attempt, held in memory for 10 minutes at most, and never stored.
-- A log line names the account kind and the outcome only. No Apple ID, password, code, session, key, device name or coordinate is ever in a log line, an error, an event or an answer.
+- A log line names the account kind and the outcome only. No Apple ID, password, code, session, key or coordinate is ever in a log line, an error, an event or an answer. A device's name is only in `presence.appleDevices`' answer to the owner and an item's label only in `presence.items`', and neither is ever in a log line or an event.
 
 **4. A helper that ships with the app does the Apple part.**
 
@@ -72,7 +72,7 @@ The owner wants Presence to know where their phone and their Find My items are, 
 - One request at a time per account.
 - A refused session is deleted and the account reads `reauth_needed`. Any other failure puts the portal in `failing` by its kind until an ask works.
 
-**10. When Apple or a library breaks, the fix is a pin.** A sign-in the pinned library can't do answers `unsupported` before anything is sent to Apple, and the body says so. On 2026-12-03 that is the items' sign-in: everything for the items is built and proved against a fake helper, and a FindMy.py release with its fix turns it on with a version bump.
+**10. When Apple or a library breaks, the fix is a pin.** A sign-in the pinned library can't do answers `unsupported` before anything is sent to Apple, and the body says so. On 2026-12-02 that is the items' sign-in: everything for the items is built and proved against a fake helper, and a FindMy.py release with its fix turns it on with a version bump.
 
 ## Consequences
 
