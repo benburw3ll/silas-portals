@@ -335,6 +335,37 @@ describe('the memory store (#151)', () => {
     ])
   })
 
+  it('a portal is checked only against its own declined suggestions, never one declined elsewhere', async () => {
+    const t = await testApp()
+    await t.masters.update(examplePlugin, { memory: true })
+    const payload = { text: 'Quux hums at noon', portal: 'example' }
+    const fromPortal = () =>
+      t.host.context('example', new AbortController().signal).proposals.propose({
+        kind: 'memory',
+        title: 'Remember the quux',
+        why: 'The example heard it three noons running',
+        payload,
+      })
+    // Silas files it and the owner declines it: the portal can't tell, and its own is filed.
+    const silas = await t.proposals.propose(
+      {
+        kind: 'memory',
+        from: 'silas',
+        portal: 'example',
+        title: 'Remember the quux',
+        why: 'The owner mentioned it in passing',
+        payload,
+      },
+      'silas',
+    )
+    await t.proposals.reject(silas.id, 'hub')
+    const own = await fromPortal()
+    expect(own.state).toBe('pending')
+    // Its own, once declined, is refused for it.
+    await t.proposals.reject(own.id, 'hub')
+    await expect(fromPortal()).rejects.toMatchObject({ code: 'declined_before' })
+  })
+
   it("takes a portal's suggested fact only under itself, while its memory is on", async () => {
     const t = await testApp()
     const propose = (portal: string) =>

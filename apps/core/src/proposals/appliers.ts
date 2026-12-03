@@ -170,7 +170,8 @@ export function automationKind(deps: {
  * applier never runs. The store's secret check is part of the schema, so text holding a stored
  * secret is refused at propose and at edit too, and never waits in the inbox or reaches a door.
  * A fact the owner declined is never suggested again (#1390): the same words, whatever their case
- * or spacing, under any portal.
+ * or spacing, under any portal. Silas is checked against every source's declines; a portal only
+ * against its own, so a refusal never tells it what the owner declined elsewhere.
  */
 export function memoryKind(store: Pick<MemoryStore, 'add' | 'secretIn'>): ProposalKindDef {
   return {

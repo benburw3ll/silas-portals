@@ -105,8 +105,9 @@ export interface ProposalKindDef {
   /**
    * Declined once, never filed again (#1390): what makes two of its checked payloads the same
    * suggestion. A new one from its source whose key equals a declined (`rejected`) one's of the
-   * same kind is refused with `declined_before`; the owner's own edit is not. Kinds without it
-   * may be suggested again.
+   * same kind is refused with `declined_before`: Silas's against every source's declines, a
+   * portal's against its own only, so a portal never learns what the owner declined elsewhere.
+   * The owner's own edit is not refused. Kinds without it may be suggested again.
    */
   declinedKey?: (payload: unknown) => string
 }
@@ -280,7 +281,9 @@ export class ProposalService {
         if (tx.pendingDuplicate(input.kind, payload)) throw new ProposalError('duplicate')
         if (
           keyOf !== undefined &&
-          tx.declined(input.kind).some((p) => keyOf(JSON.parse(p) as unknown) === key)
+          tx
+            .declined(input.kind, input.from === 'silas' ? null : input.from)
+            .some((p) => keyOf(JSON.parse(p) as unknown) === key)
         ) {
           throw new ProposalError('declined_before')
         }
