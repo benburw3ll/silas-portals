@@ -13,7 +13,7 @@ import {
   squash,
   type PluginContext,
 } from '@silas/sdk'
-import { and, asc, desc, eq, gte } from 'drizzle-orm'
+import { asc, desc, eq, gte } from 'drizzle-orm'
 import { randomUUIDv7 } from 'node:crypto'
 import { z } from 'zod'
 import {
