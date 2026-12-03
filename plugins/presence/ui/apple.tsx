@@ -68,8 +68,9 @@ const STATE_WORD: Record<AppleState, string> = {
 /** Why a sign-in step didn't work, in plain words. */
 export const FAILED: Record<SignInFailure | 'unreached', string> = {
   refused: 'Apple refused that Apple ID or password.',
-  bad_code: "Apple didn't take that code. Type it again.",
-  expired: 'That took too long, so the code expired. Start again with the password.',
+  bad_code: "That code wasn't right. Type it again.",
+  expired:
+    'That sign-in ended: it took too long, or too many codes were wrong. Start again with the Apple ID and password.',
   no_helper: "The Find My helper isn't in this build.",
   no_answer: "Apple didn't answer in time. Try again.",
   unsupported:
@@ -119,7 +120,11 @@ export function useAppleSteps() {
 }
 export type AppleSteps = ReturnType<typeof useAppleSteps>
 
-/** The sign-in's two steps: the Apple ID and password, then the code. */
+/**
+ * The sign-in's two steps: the Apple ID and password, then the code alone. The password leaves
+ * the form's state with the first step's answer, whatever it is, and the Apple ID once Apple
+ * asks for the code: the code step sends nothing but the code.
+ */
 function SignInForm(props: {
   account: AppleAccount
   offline: boolean
@@ -130,6 +135,7 @@ function SignInForm(props: {
   const [appleId, setAppleId] = useState('')
   const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
+  // Where Apple sent the code while the sign-in waits for it; null on the first step.
   const [sentTo, setSentTo] = useState<'device' | 'sms' | null>(null)
   const [failure, setFailure] = useState<SignInFailure | 'unreached' | null>(null)
   const [busy, setBusy] = useState(false)
@@ -147,45 +153,44 @@ function SignInForm(props: {
   async function send() {
     setBusy(true)
     setFailure(null)
+    const input = onCode
+      ? { account: props.account, code }
+      : { account: props.account, appleId, password }
     let out
     try {
-      out = await core.call(appleSignIn, {
-        account: props.account,
-        appleId,
-        password,
-        ...(onCode ? { code } : {}),
-      })
+      out = await core.call(appleSignIn, input)
     } catch {
-      setBusy(false)
+      out = null
+    }
+    setBusy(false)
+    if (!onCode) setPassword('')
+    if (out === null) {
       setFailure('unreached')
       return
     }
-    setBusy(false)
     if (out.status === 'signed_in') {
       forget()
       props.onSignedIn()
       return
     }
     if (out.status === 'code_needed') {
+      setAppleId('')
       setSentTo(out.sentTo)
       setCode('')
       return
     }
+    // A sign-in that ended starts over at the Apple ID and password. On the code step a wrong
+    // code, or no answer, keeps the step open for another code.
+    if (out.reason === 'expired') forget()
+    else if (onCode) setCode('')
     setFailure(out.reason)
-    // A refused password is typed again; a late code starts over; a wrong one is typed again.
-    if (out.reason === 'refused') setPassword('')
-    if (out.reason === 'expired') {
-      setPassword('')
-      setCode('')
-      setSentTo(null)
-    }
-    if (out.reason === 'bad_code') setCode('')
   }
 
   return (
     <form
       aria-label={`Sign in to Apple for the ${what}`}
       autoComplete="off"
+      aria-busy={busy}
       style={{ display: 'grid', gap: 6 }}
       onSubmit={(e) => {
         e.preventDefault()
@@ -205,6 +210,7 @@ function SignInForm(props: {
             autoComplete="off"
             inputMode="numeric"
             maxLength={6}
+            disabled={busy}
             style={field}
             value={code}
             onChange={(e) => {
@@ -222,6 +228,7 @@ function SignInForm(props: {
             spellCheck={false}
             inputMode="email"
             maxLength={200}
+            disabled={busy}
             style={field}
             value={appleId}
             onChange={(e) => {
@@ -234,6 +241,7 @@ function SignInForm(props: {
             type="password"
             autoComplete="off"
             maxLength={200}
+            disabled={busy}
             style={field}
             value={password}
             onChange={(e) => {
@@ -242,6 +250,12 @@ function SignInForm(props: {
           />
         </>
       )}
+      {busy ? (
+        // Apple can take a couple of minutes on a bad day: the step says so rather than look stuck.
+        <p role="status" style={{ ...line, margin: 0 }}>
+          Asking Apple. This can take a couple of minutes.
+        </p>
+      ) : null}
       {failure === null ? null : (
         <p role="alert" style={{ ...alertLine, margin: 0 }}>
           {FAILED[failure]}
@@ -252,6 +266,7 @@ function SignInForm(props: {
           {busy ? 'Asking Apple…' : onCode ? 'Send the code' : 'Sign in'}
         </Button>
         <Button
+          disabled={busy}
           onClick={() => {
             forget()
             props.onCancel()
@@ -325,7 +340,9 @@ function PhonePick(props: {
   return (
     <div style={{ display: 'grid', gap: 6 }}>
       {steps.devices.isPending ? (
-        <p style={{ ...line, margin: 0 }}>Asking Apple for the account&apos;s devices…</p>
+        <p role="status" style={{ ...line, margin: 0 }}>
+          Asking Apple for the account&apos;s devices. This can take a couple of minutes.
+        </p>
       ) : steps.devices.isError ? (
         <p role="alert" style={{ ...alertLine, margin: 0 }}>
           Apple didn&apos;t list the devices: {steps.devices.error.message}
@@ -359,7 +376,9 @@ function PhonePick(props: {
             Try again
           </Button>
         ) : null}
-        <Button onClick={steps.stopChoosing}>Close</Button>
+        <Button disabled={steps.devices.isPending} onClick={steps.stopChoosing}>
+          Close
+        </Button>
       </p>
     </div>
   )
@@ -538,7 +557,7 @@ export function AppleCard({ offline, steps }: { offline: boolean; steps: AppleSt
       {data === undefined ? (
         <p style={line}>Loading…</p>
       ) : !data.helper ? (
-        <p style={muted} data-testid="presence-no-helper">
+        <p style={line} data-testid="presence-no-helper">
           The Find My helper isn&apos;t in this build, so the phone and the items can&apos;t be read
           here.
         </p>

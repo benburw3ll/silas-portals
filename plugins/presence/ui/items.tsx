@@ -92,7 +92,7 @@ function Ago({ verb, at, now }: { verb: string; at: string; now: number }) {
 interface Step {
   text: string
   /** The one button, when the owner can take the step here. */
-  button?: { label: string; act: () => void }
+  button?: { label: string; act: () => void; busy?: boolean }
 }
 
 /** A step in place of a blank: what is missing, and the one button that does it. */
@@ -101,7 +101,7 @@ function StepLine({ step, offline, testId }: { step: Step; offline: boolean; tes
     <p data-testid={testId} style={{ ...row, margin: 0 }}>
       <span style={{ flex: 1, minWidth: 0 }}>{step.text}</span>
       {step.button === undefined ? null : (
-        <Button disabled={offline} onClick={step.button.act}>
+        <Button disabled={offline || step.button.busy === true} onClick={step.button.act}>
           {step.button.label}
         </Button>
       )}
@@ -131,7 +131,7 @@ function phoneStep(fm: FindMy, placeCount: number, steps: AppleSteps): Step | nu
   if (phone.deviceId === null) {
     return {
       text: 'Choose which device is the phone.',
-      button: { label: 'Choose the phone', act: steps.choosePhone },
+      button: { label: 'Choose the phone', act: steps.choosePhone, busy: steps.devices.isPending },
     }
   }
   if (placeCount === 0) {

@@ -145,7 +145,7 @@ Find My has two cards ([`docs/design/v1-screens.md`](../../docs/design/v1-screen
   - **Steps for blanks:** while the items' sign-in needs a new code, that step with one button stands in place of the list; with no item and no key, "Add items from your export".
 - **Add items** (`ui/add-items.tsx`), the Items card's fold: the exporter's zip or item plists are read in the body (`ui/export-file.ts`: 5 MB a file, 64 KB an entry, 400 entries, XML plists only). It lists the names found, ticked, and sends only the ticked items' names and keys to `presence.importItems`. The file is never sent or kept, and the keys leave the body once added or closed.
 - **Apple** (`ui/apple.tsx`), after Places: a row per sign-in, the phone's and the items', with its state.
-  - Off: Sign in, with the Apple ID and password, then the code, held only in the form.
+  - Off: Sign in, with the Apple ID and password, then the code alone: the password leaves the form with the first step's answer, and a sign-in that ended starts over.
   - Signed in: Sign out, which asks first. Under the phone, Choose the phone, which asks Apple for the devices on that press only, and the minutes between pulls; under the items, theirs.
   - New code needed: Sign in again.
   - It says when a sign-in waits on a fix to the pinned library, and when the build has no helper.
