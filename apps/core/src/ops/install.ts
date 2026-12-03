@@ -782,8 +782,9 @@ async function swapCore(
 
   const health = await waitHealthy(staged, opts, sys)
   if (health.ok) {
-    await clear(f.older, dir, sys)
+    // Said first: the clean-up may wait on files still in use (#1114).
     sys.say(`Healthy: ${health.detail}.`)
+    await clear(f.older, dir, sys)
     return 0
   }
   sys.say(`Not healthy after ${seconds(health.waitedMs)} s: ${health.detail}.`)
