@@ -92,6 +92,8 @@ What waits runs only on the owner's press, through the plugin host, with no AI:
 
 Apart from chat memory, `TurnHistory` in `assistant/turns.ts` keeps every turn whole (ADR-0065): the words, the answer as sent, what ran and was held (inputs as gists), and the owner's Run, Cancel or Save on what it held (#1200). It is never sent to Claude; `cli assistant turns` reads it. `TurnMarks` in `assistant/marks.ts` marks the turns that look wrong, with no AI (#1201): an answer that claims a change while no write ran or waits (`claim`), a failed write the answer doesn't mention (`failure`), a portal the answer named but the message didn't carry (`not-attached`), the owner's "no" or a near repeat within two minutes of the answer (`correction`, checked before the daily limit), and a finding saved under `RECENT_MS` after a turn (`finding`). A mark's detail is a word code made, never the owner's; a mark changes nothing and sends nothing. A Claude Code session reads them with `cli assistant marks --open`, keeps its own "read up to" cursor, and never closes one on the real home: `cli assistant marks done` is the owner's.
 
+**Long-term memory** (ADR-0076) is in `apps/core/src/memory/`: facts per portal that the owner sees and edits on the hub's Memory page, recalled into a turn. "Remember …" keeps one; a fact Silas notices by himself waits as a proposal for the owner's Approve.
+
 ## 8. What runs with no AI
 
 Much of what Silas seems to do is core's, on its own clock:
@@ -104,5 +106,4 @@ Much of what Silas seems to do is core's, on its own clock:
 
 ## 9. What Silas doesn't do yet
 
-- **Long-term memory** (#150 to #153, in O6): facts per portal that the owner sees and edits, recalled into a turn. Today "remember…" keeps nothing: a built-in rule (`REMEMBER` in `assistant/prompt.ts`) has Silas say memory is coming.
 - **Learning beyond proposals:** Silas learns nothing by himself. What he would change waits as a proposal for the owner's Approve; the trust offer and the quiet check are counts. Learning from nudges' outcomes, the timeline and a weekly review are O6's.
