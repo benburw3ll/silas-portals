@@ -1,7 +1,8 @@
 // Presence's widget (#508): home or away and since when, the pause switch, the owner's places
 // (#509), what is kept (counts and times from presence.kept, and the arrivals and departures, a
-// place's by its label from presence.places) and "Delete everything" behind a confirmation. No
-// device address or shared location is ever here: the portal's answers hold none.
+// place's by its label from presence.places) and "Delete everything" behind a confirmation. Find
+// My (O45): the Apple card (the two sign-ins, ./apple.tsx). No device address, shared location or
+// coordinate is ever here: the portal's answers hold none.
 import { useAction, useConnection, useOwner, useQuery } from '@silas/sdk/react'
 import {
   Button,
@@ -25,6 +26,7 @@ import {
   type Status,
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
+import { AppleCard, useAppleSteps } from './apple.tsx'
 import { PlacesCard } from './places.tsx'
 
 const line: CSSProperties = { margin: '0 0 8px', color: 'var(--wb-text-secondary)' }
@@ -81,6 +83,7 @@ export default function PresenceWidget() {
   const pause = useAction(setPaused, refresh)
   const wipe = useAction(forget, refresh)
   const [confirming, setConfirming] = useState(false)
+  const steps = useAppleSteps()
   // The latest change's failure only (#922): a line from an earlier one goes once a later
   // change, of any kind, has been made.
   const failed = [pause, wipe].reduce((a, b) => (b.submittedAt > a.submittedAt ? b : a)).error
@@ -156,6 +159,7 @@ export default function PresenceWidget() {
         </p>
       )}
       <PlacesCard offline={offline} />
+      <AppleCard offline={offline} steps={steps} />
       <Card title="What is kept">
         {held.data === undefined ? (
           <p style={line}>Loading…</p>

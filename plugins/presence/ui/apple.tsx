@@ -1,0 +1,568 @@
+// The Apple card (#1374, #1375, ADR-0084): one row per Apple sign-in, the phone's and the items',
+// each off, signed in or wanting a new code. Signing in takes the Apple ID and password, then the
+// six-digit code Apple sends; both live only in the form's own state for those two steps, go to
+// core in the call alone (never a query key, a log, storage or the URL) and are cleared once
+// signed in or abandoned. Under the phone, the device that is the phone (asked of Apple only on
+// the owner's press) and the minutes between pulls; under the items, their minutes. Nothing here
+// polls: it reads presence.findMy on open and on presence.updated.
+import { useAction, useCore, useQuery } from '@silas/sdk/react'
+import { Button, Card, Chip } from '@silas/ui'
+import { useState, type CSSProperties } from 'react'
+import {
+  appleDevices,
+  appleSignIn,
+  appleSignOut,
+  findMy,
+  setSettings,
+  status,
+  updated,
+  type AppleAccount,
+  type AppleState,
+  type FindMy,
+  type FindMyError,
+  type SignInFailure,
+} from '../contract.ts'
+
+export const line: CSSProperties = { margin: '0 0 8px', color: 'var(--wb-text-secondary)' }
+export const muted: CSSProperties = {
+  margin: '0 0 8px',
+  fontSize: 12,
+  color: 'var(--wb-text-muted)',
+}
+export const alertLine: CSSProperties = { ...line, color: 'var(--wb-tone-warn-to)' }
+export const row: CSSProperties = { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }
+export const field: CSSProperties = {
+  flex: 1,
+  minWidth: 0,
+  padding: '6px 10px',
+  border: '1px solid var(--wb-control-border)',
+  borderRadius: 'var(--wb-control-radius)',
+  background: 'var(--wb-control-bg)',
+  color: 'inherit',
+  font: 'inherit',
+}
+/** A quiet control (the shared Button, drawn plain): a row's Rename, Remove and Sign out. */
+export const quiet: CSSProperties = {
+  background: 'transparent',
+  borderColor: 'transparent',
+  padding: '2px 6px',
+  color: 'var(--wb-text-secondary)',
+}
+/** One account's or item's block, under a hairline from the one before it. */
+export const block: CSSProperties = {
+  display: 'grid',
+  gap: 6,
+  padding: '8px 0',
+  borderTop: '1px solid var(--wb-card-border)',
+}
+
+const ACCOUNT_NAME: Record<AppleAccount, string> = { phone: 'Phone', items: 'Items' }
+
+/** The state as one word on the row's chip; only a new code waiting on the owner has a tone. */
+const STATE_WORD: Record<AppleState, string> = {
+  off: 'Off',
+  signed_in: 'Signed in',
+  reauth_needed: 'New code needed',
+}
+
+/** Why a sign-in step didn't work, in plain words. */
+export const FAILED: Record<SignInFailure | 'unreached', string> = {
+  refused: 'Apple refused that Apple ID or password.',
+  bad_code: "Apple didn't take that code. Type it again.",
+  expired: 'That took too long, so the code expired. Start again with the password.',
+  no_helper: "The Find My helper isn't in this build.",
+  no_answer: "Apple didn't answer in time. Try again.",
+  unsupported:
+    "Signing in waits on a fix to the library that reads Find My: Apple changed how it's done.",
+  unreached: "That didn't reach the hub. Try again.",
+}
+
+/** What failed in the last pull or ask, in plain words. */
+const ERROR_WORDS: Record<FindMyError, string> = {
+  missing: "the Find My helper isn't there",
+  timeout: "Apple didn't answer in time",
+  exit: 'the Find My helper stopped',
+  'bad-answer': "Apple's answer didn't read",
+  'apple-failed': 'Apple answered with an error',
+  unsupported: "the library that reads Find My can't do it yet",
+}
+
+const PHONE_MINUTES = [5, 10, 15, 20, 30]
+const ITEMS_MINUTES = [15, 20, 30, 45, 60]
+
+/**
+ * What the Items card's steps open in the Apple card: one account's sign-in, or the phone's
+ * picker. The devices are asked of Apple only here, on the owner's press.
+ */
+export function useAppleSteps() {
+  const [signingIn, setSigningIn] = useState<AppleAccount | null>(null)
+  const [choosing, setChoosing] = useState(false)
+  const devices = useAction(appleDevices)
+  return {
+    signingIn,
+    signIn: (account: AppleAccount) => {
+      setSigningIn(account)
+    },
+    stopSigningIn: () => {
+      setSigningIn(null)
+    },
+    choosing,
+    choosePhone: () => {
+      setChoosing(true)
+      devices.mutate({})
+    },
+    stopChoosing: () => {
+      setChoosing(false)
+    },
+    devices,
+  }
+}
+export type AppleSteps = ReturnType<typeof useAppleSteps>
+
+/** The sign-in's two steps: the Apple ID and password, then the code. */
+function SignInForm(props: {
+  account: AppleAccount
+  offline: boolean
+  onSignedIn: () => void
+  onCancel: () => void
+}) {
+  const core = useCore()
+  const [appleId, setAppleId] = useState('')
+  const [password, setPassword] = useState('')
+  const [code, setCode] = useState('')
+  const [sentTo, setSentTo] = useState<'device' | 'sms' | null>(null)
+  const [failure, setFailure] = useState<SignInFailure | 'unreached' | null>(null)
+  const [busy, setBusy] = useState(false)
+  const onCode = sentTo !== null
+  const ready = onCode ? /^\d{6}$/.test(code) : appleId.trim().length >= 3 && password !== ''
+  const what = ACCOUNT_NAME[props.account].toLowerCase()
+
+  const forget = () => {
+    setAppleId('')
+    setPassword('')
+    setCode('')
+    setSentTo(null)
+  }
+
+  async function send() {
+    setBusy(true)
+    setFailure(null)
+    let out
+    try {
+      out = await core.call(appleSignIn, {
+        account: props.account,
+        appleId,
+        password,
+        ...(onCode ? { code } : {}),
+      })
+    } catch {
+      setBusy(false)
+      setFailure('unreached')
+      return
+    }
+    setBusy(false)
+    if (out.status === 'signed_in') {
+      forget()
+      props.onSignedIn()
+      return
+    }
+    if (out.status === 'code_needed') {
+      setSentTo(out.sentTo)
+      setCode('')
+      return
+    }
+    setFailure(out.reason)
+    // A refused password is typed again; a late code starts over; a wrong one is typed again.
+    if (out.reason === 'refused') setPassword('')
+    if (out.reason === 'expired') {
+      setPassword('')
+      setCode('')
+      setSentTo(null)
+    }
+    if (out.reason === 'bad_code') setCode('')
+  }
+
+  return (
+    <form
+      aria-label={`Sign in to Apple for the ${what}`}
+      autoComplete="off"
+      style={{ display: 'grid', gap: 6 }}
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (ready && !busy) void send()
+      }}
+    >
+      {onCode ? (
+        <>
+          <p style={{ ...line, margin: 0 }}>
+            Apple sent a six-digit code {sentTo === 'sms' ? 'by text' : 'to your devices'}.
+          </p>
+          <input
+            key="code"
+            aria-label="Code"
+            placeholder="Code"
+            autoFocus
+            autoComplete="off"
+            inputMode="numeric"
+            maxLength={6}
+            style={field}
+            value={code}
+            onChange={(e) => {
+              setCode(e.target.value.replace(/\D/g, ''))
+            }}
+          />
+        </>
+      ) : (
+        <>
+          <input
+            aria-label="Apple ID"
+            placeholder="Apple ID"
+            autoFocus
+            autoComplete="off"
+            spellCheck={false}
+            inputMode="email"
+            maxLength={200}
+            style={field}
+            value={appleId}
+            onChange={(e) => {
+              setAppleId(e.target.value)
+            }}
+          />
+          <input
+            aria-label="Password"
+            placeholder="Password"
+            type="password"
+            autoComplete="off"
+            maxLength={200}
+            style={field}
+            value={password}
+            onChange={(e) => {
+              setPassword(e.target.value)
+            }}
+          />
+        </>
+      )}
+      {failure === null ? null : (
+        <p role="alert" style={{ ...alertLine, margin: 0 }}>
+          {FAILED[failure]}
+        </p>
+      )}
+      <p style={{ ...row, margin: 0 }}>
+        <Button type="submit" disabled={!ready || busy || props.offline}>
+          {busy ? 'Asking Apple…' : onCode ? 'Send the code' : 'Sign in'}
+        </Button>
+        <Button
+          onClick={() => {
+            forget()
+            props.onCancel()
+          }}
+        >
+          Cancel
+        </Button>
+      </p>
+    </form>
+  )
+}
+
+/** A minutes picker: the contract's choices, and the saved value when it is another. */
+function Minutes(props: {
+  label: string
+  value: number
+  choices: readonly number[]
+  disabled: boolean
+  onSave: (minutes: number) => void
+}) {
+  const options = [...new Set([...props.choices, props.value])].sort((a, b) => a - b)
+  return (
+    <label style={{ ...row, margin: 0 }}>
+      <span style={{ flex: 1 }}>{props.label}</span>
+      <select
+        aria-label={props.label}
+        style={{ ...field, flex: '0 0 auto' }}
+        disabled={props.disabled}
+        value={String(props.value)}
+        onChange={(e) => {
+          props.onSave(Number(e.target.value))
+        }}
+      >
+        {options.map((m) => (
+          <option key={m} value={String(m)}>
+            {String(m)} min
+          </option>
+        ))}
+      </select>
+    </label>
+  )
+}
+
+/** Which device is the phone: asked of Apple on the owner's press, saved with setSettings. */
+function PhonePick(props: {
+  deviceId: string | null
+  steps: AppleSteps
+  offline: boolean
+  onSave: (deviceId: string) => void
+}) {
+  const { steps } = props
+  const listed = steps.devices.data?.devices
+  const picked = listed?.find((d) => d.id === props.deviceId)
+  if (!steps.choosing) {
+    return (
+      <p style={{ ...row, margin: 0 }}>
+        {/* A device's name is outside text (ADR-0059): shown as text, never followed. */}
+        <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
+          {props.deviceId === null
+            ? 'No phone chosen yet.'
+            : picked === undefined
+              ? 'A phone is chosen.'
+              : `The phone: ${picked.name === '' ? 'a device with no name' : picked.name}`}
+        </span>
+        <Button disabled={props.offline} onClick={steps.choosePhone}>
+          {props.deviceId === null ? 'Choose the phone' : 'Change'}
+        </Button>
+      </p>
+    )
+  }
+  return (
+    <div style={{ display: 'grid', gap: 6 }}>
+      {steps.devices.isPending ? (
+        <p style={{ ...line, margin: 0 }}>Asking Apple for the account&apos;s devices…</p>
+      ) : steps.devices.isError ? (
+        <p role="alert" style={{ ...alertLine, margin: 0 }}>
+          Apple didn&apos;t list the devices: {steps.devices.error.message}
+        </p>
+      ) : listed === undefined || listed.length === 0 ? (
+        <p style={{ ...line, margin: 0 }}>Apple lists no devices for this account.</p>
+      ) : (
+        <select
+          aria-label="The phone"
+          autoFocus
+          style={field}
+          disabled={props.offline}
+          value={picked === undefined ? '' : picked.id}
+          onChange={(e) => {
+            if (e.target.value !== '') props.onSave(e.target.value)
+          }}
+        >
+          <option value="" disabled>
+            Pick the phone
+          </option>
+          {listed.map((d) => (
+            <option key={d.id} value={d.id}>
+              {d.name === '' ? 'A device with no name' : d.name}
+            </option>
+          ))}
+        </select>
+      )}
+      <p style={{ ...row, margin: 0 }}>
+        {steps.devices.isError ? (
+          <Button disabled={props.offline} onClick={steps.choosePhone}>
+            Try again
+          </Button>
+        ) : null}
+        <Button onClick={steps.stopChoosing}>Close</Button>
+      </p>
+    </div>
+  )
+}
+
+function AccountRow(props: {
+  account: AppleAccount
+  data: FindMy
+  steps: AppleSteps
+  offline: boolean
+  onChanged: () => void
+}) {
+  const { account, data, steps, offline } = props
+  const view = data[account]
+  const what = ACCOUNT_NAME[account].toLowerCase()
+  const save = useAction(setSettings, { invalidates: [findMy, status] })
+  const signOut = useAction(appleSignOut, { invalidates: [findMy, status] })
+  const [confirming, setConfirming] = useState(false)
+  const failed = [save, signOut].reduce((a, b) => (b.submittedAt > a.submittedAt ? b : a)).error
+  const signingIn = steps.signingIn === account && view.canSignIn
+  // For the phone, a second account in Family Sharing first; for the items, never the main one.
+  const advice =
+    account === 'phone'
+      ? "Try a second Apple Account in your Family Sharing first: Find Devices lists the family's devices too."
+      : 'Use a second Apple Account for the items, never your main one.'
+
+  let body
+  if (signingIn) {
+    body = (
+      <SignInForm
+        account={account}
+        offline={offline}
+        onSignedIn={() => {
+          steps.stopSigningIn()
+          props.onChanged()
+        }}
+        onCancel={steps.stopSigningIn}
+      />
+    )
+  } else if (view.state === 'signed_in') {
+    body = confirming ? (
+      <div role="alertdialog" aria-label={`Sign out for the ${what}`} style={{ ...row }}>
+        <span style={{ flex: 1, minWidth: 0 }}>
+          Sign out for the {what}? Nothing is asked of Apple for it until you sign in again.
+        </span>
+        <Button
+          disabled={offline || signOut.isPending}
+          onClick={() => {
+            signOut.mutate(
+              { account },
+              {
+                onSettled: () => {
+                  setConfirming(false)
+                },
+              },
+            )
+          }}
+        >
+          Sign out
+        </Button>
+        <Button
+          autoFocus
+          onClick={() => {
+            setConfirming(false)
+          }}
+        >
+          Keep
+        </Button>
+      </div>
+    ) : (
+      <>
+        {account === 'phone' ? (
+          <PhonePick
+            deviceId={data.phone.deviceId}
+            steps={steps}
+            offline={offline}
+            onSave={(phoneDeviceId) => {
+              save.mutate({ phoneDeviceId }, { onSuccess: steps.stopChoosing })
+            }}
+          />
+        ) : null}
+        <Minutes
+          label={account === 'phone' ? 'Look for the phone every' : 'Ask for the items every'}
+          value={view.minutes}
+          choices={account === 'phone' ? PHONE_MINUTES : ITEMS_MINUTES}
+          disabled={offline || save.isPending}
+          onSave={(minutes) => {
+            save.mutate(
+              account === 'phone' ? { findMyMinutes: minutes } : { itemsMinutes: minutes },
+            )
+          }}
+        />
+        <p style={{ ...row, margin: 0, justifyContent: 'flex-end' }}>
+          <Button
+            style={quiet}
+            disabled={offline}
+            onClick={() => {
+              setConfirming(true)
+            }}
+          >
+            Sign out
+          </Button>
+        </p>
+      </>
+    )
+  } else if (!view.canSignIn) {
+    body = (
+      <p style={{ ...muted, margin: 0 }}>
+        {view.state === 'reauth_needed' ? 'Apple wants a new code. ' : null}
+        Signing in for the {what} waits on a fix to the library that reads Find My, after Apple
+        changed its sign-in.
+        {account === 'items' && data.phone.canSignIn ? ' The phone works.' : null}
+      </p>
+    )
+  } else {
+    body = (
+      <p style={{ ...row, margin: 0 }}>
+        <span style={{ flex: 1, minWidth: 0 }}>
+          {view.state === 'reauth_needed' ? 'Apple wants a new code.' : 'Not signed in.'}
+        </span>
+        <Button
+          disabled={offline}
+          onClick={() => {
+            steps.signIn(account)
+          }}
+        >
+          {view.state === 'reauth_needed' ? 'Sign in again' : 'Sign in'}
+        </Button>
+      </p>
+    )
+  }
+
+  return (
+    <section
+      aria-label={ACCOUNT_NAME[account]}
+      data-testid={`presence-apple-${account}`}
+      style={block}
+    >
+      <div style={row}>
+        <span style={{ flex: 1, color: 'var(--wb-text)' }}>{ACCOUNT_NAME[account]}</span>
+        <Chip {...(view.state === 'reauth_needed' ? { tone: 'warn' as const } : {})}>
+          {STATE_WORD[view.state]}
+        </Chip>
+      </div>
+      {body}
+      {view.state === 'signed_in' && view.error !== null ? (
+        <p style={{ ...muted, margin: 0 }}>
+          {account === 'phone'
+            ? "The last look for the phone didn't work"
+            : "The last ask for the items didn't work"}
+          : {ERROR_WORDS[view.error]}.
+        </p>
+      ) : null}
+      {account === 'items' || view.state !== 'signed_in' ? (
+        <p style={{ ...muted, margin: 0 }}>{advice}</p>
+      ) : null}
+      {failed === null ? null : (
+        <p role="alert" style={{ ...alertLine, margin: 0 }}>
+          That didn&apos;t work: {failed.message}
+        </p>
+      )}
+    </section>
+  )
+}
+
+export function AppleCard({ offline, steps }: { offline: boolean; steps: AppleSteps }) {
+  const read = useQuery(findMy, {}, { refreshOn: [updated] })
+  const now = useQuery(status, {}, { refreshOn: [updated] })
+  const data = read.data
+  const onChanged = () => {
+    void read.refetch()
+    void now.refetch()
+  }
+  return (
+    <Card title="Apple">
+      {data === undefined ? (
+        <p style={line}>Loading…</p>
+      ) : !data.helper ? (
+        <p style={muted} data-testid="presence-no-helper">
+          The Find My helper isn&apos;t in this build, so the phone and the items can&apos;t be read
+          here.
+        </p>
+      ) : (
+        <>
+          <p style={muted}>
+            Find My for the phone and the items: Presence only reads where Apple last saw them.
+          </p>
+          <AccountRow
+            account="phone"
+            data={data}
+            steps={steps}
+            offline={offline}
+            onChanged={onChanged}
+          />
+          <AccountRow
+            account="items"
+            data={data}
+            steps={steps}
+            offline={offline}
+            onChanged={onChanged}
+          />
+        </>
+      )}
+    </Card>
+  )
+}
