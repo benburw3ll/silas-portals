@@ -3,10 +3,12 @@ import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it, vi } from 'vitest'
 import { Hunt } from '../contract.ts'
+import type * as Money from '../server/money.ts'
 import type { HuntOutcome, HuntRequest } from '../server/types.ts'
 
-// The money, budget and habits modules are other lanes' work: plain stand-ins here.
-vi.mock('../server/money.ts', () => {
+// The money, budget and habits modules are other lanes' work: plain stand-ins here. What money.ts
+// has beyond them (an offer's empty O36 fields) is the real thing.
+vi.mock('../server/money.ts', async (importOriginal) => {
   const landed = (d: {
     price: { minor: number; currency: string }
     shipping: { minor: number } | null
@@ -25,7 +27,9 @@ vi.mock('../server/money.ts', () => {
           savings: { minor: b.price.minor - l.minor, currency: l.currency },
           pct: ((b.price.minor - l.minor) / b.price.minor) * 100,
         }
+  const real = await importOriginal<typeof Money>()
   return {
+    ...real,
     toMinor: (n: number) => Math.round(n * 100),
     formatMoney: (m: { minor: number }) => `$${(m.minor / 100).toFixed(2)}`,
     landed,
@@ -43,6 +47,7 @@ vi.mock('../server/money.ts', () => {
           const end = landed(d)
           const s = savings(baseline, end)
           return {
+            ...real.plainExtras(d.price, null),
             ...d,
             couponMinor: undefined,
             id: newId(),
@@ -64,7 +69,13 @@ vi.mock('../server/budget.ts', () => ({
   huntCeilingUsd: () => 0.05,
   budgetOf: (u: AiUsageStatus) => {
     const left = Math.max(0, u.caps.dailyUsd - u.today)
-    return { todayUsd: u.today, leftUsd: left, quickHuntsLeft: Math.floor(left / 0.05) }
+    return {
+      todayUsd: u.today,
+      leftUsd: left,
+      quickHuntsLeft: Math.floor(left / 0.05),
+      quickUsd: 0.05,
+      deepUsd: 0.23,
+    }
   },
   fits: (u: AiUsageStatus, usd: number) =>
     u.today + usd <= u.caps.dailyUsd
@@ -81,6 +92,8 @@ vi.mock('../server/staples.ts', () => ({
   forgetItem: vi.fn(),
   dueForHunt: () => Promise.resolve([]),
   relearn: () => Promise.resolve(0),
+  sameProductItem: () => Promise.resolve(null),
+  backfillSizes: () => Promise.resolve(0),
 }))
 
 const { dealsPlugin } = await import('../server/index.ts')
@@ -122,6 +135,7 @@ const outcome: HuntOutcome = {
   product: null,
   searches: 3,
   costUsd: 0.01,
+  checks: { coupons: true, pages: 1 },
 }
 
 function setup(opts: { usage?: Partial<AiUsageStatus>; runHunt?: () => Promise<HuntOutcome> }) {
@@ -174,6 +188,11 @@ describe('deals hunts', () => {
       offers: [],
     })
     expect(out.note).toMatch(/by message/)
+    // Only what the quick plan runs (#1167).
+    expect(out.note).toContain(
+      "It searches other stores, coupons and generic versions, then opens the top 3 finds' own pages to confirm price, size and stock.",
+    )
+    expect(hunt.checks).toEqual({ coupons: false, pages: 0, amazon: 'none' })
     expect(fake.emitted.map((e) => e.topic)).toEqual(['deals.updated'])
     expect(fake.asked).toEqual([])
   })
@@ -194,6 +213,8 @@ describe('deals hunts', () => {
     expect(done.offers[0]?.landed).toEqual({ minor: 999, currency: 'USD' })
     expect(done.best?.store).toBe('Store A')
     expect(done.searches).toBe(3)
+    // What it ran is kept with it (#1167).
+    expect(done.checks).toEqual({ coupons: true, pages: 1, amazon: 'none' })
 
     const doneEvent = fake.emitted.find((e) => e.topic === 'deals.huntDone')
     expect(doneEvent?.payload).toMatchObject({ huntId: queued.id, offers: 2, found: true })
@@ -201,7 +222,8 @@ describe('deals hunts', () => {
     expect(sent).toHaveLength(1)
     expect(sent[0]?.key).toBe(queued.id)
     expect(sent[0]?.message.text).toContain('Store A')
-    expect(sent[0]?.message.buttons?.[0]?.map((b) => b.id)).toEqual(['watch', 'deeper'])
+    // Watch it is the body's now (#1171): All finds and Search deeper.
+    expect(sent[0]?.message.buttons?.[0]?.map((b) => b.id)).toEqual(['all', 'deeper'])
   })
 
   it('over the budget, a hunt waits and the owner is told once', async () => {

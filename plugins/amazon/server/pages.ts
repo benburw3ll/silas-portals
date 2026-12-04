@@ -170,6 +170,61 @@ export const SELECTORS = {
     '#nav-global-location-popover-link',
     '#contextualIngressPt',
   ],
+  // The coupon, Subscribe & Save and the sizes (#1163), written the same way: from Amazon's
+  // well-known public product page, no real page saved, so every one is unverified on a real page
+  // (fixtures/pages/product-kibble.html pins them). Each has a second reading from the page's
+  // visible words in productColumns (product-page.ts), so a renamed block doesn't lose the field.
+  // The product's own columns, the only place those word readings look: never the carousels of
+  // other products below them. The seller's own words (the name, "About this item", the overview
+  // and the description) leave the tree before them, so a seller's text can't pose as a coupon.
+  productColumns: ['div#centerCol', 'div#desktop_buybox', 'div#buybox'],
+  productSellerText: [
+    'span#productTitle',
+    'a#bylineInfo',
+    'div#feature-bullets',
+    'div#productOverview_feature_div',
+    'div#productDescription',
+  ],
+  // The clip coupon under the price ("Apply $2.00 coupon", "Save 15% with coupon"): the promotion
+  // line, the coupon's own badge row, and its checkbox's label. A block counts only when its words
+  // say "coupon" (or "voucher", as the UK store says).
+  productCoupon: [
+    'div#promoPriceBlockMessage_feature_div',
+    'div#couponBadgeRegularVpc',
+    'label[id^=couponText]',
+  ],
+  // Subscribe & Save's row in the buy box ("Subscribe & Save: $23.74 … Save 5%"), counted only when
+  // its words say "subscribe". Its price is the row's first price that isn't struck.
+  productSubscribe: ['div#snsAccordionRowMiddle', 'div#sns-base-price'],
+  // The size picker: the inline swatches (one `li` per size, its ASIN in `data-asin`), the older
+  // swatches (`li#size_name_<n>`, the ASIN in `data-defaultasin` or `data-dp-url`) and the
+  // dropdown (`option`s valued "<n>,<ASIN>"). Its choices are found by those attributes, with no
+  // class; then a choice's name box, its price box, and the marks of the size the page shows.
+  productSizes: [
+    'div#inline-twister-expander-content-size_name',
+    'div#variation_size_name',
+    'select#native_dropdown_selected_size_name',
+  ],
+  productSizeOption: [
+    '[data-asin]',
+    '[data-defaultasin]',
+    '[data-dp-url]',
+    'li[id^=size_name_]',
+    'option',
+  ],
+  productSizeLabel: [
+    'span.swatch-title-text-display',
+    'div.twisterTextDiv',
+    'span.swatch-title-text',
+  ],
+  productSizePrice: 'p.twisterSwatchPrice',
+  productSizeChosen: [
+    '[data-initiallyselected=true]',
+    '.a-button-selected',
+    '.swatchSelect',
+    '.dropdownSelect',
+    'option[selected]',
+  ],
   // Buy Again: one grid cell per product (`gridCell-<ASIN>`); the hidden skeleton template and
   // the recommendation tiles above the grid have no such id. Only the first batch is drawn on
   // the server; the rest load by script, so a fetch reads what the page held.
@@ -550,7 +605,7 @@ const unitsOf = (root: Element, selectors: readonly string[], most: number): Ele
  * `ingressAsin`, `asin` or `asins` query value (the first of a list).
  */
 const DP = /\/(?:dp|gp\/product|gp\/aw\/d)\/([A-Za-z0-9]{10})(?=[/?#]|$)/
-function asinFromHref(href: string | null): string | null {
+export function asinFromHref(href: string | null): string | null {
   if (href === null) return null
   const cut = href.slice(0, 2000)
   const m = DP.exec(cut)

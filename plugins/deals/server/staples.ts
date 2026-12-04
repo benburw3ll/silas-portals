@@ -8,6 +8,7 @@ import {
   desc,
   eq,
   inArray,
+  isNotNull,
   isNull,
   lt,
   notInArray,
@@ -18,8 +19,10 @@ import {
 import type { BatchItem } from 'drizzle-orm/batch'
 import { randomUUIDv7 } from 'node:crypto'
 import { ItemSource, type Item, type Money } from '../contract.ts'
-import { hunts, items, purchases } from './schema.ts'
-import type { PurchaseInput } from './types.ts'
+import { storeKey } from './links.ts'
+import { sizeOf } from './money.ts'
+import { amazonPrices, hunts, items, purchases } from './schema.ts'
+import type { OwnFind, PurchaseInput } from './types.ts'
 
 type Batch = [BatchItem<'sqlite'>, ...BatchItem<'sqlite'>[]]
 type ItemRow = typeof items.$inferSelect
@@ -151,6 +154,17 @@ export const cadence = (boughtAts: readonly string[]): number | null => {
 
 const words = (key: string): Set<string> => new Set(key.split(' ').filter((w) => w !== ''))
 
+/**
+ * Two keys that start with different words, neither of them in the other name, such as
+ * "zorbo kibble" and "example kibble": two brands of a thing, never one item (#1162). "organic
+ * oat milk" and "oat milk" are not.
+ */
+const twoBrands = (a: string, b: string): boolean => {
+  const [first = ''] = a.split(' ')
+  const [other = ''] = b.split(' ')
+  return first !== other && !words(b).has(first) && !words(a).has(other)
+}
+
 function jaccard(a: Set<string>, b: Set<string>): number {
   if (a.size === 0 || b.size === 0) return 0
   let both = 0
@@ -254,6 +268,7 @@ async function matchRow(
     .from(items)
   let best: { id: string; score: number; bought: number } | null = null
   for (const row of all) {
+    if (twoBrands(key, row.key)) continue
     const score = jaccard(want, words(row.key))
     if (score < MATCH) continue
     if (best === null || score > best.score || (score === best.score && row.bought > best.bought))
@@ -363,6 +378,8 @@ export const notePurchase = async (p: PurchaseInput, ctx: PluginContext): Promis
       source: p.source,
       ref,
       receiptId: blank(p.receiptId),
+      coupon: blank(p.coupon),
+      huntId: blank(p.huntId),
       createdAt: iso,
       updatedAt: iso,
     }),
@@ -372,10 +389,144 @@ export const notePurchase = async (p: PurchaseInput, ctx: PluginContext): Promis
   return toItem(row)
 }
 
+/**
+ * The items the owner buys at a store, by its matching key, with a last price and a cadence: what
+ * might fill an order to its free-delivery minimum (#1170).
+ */
+export const boughtAt = async (store: string, ctx: PluginContext): Promise<Item[]> => {
+  const key = storeKey(store)
+  if (key === '') return []
+  const rows = await ctx.db
+    .select()
+    .from(items)
+    .where(and(isNotNull(items.store), isNotNull(items.lastPriceMinor), isNotNull(items.everyDays)))
+  return rows.filter((r) => storeKey(r.store ?? '') === key).map(toItem)
+}
+
+/** An item's Amazon product id, or null. */
+export const asinOfItem = async (itemId: string, ctx: PluginContext): Promise<string | null> => {
+  const [row] = await ctx.db
+    .select({ asin: items.asin })
+    .from(items)
+    .where(eq(items.id, itemId))
+    .limit(1)
+  return row?.asin ?? null
+}
+
+/** The most of the owner's own finds a hunt is told. */
+const MAX_OWN_FINDS = 3
+
+/**
+ * The owner's own finds for an item, newest first (#1169): what they told Silas they bought, used
+ * a coupon on, or bought after a hunt. A plain import of an order is what they pay, not a find.
+ */
+export const ownFinds = async (itemId: string, ctx: PluginContext): Promise<OwnFind[]> => {
+  const rows = await ctx.db
+    .select()
+    .from(purchases)
+    .where(
+      and(
+        eq(purchases.itemId, itemId),
+        or(eq(purchases.source, 'chat'), isNotNull(purchases.coupon), isNotNull(purchases.huntId)),
+      ),
+    )
+    .orderBy(desc(purchases.boughtAt))
+    .limit(MAX_OWN_FINDS)
+  return rows.map((r) => ({
+    store: r.store,
+    price:
+      r.priceMinor === null || r.currency === null
+        ? null
+        : { minor: r.priceMinor, currency: r.currency },
+    coupon: r.coupon,
+    day: r.day,
+  }))
+}
+
 /** The item that matches a name best, or null. */
 export const findItem = async (name: string, ctx: PluginContext): Promise<Item | null> => {
   const row = await matchRow(name, null, ctx)
   return row === null ? null : toItem(row)
+}
+
+/** Words of a container, which say nothing about which product it holds. */
+const PACKAGING = new Set([
+  'bag',
+  'box',
+  'bottle',
+  'jar',
+  'pouch',
+  'tub',
+  'can',
+  'carton',
+  'container',
+  'tube',
+])
+
+/** A name's product words, in order: its key without the container's words. */
+const productWords = (name: string): string[] =>
+  itemKey(name)
+    .split(' ')
+    .filter((w) => w !== '' && !PACKAGING.has(w))
+
+const allIn = (some: ReadonlySet<string>, all: ReadonlySet<string>): boolean =>
+  [...some].every((w) => all.has(w))
+
+/**
+ * Whether a hunt's words name the same product as an item, in any size (#1162): the same brand
+ * (the item's when known, else the first word of its name, which the hunt's words must start
+ * with) and one's product words all among the other's. Plain words, never a guess across brands.
+ */
+export const sameProduct = (
+  query: string,
+  item: { name: string; brand: string | null },
+): boolean => {
+  const q = productWords(query)
+  const named = productWords(item.name)
+  const brand = item.brand === null ? null : productWords(item.brand)
+  if (q.length < 2 || named.length === 0) return false
+  if (brand === null) {
+    if (q[0] !== named[0]) return false
+  } else if (brand.length === 0 || !brand.every((w) => q.includes(w))) return false
+  const asked = new Set(q)
+  const known = new Set([...(brand ?? []), ...named])
+  return known.size >= 2 && (allIn(asked, known) || allIn(known, asked))
+}
+
+/**
+ * The item the owner buys that a hunt's words name in any size, watched or not: the one bought
+ * most, then last, or null. Its size is read from its name when it has none yet.
+ */
+export const sameProductItem = async (query: string, ctx: PluginContext): Promise<Item | null> => {
+  const rows = await ctx.db
+    .select({ id: items.id, name: items.name, brand: items.brand })
+    .from(items)
+    .orderBy(desc(items.bought), desc(items.lastBoughtAt), asc(items.createdAt))
+  const hit = rows.find((r) => sameProduct(query, r))
+  const row = hit === undefined ? undefined : await rowById(hit.id, ctx)
+  if (row === undefined) return null
+  const item = toItem(row)
+  return { ...item, size: item.size ?? sizeOf(item.name) }
+}
+
+/**
+ * Fills in the size of items saved without one from their name ("Example Kibble, 5 lb Bag"),
+ * once (#1162): an item whose name gives none stays without. Answers how many it filled.
+ */
+export const backfillSizes = async (ctx: PluginContext): Promise<number> => {
+  const iso = ctx.now().toISOString()
+  const rows = await ctx.db
+    .select({ id: items.id, name: items.name })
+    .from(items)
+    .where(isNull(items.size))
+  const writes: BatchItem<'sqlite'>[] = []
+  for (const row of rows) {
+    const size = sizeOf(row.name)
+    if (size === null) continue
+    writes.push(ctx.db.update(items).set({ size, updatedAt: iso }).where(eq(items.id, row.id)))
+  }
+  if (writes.length > 0) await ctx.db.batch(writes as Batch)
+  return writes.length
 }
 
 /** One item by id, or null. */
@@ -457,11 +608,12 @@ export const itemCounts = async (
   return { items: row?.items ?? 0, watching: row?.watching ?? 0 }
 }
 
-/** Forgets an item and its purchases. */
+/** Forgets an item, its purchases and its Amazon prices by day. */
 export const forgetItem = async (id: string, ctx: PluginContext): Promise<boolean> => {
   const iso = ctx.now().toISOString()
-  const [, , gone] = await ctx.db.batch([
+  const [, , , gone] = await ctx.db.batch([
     ctx.db.delete(purchases).where(eq(purchases.itemId, id)),
+    ctx.db.delete(amazonPrices).where(eq(amazonPrices.itemId, id)),
     ctx.db.update(hunts).set({ itemId: null, updatedAt: iso }).where(eq(hunts.itemId, id)),
     ctx.db.delete(items).where(eq(items.id, id)).returning({ id: items.id }),
   ])
@@ -573,6 +725,7 @@ export const dropPurchase = async (
             ),
           ),
         ctx.db.update(hunts).set({ itemId: null, updatedAt: iso }).where(eq(hunts.itemId, itemId)),
+        ctx.db.delete(amazonPrices).where(eq(amazonPrices.itemId, itemId)),
         ctx.db.delete(items).where(eq(items.id, itemId)),
       )
       continue

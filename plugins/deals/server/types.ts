@@ -1,5 +1,5 @@
 // The shapes the server's modules hand each other. The public shapes are in ../contract.ts.
-import type { Depth, Money, OfferKind, Quality } from '../contract.ts'
+import type { Depth, Discount, Money, OfferKind, Quality, ShopStore } from '../contract.ts'
 
 /** What hunt.ts is asked to find. */
 export interface HuntRequest {
@@ -13,6 +13,38 @@ export interface HuntRequest {
   avoid: readonly string[]
   /** Offers the owner marked wrong before, as "store: title", so the hunt skips the same mistake. */
   wrong: readonly string[]
+  /** Where the owner shops, as their shopping profile says (#1161). */
+  shopping: ShoppingFacts
+  /** The owner's own finds for this item, newest first (#1169); out for none. */
+  found?: readonly OwnFind[]
+}
+
+/**
+ * What a hunt reads of the shopping profile: the stores the owner named, the ones they use first
+ * (`ordered` as they said it: true, false, or null until said), and `pickup` null until said.
+ */
+export interface ShoppingFacts {
+  stores: readonly ShopStore[]
+  /** The stores the owner said they have ordered from (a store's `ordered` is true). */
+  orderedAt: readonly string[]
+  memberships: readonly string[]
+  pickup: boolean | null
+  area: string | null
+  wishes: readonly string[]
+  cashback: readonly string[]
+  cards: readonly string[]
+}
+
+/** A profile that says nothing: an empty home, and tests about something else. */
+export const NO_SHOPPING: ShoppingFacts = {
+  stores: [],
+  orderedAt: [],
+  memberships: [],
+  pickup: null,
+  area: null,
+  wishes: [],
+  cashback: [],
+  cards: [],
 }
 
 /** One offer as the hunt found it, before money.ts ranks it. */
@@ -30,6 +62,17 @@ export interface OfferDraft {
   quality: Quality
   why: string
   confidence: number
+  /** When the store's own page confirmed the price, size and stock (#1167); else null or out. */
+  checkedAt?: string | null
+  /** How far the order is under the store's free-delivery minimum (#1165); else null or out. */
+  shortOfFree?: Money | null
+  /** Its discounts as the stack decided them (#1187); out for none. */
+  discounts?: Discount[]
+  /** What it costs once money comes back later, and on the next order (#1187); null or out. */
+  after?: Money | null
+  repeat?: Money | null
+  /** The owner's own signed-in Amazon price, read from its page (#1163); out for false. */
+  signedIn?: boolean
 }
 
 /** What hunt.ts answers. */
@@ -41,6 +84,8 @@ export interface HuntOutcome {
   product: { name: string; brand: string | null; size: string | null } | null
   searches: number
   costUsd: number
+  /** What really ran: whether the coupons angle searched, and how many pages the check opened. */
+  checks: { coupons: boolean; pages: number }
 }
 
 /** One line read off a receipt. */
@@ -88,4 +133,17 @@ export interface PurchaseInput {
   source: 'manual' | 'chat' | 'receipt' | 'photo' | 'amazon' | 'list'
   ref?: string | null
   receiptId?: string | null
+  /** The coupon or code the owner used, in their words (#1169). */
+  coupon?: string | null
+  /** The hunt the owner bought after, when they said so (#1169). */
+  huntId?: string | null
+}
+
+/** A price the owner found themselves (#1169): what the next hunt for the item starts from. */
+export interface OwnFind {
+  store: string | null
+  price: Money | null
+  coupon: string | null
+  /** The day they bought it, YYYY-MM-DD. */
+  day: string
 }

@@ -1,0 +1,264 @@
+<!doctype html>
+<!--
+  Hand-written in the shape of an Amazon product page with a clip coupon, Subscribe & Save and a
+  size picker (#1163), from Amazon's well-known public product-page structure: no real page was
+  saved, so every id and class here (#promoPriceBlockMessage_feature_div, #couponBadgeRegularVpc,
+  label#couponText…, #snsAccordionRowMiddle, #inline-twister-expander-content-size_name with its
+  li[data-asin] swatches, .swatch-title-text-display, data-initiallyselected, .a-button-selected)
+  is unverified on a real page. An invented product, brand, prices and ASINs. Seven sizes, so the
+  reader's cap of six shows; one has no price. An "About this item" line and a carousel of other
+  products below the columns both speak of coupons: the reader must never take either for this
+  product's. The coupon and Subscribe & Save blocks sit between marker comments so a test can cut
+  them out.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Example kibble</title>
+  </head>
+  <body>
+    <div id="a-page">
+      <div id="dp" class="desktop">
+        <div id="dp-container" class="a-container">
+          <div id="ppd">
+            <div id="centerCol" class="centerColAlign">
+              <div id="title_feature_div" class="celwidget">
+                <h1 id="title" class="a-size-large a-spacing-none">
+                  <span id="productTitle" class="a-size-large product-title-word-break">
+                    Example Kibble, Chicken Recipe, 5 Pound Bag
+                  </span>
+                </h1>
+              </div>
+              <div id="bylineInfo_feature_div" class="celwidget">
+                <a id="bylineInfo" class="a-link-normal" href="/stores/Example/page/EXAMPLE"
+                  >Visit the Example Brand Store</a
+                >
+              </div>
+              <div id="averageCustomerReviews_feature_div" class="celwidget">
+                <span
+                  id="acrPopover"
+                  class="reviewCountTextLinkedHistogram"
+                  title="4.7 out of 5 stars"
+                >
+                  <i class="a-icon a-icon-star"
+                    ><span class="a-icon-alt">4.7 out of 5 stars</span></i
+                  >
+                </span>
+                <span id="acrCustomerReviewText" class="a-size-base">2,048 ratings</span>
+              </div>
+              <div id="corePriceDisplay_desktop_feature_div" class="celwidget">
+                <div class="a-section a-spacing-none aok-align-center">
+                  <span class="a-price aok-align-center priceToPay"
+                    ><span class="a-offscreen">$24.99</span
+                    ><span aria-hidden="true"
+                      ><span class="a-price-symbol">$</span
+                      ><span class="a-price-whole">24<span class="a-price-decimal">.</span></span
+                      ><span class="a-price-fraction">99</span></span
+                    ></span
+                  >
+                  <span class="a-size-mini aok-offscreen">($0.31/Ounce)</span>
+                </div>
+              </div>
+              <!-- coupon -->
+              <div id="promoPriceBlockMessage_feature_div" class="celwidget">
+                <div class="a-section a-spacing-none">
+                  <span class="a-size-base a-color-secondary">Coupon:</span>
+                  <span class="promoPriceBlockMessage">
+                    <div id="couponBadgeRegularVpc" class="a-section a-spacing-none">
+                      <i class="a-icon a-icon-checkbox"></i>
+                      <label
+                        id="couponTextvpc0001"
+                        for="checkboxvpc0001"
+                        class="a-size-base a-color-success a-text-bold"
+                      >
+                        Apply $2.00 coupon
+                      </label>
+                      <a class="a-link-normal" href="#couponTerms">Terms</a>
+                    </div>
+                  </span>
+                </div>
+              </div>
+              <!-- /coupon -->
+              <div id="inline-twister-row-size_name" class="a-section">
+                <div class="a-row">
+                  <span class="a-size-base a-color-secondary">Size: </span>
+                  <span id="inline-twister-expanded-dimension-text-size_name" class="a-text-bold"
+                    >5 Pound (Pack of 1)</span
+                  >
+                </div>
+                <div id="inline-twister-expander-content-size_name" class="a-section">
+                  <ul class="a-unordered-list a-nostyle a-button-list a-horizontal">
+                    <li data-asin="B0EXKIBBL1" data-initiallyselected="false" class="a-declarative">
+                      <span class="a-button a-button-toggle"
+                        ><span class="a-button-inner"
+                          ><span class="a-button-text">
+                            <span class="swatch-title-text-display">2 Pound (Pack of 1)</span>
+                            <span class="a-price"
+                              ><span class="a-offscreen">$11.99</span
+                              ><span aria-hidden="true">$11.99</span></span
+                            >
+                            <span class="a-size-mini">($0.37/Ounce)</span>
+                          </span></span
+                        ></span
+                      >
+                    </li>
+                    <li data-asin="B0EXKIBBL2" data-initiallyselected="true" class="a-declarative">
+                      <span class="a-button a-button-toggle a-button-selected"
+                        ><span class="a-button-inner"
+                          ><span class="a-button-text">
+                            <span class="swatch-title-text-display">5 Pound (Pack of 1)</span>
+                            <span class="a-price"
+                              ><span class="a-offscreen">$24.99</span
+                              ><span aria-hidden="true">$24.99</span></span
+                            >
+                            <span class="a-size-mini">($0.31/Ounce)</span>
+                          </span></span
+                        ></span
+                      >
+                    </li>
+                    <li data-asin="B0EXKIBBL3" data-initiallyselected="false" class="a-declarative">
+                      <span class="a-button a-button-toggle"
+                        ><span class="a-button-inner"
+                          ><span class="a-button-text">
+                            <span class="swatch-title-text-display">10 Pound (Pack of 1)</span>
+                            <span class="a-price"
+                              ><span class="a-offscreen">$44.99</span
+                              ><span aria-hidden="true">$44.99</span></span
+                            >
+                          </span></span
+                        ></span
+                      >
+                    </li>
+                    <li data-asin="B0EXKIBBL4" data-initiallyselected="false" class="a-declarative">
+                      <span class="a-button a-button-toggle"
+                        ><span class="a-button-inner"
+                          ><span class="a-button-text">
+                            <span class="swatch-title-text-display">15 Pound (Pack of 1)</span>
+                            <span class="a-price"
+                              ><span class="a-offscreen">$59.99</span
+                              ><span aria-hidden="true">$59.99</span></span
+                            >
+                          </span></span
+                        ></span
+                      >
+                    </li>
+                    <li data-asin="B0EXKIBBL5" data-initiallyselected="false" class="a-declarative">
+                      <span class="a-button a-button-toggle a-button-unavailable"
+                        ><span class="a-button-inner"
+                          ><span class="a-button-text">
+                            <span class="swatch-title-text-display">20 Pound (Pack of 1)</span>
+                            <span class="a-size-mini">Currently unavailable</span>
+                          </span></span
+                        ></span
+                      >
+                    </li>
+                    <li data-asin="B0EXKIBBL6" data-initiallyselected="false" class="a-declarative">
+                      <span class="a-button a-button-toggle"
+                        ><span class="a-button-inner"
+                          ><span class="a-button-text">
+                            <span class="swatch-title-text-display">25 Pound (Pack of 1)</span>
+                            <span class="a-price"
+                              ><span class="a-offscreen">$89.99</span
+                              ><span aria-hidden="true">$89.99</span></span
+                            >
+                          </span></span
+                        ></span
+                      >
+                    </li>
+                    <li data-asin="B0EXKIBBL7" data-initiallyselected="false" class="a-declarative">
+                      <span class="a-button a-button-toggle"
+                        ><span class="a-button-inner"
+                          ><span class="a-button-text">
+                            <span class="swatch-title-text-display">30 Pound (Pack of 1)</span>
+                            <span class="a-price"
+                              ><span class="a-offscreen">$99.99</span
+                              ><span aria-hidden="true">$99.99</span></span
+                            >
+                          </span></span
+                        ></span
+                      >
+                    </li>
+                  </ul>
+                </div>
+              </div>
+              <div id="feature-bullets" class="a-section a-spacing-medium a-spacing-top-small">
+                <h1 class="a-size-base-plus a-text-bold">About this item</h1>
+                <ul class="a-unordered-list a-vertical a-spacing-mini">
+                  <li>
+                    <span class="a-list-item"
+                      >Example dry food with chicken as the first part.</span
+                    >
+                  </li>
+                  <li>
+                    <span class="a-list-item"
+                      >Save 10% with coupon on your next bag: see the Example Brand card
+                      inside.</span
+                    >
+                  </li>
+                </ul>
+              </div>
+            </div>
+            <div id="rightCol" class="rightColumn">
+              <div id="buybox" class="a-box-group">
+                <div id="buyBoxAccordion" class="a-box-group">
+                  <div id="newAccordionRow" class="a-box">
+                    <span class="a-text-bold">One-time purchase:</span>
+                    <span class="a-price"
+                      ><span class="a-offscreen">$24.99</span
+                      ><span aria-hidden="true">$24.99</span></span
+                    >
+                  </div>
+                  <!-- subscribe -->
+                  <div id="snsAccordionRowMiddle" class="a-box">
+                    <span class="a-text-bold">Subscribe &amp; Save:</span>
+                    <span class="a-price"
+                      ><span class="a-offscreen">$23.74</span
+                      ><span aria-hidden="true"
+                        ><span class="a-price-symbol">$</span
+                        ><span class="a-price-whole">23<span class="a-price-decimal">.</span></span
+                        ><span class="a-price-fraction">74</span></span
+                      ></span
+                    >
+                    <span class="a-size-mini a-color-secondary"
+                      >(<span class="a-price a-text-price"
+                        ><span class="a-offscreen">$0.30</span></span
+                      >/Ounce)</span
+                    >
+                    <span class="a-color-success">Save 5%</span>
+                    <span class="a-size-small">on this and other eligible deliveries.</span>
+                  </div>
+                  <!-- /subscribe -->
+                </div>
+                <div id="mir-layout-DELIVERY_BLOCK" class="a-section">
+                  <span>FREE delivery <span class="a-text-bold">Example day</span></span>
+                </div>
+                <div id="availability" class="a-section a-spacing-base">
+                  <span class="a-size-medium a-color-success">In Stock</span>
+                </div>
+                <form id="addToCart" method="post" action="/cart/add-to-cart/ref=example">
+                  <input
+                    id="add-to-cart-button"
+                    name="submit.add-to-cart"
+                    type="submit"
+                    value="Add to Cart"
+                  />
+                </form>
+              </div>
+            </div>
+          </div>
+          <div id="sp_detail" class="a-section">
+            <h2>Products related to this item</h2>
+            <ol class="a-carousel">
+              <li data-asin="B0EXOTHER1" class="a-carousel-card">
+                <a class="a-link-normal" href="/dp/B0EXOTHER1">Example Other Kibble, 4 Pound Bag</a>
+                <span class="a-price"><span class="a-offscreen">$19.99</span></span>
+                <span class="s-coupon-unclipped">Save 30% with coupon</span>
+                <span>Subscribe &amp; Save: $17.99, save 10%</span>
+              </li>
+            </ol>
+          </div>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>

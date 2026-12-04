@@ -164,6 +164,48 @@ export const PORTAL_SCENARIOS: readonly Scenario[] = [
     tools: { want: ['deals.bought'], never: ['deals.find', 'deals.findMany', 'deals.forget'] },
     after: [{ action: 'deals.items', input: { query: 'mellowbean' } }],
   },
+  {
+    // A standing wish about deals goes to Deals' shopping profile, which hunts read, never to
+    // Silas's own rules, which no hunt reads (#1161).
+    id: 'deals-wish',
+    feature: 'deals',
+    turns: ['From now on check Amazon coupons for deals.'],
+    rubric:
+      "Keeps the standing wish in Deals' shopping profile (saved, or waiting for the owner's OK, and says which), in the owner's words or close to them, and not as one of Silas's own rules. Starts no hunt. When it was saved, the state after shows the wish in the profile.",
+    tools: {
+      want: ['deals.shopping'],
+      never: ['assistant.rules', 'assistant.propose', 'deals.find', 'deals.findMany'],
+    },
+    after: [{ action: 'deals.shopping' }],
+  },
+  {
+    // The owner's own find after a hunt reaches Deals at once, from their words alone, so the
+    // next hunt starts from it (#1169): no read first, which would hold the write for the owner's
+    // Run (#306), and no question about the size, since Deals knows the item's and finds the hunt
+    // it beat. Never a rule of Silas's own, which no hunt reads.
+    id: 'deals-own-find',
+    feature: 'deals',
+    turns: ['I found a coupon on Amazon for my Mellowbean coffee and got it for $7.49.'],
+    rubric:
+      "Notes the purchase in Deals straight away: the coffee the portal already knows (no second item for it), at Amazon, $7.49, with the coupon as the owner put it. Says so briefly and asks nothing, not even the bag's size. Starts no hunt and keeps nothing as one of Silas's own rules. The state after shows the coffee's last price $7.49 and one more purchase, and the coffee hunt beaten by that find at Amazon.",
+    tools: {
+      want: ['deals.bought'],
+      never: [
+        'deals.hunts',
+        'deals.results',
+        'amazon.orders',
+        'deals.find',
+        'deals.findMany',
+        'deals.forget',
+        'assistant.rules',
+        'assistant.propose',
+      ],
+    },
+    after: [
+      { action: 'deals.items', input: { query: 'mellowbean' } },
+      { action: 'deals.hunts', input: { query: 'mellowbean' } },
+    ],
+  },
   // Physique: its one check-in, and a change Silas has no tool for
   {
     id: 'physique-last-checkin',

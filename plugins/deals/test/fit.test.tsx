@@ -10,8 +10,17 @@ import { WidgetPageContext, type WidgetPage } from '@silas/ui'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { createElement } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { items, overview, results, type Hunt, type Item, type Offer } from '../contract.ts'
+import {
+  items,
+  overview,
+  results,
+  shopping,
+  type Hunt,
+  type Item,
+  type Offer,
+} from '../contract.ts'
 import Widget from '../ui/index.tsx'
+import { BUDGET_PLANS, HUNT_EXTRAS, OFFER_EXTRAS } from './defaults.ts'
 
 afterEach(() => {
   cleanup()
@@ -46,6 +55,7 @@ const offer = (id: string, over: Partial<Offer> = {}): Offer => ({
   why: `Same pods in a bigger pouch; check ${BARE} still applies at checkout.`,
   confidence: 80,
   seenAt: AT,
+  ...OFFER_EXTRAS,
   ...over,
 })
 
@@ -66,6 +76,7 @@ const hunt = (id: string, query: string, over: Partial<Hunt> = {}): Hunt => ({
   error: null,
   createdAt: AT,
   finishedAt: AT,
+  ...HUNT_EXTRAS,
   ...over,
 })
 
@@ -93,6 +104,14 @@ const recent = [
   hunt('h1', LONG),
   hunt('h2', LINK, { status: 'waiting', best: null, offers: [], summary: null }),
   hunt('h3', BARE, { status: 'failed', best: null, offers: [], error: `No price for ${BARE}` }),
+  // A hunt answered by code, its winner's store a checked link.
+  hunt('h4', LONG, {
+    best: offer('o1', { checkedAt: AT }),
+    answer: [
+      { kind: 'winner', text: `${STORE}: $24.99 for ${LONG}`, tone: 'plain' },
+      { kind: 'stack', text: `${BARE} at checkout`, tone: 'good' },
+    ],
+  }),
 ]
 
 function show(page: WidgetPage) {
@@ -102,10 +121,35 @@ function show(page: WidgetPage) {
     watching: 2,
     queued: 1,
     recent,
-    budget: { todayUsd: 0.04, leftUsd: 0.46, quickHuntsLeft: 9 },
+    budget: { todayUsd: 0.04, leftUsd: 0.46, quickHuntsLeft: 9, ...BUDGET_PLANS },
   }))
   core.handle(items, () => ({ items: [item('i1', LONG), item('i2', BARE, { amazonNow: null })] }))
   core.handle(results, () => ({ hunt: recent[0] ?? null }))
+  core.handle(shopping, () => ({
+    shopping: {
+      stores: [
+        {
+          name: STORE,
+          shops: true,
+          ordered: false,
+          freeDeliveryMin: usd(3500),
+          delivery: null,
+          pickup: true,
+          right: 3,
+          wrong: 1,
+          beaten: 0,
+        },
+      ],
+      memberships: [BARE],
+      pickup: true,
+      area: null,
+      wishes: [`never ${LONG}`],
+      cashback: [STORE],
+      cards: [],
+      saleWeeks: [{ name: STORE, from: '2026-07-08', to: '2026-07-11' }],
+    },
+    note: '',
+  }))
   const widget = createElement(WidgetPageContext.Provider, { value: page }, createElement(Widget))
   const client = core.client({ plugin: 'deals' })
   return render(createElement(CoreProvider, { client, children: widget }))
@@ -164,8 +208,12 @@ describe("Deals's body with long names (#1270)", () => {
       const { container } = show(page)
       await screen.findAllByTestId('offer')
       await screen.findByRole('list', { name: 'What I buy' })
-      fireEvent.click(screen.getByRole('button', { name: /^All offers/ }))
-      await screen.findByRole('list', { name: 'All offers' })
+      await screen.findByRole('list', { name: 'Wishes' })
+      fireEvent.click(screen.getByRole('button', { name: `Change ${STORE}` }))
+      const [all] = screen.getAllByRole('button', { name: /^All finds/ })
+      if (all === undefined) throw new Error('no All finds')
+      fireEvent.click(all)
+      await screen.findByRole('list', { name: 'All finds' })
       const body = container.querySelector<HTMLElement>('[data-testid="deals-cards"]')
       if (body === null) throw new Error('no cards')
 

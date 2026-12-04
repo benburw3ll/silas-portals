@@ -11,13 +11,21 @@ import { huntCeilingUsd } from '../server/budget.ts'
 import { dealsPlugin } from '../server/index.ts'
 import { findItem, notePurchase } from '../server/staples.ts'
 import { queueHunt, saveHunt, startHunt } from '../server/store.ts'
+import { OFFER_EXTRAS } from './defaults.ts'
 
 const T0 = Date.parse('2026-03-02T09:00:00.000Z')
 const DAY = 86_400_000
 const iso = (ms: number) => new Date(ms).toISOString()
 const plugin = dealsPlugin({
   runHunt: () =>
-    Promise.resolve({ summary: 'Two stores.', offers: [], product: null, searches: 1, costUsd: 0 }),
+    Promise.resolve({
+      summary: 'Two stores.',
+      offers: [],
+      product: null,
+      searches: 1,
+      costUsd: 0,
+      checks: { coupons: true, pages: 0 },
+    }),
   fitsHunt: () => Promise.resolve({ ok: true }),
 })
 
@@ -69,6 +77,7 @@ function offer(huntId: string, store: string, minor: number, seenAt: string): Of
     why: 'The same product.',
     confidence: 90,
     seenAt,
+    ...OFFER_EXTRAS,
   }
 }
 
@@ -108,7 +117,17 @@ async function seed() {
   )
   await startHunt(hunt.id, ctx)
   const found = offer(hunt.id, 'Store B', 299, iso(T0))
-  await saveHunt(hunt.id, { summary: 'One store.', searches: 1, costUsd: 0, offers: [found] }, ctx)
+  await saveHunt(
+    hunt.id,
+    {
+      summary: 'One store.',
+      searches: 1,
+      costUsd: 0,
+      offers: [found],
+      checks: { coupons: true, pages: 0, amazon: 'none' },
+    },
+    ctx,
+  )
 }
 
 beforeEach(() => {

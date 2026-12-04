@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Baseline } from '../contract.ts'
 import {
   bestOffer,
+  deliveryFor,
   formatMoney,
   landed,
   parseSize,
@@ -9,6 +10,7 @@ import {
   savings,
   toMinor,
   unitPrice,
+  yearlyOf,
 } from '../server/money.ts'
 import type { OfferDraft } from '../server/types.ts'
 
@@ -88,6 +90,25 @@ describe('landed cost and savings', () => {
     expect(unitPrice(usd(1600), '48 oz')).toMatchObject({ per: '100g', currency: 'USD' })
   })
 
+  it('gives a lower price per unit its saving per pack and per year at a 20-day cadence (#1162)', () => {
+    const baseline: Baseline = { price: usd(2500), store: 'Amazon', size: '5 lb' }
+    // 15 lb for 66.00 is 4.40 a pound against 5.00: 3.00 off each 5 lb, 12% less.
+    const [offer] = rankOffers(
+      'h1',
+      baseline,
+      [draft({ title: 'Example Kibble, 15 lb Bag', price: usd(6600), size: '15 lb' })],
+      '2026-03-04T10:00:00.000Z',
+      () => 'o1',
+      20,
+    )
+    expect(offer).toMatchObject({ savings: usd(300), savingsPct: 12, unitPrice: { per: '100g' } })
+    // 365 / 20 bags a year, each 3.00 less.
+    expect(offer?.yearly).toEqual(usd(5475))
+    // No cadence, or a size that can't be read: no yearly saving.
+    expect(yearlyOf(baseline, usd(6600), '15 lb', null)).toBeNull()
+    expect(yearlyOf(baseline, usd(6600), 'family size', 20)).toBeNull()
+  })
+
   it('compares pack prices only for the same product, and never across currencies', () => {
     const baseline: Baseline = { price: usd(1000), store: null, size: null }
     expect(savings(baseline, usd(900), null, 'coupon')?.pct).toBe(10)
@@ -148,5 +169,47 @@ describe('ranking', () => {
       newId,
     )
     expect(bestOffer(unsure)).toBeNull()
+  })
+
+  it('ranks an offer with unknown fees after a known total within 3% of its price, and above one it clearly beats (#1165)', () => {
+    const offers = rankOffers(
+      'h4',
+      { price: usd(599), store: null, size: '24 oz' },
+      [
+        draft({ title: 'platform, 2% under', store: 'Delivery Platform', price: usd(469) }),
+        draft({ title: 'store, known total', store: 'Store A', price: usd(479), shipping: usd(0) }),
+        draft({ title: 'platform, 6% under', store: 'Delivery Platform B', price: usd(449) }),
+      ],
+      at,
+      newId,
+    )
+    expect(offers.map((o) => [o.title, o.landedKnown])).toEqual([
+      ['platform, 6% under', false],
+      ['store, known total', true],
+      ['platform, 2% under', false],
+    ])
+  })
+})
+
+describe('delivery by the store’s rules (#1165)', () => {
+  const rule = { min: usd(3500), fee: usd(599), memberFree: false }
+
+  it('is free at or over the minimum, and the fee and how far under it below', () => {
+    expect(deliveryFor(usd(3500), null, rule)).toEqual({ shipping: usd(0), shortOfFree: null })
+    expect(deliveryFor(usd(3200), null, rule)).toEqual({
+      shipping: usd(599),
+      shortOfFree: usd(300),
+    })
+    // A minimum from the page, no fee known: delivery stays unknown, and so does the total.
+    expect(deliveryFor(usd(3000), null, { ...rule, min: usd(4900), fee: null })).toEqual({
+      shipping: null,
+      shortOfFree: usd(1900),
+    })
+    // A membership the owner holds makes it free; no rule leaves it as the find said.
+    expect(deliveryFor(usd(1000), null, { ...rule, memberFree: true }).shipping).toEqual(usd(0))
+    expect(deliveryFor(usd(1000), null, { min: null, fee: null, memberFree: false })).toEqual({
+      shipping: null,
+      shortOfFree: null,
+    })
   })
 })

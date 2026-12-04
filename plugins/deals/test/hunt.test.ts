@@ -1,9 +1,9 @@
 import { ActionError, type AiReply, type AiRequest } from '@silas/sdk'
 import { fakeContext } from '@silas/sdk/testing'
 import { describe, expect, it } from 'vitest'
-import { runHunt } from '../server/hunt.ts'
+import { readChecks, runHunt } from '../server/hunt.ts'
 import { landed } from '../server/money.ts'
-import type { HuntRequest } from '../server/types.ts'
+import { NO_SHOPPING, type HuntRequest } from '../server/types.ts'
 
 const request = (over: Partial<HuntRequest> = {}): HuntRequest => ({
   id: 'h1',
@@ -13,18 +13,26 @@ const request = (over: Partial<HuntRequest> = {}): HuntRequest => ({
   baseline: { price: { minor: 599, currency: 'USD' }, store: 'Shop A', size: '24 oz' },
   avoid: [],
   wrong: [],
+  shopping: NO_SHOPPING,
   ...over,
 })
 
-const searched = (): Partial<AiReply> => ({
-  text: 'FIND | same | Shop B | Example Oats 24 oz | 4.99 USD | 24 oz | free | none | https://shop-b.example/p/oats | same product',
-  usd: 0.02,
-  web: {
-    searches: 3,
-    fetches: 0,
-    sources: [{ url: 'https://www.shop-b.example/p/oats', title: 'Oats' }],
-  },
-})
+/** The page check's request: it opens pages and searches nothing (#1167). */
+const isCheck = (r: AiRequest): boolean => r.web?.maxSearches === 0
+
+/** An angle's search; the page check opens nothing unless a test says so. */
+const searched = (r?: AiRequest): Partial<AiReply> =>
+  r !== undefined && isCheck(r)
+    ? { text: '', usd: 0, web: { searches: 0, fetches: 0, sources: [] } }
+    : {
+        text: 'FIND | same | Shop B | Example Oats 24 oz | 4.99 USD | 24 oz | free | none | https://shop-b.example/p/oats | same product',
+        usd: 0.02,
+        web: {
+          searches: 3,
+          fetches: 0,
+          sources: [{ url: 'https://www.shop-b.example/p/oats', title: 'Oats' }],
+        },
+      }
 
 const found = (over: Record<string, unknown> = {}) => ({
   kind: 'same',
@@ -34,17 +42,32 @@ const found = (over: Record<string, unknown> = {}) => ({
   currency: 'usd',
   price: 4.99,
   shipping: 0,
+  freeShipMin: null,
+  freeShipWith: null,
   coupon: null,
-  couponOff: null,
-  couponPct: null,
-  couponMin: null,
-  couponCap: null,
-  couponFirstOrder: false,
+  discounts: [],
   priceIncludesCoupon: false,
   size: '24 oz',
   quality: 'same',
   why: 'The same oats for less.',
   confidence: 90,
+  ...over,
+})
+
+/** One discount as the structuring call writes it (#1187). */
+const disc = (over: Record<string, unknown> = {}) => ({
+  layer: 'store_code',
+  label: 'SAVE',
+  amount: null,
+  pct: null,
+  cap: null,
+  minOrder: null,
+  firstOrder: false,
+  newCustomer: false,
+  channel: 'online',
+  when: 'checkout',
+  expiresOn: null,
+  source: null,
   ...over,
 })
 
@@ -65,11 +88,13 @@ describe('runHunt', () => {
     })
     const out = await runHunt(request(), f.ctx)
 
-    const searches = f.asked.filter((r: AiRequest) => r.web !== undefined)
-    expect(searches).toHaveLength(2)
+    // Stores, coupons and generics, three searches each.
+    const searches = f.asked.filter((r: AiRequest) => r.web !== undefined && !isCheck(r))
+    expect(searches).toHaveLength(3)
     expect(searches[0]?.web?.maxSearches).toBe(3)
-    expect(out.searches).toBe(6)
-    expect(out.costUsd).toBeCloseTo(0.04)
+    expect(out.searches).toBe(9)
+    expect(out.costUsd).toBeCloseTo(0.06)
+    expect(out.checks).toEqual({ coupons: true, pages: 0 })
     expect(out.offers[0]).toMatchObject({
       store: 'Shop B',
       url: 'https://shop-b.example/p/oats',
@@ -78,6 +103,99 @@ describe('runHunt', () => {
       confidence: 90,
     })
     expect(out.product?.brand).toBe('Example')
+  })
+
+  /** Four finds at shops b to e, and each page check's line by the site it may open. */
+  const checking = (says: Record<string, { line: string; opened?: boolean }>) => {
+    const NOW = new Date('2026-03-04T10:00:00.000Z')
+    const shops = ['b', 'c', 'd', 'e'].map((s) => ({
+      url: `https://shop-${s}.example/p/oats`,
+      title: 'Oats',
+    }))
+    const f = fakeContext({
+      now: NOW,
+      reply: (r) => {
+        if (!isCheck(r)) return { ...searched(r), web: { searches: 3, fetches: 0, sources: shops } }
+        const site = r.web?.allowedDomains?.[0] ?? ''
+        const page = says[site]
+        const opened = page !== undefined && page.opened !== false
+        return {
+          text: page?.line ?? '',
+          usd: 0.002,
+          web: {
+            searches: 0,
+            fetches: opened ? 1 : 0,
+            sources: opened ? [{ url: `https://www.${site}/p/oats`, title: 'Oats' }] : [],
+          },
+        }
+      },
+      json: structured([
+        found(),
+        found({ store: 'Shop C', url: shops[1]?.url, price: 4.79 }),
+        found({ store: 'Shop D', url: shops[2]?.url, price: 4.59 }),
+        found({ store: 'Shop E', url: shops[3]?.url, price: 5.19 }),
+      ]),
+    })
+    return { f, at: NOW.toISOString() }
+  }
+
+  it("opens the top three finds' pages one call each: a page's price corrects its find, another product drops out, and the rest carry their checked time (#1167)", async () => {
+    // In the first ranking's order: Shop D, Shop C, Shop B. Shop E is fourth.
+    const { f, at } = checking({
+      'shop-d.example': { line: 'CHECK | 1 | 4.59 USD | 12 oz | yes | other' },
+      'shop-c.example': { line: 'CHECK | 1 | 5.29 USD | 24 oz | yes | same' },
+      'shop-b.example': { line: 'CHECK | 1 | 4.99 USD | 24 oz | yes | same' },
+    })
+    const out = await runHunt(request(), f.ctx)
+
+    const checks = f.asked.filter(isCheck)
+    expect(checks.map((r) => r.web)).toEqual(
+      ['shop-d.example', 'shop-c.example', 'shop-b.example'].map((site) => ({
+        maxSearches: 0,
+        maxFetches: 1,
+        allowedDomains: [site],
+      })),
+    )
+    expect(checks[0]).toMatchObject({ model: 'claude-haiku-5-5', maxTokens: 1500 })
+    expect(checks[0]?.messages[0]?.content).toContain('https://shop-d.example/p/oats')
+    expect(checks[0]?.messages[0]?.content).not.toContain('shop-c.example')
+    expect(out.offers.map((o) => [o.store, o.price.minor, o.checkedAt ?? null])).toEqual([
+      ['Shop B', 499, at],
+      ['Shop C', 529, at],
+      ['Shop E', 519, null],
+    ])
+    expect(out.checks).toEqual({ coupons: true, pages: 3 })
+    expect(out.costUsd).toBeCloseTo(0.06 + 0.006)
+    expect(out.summary).toMatch(/1 price changed, 1 find dropped out/)
+  })
+
+  it("stamps nothing from a page that never opened, a line for another find, or a price far from the search's (#1167)", async () => {
+    const { f } = checking({
+      // Shop D's page names another find's number: it can't speak for that one, nor for itself.
+      'shop-d.example': { line: 'CHECK | 2 | 1.99 USD | 24 oz | yes | same' },
+      // Shop C's reply has a line but no page opened.
+      'shop-c.example': { line: 'CHECK | 1 | 3.99 USD | 24 oz | yes | same', opened: false },
+      // Shop B's page gives a price under half of the search's.
+      'shop-b.example': { line: 'CHECK | 1 | 1.99 USD | 24 oz | yes | same' },
+    })
+    const out = await runHunt(request(), f.ctx)
+    expect(out.offers.map((o) => [o.store, o.price.minor, o.checkedAt ?? null])).toEqual([
+      ['Shop B', 499, null],
+      ['Shop C', 479, null],
+      ['Shop D', 459, null],
+      ['Shop E', 519, null],
+    ])
+    expect(out.checks.pages).toBe(2)
+  })
+
+  it('reads a page price with a comma for decimals or for thousands', () => {
+    const price = (p: string) => readChecks(`CHECK | 1 | ${p} | 24 oz | yes | same`).get(1)?.price
+    expect(price('12,99 EUR')).toBe(12.99)
+    expect(price('1,299 USD')).toBe(1299)
+    expect(price('1.299,00 EUR')).toBe(1299)
+    expect(price('1,299.00 USD')).toBe(1299)
+    expect(price('23.99 USD')).toBe(23.99)
+    expect(price('unknown')).toBeNull()
   })
 
   it('drops a link the searches never returned, and caps its confidence', async () => {
@@ -103,16 +221,27 @@ describe('runHunt', () => {
   })
 
   it.each([
-    ['an order under its minimum', { price: 32.28, couponOff: 20, couponMin: 49 }, 3228],
+    [
+      'an order under its minimum',
+      { price: 32.28, discounts: [disc({ amount: 20, minOrder: 49 })] },
+      3228,
+    ],
     [
       'a price that has it off already',
-      { price: 29.05, couponPct: 18, priceIncludesCoupon: true },
+      {
+        price: 29.05,
+        discounts: [disc({ layer: 'subscription_repeat', pct: 18 })],
+        priceIncludesCoupon: true,
+      },
       2905,
     ],
-    ['a percent, up to its cap', { price: 70, couponPct: 35, couponCap: 20 }, 5000],
+    ['a percent, up to its cap', { price: 70, discounts: [disc({ pct: 35, cap: 20 })] }, 5000],
     [
       'a first order only',
-      { price: 70, couponPct: 35, couponCap: 20, couponFirstOrder: true },
+      {
+        price: 70,
+        discounts: [disc({ layer: 'subscription_first', pct: 35, cap: 20, firstOrder: true })],
+      },
       7000,
     ],
   ])(
@@ -128,6 +257,97 @@ describe('runHunt', () => {
       expect(offer.coupon).toBe(
         `SAVE, with its terms${'priceIncludesCoupon' in over ? ' (already in the price)' : ''}`,
       )
+    },
+  )
+
+  it("fills delivery by the store's free-delivery minimum: free at or over it, under the minimum below (#1165)", async () => {
+    const usd = (minor: number) => ({ minor, currency: 'USD' })
+    const shopB = {
+      name: 'Shop B',
+      shops: true,
+      ordered: true,
+      freeDeliveryMin: usd(3500),
+      delivery: usd(599),
+      pickup: false,
+      right: 0,
+      wrong: 0,
+      beaten: 0,
+    }
+    const f = fakeContext({
+      reply: searched,
+      json: structured([
+        found({ title: 'Example Oats 6 pack', price: 35, shipping: null }),
+        found({ title: 'Example Oats 5 pack', price: 32, shipping: null }),
+        // A minimum only the page gave, at a store not in the profile: delivery stays unknown.
+        found({
+          store: 'Shop C',
+          title: 'Oats',
+          url: null,
+          price: 30,
+          shipping: null,
+          freeShipMin: 49,
+        }),
+        // Free with a membership the owner holds, as the notes say.
+        found({
+          store: 'Shop D',
+          title: 'Oats',
+          url: null,
+          shipping: null,
+          freeShipWith: 'a Shop D Pass',
+        }),
+      ]),
+    })
+    const req = request({
+      shopping: { ...NO_SHOPPING, stores: [shopB], memberships: ['Shop D Pass'] },
+    })
+    const out = await runHunt(req, f.ctx)
+    expect(out.offers.map((o) => [o.store, o.shipping, o.shortOfFree])).toEqual([
+      ['Shop B', usd(0), null],
+      ['Shop B', usd(599), usd(300)],
+      ['Shop C', null, usd(1900)],
+      ['Shop D', usd(0), null],
+    ])
+  })
+
+  it.each([
+    ['says they never ordered there', false, 5000],
+    ['has the store, not said', true, 7000],
+  ])(
+    'takes a first-order coupon off only when the profile says the owner is new there: it %s (#1161)',
+    async (_w, ordered, end) => {
+      const store = {
+        name: 'Shop B',
+        shops: true,
+        ordered,
+        freeDeliveryMin: null,
+        delivery: null,
+        pickup: false,
+        right: 0,
+        wrong: 0,
+        beaten: 0,
+      }
+      const f = fakeContext({
+        reply: searched,
+        json: structured([
+          found({
+            coupon: 'FIRST35',
+            price: 70,
+            discounts: [
+              disc({
+                layer: 'subscription_first',
+                label: 'FIRST35',
+                pct: 35,
+                cap: 20,
+                firstOrder: true,
+              }),
+            ],
+          }),
+        ]),
+      })
+      const req = request({ shopping: { ...NO_SHOPPING, stores: [store] } })
+      const [offer] = (await runHunt(req, f.ctx)).offers
+      if (offer === undefined) throw new Error('no offer')
+      expect(landed(offer)).toEqual({ minor: end, currency: 'USD' })
     },
   )
 

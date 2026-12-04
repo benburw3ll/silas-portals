@@ -1,0 +1,1 @@
+ALTER TABLE `deals_offers` ADD `short_of_free_minor` integer;

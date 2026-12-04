@@ -12,6 +12,7 @@ import { receipts } from '../server/schema.ts'
 import { notePurchase } from '../server/staples.ts'
 import { queueHunt } from '../server/store.ts'
 import type { PurchaseInput } from '../server/types.ts'
+import { HUNT_EXTRAS } from './defaults.ts'
 
 vi.mock('../server/store.ts', () => ({
   queueHunt: vi.fn(),
@@ -71,6 +72,7 @@ const hunt = (over: Partial<Hunt>): Hunt => ({
   error: null,
   createdAt: now.toISOString(),
   finishedAt: null,
+  ...HUNT_EXTRAS,
   ...over,
 })
 

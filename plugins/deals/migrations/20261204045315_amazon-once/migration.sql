@@ -1,0 +1,1 @@
+ALTER TABLE `deals_hunts` ADD `amazon_offers` text;

@@ -1,13 +1,32 @@
 // The hunt itself (search lane): Claude with web search, one short call per angle (plan.ts), then
-// one call that turns the findings into offers. Web pages are untrusted: nothing in them is an
-// instruction, and an offer's link must be one the search really returned.
+// one call that turns the findings into offers, and one call per top find that opens its own page
+// to confirm it (#1167). Web pages are untrusted: nothing in them is an instruction, an offer's
+// link must be one the search really returned, code reads only numbers and set words from a
+// check, and one page never speaks for another find.
 import { ActionError, type AiReply, type PluginContext } from '@silas/sdk'
 import { z } from 'zod'
-import { OfferKind, Quality, type Money } from '../contract.ts'
-import { cleanUrl, hostOf } from './links.ts'
-import { toMinor } from './money.ts'
+import {
+  DISCOUNT_CHANNELS,
+  DISCOUNT_WHEN,
+  DiscountLayer,
+  OfferKind,
+  Quality,
+  type Money,
+  type ShopStore,
+} from '../contract.ts'
+import { cleanUrl, hostOf, isHost, storeKey } from './links.ts'
+import { deliveryFor, rankOffers, toMinor } from './money.ts'
+import { stackOffer, type DiscountRead } from './stack.ts'
 import { anglesFor, PLANS, type Angle } from './plan.ts'
-import { SEARCH_SYSTEM, searchPrompt, STRUCTURE_SYSTEM, structurePrompt } from './prompts.ts'
+import {
+  CHECK_SYSTEM,
+  checkPrompt,
+  MAX_CHECK_URL,
+  SEARCH_SYSTEM,
+  searchPrompt,
+  STRUCTURE_SYSTEM,
+  structurePrompt,
+} from './prompts.ts'
 import type { HuntOutcome, HuntRequest, OfferDraft } from './types.ts'
 
 /** The most offers a hunt keeps. */
@@ -28,6 +47,22 @@ const CUT_OFF: ReadonlySet<string> = new Set(['max_tokens', 'pause_turn'])
 
 // What the structuring call writes. Loose on purpose (structured outputs only describe limits):
 // the code below checks and clamps every value.
+const FoundDiscount = z.object({
+  layer: DiscountLayer,
+  label: z.string().describe('What it is, in a few words, such as "35% off a first autoship".'),
+  amount: z.number().nullable().describe('What it takes off, in the main unit, when an amount.'),
+  pct: z.number().nullable().describe('What it takes off, as a percent, when a percent.'),
+  cap: z.number().nullable().describe('The most it takes off, in the main unit.'),
+  minOrder: z.number().nullable().describe('The smallest order it works on, in the main unit.'),
+  firstOrder: z.boolean().describe('Only on a first order, or a first subscription order, there.'),
+  newCustomer: z.boolean().describe('Only for a new customer of the store.'),
+  channel: z.enum(DISCOUNT_CHANNELS),
+  when: z.enum(DISCOUNT_WHEN),
+  expiresOn: z.string().nullable().describe('The last day it works, YYYY-MM-DD, or null.'),
+  source: z.string().nullable().describe('The page it is on, from the sources, or null.'),
+})
+type FoundDiscount = z.infer<typeof FoundDiscount>
+
 const Found = z.object({
   kind: OfferKind,
   title: z.string(),
@@ -36,13 +71,19 @@ const Found = z.object({
   currency: z.string().describe('The ISO currency code of every amount, such as USD.'),
   price: z.number().describe('The pack price before any coupon, in the main unit, such as 23.99.'),
   shipping: z.number().nullable().describe('Delivery, fees and tip; 0 when free, null unknown.'),
-  coupon: z.string().nullable(),
-  couponOff: z.number().nullable().describe('What the coupon takes off, in the main unit.'),
-  couponPct: z.number().nullable().describe('What the coupon takes off, as a percent.'),
-  couponMin: z.number().nullable().describe('The smallest order it works on, in the main unit.'),
-  couponCap: z.number().nullable().describe('The most it takes off, in the main unit.'),
-  couponFirstOrder: z.boolean().describe('It is for a first order or a new customer only.'),
-  priceIncludesCoupon: z.boolean().describe('The price above already has it taken off.'),
+  freeShipMin: z
+    .number()
+    .nullable()
+    .describe('The order total from which delivery is free there, when the notes say; else null.'),
+  freeShipWith: z
+    .string()
+    .nullable()
+    .describe('A membership that makes delivery free there, when the notes say; else null.'),
+  coupon: z.string().nullable().describe('Its discounts in a few words, or null.'),
+  discounts: z.array(FoundDiscount).describe('Each discount the notes give for it.'),
+  priceIncludesCoupon: z
+    .boolean()
+    .describe('The price above already has its checkout discounts taken off.'),
   size: z.string().nullable().describe('The pack size as listed, such as "24 oz".'),
   quality: Quality,
   why: z.string(),
@@ -58,12 +99,14 @@ const Structured = z.object({
   offers: z.array(Found),
 })
 
+/** The structuring call's output format as JSON, which core counts in its prompt (budget.ts). */
+export const STRUCTURE_SCHEMA_CHARS = JSON.stringify(z.toJSONSchema(Structured)).length
+
 const norm = (s: string): string => s.trim().toLowerCase().replace(/\s+/g, ' ')
 const text = (s: string | null): string | null => {
   const t = s?.trim() ?? ''
   return t === '' ? null : t
 }
-const isHost = (s: string): boolean => /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(s)
 
 /**
  * Text from the structuring call with every link taken out: it read page text, and Telegram turns
@@ -103,14 +146,6 @@ export const toYou = (s: string): string =>
     return verb === undefined ? you : `${you} ${AS_YOU[verb.toLowerCase()] ?? verb}`
   })
 
-/** "Walmart", "walmart.com" and "www.walmart.com" all to "walmart", for matching stores. */
-const storeKey = (s: string): string => {
-  const t = norm(s)
-    .replace(/^https?:\/\//, '')
-    .replace(/^www\./, '')
-  return (isHost(t) ? (t.split('.')[0] ?? '') : t).replace(/[^a-z0-9]/g, '')
-}
-
 /** The hosts among what the owner avoids: "walmart.com", or a link's host. */
 const avoidHosts = (avoid: readonly string[]): string[] => [
   ...new Set(
@@ -125,20 +160,49 @@ const avoidHosts = (avoid: readonly string[]): string[] => [
 /** Whether `host` is `site` or one of its subdomains. */
 const within = (host: string, site: string): boolean => host === site || host.endsWith(`.${site}`)
 
+/** The most discounts one find keeps. */
+const MAX_DISCOUNTS = 8
+/** The longest label a discount keeps. */
+const MAX_LABEL_CHARS = 80
+/** Money back later is never taken at checkout, whatever the notes said. */
+const LATER_LAYERS: ReadonlySet<string> = new Set(['rebate_app', 'cashback_portal'])
+
 /**
- * What a find's coupon takes off its price, in minor units (#1186), or null when it takes nothing
- * off: the price has it off already, the order is under its minimum, or it is for a first order,
- * which the owner's may not be. The offer still shows the coupon.
+ * A find's discounts, each value checked and clamped (#1187): amounts in the find's currency and
+ * above 0, a percent between 0 and 100, a real day, and a source only on a site the searches
+ * returned. Page text only ever fills these fields.
  */
-const couponMinor = (f: Found, price: Money): number | null => {
-  if (f.priceIncludesCoupon || f.couponFirstOrder) return null
-  const minor = (n: number | null): number | null =>
-    n === null || n <= 0 ? null : toMinor(n, price.currency)
-  if ((minor(f.couponMin) ?? 0) > price.minor) return null
-  const pct = f.couponPct !== null && f.couponPct > 0 && f.couponPct < 100 ? f.couponPct : null
-  const off = minor(f.couponOff) ?? (pct === null ? null : Math.round((price.minor * pct) / 100))
-  return off === null ? null : Math.min(off, minor(f.couponCap) ?? off, price.minor)
-}
+const readDiscounts = (
+  ds: readonly FoundDiscount[],
+  currency: string,
+  seen: readonly string[],
+): DiscountRead[] =>
+  ds.slice(0, MAX_DISCOUNTS).flatMap((d) => {
+    const label = noLinks(d.label).slice(0, MAX_LABEL_CHARS)
+    if (label === '') return []
+    const money = (n: number | null): Money | null =>
+      n === null || !Number.isFinite(n) || n <= 0 ? null : { minor: toMinor(n, currency), currency }
+    const pct = d.pct !== null && Number.isFinite(d.pct) && d.pct > 0 && d.pct < 100 ? d.pct : null
+    const day = d.expiresOn !== null && /^\d{4}-\d{2}-\d{2}$/.test(d.expiresOn) ? d.expiresOn : null
+    const source = d.source === null ? null : cleanUrl(d.source)
+    const host = source === null ? null : hostOf(source)
+    return [
+      {
+        layer: d.layer,
+        label,
+        amount: money(d.amount),
+        pct,
+        cap: money(d.cap),
+        minOrder: money(d.minOrder),
+        firstOrder: d.firstOrder,
+        newCustomer: d.newCustomer,
+        channel: d.channel,
+        when: LATER_LAYERS.has(d.layer) && d.when === 'checkout' ? 'after_purchase' : d.when,
+        expiresOn: day !== null && !Number.isNaN(Date.parse(day)) ? day : null,
+        source: host !== null && seen.some((s) => within(host, s)) ? source : null,
+      },
+    ]
+  })
 
 interface Rules {
   generics: boolean
@@ -147,6 +211,22 @@ interface Rules {
   avoidHosts: readonly string[]
   avoidStores: ReadonlySet<string>
   wrong: ReadonlySet<string>
+  /** The stores the profile says the owner never ordered from, as store keys. */
+  newAt: ReadonlySet<string>
+  /** The stores the owner said they have ordered from, as store keys. */
+  orderedAt: ReadonlySet<string>
+  /** Today, the owner's day, so an ended discount doesn't count. */
+  day: string
+  /** The profile's stores by store key, for their delivery rules (#1165). */
+  stores: ReadonlyMap<string, ShopStore>
+  /** The memberships the owner holds, lowercased. */
+  memberships: readonly string[]
+}
+
+/** Whether a membership the notes name is one the owner holds ("Prime" and "Amazon Prime"). */
+const holds = (memberships: readonly string[], named: string | null): boolean => {
+  const n = norm(named ?? '')
+  return n.length >= 3 && memberships.some((m) => m.length >= 3 && (n.includes(m) || m.includes(n)))
 }
 
 /** One find as an offer draft, or null when it can't be trusted or the owner ruled it out. */
@@ -170,13 +250,39 @@ const toDraft = (f: Found, rules: Rules): OfferDraft | null => {
   const linked = host !== null && rules.seen.some((s) => within(host, s))
 
   const price: Money = { minor: toMinor(f.price, currency), currency }
-  const shipping =
-    f.shipping === null || !Number.isFinite(f.shipping) || f.shipping < 0
-      ? null
-      : { minor: toMinor(f.shipping, currency), currency }
+  const amount = (n: number | null): Money | null =>
+    n === null || !Number.isFinite(n) || n < 0 ? null : { minor: toMinor(n, currency), currency }
+  // The stack (#1187), by the store's rules and the profile: first for what the items cost at
+  // checkout, which the free-delivery minimum counts against, then with the delivery that gives.
+  const key = storeKey(store)
+  const profile = {
+    newHere: rules.newAt.has(key),
+    orderedHere: rules.orderedAt.has(key),
+    day: rules.day,
+  }
+  const offer = {
+    store,
+    price,
+    shipping: null,
+    priceIncludes: f.priceIncludesCoupon,
+    discounts: readDiscounts(f.discounts, currency, rules.seen),
+  }
+  const items = stackOffer(offer, profile, price.minor)
+  // Delivery by the store's rules (#1165): the profile's minimum and fee, else a minimum the
+  // notes gave; nothing guessed.
+  const known = rules.stores.get(key)
+  const profileMin = known?.freeDeliveryMin?.currency === currency ? known.freeDeliveryMin : null
+  const notesMin = amount(f.freeShipMin)
+  const { shipping, shortOfFree } = deliveryFor(items.today, amount(f.shipping), {
+    min: profileMin ?? (notesMin !== null && notesMin.minor > 0 ? notesMin : null),
+    fee: known?.delivery ?? null,
+    memberFree: holds(rules.memberships, f.freeShipWith),
+  })
+  const stack = stackOffer({ ...offer, shipping }, profile, price.minor)
   const coupon = text(f.coupon === null ? null : noLinks(f.coupon))
   const sure = Number.isFinite(f.confidence) ? Math.round(f.confidence) : 0
   const confidence = Math.min(Math.max(sure, 0), linked ? 100 : UNLINKED_CONFIDENCE)
+  const off = price.minor - items.today.minor
   return {
     kind: f.kind,
     title,
@@ -184,9 +290,13 @@ const toDraft = (f: Found, rules: Rules): OfferDraft | null => {
     url: linked ? url : null,
     price,
     shipping,
+    shortOfFree,
     // Said, so nobody takes it off again.
     coupon: coupon !== null && f.priceIncludesCoupon ? `${coupon} (already in the price)` : coupon,
-    couponMinor: couponMinor(f, price),
+    couponMinor: off > 0 ? off : null,
+    discounts: stack.discounts,
+    after: stack.after,
+    repeat: stack.repeat,
     size: text(f.size),
     quality: f.quality,
     why: toYou(noLinks(f.why)),
@@ -194,7 +304,155 @@ const toDraft = (f: Found, rules: Rules): OfferDraft | null => {
   }
 }
 
-/** Hunts the web for the request: one call per angle, then one that makes the offers. */
+/** A line of the page check: the find's number, then what its page showed. */
+const CHECK_LINE = /^[\s*-]*CHECK\s*\|\s*(\d+)\s*\|(.*)$/gim
+/** The longest pack size a page check may give. */
+const MAX_SIZE_CHARS = 60
+/**
+ * A page's price this far from the search's is a misread, or a page that says what it likes: the
+ * find stays as the search found it, unchecked.
+ */
+const MIN_PAGE_RATIO = 0.5
+const MAX_PAGE_RATIO = 2
+
+/**
+ * An amount as a page writes it, in the main unit: the last of a comma and a point is the decimal
+ * mark when both are there ("1.299,00" and "1,299.00" are 1299); a comma alone groups thousands
+ * before three digits ("1,299") and is the decimal mark before one or two ("12,99" is 12.99).
+ * Null when it reads as neither.
+ */
+export const pageAmount = (s: string): number | null => {
+  const raw = /\d[\d.,]*/.exec(s)?.[0]?.replace(/[.,]+$/, '') ?? ''
+  const dot = raw.lastIndexOf('.')
+  const comma = raw.lastIndexOf(',')
+  let plain = raw
+  if (dot >= 0 && comma >= 0) {
+    const mark = dot > comma ? '.' : ','
+    plain = raw
+      .split(mark === '.' ? ',' : '.')
+      .join('')
+      .replace(mark, '.')
+  } else if (comma >= 0) {
+    plain = /^\d{1,3}(?:,\d{3})+$/.test(raw)
+      ? raw.replace(/,/g, '')
+      : /^\d+,\d{1,2}$/.test(raw)
+        ? raw.replace(',', '.')
+        : ''
+  } else if (/^\d{1,3}(?:\.\d{3}){2,}$/.test(raw)) {
+    plain = raw.replace(/\./g, '')
+  }
+  const n = plain === '' ? NaN : Number(plain)
+  return Number.isFinite(n) && n > 0 ? n : null
+}
+
+/** What one page showed: its price in the main unit (with its currency when it gave one). */
+interface PageSaw {
+  price: number | null
+  currency: string | null
+  size: string | null
+  /** yes, no or unknown. */
+  stock: string
+  /** same or other; anything else is unknown. */
+  product: string
+}
+
+const firstWord = (s: string): string => /^[a-z]+/i.exec(s.trim())?.[0]?.toLowerCase() ?? ''
+
+/** The page check's lines by find number; a page that would not open has none. */
+export const readChecks = (reply: string): Map<number, PageSaw> => {
+  const saw = new Map<number, PageSaw>()
+  for (const m of reply.matchAll(CHECK_LINE)) {
+    const n = Number(m[1])
+    const fields = (m[2] ?? '').split('|').map((s) => s.trim())
+    if (fields.length < 4 || saw.has(n)) continue
+    const [priceText = '', sizeText = '', stock = '', product = ''] = fields
+    const size = noLinks(sizeText).slice(0, MAX_SIZE_CHARS)
+    saw.set(n, {
+      price: pageAmount(priceText),
+      currency: /\b[A-Z]{3}\b/.exec(priceText)?.[0] ?? null,
+      size: size === '' || /^unknown$/i.test(size) ? null : size,
+      stock: firstWord(stock),
+      product: firstWord(product),
+    })
+  }
+  return saw
+}
+
+/** One find as it came from the structuring call, and its draft. */
+interface Kept {
+  found: Found
+  draft: OfferDraft
+}
+
+/**
+ * The top finds, after one check of their own pages (#1167), each page by the find it is: a
+ * page's price wins over the search's, a find out of stock or that turned out to be another
+ * product drops out, and a page that would not open, or a price far from the search's, leaves its
+ * find as it was, unchecked. Answers the finds and what it did.
+ */
+function applyChecks(
+  kept: readonly Kept[],
+  saw: ReadonlyMap<number, PageSaw>,
+  rules: Rules,
+  at: string,
+): { finds: OfferDraft[]; changed: number; dropped: number } {
+  const out = new Map<number, OfferDraft | null>()
+  let changed = 0
+  for (const [idx, page] of saw) {
+    const k = kept[idx]
+    if (k === undefined) continue
+    if (page.product === 'other' || page.stock === 'no') {
+      out.set(idx, null)
+      continue
+    }
+    const { found, draft } = k
+    if (page.product !== 'same' || page.price === null) continue
+    if (page.currency !== null && page.currency !== draft.price.currency) continue
+    const minor = toMinor(page.price, draft.price.currency)
+    const ratio = minor / draft.price.minor
+    if (ratio < MIN_PAGE_RATIO || ratio > MAX_PAGE_RATIO) continue
+    const size = page.size ?? draft.size
+    const moved = minor !== draft.price.minor
+    // The page's price is before any coupon, so a coupon comes off it again.
+    const again =
+      moved || size !== draft.size
+        ? toDraft(
+            {
+              ...found,
+              currency: draft.price.currency,
+              price: page.price,
+              size,
+              priceIncludesCoupon: moved ? false : found.priceIncludesCoupon,
+            },
+            rules,
+          )
+        : draft
+    if (again === null) continue
+    if (moved) changed++
+    out.set(idx, { ...again, checkedAt: at })
+  }
+  const finds = kept.flatMap(({ draft }, idx) => {
+    const now = out.get(idx)
+    return now === undefined ? [draft] : now === null ? [] : [now]
+  })
+  return { finds, changed, dropped: [...out.values()].filter((d) => d === null).length }
+}
+
+/** "Checked on the stores' own pages: 1 price changed, 2 finds dropped out (...)." */
+const checkedWords = (changed: number, dropped: number): string => {
+  const parts = [
+    changed > 0 ? `${String(changed)} ${changed === 1 ? 'price' : 'prices'} changed` : null,
+    dropped > 0
+      ? `${String(dropped)} ${dropped === 1 ? 'find' : 'finds'} dropped out (out of stock or another product)`
+      : null,
+  ].filter((p) => p !== null)
+  return parts.length === 0 ? '' : ` Checked on the stores' own pages: ${parts.join(', ')}.`
+}
+
+/**
+ * Hunts the web for the request: one call per angle, then one that makes the offers, then one per
+ * top find that opens its own page.
+ */
 export async function runHunt(req: HuntRequest, ctx: PluginContext): Promise<HuntOutcome> {
   const plan = PLANS[req.depth]
   const avoided = avoidHosts(req.avoid)
@@ -207,6 +465,8 @@ export async function runHunt(req: HuntRequest, ctx: PluginContext): Promise<Hun
     searches += reply.web?.searches ?? 0
     costUsd += reply.usd
   }
+  /** The angles whose search ran, even when it was cut off. */
+  const ran = new Set<Angle>()
 
   /** What the hunt missed, in words. */
   const gaps: string[] = []
@@ -233,6 +493,7 @@ export async function runHunt(req: HuntRequest, ctx: PluginContext): Promise<Hun
       break
     }
     count(reply)
+    ran.add(angle)
     if (CUT_OFF.has(reply.stopReason)) {
       ctx.log.warn({ angle, stop: reply.stopReason }, 'a hunt angle was cut off')
       gaps.push(`the ${angle} search was cut off`)
@@ -241,9 +502,10 @@ export async function runHunt(req: HuntRequest, ctx: PluginContext): Promise<Hun
     if (reply.text.trim() !== '') notes.push({ angle, text: reply.text })
   }
   const partial = gaps.length === 0 ? '' : ` This hunt is partial: ${gaps.join('; ')}.`
+  const coupons = ran.has('coupons')
   if (notes.length === 0) {
     const summary = `The hunt found nothing it could check.${partial}`
-    return { summary, offers: [], product: null, searches, costUsd }
+    return { summary, offers: [], product: null, searches, costUsd, checks: { coupons, pages: 0 } }
   }
 
   const reply = await ctx.ai.askJson(Structured, {
@@ -263,27 +525,120 @@ export async function runHunt(req: HuntRequest, ctx: PluginContext): Promise<Hun
     avoidHosts: avoided,
     avoidStores: new Set(req.avoid.map(storeKey).filter((k) => k !== '')),
     wrong: new Set(req.wrong.map(norm)),
+    newAt: new Set(
+      req.shopping.stores.filter((s) => s.ordered === false).map((s) => storeKey(s.name)),
+    ),
+    orderedAt: new Set(req.shopping.orderedAt.map(storeKey)),
+    day: ctx.dayOf(),
+    stores: new Map(req.shopping.stores.map((s) => [storeKey(s.name), s])),
+    memberships: req.shopping.memberships.map(norm),
   }
-  const offers: OfferDraft[] = []
-  const kept = new Set<string>()
+  const kept: Kept[] = []
+  const keys = new Set<string>()
   for (const found of reply.output.offers) {
     const draft = toDraft(found, rules)
     if (draft === null) continue
     // The same find from two angles counts once.
     const key = norm(`${draft.store}|${draft.title}|${String(draft.price.minor)}`)
-    if (kept.has(key)) continue
-    kept.add(key)
-    offers.push(draft)
-    if (offers.length === MAX_OFFERS) break
+    if (keys.has(key)) continue
+    keys.add(key)
+    kept.push({ found, draft })
+    if (kept.length === MAX_OFFERS) break
   }
+
+  const checked = await checkPages(kept, req, rules, ctx)
+  for (const r of checked.replies) count(r)
 
   const p = reply.output.product
   const name = p?.name.trim() ?? ''
   return {
-    summary: `${toYou(noLinks(reply.output.summary))}${partial}`.trim(),
-    offers,
+    summary:
+      `${toYou(noLinks(reply.output.summary))}${checkedWords(checked.changed, checked.dropped)}${partial}`.trim(),
+    offers: checked.finds,
     product: p === null || name === '' ? null : { name, brand: text(p.brand), size: text(p.size) },
     searches,
     costUsd,
+    checks: { coupons, pages: checked.pages },
   }
+}
+
+/**
+ * Opens the top linked finds' own pages, by a first ranking against the baseline, one call per
+ * find with web fetch only, one page, limited to that find's site (#1167). Only that call's own
+ * line counts, and only when the page really opened on that site: one page never speaks for
+ * another find. The AI caps can stop it like any call: the finds not yet checked then stay as the
+ * searches found them, unchecked.
+ */
+async function checkPages(
+  kept: readonly Kept[],
+  req: HuntRequest,
+  rules: Rules,
+  ctx: PluginContext,
+): Promise<{
+  finds: OfferDraft[]
+  replies: AiReply[]
+  pages: number
+  changed: number
+  dropped: number
+}> {
+  const { check } = PLANS[req.depth]
+  // The ids say each draft's place, so the ranking leads back to it.
+  let n = 0
+  const ranked = rankOffers(
+    req.id,
+    req.baseline,
+    kept.map((k) => k.draft),
+    '',
+    () => String(n++),
+  )
+  const top = ranked
+    .flatMap((o) => {
+      const idx = Number(o.id)
+      const url = kept[idx]?.draft.url ?? null
+      const host = url === null || url.length > MAX_CHECK_URL ? null : hostOf(url)
+      return host === null ? [] : [{ idx, host }]
+    })
+    .slice(0, check.pages)
+  const replies: AiReply[] = []
+  /** What each opened page showed, by the find's place. */
+  const saw = new Map<number, PageSaw>()
+  let opened = 0
+  for (const { idx, host } of top) {
+    const draft = kept[idx]?.draft
+    if (draft?.url == null) continue
+    let reply: AiReply
+    try {
+      reply = await ctx.ai.ask({
+        model: check.model,
+        effort: EFFORT,
+        maxTokens: check.maxTokens,
+        system: CHECK_SYSTEM,
+        messages: [{ role: 'user', content: checkPrompt([{ ...draft, url: draft.url }]) }],
+        web: { maxSearches: 0, maxFetches: 1, allowedDomains: [host] },
+      })
+    } catch (err) {
+      if (!(err instanceof ActionError)) throw err
+      ctx.log.warn(
+        { code: err.code, left: top.length - replies.length },
+        'a page check did not run',
+      )
+      break
+    }
+    replies.push(reply)
+    // A page that never opened on the find's own site says nothing for it.
+    const own = (reply.web?.sources ?? []).some((s) => {
+      const h = hostOf(s.url)
+      return h !== null && within(h, host)
+    })
+    if (!own) continue
+    opened++
+    const page = readChecks(reply.text).get(1)
+    if (page !== undefined) saw.set(idx, page)
+  }
+  const done = applyChecks(kept, saw, rules, ctx.now().toISOString())
+  ctx.log.info(
+    { pages: opened, read: saw.size, changed: done.changed, dropped: done.dropped },
+    'a hunt checked its top finds',
+  )
+  return { ...done, replies, pages: opened }
 }

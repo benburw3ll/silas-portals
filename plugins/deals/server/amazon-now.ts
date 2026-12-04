@@ -12,10 +12,11 @@ import {
   type ListenerEvent,
   type PluginContext,
 } from '@silas/sdk'
+import { randomUUIDv7 } from 'node:crypto'
 import { and, eq, inArray, isNotNull, lt } from 'drizzle-orm'
 import { z } from 'zod'
 import { formatMoney } from './money.ts'
-import { items } from './schema.ts'
+import { amazonPrices, items } from './schema.ts'
 import { emitUpdated } from './store.ts'
 
 /** amazon.priceMoved as this portal reads it: our own schema, never the Amazon contract. */
@@ -43,17 +44,51 @@ export async function notePriceMoved(event: ListenerEvent, ctx: PluginContext): 
     return 0
   }
   const p = read.data
-  const changed = await ctx.db
-    .update(items)
-    .set({
-      amazonNowMinor: p.nowMinor,
-      amazonNowCurrency: p.currency,
-      amazonNowAt: new Date(p.at).toISOString(),
-      amazonNowPct: p.pct,
-      updatedAt: ctx.now().toISOString(),
-    })
-    .where(eq(items.asin, p.asin))
-    .returning({ id: items.id })
+  const changed = await ctx.db.select({ id: items.id }).from(items).where(eq(items.asin, p.asin))
+  const [first, ...rest] = changed
+  if (first === undefined) {
+    ctx.log.info({ items: 0, direction: p.direction }, 'amazon price noted')
+    return 0
+  }
+  const iso = ctx.now().toISOString()
+  const seenAt = new Date(p.at)
+  // The day's price too (#1168), the last move of the owner's day, for buy now or wait.
+  const dayRow = (itemId: string) =>
+    ctx.db
+      .insert(amazonPrices)
+      .values({
+        id: randomUUIDv7(),
+        itemId,
+        day: ctx.dayOf(seenAt),
+        priceMinor: p.nowMinor,
+        currency: p.currency,
+        seenAt: seenAt.toISOString(),
+        createdAt: iso,
+        updatedAt: iso,
+      })
+      .onConflictDoUpdate({
+        target: [amazonPrices.itemId, amazonPrices.day],
+        set: {
+          priceMinor: p.nowMinor,
+          currency: p.currency,
+          seenAt: seenAt.toISOString(),
+          updatedAt: iso,
+        },
+      })
+  await ctx.db.batch([
+    ctx.db
+      .update(items)
+      .set({
+        amazonNowMinor: p.nowMinor,
+        amazonNowCurrency: p.currency,
+        amazonNowAt: seenAt.toISOString(),
+        amazonNowPct: p.pct,
+        updatedAt: iso,
+      })
+      .where(eq(items.asin, p.asin)),
+    dayRow(first.id),
+    ...rest.map((r) => dayRow(r.id)),
+  ])
   ctx.log.info({ items: changed.length, direction: p.direction }, 'amazon price noted')
   if (changed.length > 0) await emitUpdated(ctx)
   return changed.length

@@ -1,7 +1,12 @@
 import type { AiEstimate, AiUsageStatus } from '@silas/sdk'
 import { fakeContext } from '@silas/sdk/testing'
 import { describe, expect, it } from 'vitest'
-import { budgetOf, fits, huntCeilingUsd } from '../server/budget.ts'
+import { MAX_SHOP_LIST, MAX_WISHES } from '../contract.ts'
+import { budgetOf, fits, huntCalls, huntCeilingUsd, webPrompt } from '../server/budget.ts'
+import { runHunt, STRUCTURE_SCHEMA_CHARS } from '../server/hunt.ts'
+import { anglesFor, PLANS } from '../server/plan.ts'
+import { countedTokens, MAX_CHECK_URL } from '../server/prompts.ts'
+import type { ShoppingFacts } from '../server/types.ts'
 
 const usage = (over: Partial<AiUsageStatus> = {}, deals = 0): AiUsageStatus => ({
   today: deals,
@@ -25,11 +30,134 @@ describe('hunt ceilings', () => {
     expect(await huntCeilingUsd(ai, 'deep', true)).toBeGreaterThan(quick)
   })
 
-  it('leaves room in the default day for six quick hunts, or a quick one and a deep one (#1391)', async () => {
-    expect((await budgetOf(usage(), ai)).quickHuntsLeft).toBe(6)
-    const both =
-      (await huntCeilingUsd(ai, 'quick', true)) + (await huntCeilingUsd(ai, 'deep', true))
+  it('leaves room in the default day for three quick hunts, or a quick one and a deep one (#1167)', async () => {
+    const quick = await huntCeilingUsd(ai, 'quick', true)
+    expect((await budgetOf(usage(), ai)).quickHuntsLeft).toBe(3)
+    const both = quick + (await huntCeilingUsd(ai, 'deep', true))
     expect(fits(usage(), both, { sweep: false })).toEqual({ ok: true })
+    // The sweep's quick hunt fits in the half of the portal's day it may use.
+    expect(fits(usage(), quick, { sweep: true })).toEqual({ ok: true })
+  })
+
+  it('prices the page check, and keeps every call under the long-context line (#1167)', async () => {
+    for (const depth of ['quick', 'deep'] as const) {
+      const calls = huntCalls(depth, true)
+      expect(calls.at(-1)?.estimate).toMatchObject({ model: 'claude-haiku-5-5' })
+      expect(calls.at(-1)?.estimate.searches).toBeUndefined()
+      for (const { estimate } of calls) expect(estimate.promptTokens).toBeLessThan(100_000)
+    }
+    const { ctx } = fakeContext({ estimate: (e) => (e.searches === undefined ? 0 : 1) })
+    // Only the angles search: a quick hunt with generics runs three.
+    expect(await huntCeilingUsd(ctx.ai, 'quick', true)).toBe(3)
+  })
+
+  it('keeps every call of both plans within its price and under the long-context line, with the longest prompts the owner can give (#1167)', async () => {
+    const many = (word: string, n: number, len: number): string[] =>
+      Array.from({ length: n }, (_, i) => `${word} ${String(i)} `.padEnd(len, 'x'))
+    const shopping: ShoppingFacts = {
+      stores: many('Store', MAX_SHOP_LIST, 80).map((name, i) => ({
+        name,
+        shops: i % 2 === 0,
+        ordered: true,
+        freeDeliveryMin: null,
+        delivery: null,
+        pickup: false,
+        right: i % 3 === 0 ? 2 : 0,
+        wrong: i % 3 === 1 ? 2 : 0,
+        beaten: 0,
+      })),
+      orderedAt: [],
+      memberships: many('Club', MAX_SHOP_LIST, 80),
+      pickup: false,
+      area: 'A'.repeat(80),
+      wishes: many('Wish', MAX_WISHES, 160),
+      cashback: many('Portal', MAX_SHOP_LIST, 80),
+      cards: many('Card', MAX_SHOP_LIST, 80),
+    }
+    // The longest links the page checks open, many more than the structuring call may list.
+    const sources = Array.from({ length: 80 }, (_, i) => ({
+      url: `https://shop-${String(i)}.example/p/`.padEnd(MAX_CHECK_URL, 'x'),
+      title: 'A product',
+    }))
+    const offer = (i: number) => ({
+      kind: 'same',
+      title: 'T'.repeat(300),
+      store: 'S'.repeat(80),
+      url: sources[i]?.url ?? null,
+      currency: 'USD',
+      price: 4 + i / 100,
+      shipping: 0,
+      freeShipMin: null,
+      freeShipWith: null,
+      coupon: null,
+      discounts: [],
+      priceIncludesCoupon: false,
+      size: 'Z'.repeat(60),
+      quality: 'same',
+      why: 'Why.',
+      confidence: 90,
+    })
+    for (const depth of ['quick', 'deep'] as const) {
+      const f = fakeContext({
+        // Each angle's notes as long as its reply may be.
+        reply: (r) => ({
+          text: 'n'.repeat(r.maxTokens * 3),
+          web: { searches: r.web?.maxSearches ?? 0, fetches: 0, sources },
+        }),
+        json: () => ({
+          summary: 'Found.',
+          product: null,
+          offers: Array.from({ length: 12 }, (_, i) => offer(i)),
+        }),
+      })
+      await runHunt(
+        {
+          id: 'h1',
+          query: 'Q'.repeat(300),
+          depth,
+          generics: true,
+          baseline: {
+            price: { minor: 599, currency: 'USD' },
+            store: 'S'.repeat(80),
+            size: '24 oz',
+          },
+          avoid: many('avoid', 20, 80),
+          wrong: many('wrong', 50, 200),
+          shopping,
+          // The owner's own finds (#1169), as long as they can be.
+          found: many('Store', 3, 80).map((store) => ({
+            store,
+            price: { minor: 2700, currency: 'USD' },
+            coupon: 'C'.repeat(120),
+            day: '2026-03-01',
+          })),
+        },
+        f.ctx,
+      )
+      const [angle, structure, check] = huntCalls(depth, true).map((c) => c.estimate)
+      expect(f.asked.map((r) => r.web?.maxSearches ?? 'json')).toEqual([
+        ...anglesFor(depth, true).map(() => PLANS[depth].searches),
+        'json',
+        // One page check per top find (#1167).
+        ...Array.from({ length: PLANS[depth].check.pages }, () => 0),
+      ])
+      for (const r of f.asked) {
+        const chars =
+          (r.system?.length ?? 0) +
+          r.messages.reduce((n, m) => n + (typeof m.content === 'string' ? m.content.length : 0), 0)
+        if (r.web === undefined) {
+          const own = countedTokens(chars, false) + countedTokens(STRUCTURE_SCHEMA_CHARS, false)
+          expect(own).toBeLessThanOrEqual(structure?.promptTokens ?? 0)
+          continue
+        }
+        // Core's worst case for this call, with its prompt as core may count it.
+        const steps = r.web.maxSearches + (r.web.maxFetches ?? 0)
+        const worst = webPrompt(steps, r.maxTokens, countedTokens(chars, true))
+        const priced = r.web.maxSearches === 0 ? check : angle
+        expect(worst).toBeLessThanOrEqual(priced?.promptTokens ?? 0)
+      }
+      for (const e of [angle, structure, check]) expect(e?.promptTokens).toBeLessThan(100_000)
+    }
   })
 
   it("follows core's price for the hunt's models, with no table of its own (#1153)", async () => {

@@ -37,8 +37,10 @@ export const manifest = defineManifest({
   // What the owner buys on Amazon, read through core (ADR-0026): the orders, after each import,
   // and the last Amazon price of a list's thing; Amazon's price now when it moved, and the day's
   // drops put in the Amazon cart on the owner's press. The To-do portal's shopping list: a line ticked
-  // bought is a purchase, its name read from todo.shopping.
-  uses: ['amazon.orders', 'amazon.usual', 'amazon.basketAdd', 'todo.shopping'],
+  // bought is a purchase, its name read from todo.shopping. A hunt the owner asked for, for
+  // something they buy on Amazon, reads its own product page first (#1163): their signed-in price,
+  // clip coupon and Subscribe & Save.
+  uses: ['amazon.orders', 'amazon.usual', 'amazon.basketAdd', 'amazon.product', 'todo.shopping'],
   listens: ['amazon.imported', 'amazon.priceMoved', 'todo.itemBought'],
   // The portal master (ADR-0025). Hunting spends AI money, so starting one asks; nothing is ever
   // bought here: a deal is a link the owner opens.
@@ -50,6 +52,7 @@ export const manifest = defineManifest({
         'What the owner buys again and again, from receipts, Amazon and what they said',
         'How often they buy each item, the last price and when they will likely buy it next',
         'What each thing on a list costs where, from hunts, receipts and Amazon',
+        "The owner's shopping profile: stores, memberships, pickup, area and standing wishes for hunts",
       ],
       // The data catalog (#106). Every table is finance, the class its README and schema record
       // (what the owner buys and pays).
@@ -68,12 +71,32 @@ export const manifest = defineManifest({
             'deals.results',
             'deals.hunts',
             'deals.cancel',
+            'deals.basket',
           ],
         },
         {
           name: 'deals_offers',
           kind: 'table',
           about: 'Offers a hunt found: store, title, link, price, coupon, landed price and verdict',
+          granularity: 'moment',
+          class: 'finance',
+          readBy: [
+            'deals.overview',
+            'deals.compare',
+            'deals.results',
+            'deals.hunts',
+            'deals.items',
+            'deals.watch',
+            'deals.bought',
+            'deals.rate',
+            'deals.basket',
+          ],
+        },
+        {
+          name: 'deals_offer_discounts',
+          kind: 'table',
+          about:
+            "Each offer's discounts by layer: terms as read, and whether each applies and why not",
           granularity: 'moment',
           class: 'finance',
           readBy: [
@@ -113,6 +136,15 @@ export const manifest = defineManifest({
           readBy: ['deals.compare', 'deals.items', 'deals.bought'],
         },
         {
+          name: 'deals_amazon_prices',
+          kind: 'table',
+          about:
+            "An item's Amazon price by day, from the Amazon portal's price moves, for buy now or wait",
+          granularity: 'day',
+          class: 'finance',
+          readBy: ['deals.overview', 'deals.results', 'deals.hunts', 'deals.forget'],
+        },
+        {
           name: 'deals_receipts',
           kind: 'table',
           about:
@@ -120,6 +152,24 @@ export const manifest = defineManifest({
           granularity: 'moment',
           class: 'finance',
           readBy: [],
+        },
+        {
+          name: 'deals_stores',
+          kind: 'table',
+          about:
+            'Stores the owner named: whether they shop and ordered there, delivery rules, how finds held up',
+          granularity: 'latest',
+          class: 'finance',
+          readBy: ['deals.shopping'],
+        },
+        {
+          name: 'deals_shopping',
+          kind: 'table',
+          about:
+            'The shopping profile: memberships, pickup, area, cashback, store cards, sales and standing wishes',
+          granularity: 'latest',
+          class: 'finance',
+          readBy: ['deals.shopping'],
         },
       ],
     },
@@ -131,6 +181,7 @@ export const manifest = defineManifest({
       'deals.bought': 'ask',
       'deals.forget': 'ask',
       'deals.rate': 'ask',
+      'deals.shopping': 'ask',
     },
   }),
 })

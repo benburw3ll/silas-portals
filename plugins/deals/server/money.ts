@@ -165,6 +165,26 @@ export const parseSize = (text: string | null): Size | null => {
   return Number.isFinite(amount) && amount > 0 ? { amount, unit } : null
 }
 
+/** A size's words in a product's title: "6 x", "pack of 2", and a number with its unit. */
+const TITLE_SIZE = new RegExp(
+  [
+    '\\b\\d+(?:[.,]\\d+)?\\s*[x×]\\s*(?=\\d)',
+    '\\b(?:pack|case|set|box)\\s+of\\s+\\d+\\b',
+    `\\b\\d+(?:[.,]\\d+)?\\s*-?\\s*(?:fl\\.?\\s*oz|fluid\\s+ounces?|ounces?|pounds?|kilo(?:gram)?s?|grams?|millilit(?:er|re)s?|lit(?:er|re)s?|gallons?|quarts?|pints?|${UNIT_WORDS})\\b`,
+  ].join('|'),
+  'gi',
+)
+
+/**
+ * The pack size a product's title gives ("Example Kibble, 5 lb Bag" to "5 lb", "Oat Drink,
+ * 6 x 1 L" to "6 x 1 L"), as its words, or null when there is none parseSize() reads (#1162).
+ */
+export const sizeOf = (title: string): string | null => {
+  const parts = [...title.matchAll(TITLE_SIZE)].map((m) => m[0].trim())
+  const size = parts.join(' ')
+  return parts.length === 0 || parseSize(size) === null ? null : size
+}
+
 /** What an offer costs in the end: price plus shipping, less the coupon, never below 0. */
 export const landed = (d: OfferDraft): Money => {
   // Shipping in another currency can't be added to the price; the listing's price stands.
@@ -176,6 +196,70 @@ export const landed = (d: OfferDraft): Money => {
     currency: d.price.currency,
   }
 }
+
+/** A store's delivery rules for one find (#1165): only what the profile or the page gave. */
+export interface DeliveryRule {
+  /** The order total from which delivery is free. */
+  min: Money | null
+  /** What delivery costs under it. */
+  fee: Money | null
+  /** A membership the owner holds makes delivery free there, as the find's notes say. */
+  memberFree: boolean
+}
+
+/**
+ * What delivery costs on an order by its store's rules, and how far the order is under the
+ * free-delivery minimum (#1165). At or over the minimum, or free with the owner's membership,
+ * delivery is 0; under it, delivery is the store's fee when known, else what the find said, and
+ * `shortOfFree` says by how much. No minimum: delivery is as the find said, unknown when it said
+ * nothing. Amounts in another currency than the order's are not used.
+ */
+export const deliveryFor = (
+  order: Money,
+  shipping: Money | null,
+  rule: DeliveryRule,
+): { shipping: Money | null; shortOfFree: Money | null } => {
+  const free = { minor: 0, currency: order.currency }
+  if (rule.memberFree) return { shipping: free, shortOfFree: null }
+  // The find says delivery is free (a promotion, say): no minimum to reach.
+  if (shipping?.minor === 0) return { shipping, shortOfFree: null }
+  const min = rule.min?.currency === order.currency ? rule.min : null
+  if (min === null) return { shipping, shortOfFree: null }
+  if (order.minor >= min.minor) return { shipping: free, shortOfFree: null }
+  const fee = rule.fee?.currency === order.currency ? rule.fee : null
+  return {
+    shipping: fee ?? shipping,
+    shortOfFree: { minor: min.minor - order.minor, currency: order.currency },
+  }
+}
+
+/** An offer's fields that the stack, the profile and the page check fill (#1165, #1187). */
+export type OfferExtras = Pick<
+  Offer,
+  | 'landedKnown'
+  | 'shortOfFree'
+  | 'after'
+  | 'repeat'
+  | 'discounts'
+  | 'yearly'
+  | 'checkedAt'
+  | 'signedIn'
+>
+
+/**
+ * Those fields with nothing worked out yet, as an old offer row reads: its landed price is a total
+ * only when its delivery is known and was added to it (landed() leaves out another currency's).
+ */
+export const plainExtras = (price: Money, shipping: Money | null): OfferExtras => ({
+  landedKnown: shipping !== null && shipping.currency === price.currency,
+  shortOfFree: null,
+  after: null,
+  repeat: null,
+  discounts: [],
+  yearly: null,
+  checkedAt: null,
+  signedIn: false,
+})
 
 const PER: Readonly<Record<Size['unit'], UnitPrice['per']>> = {
   g: '100g',
@@ -236,6 +320,31 @@ export const savings = (
   }
 }
 
+const DAYS_A_YEAR = 365
+
+/**
+ * What switching to an offer saves in a year (#1162): the packs the owner buys in a year at their
+ * cadence, times what the offer saves per like unit on one of their packs. Negative when it costs
+ * more. Null without a cadence, a baseline price in the offer's currency, or both sizes in one unit:
+ * a size that can't be read leaves it out rather than guessing.
+ */
+export const yearlyOf = (
+  baseline: Baseline,
+  landedPrice: Money,
+  size: string | null,
+  everyDays: number | null,
+): Money | null => {
+  const base = baseline.price
+  if (everyDays === null || !(everyDays > 0)) return null
+  if (base?.currency !== landedPrice.currency || base.minor <= 0) return null
+  const was = parseSize(baseline.size)
+  const now = parseSize(size)
+  if (was === null || was.unit !== now?.unit) return null
+  const per = was.unit === 'each' ? was.amount : was.amount / 100
+  const perPack = (perUnit(base.minor, was) - perUnit(landedPrice.minor, now)) * per
+  return { minor: roundHalfAway((perPack * DAYS_A_YEAR) / everyDays), currency: base.currency }
+}
+
 const QUALITY_RANK: Readonly<Record<Quality, number>> = {
   same: 0,
   equal: 1,
@@ -257,6 +366,8 @@ export const rankOffers = (
   drafts: readonly OfferDraft[],
   seenAt: string,
   newId: () => string,
+  /** How often the owner buys it, in days, for each offer's yearly saving; null when not known. */
+  everyDays: number | null = null,
 ): Offer[] => {
   const offers = drafts.map((d): Offer => {
     const end = landed(d)
@@ -280,6 +391,14 @@ export const rankOffers = (
       why: d.why,
       confidence: Math.min(100, Math.max(0, Math.round(d.confidence))),
       seenAt,
+      ...plainExtras(d.price, d.shipping),
+      shortOfFree: d.shortOfFree ?? null,
+      after: d.after ?? null,
+      repeat: d.repeat ?? null,
+      discounts: d.discounts ?? [],
+      yearly: yearlyOf(baseline, end, d.size, everyDays),
+      checkedAt: d.checkedAt ?? null,
+      signedIn: d.signedIn ?? false,
     }
   })
 
@@ -289,11 +408,13 @@ export const rankOffers = (
       if (o.savingsPct !== null) return o.savingsPct > 0 ? 0 : o.savingsPct < 0 ? 3 : 1
       return o.landed.currency === base.currency ? 1 : 2
     }
-    return offers.sort(
-      (a, b) =>
-        group(a) - group(b) ||
-        (a.savingsPct !== null && b.savingsPct !== null ? b.savingsPct - a.savingsPct : 0) ||
-        byQuality(a, b),
+    return knownFirst(
+      offers.sort(
+        (a, b) =>
+          group(a) - group(b) ||
+          (a.savingsPct !== null && b.savingsPct !== null ? b.savingsPct - a.savingsPct : 0) ||
+          byQuality(a, b),
+      ),
     )
   }
 
@@ -308,12 +429,50 @@ export const rankOffers = (
   let lead: string | null = null
   for (const [k, n] of tally) if (lead === null || n > (tally.get(lead) ?? 0)) lead = k
   const priced = (o: Offer): boolean => lead !== null && keyOf(o) === lead
-  return offers.sort(
-    (a, b) =>
-      Number(priced(b)) - Number(priced(a)) ||
-      (priced(a) && priced(b) ? (a.unitPrice?.minor ?? 0) - (b.unitPrice?.minor ?? 0) : 0) ||
-      byQuality(a, b),
+  return knownFirst(
+    offers.sort(
+      (a, b) =>
+        Number(priced(b)) - Number(priced(a)) ||
+        (priced(a) && priced(b) ? (a.unitPrice?.minor ?? 0) - (b.unitPrice?.minor ?? 0) : 0) ||
+        byQuality(a, b),
+    ),
   )
+}
+
+/** How much cheaper than a known total an offer with unknown fees must be to rank above it. */
+export const UNKNOWN_FEES_MARGIN = 0.03
+
+/** What two offers are compared on: the price per unit, else the pack's landed price and size. */
+const yardstick = (o: Offer): { key: string; value: number } =>
+  o.unitPrice === null
+    ? {
+        key: `${o.landed.currency}/pack:${(o.size ?? '').trim().toLowerCase()}`,
+        value: o.landed.minor,
+      }
+    : { key: `${o.unitPrice.currency}/${o.unitPrice.per}`, value: o.unitPrice.minor }
+
+/**
+ * The ranking with one guard (#1165): an offer whose delivery or fees are unknown never ranks
+ * above one with a known total that it doesn't beat by more than UNKNOWN_FEES_MARGIN, like for
+ * like. Each such offer moves to just after the last known total it doesn't clearly beat; the
+ * rest keep their order.
+ */
+const knownFirst = (ranked: Offer[]): Offer[] => {
+  const out = [...ranked]
+  for (let i = out.length - 1; i >= 0; i--) {
+    const o = out[i]
+    if (o === undefined || o.landedKnown) continue
+    const mine = yardstick(o)
+    let to = i
+    for (let j = i + 1; j < out.length; j++) {
+      const k = out[j]
+      if (k?.landedKnown !== true) continue
+      const theirs = yardstick(k)
+      if (theirs.key === mine.key && mine.value >= theirs.value * (1 - UNKNOWN_FEES_MARGIN)) to = j
+    }
+    if (to > i) out.splice(to, 0, ...out.splice(i, 1))
+  }
+  return out
 }
 
 /**
@@ -328,3 +487,13 @@ export const bestOffer = (offers: readonly Offer[], minPct = 0): Offer | null =>
       o.savingsPct >= minPct &&
       (o.quality !== 'unsure' || o.confidence >= 70),
   ) ?? null
+
+/**
+ * The find a hunt's answer leads with (#1170, #1171): the best that beats what the owner pays;
+ * with no price to beat, the first ranked that the hunt is sure enough of. Null when nothing beat
+ * a known price.
+ */
+export const winnerOf = (offers: readonly Offer[], baseline: Baseline): Offer | null =>
+  baseline.price === null
+    ? (offers.find((o) => o.quality !== 'unsure' || o.confidence >= 70) ?? null)
+    : bestOffer(offers)

@@ -1,49 +1,85 @@
 // The AI budget for hunts (finance lane): what each plan costs at most, and whether it fits in
 // what the home's caps leave today. Read only: the caps are the owner's (AGENTS.md rule 3), and
 // the prices are core's (ADR-0008), asked for with ctx.ai.estimateUsd (#1153).
-import type { AiUsageStatus, PluginAi } from '@silas/sdk'
+import type { AiEstimate, AiUsageStatus, PluginAi } from '@silas/sdk'
 import type { Budget, Depth } from '../contract.ts'
+import { STRUCTURE_SCHEMA_CHARS } from './hunt.ts'
 import { formatMoney } from './money.ts'
 import { anglesFor, PLANS } from './plan.ts'
+import { CORE_MARGIN, countedTokens, PROMPT_TOKENS, SOURCES_CHARS } from './prompts.ts'
 
 /** What prices a hunt: core's estimate (ctx.ai). */
 export type Estimator = Pick<PluginAi, 'estimateUsd'>
 
-/** About what one search's results (or one opened page) add to the context. */
+/** What one search's results (or one opened page) add to the context at most, as core takes it. */
 const STEP_TOKENS = 8_000
-/** The instructions and the ask, read again on each step. */
-const PROMPT_TOKENS = 1_000
 
 /**
- * The most a hunt of this depth can cost, in US dollars, search fees included, at core's prices.
- * Each angle is one call with web tools: every search or opened page is a step, and each step
- * reads all that came before, so its prompt grows by STEP_TOKENS a step, and what Claude wrote so
- * far is read again. Then one call turns the findings into offers.
+ * A call with web tools at most: every search or opened page is a step, and each step reads all
+ * that came before, so its prompt grows by STEP_TOKENS a step, and what Claude wrote so far is
+ * read again (core's worst case, pricing.ts `worstCaseWebUsage`). `prompt` is the call's own,
+ * by core's count: prompts.ts keeps every hunt call's at most PROMPT_TOKENS (#1167).
  */
+export const webPrompt = (steps: number, maxTokens: number, prompt = PROMPT_TOKENS): number => {
+  let total = steps * maxTokens
+  for (let k = 0; k <= steps; k++) total += prompt + k * STEP_TOKENS
+  return total
+}
+
+/**
+ * Every call of a hunt of this depth at most, as core's estimate takes it: one per angle, the one
+ * that turns the findings into offers, and the page check's one-page calls (#1167).
+ */
+export const huntCalls = (
+  depth: Depth,
+  generics: boolean,
+): readonly { times: number; estimate: AiEstimate }[] => {
+  const plan = PLANS[depth]
+  const angles = anglesFor(depth, generics).length
+  return [
+    {
+      times: angles,
+      estimate: {
+        model: plan.model,
+        promptTokens: webPrompt(plan.searches + plan.fetches, plan.maxTokens),
+        outputTokens: plan.maxTokens,
+        searches: plan.searches,
+      },
+    },
+    {
+      times: 1,
+      // Its instructions and facts, every angle's notes, the sources and its output format.
+      estimate: {
+        model: plan.structureModel,
+        promptTokens:
+          PROMPT_TOKENS +
+          angles * Math.ceil(plan.maxTokens * CORE_MARGIN) +
+          countedTokens(SOURCES_CHARS, false) +
+          countedTokens(STRUCTURE_SCHEMA_CHARS, false),
+        outputTokens: plan.structureMaxTokens,
+      },
+    },
+    {
+      times: plan.check.pages,
+      estimate: {
+        model: plan.check.model,
+        promptTokens: webPrompt(1, plan.check.maxTokens),
+        outputTokens: plan.check.maxTokens,
+      },
+    },
+  ]
+}
+
+/** The most a hunt of this depth can cost, in US dollars, search fees included, at core's prices. */
 export const huntCeilingUsd = async (
   ai: Estimator,
   depth: Depth,
   generics: boolean,
 ): Promise<number> => {
-  const plan = PLANS[depth]
-  const angles = anglesFor(depth, generics).length
-  const steps = plan.searches + plan.fetches
-  let prompt = steps * plan.maxTokens
-  for (let k = 0; k <= steps; k++) prompt += PROMPT_TOKENS + k * STEP_TOKENS
-  const [angle, structure] = await Promise.all([
-    ai.estimateUsd({
-      model: plan.model,
-      promptTokens: prompt,
-      outputTokens: plan.maxTokens,
-      searches: plan.searches,
-    }),
-    ai.estimateUsd({
-      model: plan.structureModel,
-      promptTokens: PROMPT_TOKENS + angles * plan.maxTokens,
-      outputTokens: plan.structureMaxTokens,
-    }),
-  ])
-  return angles * angle + structure
+  const costs = await Promise.all(
+    huntCalls(depth, generics).map(async (c) => c.times * (await ai.estimateUsd(c.estimate))),
+  )
+  return costs.reduce((a, b) => a + b, 0)
 }
 
 /** The most reading one receipt or one product photo can cost. */
@@ -77,10 +113,16 @@ const round6 = (usd: number): number => Math.round(usd * 1e6) / 1e6
 export const budgetOf = async (usage: AiUsageStatus, ai: Estimator): Promise<Budget> => {
   const r = room(usage)
   const leftUsd = round6(r[tightest(r)])
+  const [quickUsd, deepUsd] = await Promise.all([
+    huntCeilingUsd(ai, 'quick', true),
+    huntCeilingUsd(ai, 'deep', true),
+  ])
   return {
     todayUsd: round6(Math.max(0, usage.todayBySource[SOURCE] ?? 0)),
     leftUsd,
-    quickHuntsLeft: Math.floor(leftUsd / (await huntCeilingUsd(ai, 'quick', true))),
+    quickHuntsLeft: Math.floor(leftUsd / quickUsd),
+    quickUsd: round6(quickUsd),
+    deepUsd: round6(deepUsd),
   }
 }
 

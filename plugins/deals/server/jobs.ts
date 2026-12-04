@@ -12,12 +12,26 @@ import {
   waitingMessage,
 } from './alerts.ts'
 import { tellAmazonDrops } from './amazon-now.ts'
+import { answerLines } from './answer.ts'
+import { readSignedInOnce } from './amazon-product.ts'
 import { syncAmazon } from './amazon.ts'
-import { bestOffer, rankOffers } from './money.ts'
-import { dueForHunt, markHunted, relearn } from './staples.ts'
+import { actOf, cartMath } from './cart.ts'
+import { bestOffer, rankOffers, winnerOf } from './money.ts'
+import { shoppingFacts } from './shopping.ts'
+import {
+  asinOfItem,
+  backfillSizes,
+  boughtAt,
+  dueForHunt,
+  markHunted,
+  ownFinds,
+  relearn,
+} from './staples.ts'
+import { timingFor } from './timing.ts'
 import {
   avoidLists,
   baselineOf,
+  cadenceOf,
   emitUpdated,
   getHunt,
   hasOpenHunt,
@@ -48,6 +62,14 @@ export interface HuntDeps {
 }
 
 const pct = (n: number | null | undefined) => Math.min(100, Math.max(0, n ?? 0))
+
+/** A time as the owner's clock shows it, "10:07 pm", in their own time zone. */
+const clockIn =
+  (timeZone: string) =>
+  (iso: string): string =>
+    new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', timeZone })
+      .format(new Date(iso))
+      .toLowerCase()
 
 /**
  * A hunt the owner didn't ask for one by one: the sweep's, and a list's (deals.findMany), which
@@ -140,7 +162,17 @@ export async function runNextHunt(deps: HuntDeps, ctx: PluginContext): Promise<s
   await emitUpdated(ctx)
   const baseline = baselineOf(row)
   try {
-    const { avoid, wrong } = await avoidLists(ctx)
+    const [{ avoid, wrong }, shopping, found, everyDays] = await Promise.all([
+      avoidLists(ctx),
+      shoppingFacts(ctx),
+      // What the owner found themselves for this item (#1169): the hunt starts from it.
+      row.itemId === null ? [] : ownFinds(row.itemId, ctx),
+      // How often they buy it, so the stored answer has the yearly saving (#1162).
+      cadenceOf(row.itemId, ctx),
+    ])
+    // The owner's own Amazon page first (#1163), before the web's angles: once, so a retry takes
+    // what the first try's read answered.
+    const signedIn = await readSignedInOnce(row, shopping, ctx)
     const outcome = await deps.runHunt(
       {
         id: row.id,
@@ -150,14 +182,45 @@ export async function runNextHunt(deps: HuntDeps, ctx: PluginContext): Promise<s
         baseline,
         avoid,
         wrong,
+        shopping,
+        found,
       },
       ctx,
     )
     const seenAt = ctx.now().toISOString()
-    const offers = rankOffers(row.id, baseline, outcome.offers, seenAt, randomUUIDv7)
+    const offers = rankOffers(
+      row.id,
+      baseline,
+      [...signedIn.drafts, ...outcome.offers],
+      seenAt,
+      randomUUIDv7,
+      everyDays,
+    )
+    // The cart math and the one button (#1170), worked out now: what is due depends on the day.
+    const winner = winnerOf(offers, baseline)
+    const [bought, itemAsin] = await Promise.all([
+      winner?.shortOfFree == null ? [] : boughtAt(winner.store, ctx),
+      row.itemId === null ? null : asinOfItem(row.itemId, ctx),
+    ])
+    const facts = {
+      summary: outcome.summary,
+      offers,
+      baseline,
+      checks: { ...outcome.checks, amazon: signedIn.amazon },
+      // Worked out now, since it depends on the day (#1168).
+      timing: await timingFor(row, offers, ctx),
+      cart: winner === null ? null : cartMath(winner, bought, ctx.now(), row.itemId),
+    }
     await saveHunt(
       row.id,
-      { summary: outcome.summary, searches: outcome.searches, costUsd: outcome.costUsd, offers },
+      {
+        ...facts,
+        searches: outcome.searches,
+        costUsd: outcome.costUsd,
+        act: actOf(winner, itemAsin),
+        // The answer, line by line, from the numbers (#1171), its times in the owner's zone.
+        answer: answerLines(facts, clockIn(ctx.owner().timeZone)),
+      },
       ctx,
     )
   } catch (err) {
@@ -235,9 +298,12 @@ export async function sweep(ctx: PluginContext): Promise<number> {
   return queued
 }
 
-/** Learns how often the owner buys each item again, and reads new Amazon orders. */
+/**
+ * Learns how often the owner buys each item again, fills in sizes from names that give one, and
+ * reads new Amazon orders.
+ */
 export async function learn(ctx: PluginContext): Promise<number> {
-  const changed = await relearn(ctx)
+  const changed = (await relearn(ctx)) + (await backfillSizes(ctx))
   let synced = 0
   try {
     const { added, removed } = await syncAmazon(ctx)

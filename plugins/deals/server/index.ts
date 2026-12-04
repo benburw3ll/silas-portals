@@ -11,6 +11,7 @@ import {
   type PluginDef,
 } from '@silas/sdk'
 import {
+  basket,
   bought,
   cancel,
   cheaperFound,
@@ -26,6 +27,7 @@ import {
   rate,
   readReceipt,
   results,
+  shopping,
   updated,
   watch,
   type Budget,
@@ -37,24 +39,37 @@ import { cheaper, found } from './alerts.ts'
 import { amazonDrop, notePriceMoved } from './amazon-now.ts'
 import { syncAmazon } from './amazon.ts'
 import { budgetOf, fits, huntCeilingUsd } from './budget.ts'
+import { addToBasket } from './cart.ts'
 import { dealsGlance } from './glance.ts'
 import { runHunt } from './hunt.ts'
 import { commands } from './intake.ts'
 import { huntJobs, type HuntDeps } from './jobs.ts'
 import { findMany as findList, noteListPurchase, priceList } from './list.ts'
 import { toMinor } from './money.ts'
+import { anglesFor, planWords, PLANS } from './plan.ts'
 import { readAndNote } from './receipts.ts'
-import { forgetItem, getItem, listItems, notePurchase, setWatch } from './staples.ts'
+import { changeShopping, describeShopping, readShopping } from './shopping.ts'
+import {
+  forgetItem,
+  getItem,
+  listItems,
+  markHunted,
+  notePurchase,
+  sameProductItem,
+  setWatch,
+} from './staples.ts'
 import {
   cancelHunt,
   counts,
   emitUpdated,
   getHunt,
   getOffer,
+  huntBefore,
   huntsDoneOn,
   lastCurrency,
   linkItem,
   listHunts,
+  noteOwnFind,
   openHuntFor,
   queueHunt,
   rateOffer,
@@ -86,12 +101,16 @@ async function paidOf(
 
 const text = (s: string | undefined) => (s === undefined || s.trim() === '' ? null : s.trim())
 
-/** What happens after deals.find, in words Silas can pass on. */
+/**
+ * What happens after deals.find, in words Silas can pass on: only what the hunt's plan runs
+ * (#1167), so a reply never promises a search that won't happen.
+ */
 function findNote(hunt: Hunt, budget: Budget, again: boolean, watching: boolean): string {
   const lines = [
     again
       ? 'A hunt for this is already on its way: the results come by message.'
       : 'The hunt is queued: the results come by message within a few minutes, and in deals.results.',
+    planWords(anglesFor(hunt.depth, hunt.generics), PLANS[hunt.depth].check.pages),
   ]
   if (hunt.status === 'waiting' || budget.quickHuntsLeft === 0) {
     lines.push("Today's AI budget is spent, so it waits and runs by itself when there is room.")
@@ -156,10 +175,25 @@ export function dealsPlugin(deps: DealsDeps = {}): PluginDef {
       }),
       implement(find, async (input, ctx) => {
         const price = await paidOf(input, ctx)
-        const baseline = { price, store: text(input.store), size: text(input.size) }
-        const item = input.watch
-          ? await setWatch(input.query, { ...baseline, watch: true }, ctx)
-          : null
+        const given = { price, store: text(input.store), size: text(input.size) }
+        // The item the owner buys that this is, in any size (#1162): with no price from Silas,
+        // what they last paid for it, its size and its store are the yardstick.
+        const same = await sameProductItem(input.query, ctx)
+        const baseline =
+          price === null && same !== null
+            ? { price: same.lastPrice, store: same.store, size: same.size }
+            : given
+        let item = same
+        if (input.watch) {
+          item =
+            same !== null && price === null
+              ? await setWatch(
+                  same.name,
+                  { price: null, store: null, size: null, watch: true },
+                  ctx,
+                )
+              : await setWatch(input.query, { ...given, watch: true }, ctx)
+        }
         const open = await openHuntFor(input.query, ctx)
         if (open !== null && item !== null && open.itemId === null) {
           await linkItem(open.id, item.id, ctx)
@@ -180,7 +214,7 @@ export function dealsPlugin(deps: DealsDeps = {}): PluginDef {
           ))
         await emitUpdated(ctx)
         const budget = await budgetOf(await ctx.ai.usage(), ctx.ai)
-        return { hunt, note: findNote(hunt, budget, open !== null, item !== null) }
+        return { hunt, note: findNote(hunt, budget, open !== null, input.watch) }
       }),
       implement(compare, async ({ items: list }, ctx) => await priceList(list, ctx)),
       implement(findMany, async ({ items: names }, ctx) => await findList(names, ctx)),
@@ -225,22 +259,58 @@ export function dealsPlugin(deps: DealsDeps = {}): PluginDef {
           },
           ctx,
         )
+        // A watch that comes from a hunt (the body's Watch it) ties the hunt to the item, which
+        // then counts as hunted, as the message's button did.
+        const from = input.huntId === undefined ? null : await getHunt(input.huntId, ctx)
+        if (from !== null && input.watch) {
+          await linkItem(from.id, item.id, ctx)
+          await markHunted(item.id, ctx)
+        }
         await emitUpdated(ctx)
         return { item: (await withBest([item], ctx))[0] ?? item }
       }),
       implement(bought, async (input, ctx) => {
+        const price = await paidOf(input, ctx)
+        const store = text(input.store)
+        const coupon = text(input.coupon)
+        const boughtAt =
+          input.day === undefined ? ctx.now().toISOString() : instantOn(input.day, ctx)
+        // A hunt id Silas passes must be a hunt: one that isn't is left out, not stored. With none,
+        // the hunt is found here (#1169): the newest one finished in the 30 days before, for the
+        // item these words name in any size, so the owner's words save at once with no read
+        // first. A hunt tied to an item puts the purchase on that item, whatever words they used.
+        const same = input.huntId === undefined ? await sameProductItem(input.name, ctx) : null
+        const hunt =
+          input.huntId !== undefined
+            ? await getHunt(input.huntId, ctx)
+            : same === null
+              ? null
+              : await huntBefore(same.id, boughtAt, ctx)
+        const tied = hunt?.itemId == null ? null : await getItem(hunt.itemId, ctx)
         const item = await notePurchase(
           {
-            name: input.name,
-            price: await paidOf(input, ctx),
-            store: text(input.store),
+            name: tied?.name ?? input.name,
+            price,
+            store,
             size: text(input.size),
             quantity: input.quantity,
-            boughtAt: input.day === undefined ? ctx.now().toISOString() : instantOn(input.day, ctx),
+            boughtAt,
             source: 'chat',
+            coupon,
+            huntId: hunt?.id ?? null,
           },
           ctx,
         )
+        // The owner's own find after a hunt (#1169): it teaches the next hunt, and may beat this one.
+        if (hunt !== null) {
+          const beaten = await noteOwnFind(
+            hunt.id,
+            { store, price, coupon, at: boughtAt, size: text(input.size) ?? item.size },
+            item.id,
+            ctx,
+          )
+          ctx.log.info({ huntId: hunt.id, beaten }, 'own find noted')
+        }
         ctx.emit(purchaseNoted, { itemId: item.id, at: ctx.now().toISOString() })
         await emitUpdated(ctx)
         return { item: (await withBest([item], ctx))[0] ?? item }
@@ -280,6 +350,25 @@ export function dealsPlugin(deps: DealsDeps = {}): PluginDef {
           },
         },
       ),
+      implement(
+        shopping,
+        async (input, ctx) => {
+          if (shopping.reads?.(input) === true) {
+            return { shopping: await readShopping(ctx), note: '' }
+          }
+          const out = await changeShopping(input, ctx)
+          await emitUpdated(ctx)
+          return out
+        },
+        // Held writes in words (#1117), and what changed after the owner's Run.
+        { describe: describeShopping, told: ({ note }) => (note === '' ? null : note) },
+      ),
+      // The body's one button for an Amazon find (#1170): the owner's press, never Silas's.
+      implement(basket, async ({ huntId }, ctx) => {
+        const hunt = await getHunt(huntId, ctx)
+        if (hunt === null) throw new ActionError('not_found', 'There is no such hunt.', 404)
+        return await addToBasket(hunt, ctx)
+      }),
       implement(readReceipt, async ({ data, mediaType }, ctx) => {
         const bytes = new Uint8Array(Buffer.from(data, 'base64'))
         const read = await readAndNote({ mediaType, data: bytes }, ctx)
