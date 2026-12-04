@@ -19,6 +19,7 @@ import {
   plan,
   remove,
   reopen,
+  repeatWords,
   shrink,
   shrinkDraft,
   skip,
@@ -406,6 +407,8 @@ function Moves(props: {
   // 0 is not measured yet: over, as in most places the moves open.
   const beside = width >= MOVES_BESIDE_FROM
   const indent = props.stacked ? 0 : beside ? 39 : 9
+  // How it comes back, in words ("every Tue"); null for a one-off, which gets no line.
+  const every = repeatWords(t)
   return (
     <div
       ref={watch}
@@ -459,6 +462,13 @@ function Moves(props: {
           </Button>
         )}
       </MoveLine>
+      {every !== null && (
+        <MoveLine label="Repeats" beside={beside}>
+          <span data-repeat="" style={{ ...muted, fontSize: 12 }}>
+            {every}
+          </span>
+        </MoveLine>
+      )}
       <MoveLine label="Timer" beside={beside} group={`Timer for ${t.title}`}>
         <TimerWheel
           value={length.pick}

@@ -288,6 +288,18 @@ describe('the To-do widget at the pane width', () => {
     expect(dayTitle(container)).toMatch(/^Yesterday · Sun, /)
   })
 
+  it('says how a chore repeats under its row: the weekdays, or nothing for a one-off', async () => {
+    atWidth(PANE)
+    const weekly = task('t6', 'Weekly example', { repeatOn: ['mon', 'thu'] })
+    const { container } = show(coreWith({ tasks: [...TASKS, weekly] }), createElement(Widget))
+    fireEvent.click(await screen.findByRole('button', { name: 'More for Weekly example' }))
+    expect(rowOf(container, 't6').querySelector('[data-repeat]')?.textContent).toBe(
+      'every Mon, Thu',
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'More for Second example' }))
+    expect(rowOf(container, 't2').querySelector('[data-repeat]')).toBeNull()
+  })
+
   it("turns a Backlog task's timer wheel to set its length, and starts it from there", async () => {
     atWidth(PANE)
     const backlogTask = must(TASKS[2])
