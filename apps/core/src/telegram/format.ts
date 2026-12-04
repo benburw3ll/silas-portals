@@ -46,7 +46,7 @@ export const esc = (s: string): string =>
 export const md2html = (s: string): string =>
   esc(s)
     .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)"]+)\)/g, '<a href="$2">$1</a>')
-    .replace(/^\s*[-*] /gm, '• ')
+    .replace(/^[ \t]*[-*] /gm, '• ')
     .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
     .replace(/`([^`\n]+)`/g, '<code>$1</code>')
 
