@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 import {
   forget,
   kept,
+  nowCheck,
   setPaused,
   setSettings,
   status,
@@ -235,6 +236,24 @@ describe('the Presence portal', () => {
     for (const form of [MAC, MAC.replaceAll('-', ':'), IP, '00-00-5e', '00:00:5e', '192.0.2']) {
       expect(everything.toLowerCase()).not.toContain(form)
     }
+  })
+
+  it('answers presence.now from the stored state: not known on an empty home, then home or away (#1419)', async () => {
+    const h = home()
+    const check = plugin.actions.find((a) => a.contract.name === 'presence.now')
+    expect(check?.contract).toMatchObject({ check: true, tool: false, mutates: false })
+    expect(manifest.master?.may?.['presence.now']).toBe('auto')
+    // An empty home: nothing stored yet, whatever the probe would say.
+    h.probe.here = true
+    expect(await h.call(nowCheck, {})).toEqual({ known: false, home: false, paused: false })
+    await h.run('presence.check', T0)
+    expect(await h.call(nowCheck, {})).toEqual({ known: true, home: true, paused: false })
+    h.probe.here = false
+    await h.run('presence.check', minutes(12))
+    expect(await h.call(nowCheck, {})).toEqual({ known: true, home: false, paused: false })
+    // Paused, the stored state stands and says so.
+    await h.call(setPaused, { paused: true })
+    expect(await h.call(nowCheck, {})).toEqual({ known: true, home: false, paused: true })
   })
 
   it("is off by default, offers Silas only home or away, and keeps the owner's actions to the owner", () => {

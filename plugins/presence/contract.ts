@@ -104,6 +104,21 @@ export const status = defineAction({
   output: Status,
 })
 
+/**
+ * A check (#1414, #1419): home or away now from the stored state, as one flat answer a rule can
+ * ask about now. No time, device or place: switches only.
+ */
+export const nowCheck = defineAction({
+  name: 'presence.now',
+  label: 'Check home or away',
+  description:
+    'Whether the owner is home now, from the stored state: known is false until Presence has seen a named device once, home is false while away or not known, and paused says the portal is paused. A check an automation asks about now.',
+  input: z.object({}),
+  output: z.object({ known: z.boolean(), home: z.boolean(), paused: z.boolean() }),
+  tool: false,
+  check: true,
+})
+
 export const kept = defineAction({
   name: 'presence.kept',
   label: 'Show what is kept',

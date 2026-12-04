@@ -116,7 +116,14 @@ export const manifest = defineManifest({
             'Every meal plan the owner has had: foods, folders, supplements and training split',
           granularity: 'moment',
           class: 'health',
-          readBy: ['meal.today', 'meal.plan', 'meal.check', 'meal.change_plan', 'meal.dashboard'],
+          readBy: [
+            'meal.today',
+            'meal.plan',
+            'meal.check',
+            'meal.change_plan',
+            'meal.dashboard',
+            'meal.today_check',
+          ],
         },
         {
           name: 'meal_state',
@@ -124,7 +131,14 @@ export const manifest = defineManifest({
           about: 'The week and meal day in progress, the split chips and what was trained today',
           granularity: 'latest',
           class: 'health',
-          readBy: ['meal.today', 'meal.train', 'meal.end_day', 'meal.clear_week', 'meal.dashboard'],
+          readBy: [
+            'meal.today',
+            'meal.train',
+            'meal.end_day',
+            'meal.clear_week',
+            'meal.dashboard',
+            'meal.today_check',
+          ],
         },
         {
           name: 'meal_checks',
@@ -132,7 +146,13 @@ export const manifest = defineManifest({
           about: "The week's ticks, one per food and day, with the time of each",
           granularity: 'day',
           class: 'health',
-          readBy: ['meal.today', 'meal.check', 'meal.clear_week', 'meal.dashboard'],
+          readBy: [
+            'meal.today',
+            'meal.check',
+            'meal.clear_week',
+            'meal.dashboard',
+            'meal.today_check',
+          ],
         },
         {
           name: 'meal_history',
@@ -140,7 +160,7 @@ export const manifest = defineManifest({
           about: 'One record per ended meal day: what was ticked, the training, perfect or failed',
           granularity: 'day',
           class: 'health',
-          readBy: ['meal.history', 'meal.end_day', 'meal.ask', 'meal.recent'],
+          readBy: ['meal.history', 'meal.end_day', 'meal.ask', 'meal.recent', 'meal.today_check'],
         },
         {
           name: 'meal_perfect',
@@ -171,6 +191,7 @@ export const manifest = defineManifest({
             'meal.remove_extra',
             'meal.mark_cheat',
             'meal.recent',
+            'meal.today_check',
           ],
         },
         {

@@ -51,7 +51,7 @@ export const manifest = defineManifest({
           about: 'Weigh-ins, one per owner day, in pounds',
           granularity: 'day',
           class: 'health',
-          readBy: ['weight.history', 'weight.log', 'weight.dashboard'],
+          readBy: ['weight.history', 'weight.log', 'weight.dashboard', 'weight.today'],
         },
         {
           name: 'weight_goal',

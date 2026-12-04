@@ -5,10 +5,10 @@
 // A day with entries names each habit logged (#1358): "Logged: Habit A 3 had, 340 mg; Habit B 1
 // waited out." The dose shows only for a habit with a unit; a product's name never does.
 import type { PluginContext } from '@silas/sdk'
-import { eq } from 'drizzle-orm'
+import { and, count, eq, isNull } from 'drizzle-orm'
 import { dayStanding, perDay } from '../shared.ts'
 import { active as tracked, daysOf, habitsByIds } from './habits.ts'
-import { entries } from './schema.ts'
+import { entries, habits } from './schema.ts'
 
 export async function dailyLine(day: string, ctx: PluginContext): Promise<string | null> {
   const rows = await ctx.db
@@ -40,6 +40,28 @@ export async function dailyLine(day: string, ctx: PluginContext): Promise<string
     }),
   )
   return `Logged: ${parts.join('; ')}.`
+}
+
+/**
+ * One habit's entries on the owner's today, for the check `quit-that.today` (#1419): known only
+ * for an active habit, the ones quit-that.habitChoices offers; anything else answers not known.
+ */
+export async function todayOf(
+  habitId: string,
+  ctx: PluginContext,
+): Promise<{ known: boolean; logged: boolean; entries: number }> {
+  const [habit] = await ctx.db
+    .select({ id: habits.id })
+    .from(habits)
+    .where(and(eq(habits.id, habitId), isNull(habits.archivedAt)))
+    .limit(1)
+  if (habit === undefined) return { known: false, logged: false, entries: 0 }
+  const [row] = await ctx.db
+    .select({ n: count() })
+    .from(entries)
+    .where(and(eq(entries.habitId, habitId), eq(entries.day, ctx.dayOf())))
+  const n = row?.n ?? 0
+  return { known: true, logged: n > 0, entries: n }
 }
 
 /** Whether the owner used the portal on `day` (#513): a use or an urge waited out logged then. */

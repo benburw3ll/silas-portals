@@ -53,6 +53,7 @@ export const manifest = defineManifest({
             'quit-that.habitChoices',
             'quit-that.series',
             'quit-that.dashboard',
+            'quit-that.today',
           ],
         },
         {
@@ -74,6 +75,7 @@ export const manifest = defineManifest({
             'quit-that.series',
             'quit-that.freshTake',
             'quit-that.dashboard',
+            'quit-that.today',
           ],
         },
         {

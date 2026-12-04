@@ -75,7 +75,7 @@ The body's "What is kept" fold (`presence.kept`) shows the counts with their old
 
 ## Actions
 
-One is a tool for Silas: `presence.status`. Every other action is the owner's alone, in the body: not a tool, `automatable: false`, and Never in the portal master, so no automation, nudge or other portal can call them.
+One is a tool for Silas: `presence.status`. One is a check a rule asks about now (#1419): `presence.now {}` answers `{ known, home, paused }` from the stored state, as `presence.status` reads it: `known` is false until Presence has seen a named device once (an empty home, or after **Delete everything**), and `home` is false while away or not known. It holds switches only, no time, device or place; it is not a tool, and Auto in the portal master. Every other action is the owner's alone, in the body: not a tool, `automatable: false`, and Never in the portal master, so no automation, nudge or other portal can call them.
 
 ## The body
 

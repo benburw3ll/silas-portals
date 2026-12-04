@@ -17,6 +17,8 @@ export const manifest = defineManifest({
         "Home or away comes from the owner's phone seen on the home Wi-Fi; nothing else decides it.",
         'The away time: minutes with no sighting before presence.left (default 12), set in the Presence body.',
         'A rule "after N minutes away" is an automation on presence.left: its wait is the away time, set in the body.',
+        // A rule's check (#1419): switches only, no time or device.
+        'A rule "only while I am away" asks presence.now: known, home and paused, from the stored state.',
       ],
       // The data catalog (#106): every table is activity (ADR-0036), as its README and schema
       // record, the away minutes and the pause too.
@@ -27,7 +29,7 @@ export const manifest = defineManifest({
           about: 'Each arrival home and departure, with its time and day',
           granularity: 'moment',
           class: 'activity',
-          readBy: ['presence.status', 'presence.kept'],
+          readBy: ['presence.status', 'presence.kept', 'presence.now'],
         },
         {
           name: 'presence_sightings',
@@ -44,7 +46,7 @@ export const manifest = defineManifest({
             'The minutes with no sighting that count as away, the pause, and when the Apple sign-in began or Apple ended it',
           granularity: 'latest',
           class: 'activity',
-          readBy: ['presence.status'],
+          readBy: ['presence.status', 'presence.now'],
         },
       ],
     },
@@ -53,6 +55,8 @@ export const manifest = defineManifest({
     may: {
       // Silas's one read (#1083): home or away, since when, and the pause.
       'presence.status': 'auto',
+      // A rule's check (#1419): home, known and paused as switches, nothing else.
+      'presence.now': 'auto',
       'presence.kept': 'never',
       'presence.setPaused': 'never',
       'presence.setSettings': 'never',
