@@ -99,8 +99,8 @@ describe('learning what the owner buys', () => {
     const tape = await setWatch('Packing tape', none, ctx)
     expect(soap.source).toBe('chat')
     expect(pens.source).toBe('manual')
-    await markHunted(tape.id, null, ctxAt(db, 10))
-    await markHunted(pens.id, null, ctxAt(db, 2))
+    await markHunted(tape.id, ctxAt(db, 10))
+    await markHunted(pens.id, ctxAt(db, 2))
 
     const due = await dueForHunt(10, ctxAt(db, 14))
     // Tape was hunted 4 days ago: not due. Pens (never known to be bought) come after the

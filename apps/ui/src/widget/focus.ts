@@ -48,12 +48,6 @@ export type FocusPlace = 'pane' | 'grown' | 'kept' | 'slot'
 const isPlace = (v: unknown): v is FocusPlace =>
   v === 'pane' || v === 'grown' || v === 'kept' || v === 'slot'
 
-/**
- * The console's pane at full width, in logical px: desktop-console.md section 5's 656 less the
- * panel's 1 px border on its right, as the shell places it (layout.rs, `console::BORDER`).
- */
-export const PANE_WIDTH = 655
-
 /** A portal's manifest `sizes.wide` (ADR-0069 decision 6): the pane it asks for, grown. */
 export interface WideSize {
   width: number

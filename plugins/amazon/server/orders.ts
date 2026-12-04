@@ -3,7 +3,7 @@
 // delivered, cancelled or returned, never on the way, so only a read of Amazon's own pages can
 // make an order arrive. Pure reads and writes through ctx.db; no I/O beyond it.
 import type { PluginContext } from '@silas/sdk'
-import { and, asc, desc, eq, gte, inArray, lt, notExists, or, sql, type SQL } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, gte, inArray, lt, notExists, or, sql, type SQL } from 'drizzle-orm'
 import type { BatchItem } from 'drizzle-orm/batch'
 import type { ORDER_FILTERS, Order, OrderStatus, UnreadOrder } from '../contract.ts'
 import { orderUrl, storeHost } from './cart.ts'
@@ -338,10 +338,21 @@ export async function listOrders(
     query?: string | undefined
     status: OrderFilter
     before?: string | undefined
+    beforeId?: string | undefined
     limit: number
   },
   host: string,
 ): Promise<{ orders: Order[]; more: boolean }> {
+  // Past the last order shown: older, or placed at the same time with a later id (the tie order).
+  const past = (table: typeof orders | typeof unread): SQL | undefined =>
+    input.before === undefined
+      ? undefined
+      : input.beforeId === undefined
+        ? lt(table.orderedAt, input.before)
+        : or(
+            lt(table.orderedAt, input.before),
+            and(eq(table.orderedAt, input.before), gt(table.orderId, input.beforeId)),
+          )
   const words = (input.query ?? '').toLowerCase().split(/\s+/).filter(Boolean)
   const every = input.status === 'all'
   const matching =
@@ -359,23 +370,11 @@ export async function listOrders(
   const rows = await ctx.db
     .select()
     .from(orders)
-    .where(
-      and(
-        matching,
-        filterWhere(input.status, await standingOf(ctx)),
-        input.before === undefined ? undefined : lt(orders.orderedAt, input.before),
-      ),
-    )
+    .where(and(matching, filterWhere(input.status, await standingOf(ctx)), past(orders)))
     .orderBy(desc(orders.orderedAt), asc(orders.orderId))
     .limit(input.limit + 1)
   const notRead =
-    every && words.length === 0
-      ? await unreadRows(
-          ctx,
-          input.before === undefined ? undefined : lt(unread.orderedAt, input.before),
-          input.limit + 1,
-        )
-      : []
+    every && words.length === 0 ? await unreadRows(ctx, past(unread), input.limit + 1) : []
   // Both lists newest first, merged in place; the first `limit` of them are this page.
   type Row = { at: string; id: string } & (
     | { read: (typeof rows)[number]; unread?: undefined }

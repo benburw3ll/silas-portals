@@ -554,6 +554,8 @@ describe('Telegram messages', () => {
     expect(md2html('**Lights**: <off> & `hue_set`\n- one\n* two')).toBe(
       '<b>Lights</b>: &lt;off&gt; &amp; <code>hue_set</code>\n• one\n• two',
     )
+    // The blank line before a list stays.
+    expect(md2html('Here:\n\n- a\n- b')).toBe('Here:\n\n• a\n• b')
     // A link to a web address becomes words to tap; anything else stays as it was typed.
     const linked = md2html(
       '- Do it · **[▶ how-to](https://example.com/s?q=a+b&x=1)** [x](javascript:y)',

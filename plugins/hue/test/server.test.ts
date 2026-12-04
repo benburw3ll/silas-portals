@@ -165,6 +165,9 @@ describe('hue.set (v0.1’s hue_set)', () => {
       requested: { scene: 'relax' },
     })
     expect(s.bridge.calls.find((c) => c.method === 'PUT')?.body).toEqual({ scene: 's3' })
+    // Part of a name finds the room's own scene, never another room's of that name.
+    await run({ target: 'studio', scene: 'rel' }, s)
+    expect(s.bridge.calls.filter((c) => c.method === 'PUT').at(-1)?.body).toEqual({ scene: 's3' })
     await expect(run({ target: 'desk lamp', scene: 'relax' }, s)).rejects.toMatchObject({
       code: 'not_a_room',
     })
@@ -371,6 +374,21 @@ describe('the poll, on-for times and the alert', () => {
     await expect(s.alert.onButton({ key: '77', button: 'off' }, ctx)).rejects.toMatchObject({
       message: "Couldn't turn off Room 77: resource, /groups/77, not available",
     })
+  })
+
+  it('says the room went off once when the alert’s Turn off turns it off', async () => {
+    const s = setup()
+    await s.poll()
+    const later = new Date(T0.getTime() + 60_000)
+    const pressed = s.make({ now: later })
+    await s.alert.onButton({ key: '1', button: 'off' }, pressed.ctx)
+    const next = await s.poll(s.make({ now: new Date(T0.getTime() + 120_000) }))
+    const den = [...pressed.emitted, ...next.emitted].filter(
+      (e) => e.topic === 'hue.roomSwitched' && (e.payload as { roomId: string }).roomId === '1',
+    )
+    expect(den.map((e) => e.payload)).toEqual([
+      { roomId: '1', type: 'Room', on: false, at: later.toISOString() },
+    ])
   })
 })
 

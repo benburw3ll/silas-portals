@@ -21,7 +21,6 @@ import { HHMM } from '../nudges/lock-rules.ts'
  * `memory` (#151); the table is open for `goal`.
  */
 export const PROPOSAL_KINDS = ['automation', 'rule', 'nudge', 'checkin', 'may', 'memory'] as const
-export type ProposalKind = (typeof PROPOSAL_KINDS)[number]
 
 /**
  * A memory fact (#151): its line, cleaned as the store cleans it, the portal it is filed under

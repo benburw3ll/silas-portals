@@ -17,7 +17,7 @@ import {
 } from 'drizzle-orm'
 import type { BatchItem } from 'drizzle-orm/batch'
 import { randomUUIDv7 } from 'node:crypto'
-import { ItemSource, type Item, type Money, type Offer } from '../contract.ts'
+import { ItemSource, type Item, type Money } from '../contract.ts'
 import { hunts, items, purchases } from './schema.ts'
 import type { PurchaseInput } from './types.ts'
 
@@ -522,13 +522,8 @@ export const dueForHunt = async (limit: number, ctx: PluginContext): Promise<Ite
     .slice(0, Math.max(0, limit))
 }
 
-/** Records that an item was hunted, and the best offer it got. */
-export const markHunted = async (
-  itemId: string,
-  _best: Offer | null,
-  ctx: PluginContext,
-): Promise<void> => {
-  // The best offer lives on the hunt; the server lane reads it from there.
+/** Records that an item was hunted. The best offer it got lives on the hunt, read from there. */
+export const markHunted = async (itemId: string, ctx: PluginContext): Promise<void> => {
   const iso = ctx.now().toISOString()
   await ctx.db.update(items).set({ lastHuntAt: iso, updatedAt: iso }).where(eq(items.id, itemId))
 }

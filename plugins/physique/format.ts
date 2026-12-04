@@ -7,8 +7,3 @@ export function signed(v: number, digits = 1): string {
   if (Number(abs) === 0) return `±${abs}`
   return v > 0 ? `+${abs}` : `−${abs}`
 }
-
-/** A weight change a week: one decimal, or two when one rounds to 0.0: "−0.4", "+0.04", "±0.00". */
-export function signedPerWeek(v: number): string {
-  return Math.abs(v).toFixed(1) === '0.0' ? signed(v, 2) : signed(v)
-}

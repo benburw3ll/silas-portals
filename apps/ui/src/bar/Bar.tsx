@@ -239,7 +239,9 @@ export function Bar({ shell }: { shell: BarShell }) {
     refetchOnWindowFocus: false,
     refetchInterval: (q) => (q.state.status === 'error' ? 5000 : false),
   })
-  // The weekly brief (#147): asked once a minute, and again when the window gets the keyboard.
+  // The weekly brief (#147): asked once a minute, and again by the focus listener below when the
+  // window gets the keyboard (TanStack Query's own focus refetch watches only visibilitychange,
+  // which the docked window never fires).
   const brief = useQuery({
     queryKey: ['bar', 'brief'],
     queryFn: ({ signal }) => client.request('GET', '/v1/commands/brief', BriefRead, { signal }),
@@ -357,20 +359,23 @@ export function Bar({ shell }: { shell: BarShell }) {
       .catch(() => undefined)
   }, [chatShown, unread, client, refetchBrief])
 
-  // While a brief is unread, the window getting the keyboard opens the chat with it: the strip's
-  // "Weekly brief from Silas" gives it the keyboard. The brief's coming alone never does.
+  // The window getting the keyboard asks for the brief again, and opens the chat with it while
+  // it is unread: the strip's "Weekly brief from Silas" gives it the keyboard, maybe before the
+  // minute's ask has seen the brief. The brief's coming alone never opens it.
   useEffect(() => {
-    if (!unread) return
     const onFocus = () => {
-      setChatOpen(true)
-      setShown(null)
-      setHidden(true)
+      void refetchBrief().then((r) => {
+        if (r.data?.unread !== true) return
+        setChatOpen(true)
+        setShown(null)
+        setHidden(true)
+      })
     }
     window.addEventListener('focus', onFocus)
     return () => {
       window.removeEventListener('focus', onFocus)
     }
-  }, [unread])
+  }, [refetchBrief])
 
   // The picked row stays in the list's view when the arrows move past its edge: every command
   // on a bare slash is taller than the window.

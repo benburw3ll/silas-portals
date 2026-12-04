@@ -145,7 +145,11 @@ export function MemoryPage({ save = downloadFile }: { save?: SaveFile }) {
   const exporting = useMutation({
     mutationFn: calls.exportAll,
     onSuccess: (data) => {
-      save(`silas-memory-${data.exportedAt.slice(0, 10)}.json`, JSON.stringify(data, null, 2))
+      // Named by the screen's own day of the export, not the UTC one.
+      const d = new Date(data.exportedAt)
+      const two = (n: number) => String(n).padStart(2, '0')
+      const day = `${String(d.getFullYear())}-${two(d.getMonth() + 1)}-${two(d.getDate())}`
+      save(`silas-memory-${day}.json`, JSON.stringify(data, null, 2))
       setNotice(`Downloaded ${String(data.count)} ${data.count === 1 ? 'fact' : 'facts'}.`)
     },
   })

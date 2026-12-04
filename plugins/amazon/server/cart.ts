@@ -4,7 +4,7 @@
 // Hosts come from an allow-list: no other host ever ends up in a link, whatever the export says.
 import { STORE_LIST, STORES } from '../stores.ts'
 
-export { STORE_HOSTS, STORE_NAMES, STORES, type StoreName } from '../stores.ts'
+export { STORES } from '../stores.ts'
 
 const DEFAULT_HOST = 'www.amazon.com'
 

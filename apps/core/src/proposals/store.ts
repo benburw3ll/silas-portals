@@ -22,7 +22,6 @@ import { proposalEvents, proposals, PROPOSAL_STATES } from '../db/schema/core.ts
 
 export type ProposalRow = typeof proposals.$inferSelect
 export type ProposalEventRow = typeof proposalEvents.$inferSelect
-export type ProposalState = (typeof PROPOSAL_STATES)[number]
 export type DecidedWhere = 'telegram' | 'hub'
 export type EventWhere = 'silas' | 'portal' | 'telegram' | 'hub' | 'core'
 export type ProposalEvent =

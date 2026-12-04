@@ -1,8 +1,11 @@
 // The eval harness's own logic, with no core and no AI: which scenarios run, the tool check, the
 // reply as the owner last saw it, and the report's sums. A real pass is `pnpm evals --fake`.
+import { appendFileSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { refusalByRule } from './judge.ts'
-import { finalReply, toolCheck, type ScenarioResult } from './pass.ts'
+import { answeredSince, finalReply, toolCheck, type ScenarioResult } from './pass.ts'
 import { flaky, passRates, renderReport } from './report.ts'
 import { FEATURES, pick, SCENARIOS, type Scenario } from './scenarios.ts'
 
@@ -88,6 +91,23 @@ describe('the reply as the owner saw it', () => {
     expect(finalReply(['◂ Working…', '◂ ✎ (edited) Logged 80.1 kg.', '◂ [1] Undo (u:1)'])).toBe(
       'Logged 80.1 kg.\n[1] Undo (u:1)',
     )
+  })
+})
+
+describe("core's log since the mark", () => {
+  it('starts at the byte the mark was taken, past text that is not ASCII', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'silas-evals-'))
+    try {
+      const file = join(dir, 'core.log')
+      writeFileSync(file, '{"msg":"the zorbulon’s glow"}\n')
+      const from = statSync(file).size
+      appendFileSync(file, '{"msg":"assistant answered","tools":["weight_log"]}\n')
+      expect(answeredSince(file, from)).toEqual([
+        { msg: 'assistant answered', tools: ['weight_log'] },
+      ])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 

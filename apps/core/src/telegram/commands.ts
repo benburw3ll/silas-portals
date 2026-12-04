@@ -1,8 +1,8 @@
 // Plugins' Telegram commands (ADR-0014): which plugin answers a slash command, which one claims a
 // whole plain message or a photo (#211) before the assistant sees it, and their replies as
 // Telegram messages. Also the portals that keep every photo a door fetched (ADR-0041), and every
-// video and file (ADR-0078). Commands of a plugin in shadow mode don't answer: v0.1 still owns
-// them until the cutover. Logs name the command, never the message, its argument or the reply.
+// video and file (ADR-0078). Every plugin's commands answer. Logs name the command, never the
+// message, its argument or the reply.
 import {
   ActionError,
   KEEP_FILE_TIMEOUT_MS,
