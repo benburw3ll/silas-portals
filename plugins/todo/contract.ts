@@ -481,7 +481,6 @@ export const MAX_SHOP_ADD = 30
 export const SHOP_BOUGHT_SHOWN = 20
 /** `removed`: taken off without buying it. It is kept, but nothing shows it. */
 export const SHOP_STATUSES = ['open', 'bought', 'removed'] as const
-export const SHOP_SOURCES = ['widget', 'silas', 'telegram'] as const
 
 /** One line of the shopping list: a thing to buy, never a task. */
 export const ShopItem = z.object({
