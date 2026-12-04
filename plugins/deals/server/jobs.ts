@@ -17,6 +17,7 @@ import { syncAmazon } from './amazon.ts'
 import { bestOffer, rankOffers } from './money.ts'
 import { shoppingFacts } from './shopping.ts'
 import { backfillSizes, dueForHunt, markHunted, relearn } from './staples.ts'
+import { timingFor } from './timing.ts'
 import {
   avoidLists,
   baselineOf,
@@ -174,6 +175,8 @@ export async function runNextHunt(deps: HuntDeps, ctx: PluginContext): Promise<s
         costUsd: outcome.costUsd,
         offers,
         checks: { ...outcome.checks, amazon: signedIn.amazon },
+        // Worked out now, since it depends on the day (#1168).
+        timing: await timingFor(row, offers, ctx),
       },
       ctx,
     )

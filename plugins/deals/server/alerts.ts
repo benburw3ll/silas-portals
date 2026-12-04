@@ -15,6 +15,7 @@ import { formatMoney } from './money.ts'
 import { NEW_HERE_HINT } from './stack.ts'
 import { setWatch, getItem, markHunted } from './staples.ts'
 import { emitUpdated, getHunt, linkItem, queueHunt } from './store.ts'
+import { timingText } from './timing.ts'
 
 /** How many offers a message lists. */
 const TOP = 3
@@ -66,6 +67,7 @@ export function resultsText(hunt: Hunt): string {
   const lines = [`**Deals:** ${hunt.query}`]
   if (hunt.summary !== null && hunt.summary.trim() !== '')
     lines.push(cut(hunt.summary.trim(), MAX_SUMMARY_CHARS))
+  if (hunt.timing !== null) lines.push(timingText(hunt.timing))
   if (hunt.checks.amazon === 'unread') lines.push(AMAZON_UNREAD)
   const top = hunt.offers.slice(0, TOP)
   if (top.length === 0) lines.push('Nothing cheaper turned up.')

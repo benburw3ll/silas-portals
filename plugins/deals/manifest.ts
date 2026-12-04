@@ -134,6 +134,15 @@ export const manifest = defineManifest({
           readBy: ['deals.compare', 'deals.items', 'deals.bought'],
         },
         {
+          name: 'deals_amazon_prices',
+          kind: 'table',
+          about:
+            "An item's Amazon price by day, from the Amazon portal's price moves, for buy now or wait",
+          granularity: 'day',
+          class: 'finance',
+          readBy: ['deals.overview', 'deals.results', 'deals.hunts', 'deals.forget'],
+        },
+        {
           name: 'deals_receipts',
           kind: 'table',
           about:

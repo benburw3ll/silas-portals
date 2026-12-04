@@ -19,7 +19,7 @@ import type { BatchItem } from 'drizzle-orm/batch'
 import { randomUUIDv7 } from 'node:crypto'
 import { ItemSource, type Item, type Money } from '../contract.ts'
 import { sizeOf } from './money.ts'
-import { hunts, items, purchases } from './schema.ts'
+import { amazonPrices, hunts, items, purchases } from './schema.ts'
 import type { PurchaseInput } from './types.ts'
 
 type Batch = [BatchItem<'sqlite'>, ...BatchItem<'sqlite'>[]]
@@ -550,11 +550,12 @@ export const itemCounts = async (
   return { items: row?.items ?? 0, watching: row?.watching ?? 0 }
 }
 
-/** Forgets an item and its purchases. */
+/** Forgets an item, its purchases and its Amazon prices by day. */
 export const forgetItem = async (id: string, ctx: PluginContext): Promise<boolean> => {
   const iso = ctx.now().toISOString()
-  const [, , gone] = await ctx.db.batch([
+  const [, , , gone] = await ctx.db.batch([
     ctx.db.delete(purchases).where(eq(purchases.itemId, id)),
+    ctx.db.delete(amazonPrices).where(eq(amazonPrices.itemId, id)),
     ctx.db.update(hunts).set({ itemId: null, updatedAt: iso }).where(eq(hunts.itemId, id)),
     ctx.db.delete(items).where(eq(items.id, id)).returning({ id: items.id }),
   ])
@@ -666,6 +667,7 @@ export const dropPurchase = async (
             ),
           ),
         ctx.db.update(hunts).set({ itemId: null, updatedAt: iso }).where(eq(hunts.itemId, itemId)),
+        ctx.db.delete(amazonPrices).where(eq(amazonPrices.itemId, itemId)),
         ctx.db.delete(items).where(eq(items.id, itemId)),
       )
       continue

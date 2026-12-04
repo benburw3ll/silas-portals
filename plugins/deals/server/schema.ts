@@ -67,6 +67,26 @@ export const purchases = sqliteTable(
   (t) => [index('deals_purchases_item').on(t.itemId), index('deals_purchases_ref').on(t.ref)],
 )
 
+/**
+ * Amazon's price for an item, one row a day (#1168): the last amazon.priceMoved of that day (the
+ * owner's day), so a hunt can say whether today's price is good. Kept from when this table came;
+ * nothing earlier is guessed.
+ */
+export const amazonPrices = sqliteTable(
+  'deals_amazon_prices',
+  {
+    id: text('id').primaryKey(),
+    itemId: text('item_id').notNull(),
+    day: text('day').notNull(),
+    priceMinor: integer('price_minor').notNull(),
+    currency: text('currency').notNull(),
+    seenAt: text('seen_at').notNull(),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (t) => [uniqueIndex('deals_amazon_prices_item_day').on(t.itemId, t.day)],
+)
+
 /** A receipt the portal read. The image or PDF itself is never kept. */
 export const receipts = sqliteTable('deals_receipts', {
   id: text('id').primaryKey(),
@@ -113,6 +133,11 @@ export const hunts = sqliteTable(
      * browser) or none (nothing to read, or a hunt they did not ask for).
      */
     amazonRead: text('amazon_read').notNull().default('none'),
+    /**
+     * Buy now or wait (#1168), worked out from the item's stored prices when the hunt was saved,
+     * since it depends on the day: `{ verdict, fact }`, or null with under three prices.
+     */
+    timing: text('timing', { mode: 'json' }).$type<{ verdict: string; fact: string }>(),
     startedAt: text('started_at'),
     finishedAt: text('finished_at'),
     createdAt: text('created_at').notNull(),

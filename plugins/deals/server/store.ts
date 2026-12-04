@@ -19,6 +19,7 @@ import {
   type Offer,
   type OfferKind,
   type Quality,
+  Timing,
 } from '../contract.ts'
 import { hostOf } from './links.ts'
 import { bestOffer, landed, plainExtras, savings, unitPrice, yearlyOf } from './money.ts'
@@ -234,7 +235,7 @@ function toHunt(
     baseline,
     summary: row.summary,
     answer: [],
-    timing: null,
+    timing: Timing.nullable().catch(null).parse(row.timing),
     cart: null,
     act: null,
     // What it really ran, as saved with it (#1167): nothing yet before it is done.
@@ -418,6 +419,8 @@ export async function saveHunt(
     costUsd: number
     offers: readonly Offer[]
     checks: HuntChecks
+    /** Buy now or wait (#1168); out or null when the item has too few prices. */
+    timing?: Timing | null
   },
   ctx: PluginContext,
 ): Promise<void> {
@@ -476,6 +479,7 @@ export async function saveHunt(
         couponsSearched: found.checks.coupons,
         pagesChecked: Math.max(0, Math.round(found.checks.pages)),
         amazonRead: found.checks.amazon,
+        timing: found.timing ?? null,
         error: null,
         finishedAt: at,
         updatedAt: at,

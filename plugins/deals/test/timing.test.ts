@@ -1,0 +1,112 @@
+// Buy now or wait (#1168): arithmetic on the item's stored prices, with a fake clock and
+// synthetic prices only. The web hunt is a stand-in.
+import { fakeContext } from '@silas/sdk/testing'
+import { testDb } from '@silas/sdk/testing/db'
+import { describe, expect, it } from 'vitest'
+import { find, Hunt, results } from '../contract.ts'
+import { notePriceMoved } from '../server/amazon-now.ts'
+import { dealsPlugin } from '../server/index.ts'
+import { notePurchase } from '../server/staples.ts'
+import { timingOf, type PricePoint } from '../server/timing.ts'
+import type { HuntOutcome } from '../server/types.ts'
+
+const NOW = new Date('2026-03-04T10:00:00.000Z')
+const usd = (minor: number) => ({ minor, currency: 'USD' })
+const daysAgo = (n: number) => new Date(NOW.getTime() - n * 86_400_000).toISOString()
+const NAME = 'Example Kibble Adult Dog Food, 5 lb Bag'
+
+const web = (minor: number): HuntOutcome => ({
+  summary: 'Store B has it for less.',
+  offers: [
+    {
+      kind: 'same',
+      title: 'Example Kibble 5 lb Bag',
+      store: 'Store B',
+      url: 'https://store-b.example/p/kibble',
+      price: usd(minor),
+      shipping: usd(0),
+      coupon: null,
+      couponMinor: null,
+      size: '5 lb',
+      quality: 'same',
+      why: 'The same kibble.',
+      confidence: 90,
+    },
+  ],
+  product: null,
+  searches: 6,
+  costUsd: 0.05,
+  checks: { coupons: true, pages: 1 },
+})
+
+describe('buy now or wait', () => {
+  it("says buy now when today's price is its lowest in 90 days", async () => {
+    const plugin = dealsPlugin({
+      runHunt: () => Promise.resolve(web(2499)),
+      fitsHunt: () => Promise.resolve({ ok: true }),
+    })
+    const fake = fakeContext({ now: NOW, db: testDb(plugin.migrations) })
+    for (const [ago, minor] of [
+      [60, 2999],
+      [30, 2899],
+    ] as const) {
+      await notePurchase(
+        {
+          name: NAME,
+          asin: 'B0EXAMPLE1',
+          size: '5 lb',
+          store: 'Amazon',
+          price: usd(minor),
+          boughtAt: daysAgo(ago),
+          source: 'amazon',
+        },
+        fake.ctx,
+      )
+    }
+    await notePriceMoved(
+      {
+        topic: 'amazon.priceMoved',
+        payload: {
+          asin: 'B0EXAMPLE1',
+          nowMinor: 2799,
+          currency: 'USD',
+          pct: -7,
+          direction: 'down',
+          at: daysAgo(10),
+        },
+        at: daysAgo(10),
+        seq: 1,
+      },
+      fake.ctx,
+    )
+    const run = async (contract: unknown, input: unknown) => {
+      const a = plugin.actions.find((x) => x.contract === contract)
+      if (a === undefined) throw new Error('no such action')
+      return (await a.run(input, fake.ctx)) as { hunt: unknown }
+    }
+    const queued = Hunt.parse(
+      (await run(find, find.input.parse({ query: 'Example Kibble 5 lb' }))).hunt,
+    )
+    await plugin.jobs.find((j) => j.name === 'deals.runHunts')?.run(fake.job)
+    const { hunt } = results.output.parse(await run(results, { huntId: queued.id }))
+    expect(hunt?.timing).toEqual({ verdict: 'buy_now', fact: 'lowest in 60 days' })
+  })
+
+  it('says wait with the percent when well above its range, and nothing with under three prices', () => {
+    const paid = (day: string, minor: number): PricePoint => ({
+      day,
+      price: usd(minor),
+      size: '5 lb',
+      from: 'paid',
+      group: null,
+    })
+    const history = [paid('2026-01-10', 2500), paid('2026-02-10', 2500)]
+    expect(timingOf(history, { price: usd(2800), size: '5 lb' }, '2026-03-04', [])).toEqual({
+      verdict: 'wait',
+      fact: '12% over what you paid',
+    })
+    expect(
+      timingOf(history.slice(1), { price: usd(2800), size: '5 lb' }, '2026-03-04', []),
+    ).toBeNull()
+  })
+})
