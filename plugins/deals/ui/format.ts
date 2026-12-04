@@ -35,8 +35,18 @@ export function money(m: Amount | null | undefined): string {
   return f.format(m.minor / 10 ** digits)
 }
 
+/** An amount in the currency's main unit, such as 12.99 from { minor: 1299, currency: 'USD' }. */
+export function mainUnit(m: Amount): number {
+  const digits = currencyFormat(m.currency)?.resolvedOptions().maximumFractionDigits ?? 2
+  return m.minor / 10 ** digits
+}
+
 /** An AI cost: core's ledger counts in US dollars, whatever the owner's currency. */
 export const usd = (n: number): string => money({ minor: Math.round(n * 100), currency: 'USD' })
+
+/** The most a hunt can cost, rounded up to the cent: "$0.13" from 0.125. */
+export const usdUp = (n: number): string =>
+  money({ minor: Math.ceil(n * 100 - 1e-9), currency: 'USD' })
 
 const PER: Record<UnitPrice['per'], string> = { '100g': '100 g', '100ml': '100 ml', each: 'each' }
 
@@ -80,6 +90,24 @@ export function dayKey(at: string | Date, timeZone: string | undefined): string 
 /** "Nov 24", in the owner's time zone. */
 export const shortDay = (at: string, timeZone: string | undefined): string =>
   new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone })
+
+/** "Jul 8" from a calendar day, YYYY-MM-DD, whatever the time zone. */
+export const calendarDay = (day: string): string =>
+  new Date(`${day}T12:00:00Z`).toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  })
+
+/** When a page was checked: the time on the day it was ("10:07 PM"), else the day ("Nov 24"). */
+export function checkedWhen(at: string, timeZone: string | undefined, now = new Date()): string {
+  if (dayKey(at, timeZone) !== dayKey(now, timeZone)) return shortDay(at, timeZone)
+  return new Date(at).toLocaleTimeString(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZone,
+  })
+}
 
 /** "just now", "5 min ago", "3 h ago". */
 export function ago(at: string, now: Date = new Date()): string {

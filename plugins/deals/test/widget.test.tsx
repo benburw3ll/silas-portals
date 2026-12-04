@@ -7,7 +7,7 @@ import { WidgetPageContext, type WidgetPage } from '@silas/ui'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { createElement } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { find, items, overview, type Hunt, type Offer } from '../contract.ts'
+import { find, items, overview, type Discount, type Hunt, type Offer } from '../contract.ts'
 import { money } from '../ui/format.ts'
 import Widget from '../ui/index.tsx'
 import { BUDGET_PLANS, HUNT_EXTRAS, OFFER_EXTRAS } from './defaults.ts'
@@ -17,6 +17,30 @@ afterEach(() => {
 })
 
 const AT = '2026-01-05T10:00:00.000Z'
+const usd = (minor: number) => ({ minor, currency: 'USD' })
+
+/** One layer of a stack that counts at checkout, unless given otherwise. */
+function discount(over: Partial<Discount>): Discount {
+  return {
+    layer: 'store_code',
+    label: 'A store coupon',
+    amount: null,
+    pct: null,
+    cap: null,
+    minOrder: null,
+    firstOrder: false,
+    newCustomer: false,
+    channel: 'online',
+    when: 'checkout',
+    expiresOn: null,
+    source: null,
+    applies: true,
+    off: null,
+    why: null,
+    needs: null,
+    ...over,
+  }
+}
 
 const offer: Offer = {
   id: 'o1',
@@ -118,6 +142,65 @@ describe("Deals's widget", () => {
       depth: 'deep',
       generics: true,
     })
+  })
+
+  it('says "fees unknown" in amber for an unknown fee, never a total (#1165)', async () => {
+    const known: Offer = {
+      ...offer,
+      id: 'o2',
+      store: 'Store B',
+      shipping: usd(0),
+      landedKnown: true,
+      shortOfFree: usd(600),
+    }
+    show(mockCore([hunt(), hunt({ id: 'h2', offers: [known], best: known })]))
+    const [card, second] = await screen.findAllByTestId('offer')
+    if (card === undefined || second === undefined) throw new Error('no finds')
+    expect(within(card).getByText('fees unknown').style.color).toBe('var(--wb-tone-warn-to)')
+    expect(within(second).queryByText('fees unknown')).toBeNull()
+    expect(second.textContent).toContain('free delivery')
+    expect(second.textContent).toContain(`Under the free-delivery minimum by ${money(usd(600))}`)
+  })
+
+  it('lists the stack layer by layer, with the price today and after (#1187)', async () => {
+    const stacked: Offer = {
+      ...offer,
+      landed: usd(2080),
+      landedKnown: true,
+      shipping: usd(0),
+      after: usd(1538),
+      repeat: usd(3040),
+      coupon: '35% off a first autoship',
+      discounts: [
+        discount({ label: '35% off a first autoship', off: usd(1120) }),
+        discount({ label: '2% cashback', when: 'after_purchase', off: usd(42) }),
+        discount({ label: "$5 off from the maker's mailer", when: 'mailed', off: usd(500) }),
+        discount({
+          label: '$20 off a $49 order',
+          applies: false,
+          off: null,
+          why: `needs ${money(usd(1700))} more`,
+          needs: usd(1700),
+        }),
+      ],
+    }
+    show(mockCore([hunt({ offers: [stacked], best: stacked })]))
+    const card = await screen.findByTestId('offer')
+    const layers = within(within(card).getByRole('list', { name: 'Discounts' })).getAllByRole(
+      'listitem',
+    )
+    expect(layers.map((l) => l.textContent)).toEqual([
+      `35% off a first autoship−${money(usd(1120))}`,
+      `2% cashback−${money(usd(42))} back later`,
+      `$5 off from the maker's mailer−${money(usd(500))} mailed`,
+      `$20 off a $49 order · needs ${money(usd(1700))} more`,
+    ])
+    expect(layers[3]?.getAttribute('data-applies')).toBe('false')
+    const prices = card.querySelector('dl[aria-label="Prices"]')
+    expect(prices?.textContent).toBe(
+      `Today${money(usd(2080))}After${money(usd(1538))} once ${money(usd(542))} comes backNext order${money(usd(3040))}`,
+    )
+    expect(within(card).queryByText('fees unknown')).toBeNull()
   })
 
   it('takes the full width and sets its cards side by side on the page', async () => {

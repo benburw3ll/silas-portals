@@ -18,7 +18,7 @@ import {
   type CompactLine,
   type Tone,
 } from '@silas/ui'
-import { useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import {
   cancel,
   find,
@@ -33,32 +33,25 @@ import {
   type Hunt,
   type HuntStatus,
   type Item,
-  type Offer,
-  type OfferKind,
-  type Quality,
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
-import { ago, dayKey, money, parsePaid, pct, shortDay, unitPrice, usd } from './format.ts'
+import { ago, dayKey, money, parsePaid, pct, shortDay, usd } from './format.ts'
+import { OfferCard } from './offer.tsx'
+import {
+  between,
+  chips,
+  cutAfter,
+  divider,
+  field,
+  list,
+  muted,
+  plain,
+  root,
+  saves,
+  Switch,
+  tone,
+} from './shared.tsx'
 
-const KIND_WORD: Record<OfferKind, string> = {
-  same: 'Same item',
-  coupon: 'Coupon',
-  bulk: 'Bigger pack',
-  generic: 'Generic',
-  similar: 'Similar',
-}
-const QUALITY_WORD: Record<Quality, string> = {
-  same: 'Same product',
-  equal: 'Same ingredients',
-  comparable: 'Rated as good',
-  unsure: 'Unsure',
-}
-const QUALITY_TONE: Record<Quality, Tone> = {
-  same: 'good',
-  equal: 'good',
-  comparable: 'neutral',
-  unsure: 'warn',
-}
 const STATUS_WORD: Record<HuntStatus, string> = {
   queued: 'Queued',
   running: 'Hunting',
@@ -81,63 +74,6 @@ const REFRESH_MS = 5 * 60_000
 const STALE_MS = 15 * 60_000
 /** The receipt action takes up to 14 MB of base64: about 10 MB of file. */
 const RECEIPT_MAX_BYTES = 10_000_000
-
-// The body's words wrap at spaces, and a word longer than the line (a pasted link, a coupon code)
-// breaks anywhere, so no line sets the body's narrowest width, which the console's pane hears
-// (#1270). Buttons and chips keep their words whole.
-const anywhere: CSSProperties = { minWidth: 0, overflowWrap: 'anywhere' }
-const muted: CSSProperties = { ...anywhere, color: 'var(--wb-text-muted)', fontSize: 11 }
-const plain: CSSProperties = {
-  ...anywhere,
-  margin: '4px 0',
-  color: 'var(--wb-text-secondary)',
-  fontSize: 12,
-}
-const list: CSSProperties = { listStyle: 'none', margin: 0, padding: 0 }
-const between: CSSProperties = {
-  display: 'flex',
-  alignItems: 'baseline',
-  justifyContent: 'space-between',
-  gap: 8,
-  minWidth: 0,
-}
-const chips: CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: 4, margin: '4px 0' }
-/** The prefixed box a line clamp needs: still the one Chromium clamps lines in. */
-const clampBox = { display: '-webkit-box', WebkitBoxOrient: 'vertical' } as const
-/** A name that can be long (a product title, a store, a link): at most `lines` lines, then cut;
- * the whole text is its `title`, shown on hover. */
-const cutAfter = (lines: number): CSSProperties => ({
-  ...anywhere,
-  ...clampBox,
-  WebkitLineClamp: lines,
-  overflow: 'hidden',
-})
-/** A field fills its row and adds nothing to the body's narrowest width. */
-const field: CSSProperties = {
-  boxSizing: 'border-box',
-  width: '100%',
-  minWidth: 0,
-  padding: '5px 8px',
-  background: 'var(--wb-control-bg)',
-  color: 'var(--wb-text)',
-  border: '1px solid var(--wb-control-border)',
-  borderRadius: 'var(--wb-control-radius)',
-  font: 'inherit',
-  fontSize: 12,
-}
-const divider: CSSProperties = { padding: '8px 0', borderTop: '1px solid var(--wb-card-border)' }
-const tone = (t: Tone): CSSProperties => ({ color: `var(--wb-tone-${t}-to)` })
-const link: CSSProperties = { color: 'var(--wb-fill)', fontSize: 12, fontWeight: 600 }
-
-/** Whether an offer beats what the owner pays. */
-const saves = (o: Offer | null): o is Offer & { savings: { minor: number } } =>
-  o !== null && o.savings !== null && o.savings.minor > 0
-
-/** "Saves $3.20 (14%)". */
-function savingsText(o: Offer): string {
-  const amount = money(o.savings)
-  return o.savingsPct === null ? `Saves ${amount}` : `Saves ${amount} (${pct(o.savingsPct)})`
-}
 
 /** The one line (#295): the best saving a hunt found today, else what the hunts are doing. */
 function compactLine(s: {
@@ -237,6 +173,7 @@ export default function DealsWidget() {
         <div
           data-testid="deals-cards"
           style={{
+            ...root,
             display: 'grid',
             gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1.3fr)',
             alignItems: 'start',
@@ -250,7 +187,7 @@ export default function DealsWidget() {
           <div style={{ minWidth: 0 }}>{huntsCard}</div>
         </div>
       ) : (
-        <div data-testid="deals-cards">
+        <div data-testid="deals-cards" style={root}>
           {findCard}
           {huntsCard}
           {itemsCard}
@@ -357,16 +294,6 @@ function FindForm() {
         </p>
       )}
     </form>
-  )
-}
-
-/** A Toggle with its words beside it. */
-function Switch(props: { label: string; checked: boolean; onChange: (v: boolean) => void }) {
-  return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11 }}>
-      <Toggle label={props.label} checked={props.checked} onChange={props.onChange} />
-      <span style={{ color: 'var(--wb-text-secondary)' }}>{props.label}</span>
-    </span>
   )
 }
 
@@ -541,95 +468,6 @@ function AllOffers({ huntId }: { huntId: string }) {
         </li>
       )}
     </ul>
-  )
-}
-
-/** One find: where, what it costs in the end, what it saves, and why it holds up. */
-function OfferCard({ offer, children }: { offer: Offer; children?: ReactNode }) {
-  const unit = unitPrice(offer.unitPrice)
-  const detail = [unit, offer.size].filter((s) => s !== null).join(' · ')
-  return (
-    <div
-      data-testid="offer"
-      style={{
-        marginTop: 6,
-        padding: '6px 8px',
-        background: 'var(--wb-control-bg)',
-        border: '1px solid var(--wb-control-border)',
-        borderRadius: 'var(--wb-control-radius)',
-      }}
-    >
-      <div style={between}>
-        <span
-          title={offer.store}
-          style={{ ...cutAfter(1), flex: '1 1 auto', fontWeight: 600, color: 'var(--wb-text)' }}
-        >
-          {offer.store}
-        </span>
-        <span style={{ flex: 'none', fontSize: 15, color: 'var(--wb-text)' }}>
-          <Num>{money(offer.landed)}</Num>
-        </span>
-      </div>
-      <div style={{ ...muted, ...cutAfter(2) }} title={offer.title}>
-        {offer.title}
-      </div>
-      <div style={chips}>
-        {saves(offer) && <Chip tone="good">{savingsText(offer)}</Chip>}
-        <Chip>{KIND_WORD[offer.kind]}</Chip>
-        <Chip tone={QUALITY_TONE[offer.quality]}>{QUALITY_WORD[offer.quality]}</Chip>
-      </div>
-      {detail !== '' && <div style={muted}>{detail}</div>}
-      {offer.coupon !== null && <Coupon code={offer.coupon} />}
-      <p style={{ ...plain, fontSize: 11 }}>{offer.why}</p>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-        {offer.url !== null && (
-          <a href={offer.url} target="_blank" rel="noopener noreferrer" style={link}>
-            Open
-          </a>
-        )}
-        {children}
-      </div>
-    </div>
-  )
-}
-
-/** A coupon, with a button that copies it. */
-function Coupon({ code }: { code: string }) {
-  const [copied, setCopied] = useState(false)
-  return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 6, margin: '4px 0' }}>
-      <span style={{ ...muted, flex: 'none' }}>Coupon</span>
-      {/* The whole code, wrapped when it is longer than the line: it is typed at a checkout. */}
-      <code
-        style={{
-          ...anywhere,
-          padding: '1px 6px',
-          border: '1px dashed var(--wb-tone-good)',
-          borderRadius: 'var(--wb-control-radius)',
-          fontFamily: 'var(--wb-font-number)',
-          fontSize: 11,
-          ...tone('good'),
-        }}
-      >
-        {code}
-      </code>
-      <Button
-        onClick={() => {
-          const clip = typeof navigator === 'undefined' ? undefined : navigator.clipboard
-          if (clip === undefined) return
-          clip.writeText(code).then(
-            () => {
-              setCopied(true)
-            },
-            () => {
-              setCopied(false)
-            },
-          )
-        }}
-      >
-        {copied ? 'Copied' : 'Copy'}
-      </Button>
-    </div>
   )
 }
 
