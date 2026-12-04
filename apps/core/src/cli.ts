@@ -176,7 +176,7 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
                                        Rewrite a portal's timeline rows from its own data, for
                                        the days in the range (all its days by default), each
                                        day replacing its rows. Safe while core runs.
-  coach quiet [on|off]               The quiet check (off by default): with it on, a portal
+  coach quiet [on|off]                 The quiet check (off by default): with it on, a portal
                                        used most days that goes quiet gets one question.
   coach run                            Send Silas's weekly brief now, whatever its day, time
                                        or switch, to try it on a dev home: Telegram and the
