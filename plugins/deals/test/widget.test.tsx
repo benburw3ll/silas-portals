@@ -462,6 +462,22 @@ describe("Deals's widget", () => {
     }
   })
 
+  it('says what a quick and a deep hunt cost at most, rounded up to the cent (#1167)', async () => {
+    const core = mockCore([])
+    core.handle(overview, () => ({
+      items: 0,
+      watching: 0,
+      queued: 0,
+      recent: [],
+      budget: { todayUsd: 0, leftUsd: 1, quickHuntsLeft: 7, quickUsd: 0.1241, deepUsd: 0.28 },
+    }))
+    show(core)
+    const ceiling = await screen.findByTestId('hunt-ceiling')
+    expect(ceiling.textContent).toBe(
+      `A quick hunt costs at most ${money(usd(13))}, a deep one ${money(usd(28))}`,
+    )
+  })
+
   it('takes the full width and sets its cards side by side on the page', async () => {
     const { container } = show(mockCore([hunt()]), { page: true, popIn: () => undefined })
     await screen.findByTestId('offer')

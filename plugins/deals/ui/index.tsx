@@ -28,11 +28,12 @@ import {
   RECEIPT_TYPES,
   updated,
   watch as watchItem,
+  type Budget,
   type Hunt,
   type Item,
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
-import { dayKey, mainUnit, money, parsePaid, pct, shortDay, usd } from './format.ts'
+import { dayKey, mainUnit, money, parsePaid, pct, shortDay, usd, usdUp } from './format.ts'
 import { HuntRow } from './hunt.tsx'
 import { ShoppingCard } from './shopping.tsx'
 import {
@@ -282,20 +283,27 @@ function FindForm() {
 }
 
 /** What the hunts may still spend today, under the home's caps. */
-function BudgetLine({ budget }: { budget: { todayUsd: number; quickHuntsLeft: number } }) {
+function BudgetLine({ budget }: { budget: Budget }) {
   const none = budget.quickHuntsLeft === 0
   return (
-    <p style={{ ...muted, margin: '6px 0 0' }}>
-      AI today <Num>{usd(budget.todayUsd)}</Num> ·{' '}
-      {none ? (
-        <span style={tone('warn')}>no quick hunts left; new ones wait for budget</span>
-      ) : (
-        <>
-          about <Num>{String(budget.quickHuntsLeft)}</Num> quick{' '}
-          {budget.quickHuntsLeft === 1 ? 'hunt' : 'hunts'} left
-        </>
-      )}
-    </p>
+    <>
+      <p style={{ ...muted, margin: '6px 0 0' }}>
+        AI today <Num>{usd(budget.todayUsd)}</Num> ·{' '}
+        {none ? (
+          <span style={tone('warn')}>no quick hunts left; new ones wait for budget</span>
+        ) : (
+          <>
+            about <Num>{String(budget.quickHuntsLeft)}</Num> quick{' '}
+            {budget.quickHuntsLeft === 1 ? 'hunt' : 'hunts'} left
+          </>
+        )}
+      </p>
+      {/* What one hunt can cost at most, at core's price (#1167). */}
+      <p data-testid="hunt-ceiling" style={{ ...muted, margin: '2px 0 0' }}>
+        A quick hunt costs at most <Num>{usdUp(budget.quickUsd)}</Num>, a deep one{' '}
+        <Num>{usdUp(budget.deepUsd)}</Num>
+      </p>
+    </>
   )
 }
 
