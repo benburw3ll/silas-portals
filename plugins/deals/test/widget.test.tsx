@@ -310,6 +310,34 @@ describe("Deals's widget", () => {
     ])
   })
 
+  it("shows a hunt's verdict line once, from its timing (#1168)", async () => {
+    const timing = { verdict: 'wait' as const, fact: '12% over what you paid' }
+    const winner = {
+      kind: 'winner' as const,
+      text: 'Example Grocer for less',
+      tone: 'plain' as const,
+    }
+    show(
+      mockCore([
+        // Worked out with its timing: the answer has the line.
+        hunt({
+          timing,
+          answer: [winner, { kind: 'timing', text: 'Wait: 12% over what you paid', tone: 'warn' }],
+        }),
+        // An answer without the line: the card adds it from the timing, once.
+        hunt({ id: 'h2', timing, answer: [winner] }),
+      ]),
+    )
+    const answers = await screen.findAllByRole('list', { name: 'Answer' })
+    expect(answers).toHaveLength(2)
+    for (const answer of answers) {
+      const lines = within(answer).getAllByRole('listitem')
+      const verdicts = lines.filter((l) => l.getAttribute('data-kind') === 'timing')
+      expect(verdicts.map((l) => l.textContent)).toEqual(['Wait: 12% over what you paid'])
+      expect(verdicts[0]?.style.color).toBe('var(--wb-tone-warn-to)')
+    }
+  })
+
   it('takes the full width and sets its cards side by side on the page', async () => {
     const { container } = show(mockCore([hunt()]), { page: true, popIn: () => undefined })
     await screen.findByTestId('offer')

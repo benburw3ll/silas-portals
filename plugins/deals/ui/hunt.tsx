@@ -18,6 +18,7 @@ import {
   type HuntAct,
   type HuntStatus,
   type Offer,
+  type Timing,
 } from '../contract.ts'
 import { ago, mainUnit } from './format.ts'
 import { OfferCard } from './offer.tsx'
@@ -92,6 +93,7 @@ export function HuntRow({ hunt, first }: { hunt: Hunt; first: boolean }) {
   const [open, setOpen] = useState(false)
   const done = hunt.status === 'done'
   const answered = done && hunt.answer.length > 0
+  const lines = done ? linesOf(hunt) : []
   // The one primary action under the answer (#1170): only ever on the owner's press.
   const act = done ? hunt.act : null
   const state = stateLine(hunt)
@@ -124,7 +126,7 @@ export function HuntRow({ hunt, first }: { hunt: Hunt; first: boolean }) {
           {state.text}
         </p>
       )}
-      {answered && <Answer hunt={hunt} />}
+      {lines.length > 0 && <Answer lines={lines} best={hunt.best} />}
       {found && hunt.summary !== null && <p style={plain}>{hunt.summary}</p>}
       {found && hunt.best !== null && <OfferCard offer={hunt.best} />}
       <div style={actions}>
@@ -226,12 +228,39 @@ function checkedLink(best: Offer | null): { name: string; url: string } | null {
   return url === null || checkedAt === null ? null : { name: best.store, url }
 }
 
+/** How each verdict reads (#1168): buy now in the saving's green, wait in amber. */
+const VERDICT: Record<Timing['verdict'], { word: string; tone: AnswerLine['tone'] }> = {
+  buy_now: { word: 'Buy now', tone: 'good' },
+  fine: { word: 'A usual price', tone: 'plain' },
+  wait: { word: 'Wait', tone: 'warn' },
+}
+/** The lines about the price, which the verdict follows when the answer has no line of its own. */
+const PRICE_LINES: readonly AnswerLine['kind'][] = ['winner', 'total', 'stack', 'compare']
+
+/**
+ * The lines the card shows: the answer's, with the verdict once. An answer worked out with its
+ * timing carries it as a line; a hunt that has a verdict and no such line (one from before the
+ * answer) gets it from `timing`, after the lines about the price.
+ */
+function linesOf(hunt: Hunt): AnswerLine[] {
+  const lines = hunt.answer
+  if (hunt.timing === null || lines.some((l) => l.kind === 'timing')) return lines
+  const { word, tone: verdictTone } = VERDICT[hunt.timing.verdict]
+  const verdict: AnswerLine = {
+    kind: 'timing',
+    text: `${word}: ${hunt.timing.fact}`,
+    tone: verdictTone,
+  }
+  const at = lines.findLastIndex((l) => PRICE_LINES.includes(l.kind)) + 1
+  return [...lines.slice(0, at), verdict, ...lines.slice(at)]
+}
+
 /** The answer's lines, in order, as code worked them out: the same the message gives. */
-function Answer({ hunt }: { hunt: Hunt }) {
-  const store = checkedLink(hunt.best)
+function Answer({ lines, best }: { lines: readonly AnswerLine[]; best: Offer | null }) {
+  const store = checkedLink(best)
   return (
     <ul aria-label="Answer" style={{ ...list, margin: '4px 0' }}>
-      {hunt.answer.map((line, i) => (
+      {lines.map((line, i) => (
         <li
           key={i}
           data-kind={line.kind}
