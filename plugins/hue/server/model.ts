@@ -127,7 +127,9 @@ export function findScene(scenes: Scenes, name: string, groupId: string): string
   const exact = Object.entries(scenes).find(
     ([, s]) => norm(s.name) === n && (groupId === '0' || s.group === groupId),
   )
-  const loose = Object.entries(scenes).find(([, s]) => norm(s.name).includes(n))
+  const loose = Object.entries(scenes).find(
+    ([, s]) => norm(s.name).includes(n) && (groupId === '0' || s.group === groupId),
+  )
   return (exact ?? loose)?.[0] ?? null
 }
 

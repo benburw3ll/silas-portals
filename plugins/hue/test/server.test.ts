@@ -165,6 +165,9 @@ describe('hue.set (v0.1’s hue_set)', () => {
       requested: { scene: 'relax' },
     })
     expect(s.bridge.calls.find((c) => c.method === 'PUT')?.body).toEqual({ scene: 's3' })
+    // Part of a name finds the room's own scene, never another room's of that name.
+    await run({ target: 'studio', scene: 'rel' }, s)
+    expect(s.bridge.calls.filter((c) => c.method === 'PUT').at(-1)?.body).toEqual({ scene: 's3' })
     await expect(run({ target: 'desk lamp', scene: 'relax' }, s)).rejects.toMatchObject({
       code: 'not_a_room',
     })
