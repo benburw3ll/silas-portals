@@ -3,26 +3,27 @@
 // the prices are core's (ADR-0008), asked for with ctx.ai.estimateUsd (#1153).
 import type { AiEstimate, AiUsageStatus, PluginAi } from '@silas/sdk'
 import type { Budget, Depth } from '../contract.ts'
+import { STRUCTURE_SCHEMA_CHARS } from './hunt.ts'
 import { formatMoney } from './money.ts'
 import { anglesFor, PLANS } from './plan.ts'
+import { CORE_MARGIN, countedTokens, PROMPT_TOKENS, SOURCES_CHARS } from './prompts.ts'
 
 /** What prices a hunt: core's estimate (ctx.ai). */
 export type Estimator = Pick<PluginAi, 'estimateUsd'>
 
-/** About what one search's results (or one opened page) add to the context. */
+/** What one search's results (or one opened page) add to the context at most, as core takes it. */
 const STEP_TOKENS = 8_000
-/** The instructions and the ask, read again on each step. */
-const PROMPT_TOKENS = 1_000
 
 /**
  * A call with web tools at most: every search or opened page is a step, and each step reads all
  * that came before, so its prompt grows by STEP_TOKENS a step, and what Claude wrote so far is
- * read again (core's worst case, pricing.ts `worstCaseWebUsage`).
+ * read again (core's worst case, pricing.ts `worstCaseWebUsage`). `prompt` is the call's own,
+ * by core's count: prompts.ts keeps every hunt call's at most PROMPT_TOKENS (#1167).
  */
-const webPrompt = (steps: number, maxTokens: number): number => {
-  let prompt = steps * maxTokens
-  for (let k = 0; k <= steps; k++) prompt += PROMPT_TOKENS + k * STEP_TOKENS
-  return prompt
+export const webPrompt = (steps: number, maxTokens: number, prompt = PROMPT_TOKENS): number => {
+  let total = steps * maxTokens
+  for (let k = 0; k <= steps; k++) total += prompt + k * STEP_TOKENS
+  return total
 }
 
 /**
@@ -47,9 +48,14 @@ export const huntCalls = (
     },
     {
       times: 1,
+      // Its instructions and facts, every angle's notes, the sources and its output format.
       estimate: {
         model: plan.structureModel,
-        promptTokens: PROMPT_TOKENS + angles * plan.maxTokens,
+        promptTokens:
+          PROMPT_TOKENS +
+          angles * Math.ceil(plan.maxTokens * CORE_MARGIN) +
+          countedTokens(SOURCES_CHARS, false) +
+          countedTokens(STRUCTURE_SCHEMA_CHARS, false),
         outputTokens: plan.structureMaxTokens,
       },
     },

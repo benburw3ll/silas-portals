@@ -41,17 +41,14 @@ export interface HuntPlan {
   check: PageCheck
 }
 
-/**
- * Three lines of a few words each, after reading up to three pages. 1,500 keeps a quick hunt
- * with generics at about $0.125 at today's prices (2,000 came to $0.1253).
- */
+/** Three lines of a few words each, after reading up to three pages. */
 const CHECK: PageCheck = { model: 'claude-haiku-5-5', pages: 3, maxTokens: 1_500 }
 
-// Sized under the home's default caps at core's prices (budget.ts, ADR-0089): a quick hunt with
-// generics about $0.125, a deep one about $0.28, so a quick and a deep one fit in the portal's
-// $0.50 day, and the sweep's quick hunt fits in the half it may use. Every call stays under
-// Haiku's long-context line (100k prompt tokens in core's worst case): a deep angle comes to
-// about 97k, so neither more searches nor more tokens fit there.
+// Sized under the home's default caps at core's prices (budget.ts, ADR-0089), so a quick and a
+// deep hunt fit in the portal's $0.50 day, and the sweep's quick hunt fits in the half it may
+// use. Every call stays under Haiku's long-context line (100k prompt tokens in core's worst case)
+// with its prompt at its bound (prompts.ts PROMPT_TOKENS): a deep angle comes to 99,750, so
+// neither more searches nor more tokens fit there.
 export const PLANS: Readonly<Record<Depth, HuntPlan>> = {
   quick: {
     model: 'claude-haiku-5-5',
@@ -68,7 +65,7 @@ export const PLANS: Readonly<Record<Depth, HuntPlan>> = {
     angles: ['stores', 'coupons', 'bulk', 'generics'],
     searches: 4,
     fetches: 0,
-    maxTokens: 3_000,
+    maxTokens: 2_500,
     structureModel: 'claude-sonnet-5-5',
     structureMaxTokens: 4_000,
     check: CHECK,

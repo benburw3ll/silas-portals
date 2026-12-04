@@ -20,6 +20,7 @@ import { anglesFor, PLANS, type Angle } from './plan.ts'
 import {
   CHECK_SYSTEM,
   checkPrompt,
+  MAX_CHECK_URL,
   SEARCH_SYSTEM,
   searchPrompt,
   STRUCTURE_SYSTEM,
@@ -96,6 +97,9 @@ const Structured = z.object({
     .nullable(),
   offers: z.array(Found),
 })
+
+/** The structuring call's output format as JSON, which core counts in its prompt (budget.ts). */
+export const STRUCTURE_SCHEMA_CHARS = JSON.stringify(z.toJSONSchema(Structured)).length
 
 const norm = (s: string): string => s.trim().toLowerCase().replace(/\s+/g, ' ')
 const text = (s: string | null): string | null => {
@@ -545,7 +549,7 @@ async function checkPages(
   const ranked = rankOffers(req.id, req.baseline, drafts, '', () => String(n++))
   const top = ranked
     .map((o) => Number(o.id))
-    .filter((idx) => (kept[idx]?.draft.url ?? null) !== null)
+    .filter((idx) => (kept[idx]?.draft.url?.length ?? Infinity) <= MAX_CHECK_URL)
     .slice(0, check.pages)
   const links = top.flatMap((idx) => {
     const d = kept[idx]?.draft
