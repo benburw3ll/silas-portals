@@ -15,7 +15,6 @@ const RESERVED = new Set(['core', 'legacy'])
 
 /** The parts a template can leave in or out, with `//#if <part>` ... `//#end` lines. */
 export const SCAFFOLD_PARTS = ['command', 'alert', 'table', 'devOnly'] as const
-export type ScaffoldPart = (typeof SCAFFOLD_PARTS)[number]
 
 export interface ScaffoldOptions {
   /** plugins/<id>; lowercase words joined by "-". */
