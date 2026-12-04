@@ -42,6 +42,18 @@ The command asks it to quit, puts `<install>.prev` back, starts it, and says why
 
 One case is left alone: the new build has already migrated the database, for core or for a portal that had tables before. The previous build refuses a database like that, so swapping back would leave no app at all. The command then leaves the new build in place and names the backup it took in step 4. A brand-new portal's tables don't count: the previous build ignores them.
 
+## A shell that doesn't answer
+
+A stuck shell takes no request, so its tray can't quit it either (#1425). The command asks it, waits 10 seconds, and says "Silas Portals doesn't answer" instead of asking for a tray quit. It then waits for the app to end, and ends it itself only with `--force`.
+
+Save a dump before you end it: in Task Manager, **Details**, right-click `SilasPortals.exe`, **Create memory dump file**. The stage never holds the shell's symbols. `pnpm desktop build` keeps them in `%LOCALAPPDATA%\cargo-target\silas-portals\symbols\<id>\silas_portals.pdb`, for the newest 20 builds. The `<id>` is the first 16 characters of the exe's SHA-256, in lower case:
+
+```powershell
+(Get-FileHash "$env:LOCALAPPDATA\Programs\SilasPortals\SilasPortals.exe").Hash.Substring(0, 16).ToLower()
+```
+
+Open the dump in WinDbg, point `.sympath` at that folder, and `~*k` prints every thread's stack. The main thread's comes first.
+
 ## Roll back
 
 ```powershell

@@ -137,14 +137,17 @@ export interface Holder {
 
 /** The parts that touch the running app and the clock. */
 export interface InstallSystem {
-  /** Asks the shell running on the home to quit, and returns once it has been asked. */
-  askQuit(): Promise<void>
+  /**
+   * Asks the shell running on the home to quit, and returns once it has been asked: false when a
+   * shell runs there and doesn't answer, so it took nothing (#1425).
+   */
+  askQuit(): Promise<boolean>
   /**
    * Asks the shell running on the home to restart core (`--restart-core`), and returns once it
    * has been asked. A shell from before #198 opens its hub instead; with none running, nothing
-   * happens.
+   * happens. False as for askQuit.
    */
-  restartCore(): Promise<void>
+  restartCore(): Promise<boolean>
   /** Whether the app still runs from this folder: its shell or the Node that runs core. */
   running(dir: string): Promise<boolean>
   /** Whether the shell runs from this folder. */
@@ -546,20 +549,23 @@ async function heal(install: string, home: string, sys: InstallSystem): Promise<
 /**
  * Waits until nothing runs from the install folder. After `quitMs` it reminds the owner, or with
  * `force` ends the folder's processes (again every few seconds while any is left); after
- * `giveUpMs` it returns false.
+ * `giveUpMs` it returns false. A shell that didn't answer the request (`answered`) is named at
+ * once, and never ended without `force`: its tray can't quit it (#1425).
  */
 async function waitForQuit(
   dir: string,
   opts: InstallOptions,
   force: boolean,
+  answered: boolean,
   sys: InstallSystem,
 ): Promise<boolean> {
   const started = sys.now()
+  const remindMs = answered || force ? opts.quitMs : 0
   let nudgedAt: number | null = null
   while (await sys.running(dir)) {
     const waited = sys.now() - started
     if (waited >= opts.giveUpMs) return false
-    if (waited >= opts.quitMs) {
+    if (waited >= remindMs) {
       if (force && (nudgedAt === null || sys.now() - nudgedAt >= 5000)) {
         if (nudgedAt === null) {
           sys.say(`It is still running after ${seconds(waited)} s: ending its processes.`)
@@ -569,9 +575,12 @@ async function waitForQuit(
       } else if (nudgedAt === null) {
         nudgedAt = sys.now()
         sys.say(
-          `It is still running after ${seconds(waited)} s. Quit Silas Portals from its tray icon ` +
-            '(an older build opens its hub window instead of quitting). Waiting up to ' +
-            `${minutes(opts.giveUpMs - waited)} more; --force ends it without asking.`,
+          answered
+            ? `It is still running after ${seconds(waited)} s. Quit Silas Portals from its tray icon ` +
+                '(an older build opens its hub window instead of quitting). Waiting up to ' +
+                `${minutes(opts.giveUpMs - waited)} more; --force ends it without asking.`
+            : `Silas Portals doesn't answer: ${STUCK}. Waiting up to ` +
+                `${minutes(opts.giveUpMs - waited)} for it to end; --force ends it without asking.`,
         )
       }
     }
@@ -579,6 +588,18 @@ async function waitForQuit(
   }
   return true
 }
+
+/** What the owner is told of a shell that takes no request. */
+const STUCK = `it is stuck, so it can't quit, not from its tray icon either. End ${SHELL_EXE} in Task Manager`
+
+/** The run gave up on the quit, with nothing changed. */
+const didntQuit = (opts: InstallOptions, current: BuildInfo | null, answered: boolean): CliError =>
+  new CliError(
+    `Silas Portals didn't quit within ${minutes(opts.giveUpMs)}, so nothing was ` +
+      `changed: build ${describe(current)} is still installed and running. ` +
+      (answered ? 'Quit it from its tray icon' : `It doesn't answer: ${STUCK}`) +
+      ' and run this again, or run this again with --force.',
+  )
 
 const BUSY = new Set(['EPERM', 'EBUSY', 'EACCES'])
 
@@ -654,23 +675,26 @@ const writeHold = (file: string): Promise<void> =>
   writeFile(file, JSON.stringify({ by: 'install', pid: process.pid }) + '\n')
 
 /**
- * Holds core and asks the shell to restart it, then waits until core has exited. False when it
- * still runs after `coreStopMs`: a shell that doesn't know --restart-core. The hold stays.
+ * Holds core and asks the shell to restart it, then waits until core has exited: null then, else
+ * why it still runs (a shell that doesn't answer, or after `coreStopMs` one that doesn't know
+ * --restart-core). The hold stays.
  */
 async function holdCore(
   dir: string,
   hold: string,
   opts: InstallOptions,
   sys: InstallSystem,
-): Promise<boolean> {
+): Promise<string | null> {
   await writeHold(hold)
-  await sys.restartCore()
+  if (!(await sys.restartCore())) return "The running shell doesn't answer"
   const started = sys.now()
   while (await sys.coreRunning(dir)) {
-    if (sys.now() - started >= opts.coreStopMs) return false
+    if (sys.now() - started >= opts.coreStopMs) {
+      return `Core still runs ${seconds(opts.coreStopMs)} s after the shell was asked to restart it`
+    }
     await sys.sleep(250)
   }
-  return true
+  return null
 }
 
 /**
@@ -708,14 +732,12 @@ async function swapCore(
   }
   sys.say(`Copied the staged core\\ to ${f.coreNew}.`)
 
-  if (!(await holdCore(dir, hold, opts, sys))) {
+  const notHeld = await holdCore(dir, hold, opts, sys)
+  if (notHeld !== null) {
     await letGo()
     await clear(f.fresh, dir, sys)
     await clear(f.coreNew, dir, sys)
-    sys.say(
-      `Core still runs ${seconds(opts.coreStopMs)} s after the shell was asked to restart it, ` +
-        'so this is a full install instead.',
-    )
+    sys.say(`${notHeld}, so this is a full install instead.`)
     return null
   }
   sys.say('Core has stopped and is held; the shell and its windows keep running.')
@@ -803,7 +825,7 @@ async function swapCore(
   }
 
   // Swap back: the same hand-off the other way.
-  if (!(await holdCore(dir, hold, opts, sys))) {
+  if ((await holdCore(dir, hold, opts, sys)) !== null) {
     await letGo()
     await clear(f.older, dir, sys)
     sys.say(
@@ -956,14 +978,10 @@ export async function install(opts: InstallOptions, sys: InstallSystem): Promise
 
       if (!existsSync(dir)) before = await takeBackup()
       else {
-        await sys.askQuit()
-        sys.say('Asked Silas Portals to quit.')
-        if (!(await waitForQuit(dir, opts, opts.force, sys))) {
-          throw new CliError(
-            `Silas Portals didn't quit within ${minutes(opts.giveUpMs)}, so nothing was ` +
-              `changed: build ${describe(installed)} is still installed and running. ` +
-              'Quit it from its tray icon and run this again, or run this again with --force.',
-          )
+        const answered = await sys.askQuit()
+        if (answered) sys.say('Asked Silas Portals to quit.')
+        if (!(await waitForQuit(dir, opts, opts.force, answered, sys))) {
+          throw didntQuit(opts, installed, answered)
         }
         try {
           before = await takeBackup()
@@ -1062,10 +1080,10 @@ export async function install(opts: InstallOptions, sys: InstallSystem): Promise
     }
 
     const previous = buildIn(f.prev) ?? DEV_BUILD
-    await sys.askQuit()
-    sys.say('Asked the new build to quit.')
+    const answered = await sys.askQuit()
+    if (answered) sys.say('Asked the new build to quit.')
     // A build that failed its check and won't quit when asked is ended, flag or no flag.
-    if (!(await waitForQuit(dir, opts, true, sys))) {
+    if (!(await waitForQuit(dir, opts, true, answered, sys))) {
       sys.say(
         `The new build is still running, so build ${describe(staged)} stays in ${dir}, ` +
           `not healthy. The previous build is in ${f.prev}. Next: quit Silas Portals from its ` +
@@ -1156,14 +1174,10 @@ export async function rollback(opts: InstallOptions, sys: InstallSystem): Promis
 
     sys.say(`Rolling back from build ${describe(current)} to build ${describe(previous)}.`)
     if (existsSync(dir)) {
-      await sys.askQuit()
-      sys.say('Asked Silas Portals to quit.')
-      if (!(await waitForQuit(dir, opts, opts.force, sys))) {
-        throw new CliError(
-          `Silas Portals didn't quit within ${minutes(opts.giveUpMs)}, so nothing was ` +
-            `changed: build ${describe(current)} is still installed and running. ` +
-            'Quit it from its tray icon and run this again, or run this again with --force.',
-        )
+      const answered = await sys.askQuit()
+      if (answered) sys.say('Asked Silas Portals to quit.')
+      if (!(await waitForQuit(dir, opts, opts.force, answered, sys))) {
+        throw didntQuit(opts, current, answered)
       }
     }
     try {

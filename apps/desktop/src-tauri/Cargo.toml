@@ -42,4 +42,6 @@ windows-sys = { version = "=0.61.2", features = [
 # and the PC hard-reset at the end of one such link during the spike (ADR-0010).
 [profile.release]
 panic = "abort"
-strip = true
+# The symbols go in a .pdb, never in the exe, which `pnpm desktop build` keeps out of the stage: a
+# hung shell's dump can be read with them (#1425, scripts/lib/shell-symbols.ts).
+debug = "line-tables-only"

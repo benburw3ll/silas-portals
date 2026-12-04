@@ -20,6 +20,12 @@ import {
   type InstallSystem,
 } from './install.ts'
 
+/**
+ * The exit code of `--quit` and `--restart-core` when a shell runs on the home and doesn't answer
+ * (apps/desktop/src-tauri/src/main.rs, NO_ANSWER).
+ */
+const SHELL_STUCK = 3
+
 /** The app's folder under %LOCALAPPDATA%. */
 const INSTALL_DIR = join('Programs', 'SilasPortals')
 
@@ -243,12 +249,13 @@ export function realSystem(o: {
     // home it is a second launch: a running shell takes the request, and with none running the
     // staged shell exits without starting anything (apps/desktop/src-tauri/src/main.rs).
     async askQuit() {
-      await run(join(o.stage, SHELL_EXE), ['--quit'], env, 20_000)
+      return (await run(join(o.stage, SHELL_EXE), ['--quit'], env, 20_000)).code !== SHELL_STUCK
     },
     // The same way as --quit: the staged shell hands the request to the running one, and with
     // none running exits without starting anything.
     async restartCore() {
-      await run(join(o.stage, SHELL_EXE), ['--restart-core'], env, 20_000)
+      const asked = await run(join(o.stage, SHELL_EXE), ['--restart-core'], env, 20_000)
+      return asked.code !== SHELL_STUCK
     },
     // The shell, or a Node from the folder that runs core.
     running: async (dir) => (await shellRunning(dir)) || (await coreRunning(dir)),

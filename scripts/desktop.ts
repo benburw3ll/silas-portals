@@ -11,6 +11,7 @@
 //          with the network off: scripts/findmy-stage.ts, ADR-0084).
 //          core\build.json says which commit it is (scripts/lib/build-stamp.ts), shell.json which
 //          shell (scripts/lib/shell-stamp.ts), and install.cmd installs it (docs/install.md).
+//          The exe's symbols stay beside the Rust target folder (scripts/lib/shell-symbols.ts).
 //   check  cargo fmt --check, clippy with warnings as errors, and the Rust tests (as CI does).
 // Rust builds share one target folder across worktrees: CARGO_TARGET_DIR, by default
 // %LOCALAPPDATA%\cargo-target\silas-portals.
@@ -25,6 +26,7 @@ import { stageFindMy } from './findmy-stage.ts'
 import { BUILD_FILE, gitIn, type BuildStamp } from './lib/build-stamp.ts'
 import { selftestReport } from './lib/selftest-report.ts'
 import { SHELL_FILE, shellStamp } from './lib/shell-stamp.ts'
+import { keepSymbols } from './lib/shell-symbols.ts'
 
 const repo = fileURLToPath(new URL('..', import.meta.url))
 const tauriDir = join(repo, 'apps', 'desktop', 'src-tauri')
@@ -131,6 +133,12 @@ switch (command) {
       rustc: rustc.status === 0 ? rustc.stdout : 'unknown',
     })
     await writeFile(join(out, SHELL_FILE), JSON.stringify(shell, null, 2) + '\n')
+    const symbols = await keepSymbols(
+      join(targetDir, 'release'),
+      'silas-portals.exe',
+      join(targetDir, 'symbols'),
+    )
+    console.log(`Kept the shell's symbols in ${symbols}.`)
     // Written last, so a stage that has its launcher has everything else.
     await writeFile(join(out, 'install.cmd'), INSTALL_CMD)
     console.log(

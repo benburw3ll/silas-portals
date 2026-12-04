@@ -15,8 +15,9 @@ use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi};
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GWL_EXSTYLE, GetWindowLongPtrW, MB_ICONERROR, MB_OK, MessageBoxW, SM_CXSMICON, SW_SHOWNORMAL,
-    SetWindowLongPtrW, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    FindWindowW, GWL_EXSTYLE, GetWindowLongPtrW, IsWindow, MB_ICONERROR, MB_OK, MessageBoxW,
+    SM_CXSMICON, SMTO_NORMAL, SW_SHOWNORMAL, SendMessageTimeoutW, SetWindowLongPtrW, WM_NULL,
+    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 
 pub type Hwnd = isize;
@@ -27,6 +28,18 @@ fn h(hwnd: Hwnd) -> HWND {
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Whether the window of this class and title, of any program, takes a message within `ms`. One
+/// that isn't there, or goes meanwhile, has nothing to answer: true.
+pub fn answers(class: &str, title: &str, ms: u32) -> bool {
+    let (class, title) = (wide(class), wide(title));
+    unsafe {
+        let w = FindWindowW(class.as_ptr(), title.as_ptr());
+        w.is_null()
+            || SendMessageTimeoutW(w, WM_NULL, 0, 0, SMTO_NORMAL, ms, std::ptr::null_mut()) != 0
+            || IsWindow(w) == 0
+    }
 }
 
 /// For errors before there is any window or log to show them in.
