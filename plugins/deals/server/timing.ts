@@ -222,5 +222,5 @@ export async function timingFor(
 /** The verdict in words, for the hunt's answer: "Buy now: lowest in 60 days." */
 export function timingText(t: Timing): string {
   const head = t.verdict === 'buy_now' ? 'Buy now' : t.verdict === 'wait' ? 'Wait' : 'A fair price'
-  return `${head}: ${t.fact}.`
+  return `${head}: ${t.fact}`
 }

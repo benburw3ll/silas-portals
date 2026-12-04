@@ -12,6 +12,7 @@ import {
   waitingMessage,
 } from './alerts.ts'
 import { tellAmazonDrops } from './amazon-now.ts'
+import { answerLines } from './answer.ts'
 import { readSignedIn } from './amazon-product.ts'
 import { syncAmazon } from './amazon.ts'
 import { actOf, cartMath } from './cart.ts'
@@ -60,6 +61,14 @@ export interface HuntDeps {
 }
 
 const pct = (n: number | null | undefined) => Math.min(100, Math.max(0, n ?? 0))
+
+/** A time as the owner's clock shows it, "10:07 pm", in their own time zone. */
+const clockIn =
+  (timeZone: string) =>
+  (iso: string): string =>
+    new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', timeZone })
+      .format(new Date(iso))
+      .toLowerCase()
 
 /**
  * A hunt the owner didn't ask for one by one: the sweep's, and a list's (deals.findMany), which
@@ -188,18 +197,24 @@ export async function runNextHunt(deps: HuntDeps, ctx: PluginContext): Promise<s
       winner?.shortOfFree == null ? [] : boughtAt(winner.store, ctx),
       row.itemId === null ? null : asinOfItem(row.itemId, ctx),
     ])
+    const facts = {
+      summary: outcome.summary,
+      offers,
+      baseline,
+      checks: { ...outcome.checks, amazon: signedIn.amazon },
+      // Worked out now, since it depends on the day (#1168).
+      timing: await timingFor(row, offers, ctx),
+      cart: winner === null ? null : cartMath(winner, bought, ctx.now(), row.itemId),
+    }
     await saveHunt(
       row.id,
       {
-        summary: outcome.summary,
+        ...facts,
         searches: outcome.searches,
         costUsd: outcome.costUsd,
-        offers,
-        checks: { ...outcome.checks, amazon: signedIn.amazon },
-        // Worked out now, since it depends on the day (#1168).
-        timing: await timingFor(row, offers, ctx),
-        cart: winner === null ? null : cartMath(winner, bought, ctx.now(), row.itemId),
         act: actOf(winner, itemAsin),
+        // The answer, line by line, from the numbers (#1171), its times in the owner's zone.
+        answer: answerLines(facts, clockIn(ctx.owner().timeZone)),
       },
       ctx,
     )

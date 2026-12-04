@@ -74,7 +74,7 @@ export function cartText(c: CartMath): string {
       : `due in ${String(d.dueInDays)} ${d.dueInDays === 1 ? 'day' : 'days'}`
   const items = c.add.map((d) => `${d.name} (${formatMoney(d.price)}, ${when(d)})`).join(' and ')
   const saves = c.saves === null ? '' : `, ${formatMoney(c.saves)} of delivery saved`
-  return `Add ${items} and delivery is free: ${formatMoney(c.total)} in all${saves}.`
+  return `Add ${items} and delivery is free: ${formatMoney(c.total)} in all${saves}`
 }
 
 /** The Amazon product id in an Amazon product link, or null. */

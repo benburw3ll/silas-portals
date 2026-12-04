@@ -4,7 +4,9 @@
 import { randomUUIDv7 } from 'node:crypto'
 import type { PluginContext } from '@silas/sdk'
 import { and, asc, count, desc, eq, gte, inArray, isNotNull, lt, lte, or, sql } from 'drizzle-orm'
+import { z } from 'zod'
 import {
+  AnswerLine,
   updated,
   type AskedVia,
   type Baseline,
@@ -30,6 +32,9 @@ import { hunts, items, offerDiscounts, offers, purchases, stores } from './schem
 import { itemCounts } from './staples.ts'
 
 export type HuntRow = typeof hunts.$inferSelect
+
+/** A stored answer as the contract has it; one that doesn't read is none. */
+const ANSWER = z.array(AnswerLine).catch([])
 type OfferRow = typeof offers.$inferSelect
 type DiscountRow = typeof offerDiscounts.$inferSelect
 
@@ -237,7 +242,7 @@ function toHunt(
     askedVia: row.askedVia as AskedVia,
     baseline,
     summary: row.summary,
-    answer: [],
+    answer: ANSWER.parse(row.answer ?? []),
     timing: Timing.nullable().catch(null).parse(row.timing),
     cart: CartMath.nullable().catch(null).parse(row.cart),
     act: HuntAct.nullable().catch(null).parse(row.act),
@@ -427,6 +432,8 @@ export async function saveHunt(
     /** The cart math and the one button (#1170); out or null when there is none. */
     cart?: CartMath | null
     act?: HuntAct | null
+    /** The answer's lines (#1171); out for none. */
+    answer?: readonly AnswerLine[]
   },
   ctx: PluginContext,
 ): Promise<void> {
@@ -488,6 +495,7 @@ export async function saveHunt(
         timing: found.timing ?? null,
         cart: found.cart ?? null,
         act: found.act ?? null,
+        answer: found.answer === undefined ? null : [...found.answer],
         error: null,
         finishedAt: at,
         updatedAt: at,

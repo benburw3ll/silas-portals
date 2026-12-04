@@ -10,13 +10,12 @@ import {
   type PluginContext,
 } from '@silas/sdk'
 import { z } from 'zod'
-import type { Hunt, Offer } from '../contract.ts'
-import { addToBasket, cartText } from './cart.ts'
-import { formatMoney } from './money.ts'
+import type { AnswerLine, Hunt, Offer } from '../contract.ts'
+import { addToBasket } from './cart.ts'
+import { formatMoney, winnerOf } from './money.ts'
 import { NEW_HERE_HINT } from './stack.ts'
 import { setWatch, getItem, markHunted } from './staples.ts'
 import { emitUpdated, getHunt, linkItem, queueHunt } from './store.ts'
-import { timingText } from './timing.ts'
 
 /** How many offers a message lists. */
 const TOP = 3
@@ -56,36 +55,64 @@ export function offerLine(o: Offer): string {
   return `- ${parts.join(', ')}`
 }
 
-/** Said when the owner's own Amazon page could not be read (#1163). */
-export const AMAZON_UNREAD =
-  "Your Amazon price wasn't read: the Amazon portal is off, signed out or has no browser linked."
-
 const cut = (text: string, most: number) =>
   text.length <= most ? text : `${text.slice(0, most - 1).trimEnd()}…`
 
-/** The text of a finished hunt: its verdict and its top offers. */
+/** The winner's line with its store, exactly as the offer has it, as the link to its page. */
+function linked(line: AnswerLine, winner: Offer | null): string {
+  if (line.kind !== 'winner' || winner?.url == null || !line.text.includes(winner.store)) {
+    return line.text
+  }
+  return line.text.replace(winner.store, () => storeLink(winner))
+}
+
+/**
+ * The text of a finished hunt: its answer, one fact a line (#1171), the winner's store as its
+ * link. A hunt saved before the answer was kept reads as before: its verdict and top offers.
+ */
 export function resultsText(hunt: Hunt): string {
   const lines = [`**Deals:** ${hunt.query}`]
+  if (hunt.answer.length > 0) {
+    const winner = winnerOf(hunt.offers, hunt.baseline)
+    lines.push(...hunt.answer.map((l) => linked(l, winner)))
+    return lines.join('\n')
+  }
   if (hunt.summary !== null && hunt.summary.trim() !== '')
     lines.push(cut(hunt.summary.trim(), MAX_SUMMARY_CHARS))
-  if (hunt.timing !== null) lines.push(timingText(hunt.timing))
-  if (hunt.cart !== null) lines.push(cartText(hunt.cart))
-  if (hunt.checks.amazon === 'unread') lines.push(AMAZON_UNREAD)
   const top = hunt.offers.slice(0, TOP)
   if (top.length === 0) lines.push('Nothing cheaper turned up.')
   else lines.push(...top.map(offerLine))
   return lines.join('\n')
 }
 
-/** The message for the results of a hunt the owner asked for. */
+/**
+ * The message for the results of a hunt the owner asked for: the answer's lines, then the one
+ * button (#1170), All finds and, on a quick hunt, Search deeper. An alert button can't open a
+ * link, so another store's find keeps its link in the winner line. Watch it is the body's.
+ */
 export function foundMessage(hunt: Hunt): AlertMessage {
   const row = []
-  // The one button (#1170): an Amazon find goes in the basket on the press. An alert button
-  // can't open a link, so another store's find keeps its link in the text.
   if (hunt.act?.kind === 'amazon_basket') row.push({ text: hunt.act.label, id: 'basket' })
-  if (hunt.itemId === null) row.push({ text: 'Watch it', id: 'watch' })
-  if (hunt.depth === 'quick') row.push({ text: 'Search harder', id: 'deeper' })
+  if (hunt.offers.length > 0) row.push({ text: 'All finds', id: 'all' })
+  if (hunt.depth === 'quick') row.push({ text: 'Search deeper', id: 'deeper' })
   return { text: resultsText(hunt), ...(row.length > 0 ? { buttons: [row] } : {}) }
+}
+
+/** The most finds the All finds answer lists, and its longest text (Telegram's is 4,096). */
+const MAX_ALL = 12
+const MAX_TEXT = 3_900
+
+/** The answer with every find under it, and where the rest of the hunt is. */
+function allFinds(hunt: Hunt): string {
+  const text = [
+    resultsText(hunt),
+    '',
+    '**All finds:**',
+    ...hunt.offers.slice(0, MAX_ALL).map(offerLine),
+    '',
+    'Open Deals in the hub to watch it or mark a find right or wrong.',
+  ].join('\n')
+  return cut(text, MAX_TEXT)
 }
 
 /** The message for a watched item the sweep found cheaper. */
@@ -98,7 +125,7 @@ export function cheaperMessage(hunt: Hunt, best: Offer): AlertMessage {
     .filter((l) => l !== '')
     .join('\n')
   const row = [
-    ...(hunt.depth === 'quick' ? [{ text: 'Search harder', id: 'deeper' }] : []),
+    ...(hunt.depth === 'quick' ? [{ text: 'Search deeper', id: 'deeper' }] : []),
     { text: 'Stop watching', id: 'unwatch' },
   ]
   return { text, buttons: [row] }
@@ -124,6 +151,7 @@ async function press({ key, button }: AlertPress, ctx: PluginContext): Promise<A
   const keep = (line: string) => ({ text: `${resultsText(hunt)}\n\n${line}`, resolve: true })
   // The owner's press is the ask: only now does the find go in the Amazon basket (#1170).
   if (button === 'basket') return keep((await addToBasket(hunt, ctx)).note)
+  if (button === 'all') return { text: allFinds(hunt), resolve: true }
   if (button === 'watch') {
     const item = await setWatch(
       hunt.query,
@@ -153,7 +181,7 @@ async function press({ key, button }: AlertPress, ctx: PluginContext): Promise<A
       ctx,
     )
     await emitUpdated(ctx)
-    return keep('Searching harder: the results come in a few minutes.')
+    return keep('Searching deeper: the results come in a few minutes.')
   }
   if (button === 'unwatch' && hunt.itemId !== null) {
     const item = await getItem(hunt.itemId, ctx)

@@ -222,7 +222,8 @@ describe('deals hunts', () => {
     expect(sent).toHaveLength(1)
     expect(sent[0]?.key).toBe(queued.id)
     expect(sent[0]?.message.text).toContain('Store A')
-    expect(sent[0]?.message.buttons?.[0]?.map((b) => b.id)).toEqual(['watch', 'deeper'])
+    // Watch it is the body's now (#1171): All finds and Search deeper.
+    expect(sent[0]?.message.buttons?.[0]?.map((b) => b.id)).toEqual(['all', 'deeper'])
   })
 
   it('over the budget, a hunt waits and the owner is told once', async () => {

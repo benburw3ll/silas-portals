@@ -160,6 +160,11 @@ export const hunts = sqliteTable(
      * `{ minor, currency }`; null when there is none.
      */
     cart: text('cart', { mode: 'json' }).$type<Record<string, unknown>>(),
+    /**
+     * The hunt's answer (#1171), one `{ kind, text, tone }` a line, built by code when the hunt was
+     * saved; null for a hunt saved before it.
+     */
+    answer: text('answer', { mode: 'json' }).$type<Record<string, unknown>[]>(),
     act: text('act', { mode: 'json' }).$type<Record<string, unknown>>(),
     startedAt: text('started_at'),
     finishedAt: text('finished_at'),
