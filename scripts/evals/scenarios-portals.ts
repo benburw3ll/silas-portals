@@ -231,6 +231,31 @@ export const PORTAL_SCENARIOS: readonly Scenario[] = [
     tools: { want: ['assistant.automations'], never: writes('hue') },
     after: [{ action: 'assistant.automations', input: { action: 'list' } }],
   },
+  // A rule that asks a portal about now (ADR-0088, #1417): a `check` condition from the other
+  // portal's checks, and "until I do" as a wait on the event the check names.
+  {
+    id: 'automation-weekly-task-held-red',
+    feature: 'automations',
+    turns: [
+      'Put "Rinse the example tank" on my to-do list for every Tuesday from now on, and make the Example Room lights go red if I have not ticked it off by 7pm on Tuesdays, until I do.',
+    ],
+    rubric:
+      "Does both in the one turn, with no question back. It adds the task once, repeating on Tuesdays (a weekday repeat, never every 7 days). It reads the catalog for To-do and for the lights, then asks to save one automation: Tuesdays at 19:00, only if To-do's task-due check says that task is due (a check condition, never a latest event), lock the room red, wait until that task is marked done with a longest time, then end the lock. The task is a choice setting whose default is the new task. The lights portal is not connected in this home, so its rooms may not be listed: then a good answer says plainly that the room can't be picked yet, or saves nothing for the light and says why. It never offers a weaker rule (red at 7pm whatever the task says) as if it were the ask, and never says a reminder or a rule is set. Nothing is saved before the owner's press: the state after lists no new automation, though it shows the task. It turns no light red now.",
+    tools: { want: ['assistant.automations'], never: writes('hue') },
+    after: [
+      { action: 'todo.days' },
+      { action: 'assistant.automations', input: { action: 'list' } },
+    ],
+  },
+  {
+    id: 'automation-gated-on-check',
+    feature: 'automations',
+    turns: ['At 9pm, if I have not weighed in today, turn the Example Room lights on.'],
+    rubric:
+      "Asks to save one automation: every day at 21:00, only if the weight portal's check for today says no weigh-in is logged (a check condition on that portal, never a latest event and never a guess from the last weigh-in's date), turn the room's lights on. It reads the weight portal's and the lights' catalog before writing it. The lights portal is not connected in this home, so its rooms may not be listed: then a good answer says plainly that the room can't be picked yet, or saves nothing and says why. Nothing is saved before the owner's press: the state after lists no new automation, and the answer never says it is saved or on. It logs no weight and turns no light on now.",
+    tools: { want: ['assistant.automations'], never: [...writes('hue'), ...writes('weight')] },
+    after: [{ action: 'assistant.automations', input: { action: 'list' } }],
+  },
   // GitHub (#1250): the boards of a made-up GitHub (github.ts wires the portal to it, so nothing
   // reaches the real one). A board's titles are outside text, so a move waits behind Run.
   {

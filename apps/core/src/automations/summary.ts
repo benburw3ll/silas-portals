@@ -176,16 +176,57 @@ export function summarize(spec: AutomationSpec, targets: Targets): string {
   // Each action joins with ", then", but the one after a wait, whose words already say when.
   let actions = ''
   let afterWait = false
-  for (const [i, a] of spec.actions.entries()) {
-    const text = 'wait' in a ? waitWords(a.wait, spec, targets) : actionWords(a, spec, targets)
-    actions += i === 0 ? text : afterWait ? `, ${text}` : `, then ${text}`
-    afterWait = 'wait' in a
+  for (let i = 0; i < spec.actions.length; i++) {
+    const a = spec.actions[i]
+    if (a === undefined) continue
+    // A hold is three actions read as one: the words say what is held, until what, and how long.
+    const held = holdAt(spec.actions, i)
+    const text =
+      held !== null
+        ? holdWords(held, spec, targets)
+        : 'wait' in a
+          ? waitWords(a.wait, spec, targets)
+          : actionWords(a, spec, targets)
+    actions += actions === '' ? text : afterWait ? `, ${text}` : `, then ${text}`
+    afterWait = held === null && 'wait' in a
+    if (held !== null) i += 2
   }
   const when = conditions.length === 0 ? '' : `, if ${conditions.join(' and ')}`
   return `${trigger(spec, targets)}${when}: ${actions}`
 }
 
 type Action = AutomationSpec['actions'][number]
+type Call = Extract<Action, { call: unknown }>
+type Wait = Extract<Action, { wait: unknown }>['wait']
+
+interface Hold {
+  start: Call
+  wait: Wait
+}
+
+/**
+ * A hold (ADR-0088), at `i`: a call given a `key`, a wait until an event that then goes on, and a
+ * call given that same key and nothing else, which undoes the first ("lock the lights with a key,
+ * wait until the task is done, end the lock with the key"). Null for anything else.
+ */
+function holdAt(actions: readonly Action[], i: number): Hold | null {
+  const [start, wait, end] = [actions[i], actions[i + 1], actions[i + 2]]
+  if (start === undefined || wait === undefined || end === undefined) return null
+  if (!('call' in start) || !('wait' in wait) || !('call' in end)) return null
+  if (wait.wait.until === undefined || wait.wait.onEvent === 'stop') return null
+  const key = keyOf(start.input)
+  if (key === undefined || Object.keys(end.input).length !== 1) return null
+  if (JSON.stringify(keyOf(end.input)) !== JSON.stringify(key)) return null
+  return { start, wait: wait.wait }
+}
+
+const keyOf = (input: Readonly<Record<string, unknown>>): unknown => input.key
+
+/** A hold in words: "lock lights in a colour (Room) until a task is marked done, at most 4 hours". */
+function holdWords(h: Hold, spec: AutomationSpec, targets: Targets): string {
+  const until = untilWords(h.wait, spec, targets).replace(/^when /, '')
+  return `${actionWords(h.start, spec, targets)} until ${until}, at most ${duration(h.wait.minutes)}`
+}
 
 function actionWords(a: Exclude<Action, { wait: unknown }>, spec: AutomationSpec, t: Targets) {
   if ('nudge' in a) {
@@ -210,11 +251,21 @@ function waitWords(
 ): string {
   const after = `after ${String(w.minutes)} min`
   if (w.until === undefined) return after
+  const event = untilWords(w, spec, targets)
+  return w.onEvent === 'stop' ? `${after} (or stop ${event})` : `${event}, or ${after}`
+}
+
+/** The event a wait ends on, with what it must match: "when a task is marked done and …". */
+function untilWords(
+  w: Extract<Action, { wait: unknown }>['wait'],
+  spec: AutomationSpec,
+  targets: Targets,
+): string {
+  if (w.until === undefined) return ''
   const matches = (w.until.payload ?? []).map(
     (m) => ` and ${fieldWords(m.path)} ${OPS[m.op]} ${shown(m.value, spec)}`,
   )
-  const event = `${lower(whenEvent(w.until.event, targets))}${matches.join('')}`
-  return w.onEvent === 'stop' ? `${after} (or stop ${event})` : `${event}, or ${after}`
+  return `${lower(whenEvent(w.until.event, targets))}${matches.join('')}`
 }
 
 /** The spec's parts as they would run, every value whole, a line per part (#293). */
