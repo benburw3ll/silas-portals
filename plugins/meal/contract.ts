@@ -138,7 +138,7 @@ export const today = defineAction({
  */
 export const todayCheck = defineAction({
   name: 'meal.today_check',
-  label: "Check today's meals",
+  label: "Today's meal list",
   description:
     "Whether anything is logged on the owner's today (a tick or an extra food), and whether every item of the meal day in progress that isn't optional is ticked. A check an automation asks about now; no food is named.",
   input: z.object({}),

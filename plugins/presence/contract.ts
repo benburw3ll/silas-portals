@@ -110,7 +110,7 @@ export const status = defineAction({
  */
 export const nowCheck = defineAction({
   name: 'presence.now',
-  label: 'Check home or away',
+  label: 'Home or away',
   description:
     'Whether the owner is home now, from the stored state: known is false until Presence has seen a named device once, home is false while away or not known, and paused says the portal is paused. A check an automation asks about now.',
   input: z.object({}),

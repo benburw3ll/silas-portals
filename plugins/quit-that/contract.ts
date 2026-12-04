@@ -1220,7 +1220,7 @@ export const habitChoices = defineAction({
  */
 export const todayCheck = defineAction({
   name: 'quit-that.today',
-  label: 'Check a habit today',
+  label: 'A habit today',
   description:
     "Whether one habit (by id) has an entry on the owner's today, a use had or an urge waited out, and how many. A check an automation asks about now; never a name.",
   input: z.object({

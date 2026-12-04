@@ -150,7 +150,7 @@ export const dashboard = defineAction({
  */
 export const todayCheck = defineAction({
   name: 'weight.today',
-  label: "Check today's weigh-in",
+  label: "Today's weigh-in",
   description:
     "Whether a weigh-in is saved for the owner's today: logged is true or false, never the weight. A check an automation asks about now.",
   input: z.object({}),
