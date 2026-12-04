@@ -19,6 +19,7 @@ import {
 import type { BatchItem } from 'drizzle-orm/batch'
 import { randomUUIDv7 } from 'node:crypto'
 import { ItemSource, type Item, type Money } from '../contract.ts'
+import { storeKey } from './links.ts'
 import { sizeOf } from './money.ts'
 import { amazonPrices, hunts, items, purchases } from './schema.ts'
 import type { OwnFind, PurchaseInput } from './types.ts'
@@ -386,6 +387,30 @@ export const notePurchase = async (p: PurchaseInput, ctx: PluginContext): Promis
   const row = await rowById(id, ctx)
   if (row === undefined) throw new Error('deals: the item went missing as it was noted')
   return toItem(row)
+}
+
+/**
+ * The items the owner buys at a store, by its matching key, with a last price and a cadence: what
+ * might fill an order to its free-delivery minimum (#1170).
+ */
+export const boughtAt = async (store: string, ctx: PluginContext): Promise<Item[]> => {
+  const key = storeKey(store)
+  if (key === '') return []
+  const rows = await ctx.db
+    .select()
+    .from(items)
+    .where(and(isNotNull(items.store), isNotNull(items.lastPriceMinor), isNotNull(items.everyDays)))
+  return rows.filter((r) => storeKey(r.store ?? '') === key).map(toItem)
+}
+
+/** An item's Amazon product id, or null. */
+export const asinOfItem = async (itemId: string, ctx: PluginContext): Promise<string | null> => {
+  const [row] = await ctx.db
+    .select({ asin: items.asin })
+    .from(items)
+    .where(eq(items.id, itemId))
+    .limit(1)
+  return row?.asin ?? null
 }
 
 /** The most of the owner's own finds a hunt is told. */

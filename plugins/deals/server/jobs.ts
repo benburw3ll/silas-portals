@@ -14,9 +14,18 @@ import {
 import { tellAmazonDrops } from './amazon-now.ts'
 import { readSignedIn } from './amazon-product.ts'
 import { syncAmazon } from './amazon.ts'
-import { bestOffer, rankOffers } from './money.ts'
+import { actOf, cartMath } from './cart.ts'
+import { bestOffer, rankOffers, winnerOf } from './money.ts'
 import { shoppingFacts } from './shopping.ts'
-import { backfillSizes, dueForHunt, markHunted, ownFinds, relearn } from './staples.ts'
+import {
+  asinOfItem,
+  backfillSizes,
+  boughtAt,
+  dueForHunt,
+  markHunted,
+  ownFinds,
+  relearn,
+} from './staples.ts'
 import { timingFor } from './timing.ts'
 import {
   avoidLists,
@@ -173,6 +182,12 @@ export async function runNextHunt(deps: HuntDeps, ctx: PluginContext): Promise<s
       seenAt,
       randomUUIDv7,
     )
+    // The cart math and the one button (#1170), worked out now: what is due depends on the day.
+    const winner = winnerOf(offers, baseline)
+    const [bought, itemAsin] = await Promise.all([
+      winner?.shortOfFree == null ? [] : boughtAt(winner.store, ctx),
+      row.itemId === null ? null : asinOfItem(row.itemId, ctx),
+    ])
     await saveHunt(
       row.id,
       {
@@ -183,6 +198,8 @@ export async function runNextHunt(deps: HuntDeps, ctx: PluginContext): Promise<s
         checks: { ...outcome.checks, amazon: signedIn.amazon },
         // Worked out now, since it depends on the day (#1168).
         timing: await timingFor(row, offers, ctx),
+        cart: winner === null ? null : cartMath(winner, bought, ctx.now(), row.itemId),
+        act: actOf(winner, itemAsin),
       },
       ctx,
     )

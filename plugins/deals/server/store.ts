@@ -9,6 +9,8 @@ import {
   type AskedVia,
   type Baseline,
   Beaten,
+  CartMath,
+  HuntAct,
   type Depth,
   type Discount,
   type DiscountLayer,
@@ -237,8 +239,8 @@ function toHunt(
     summary: row.summary,
     answer: [],
     timing: Timing.nullable().catch(null).parse(row.timing),
-    cart: null,
-    act: null,
+    cart: CartMath.nullable().catch(null).parse(row.cart),
+    act: HuntAct.nullable().catch(null).parse(row.act),
     // What it really ran, as saved with it (#1167): nothing yet before it is done.
     checks: {
       coupons: row.couponsSearched,
@@ -422,6 +424,9 @@ export async function saveHunt(
     checks: HuntChecks
     /** Buy now or wait (#1168); out or null when the item has too few prices. */
     timing?: Timing | null
+    /** The cart math and the one button (#1170); out or null when there is none. */
+    cart?: CartMath | null
+    act?: HuntAct | null
   },
   ctx: PluginContext,
 ): Promise<void> {
@@ -481,6 +486,8 @@ export async function saveHunt(
         pagesChecked: Math.max(0, Math.round(found.checks.pages)),
         amazonRead: found.checks.amazon,
         timing: found.timing ?? null,
+        cart: found.cart ?? null,
+        act: found.act ?? null,
         error: null,
         finishedAt: at,
         updatedAt: at,

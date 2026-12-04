@@ -487,3 +487,13 @@ export const bestOffer = (offers: readonly Offer[], minPct = 0): Offer | null =>
       o.savingsPct >= minPct &&
       (o.quality !== 'unsure' || o.confidence >= 70),
   ) ?? null
+
+/**
+ * The find a hunt's answer leads with (#1170, #1171): the best that beats what the owner pays;
+ * with no price to beat, the first ranked that the hunt is sure enough of. Null when nothing beat
+ * a known price.
+ */
+export const winnerOf = (offers: readonly Offer[], baseline: Baseline): Offer | null =>
+  baseline.price === null
+    ? (offers.find((o) => o.quality !== 'unsure' || o.confidence >= 70) ?? null)
+    : bestOffer(offers)

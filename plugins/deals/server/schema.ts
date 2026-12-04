@@ -154,6 +154,13 @@ export const hunts = sqliteTable(
       coupon: string | null
       at: string
     }>(),
+    /**
+     * The cart math and the one button (#1170), worked out when the hunt was saved, since what is
+     * due depends on the day: CartMath and HuntAct as the contract has them, money as
+     * `{ minor, currency }`; null when there is none.
+     */
+    cart: text('cart', { mode: 'json' }).$type<Record<string, unknown>>(),
+    act: text('act', { mode: 'json' }).$type<Record<string, unknown>>(),
     startedAt: text('started_at'),
     finishedAt: text('finished_at'),
     createdAt: text('created_at').notNull(),

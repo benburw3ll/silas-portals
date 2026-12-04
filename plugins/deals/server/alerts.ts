@@ -11,6 +11,7 @@ import {
 } from '@silas/sdk'
 import { z } from 'zod'
 import type { Hunt, Offer } from '../contract.ts'
+import { addToBasket, cartText } from './cart.ts'
 import { formatMoney } from './money.ts'
 import { NEW_HERE_HINT } from './stack.ts'
 import { setWatch, getItem, markHunted } from './staples.ts'
@@ -68,6 +69,7 @@ export function resultsText(hunt: Hunt): string {
   if (hunt.summary !== null && hunt.summary.trim() !== '')
     lines.push(cut(hunt.summary.trim(), MAX_SUMMARY_CHARS))
   if (hunt.timing !== null) lines.push(timingText(hunt.timing))
+  if (hunt.cart !== null) lines.push(cartText(hunt.cart))
   if (hunt.checks.amazon === 'unread') lines.push(AMAZON_UNREAD)
   const top = hunt.offers.slice(0, TOP)
   if (top.length === 0) lines.push('Nothing cheaper turned up.')
@@ -78,6 +80,9 @@ export function resultsText(hunt: Hunt): string {
 /** The message for the results of a hunt the owner asked for. */
 export function foundMessage(hunt: Hunt): AlertMessage {
   const row = []
+  // The one button (#1170): an Amazon find goes in the basket on the press. An alert button
+  // can't open a link, so another store's find keeps its link in the text.
+  if (hunt.act?.kind === 'amazon_basket') row.push({ text: hunt.act.label, id: 'basket' })
   if (hunt.itemId === null) row.push({ text: 'Watch it', id: 'watch' })
   if (hunt.depth === 'quick') row.push({ text: 'Search harder', id: 'deeper' })
   return { text: resultsText(hunt), ...(row.length > 0 ? { buttons: [row] } : {}) }
@@ -117,6 +122,8 @@ async function press({ key, button }: AlertPress, ctx: PluginContext): Promise<A
   const hunt = await getHunt(key, ctx)
   if (hunt === null) return { text: 'That hunt is gone.', resolve: true }
   const keep = (line: string) => ({ text: `${resultsText(hunt)}\n\n${line}`, resolve: true })
+  // The owner's press is the ask: only now does the find go in the Amazon basket (#1170).
+  if (button === 'basket') return keep((await addToBasket(hunt, ctx)).note)
   if (button === 'watch') {
     const item = await setWatch(
       hunt.query,

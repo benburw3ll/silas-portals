@@ -71,6 +71,7 @@ export const manifest = defineManifest({
             'deals.results',
             'deals.hunts',
             'deals.cancel',
+            'deals.basket',
           ],
         },
         {
@@ -88,6 +89,7 @@ export const manifest = defineManifest({
             'deals.watch',
             'deals.bought',
             'deals.rate',
+            'deals.basket',
           ],
         },
         {

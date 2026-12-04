@@ -11,6 +11,7 @@ import {
   type PluginDef,
 } from '@silas/sdk'
 import {
+  basket,
   bought,
   cancel,
   cheaperFound,
@@ -38,6 +39,7 @@ import { cheaper, found } from './alerts.ts'
 import { amazonDrop, notePriceMoved } from './amazon-now.ts'
 import { syncAmazon } from './amazon.ts'
 import { budgetOf, fits, huntCeilingUsd } from './budget.ts'
+import { addToBasket } from './cart.ts'
 import { dealsGlance } from './glance.ts'
 import { runHunt } from './hunt.ts'
 import { commands } from './intake.ts'
@@ -51,6 +53,7 @@ import {
   forgetItem,
   getItem,
   listItems,
+  markHunted,
   notePurchase,
   sameProductItem,
   setWatch,
@@ -255,6 +258,13 @@ export function dealsPlugin(deps: DealsDeps = {}): PluginDef {
           },
           ctx,
         )
+        // A watch that comes from a hunt (the body's Watch it) ties the hunt to the item, which
+        // then counts as hunted, as the message's button did.
+        const from = input.huntId === undefined ? null : await getHunt(input.huntId, ctx)
+        if (from !== null && input.watch) {
+          await linkItem(from.id, item.id, ctx)
+          await markHunted(item.id, ctx)
+        }
         await emitUpdated(ctx)
         return { item: (await withBest([item], ctx))[0] ?? item }
       }),
@@ -344,6 +354,12 @@ export function dealsPlugin(deps: DealsDeps = {}): PluginDef {
         // Held writes in words (#1117), and what changed after the owner's Run.
         { describe: describeShopping, told: ({ note }) => (note === '' ? null : note) },
       ),
+      // The body's one button for an Amazon find (#1170): the owner's press, never Silas's.
+      implement(basket, async ({ huntId }, ctx) => {
+        const hunt = await getHunt(huntId, ctx)
+        if (hunt === null) throw new ActionError('not_found', 'There is no such hunt.', 404)
+        return await addToBasket(hunt, ctx)
+      }),
       implement(readReceipt, async ({ data, mediaType }, ctx) => {
         const bytes = new Uint8Array(Buffer.from(data, 'base64'))
         const read = await readAndNote({ mediaType, data: bytes }, ctx)
