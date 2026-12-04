@@ -35,7 +35,6 @@ export const CatalogView = z.object({
 })
 export type CatalogView = z.output<typeof CatalogView>
 export type CatalogPortal = CatalogView['portals'][number]
-export type CatalogEvent = CatalogPortal['events'][number]
 
 /** What starts an alert: a portal's event, a time of day, or sunrise or sunset. */
 export const ALERT_WHEN = ['event', 'time', 'sun'] as const
