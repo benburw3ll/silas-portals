@@ -80,6 +80,16 @@ describe('what an automation may ask To-do', () => {
     })
   })
 
+  it('stays due the day after for a task that was not ticked, until it is', async () => {
+    const task = await run(add, { title: 'Example one-off task' }, on(0))
+    const ask = { task: task.choreId }
+    expect(await run(taskDue, ask, on(0))).toEqual({ known: true, due: true, doneToday: false })
+    // Tuesday: carried from Monday, so still due.
+    expect(await run(taskDue, ask, on(1))).toEqual({ known: true, due: true, doneToday: false })
+    await run(done, { id: task.id }, on(1))
+    expect(await run(taskDue, ask, on(1))).toEqual({ known: true, due: false, doneToday: true })
+  })
+
   it("counts today's open, carried and done tasks", async () => {
     expect(await run(todayCounts, {}, on(0))).toEqual({ open: 0, done: 0, carried: 0 })
     await run(add, { title: 'Example carried task' }, on(0))
