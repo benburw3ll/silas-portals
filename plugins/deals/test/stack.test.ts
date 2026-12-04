@@ -162,8 +162,8 @@ describe("an offer's discounts in the tables", () => {
     )
     const found = { summary: 'Found.', searches: 3, costUsd: 0.01, offers: ranked }
     // Saved twice: the second replaces the first's discounts.
-    await saveHunt(hunt.id, { ...found, checks: { coupons: true, pages: 0 } }, ctx)
-    await saveHunt(hunt.id, { ...found, checks: { coupons: true, pages: 0 } }, ctx)
+    await saveHunt(hunt.id, { ...found, checks: { coupons: true, pages: 0, amazon: 'none' } }, ctx)
+    await saveHunt(hunt.id, { ...found, checks: { coupons: true, pages: 0, amazon: 'none' } }, ctx)
     // An offer as a hunt saved it before #1187: one coupon text, nothing stacked.
     await ctx.db.insert(offers).values({
       id: 'offer-old',

@@ -108,6 +108,11 @@ export const hunts = sqliteTable(
      */
     couponsSearched: integer('coupons_searched', { mode: 'boolean' }).notNull().default(false),
     pagesChecked: integer('pages_checked').notNull().default(0),
+    /**
+     * The owner's own Amazon page (#1163): read, unread (Amazon refused: off, signed out, no
+     * browser) or none (nothing to read, or a hunt they did not ask for).
+     */
+    amazonRead: text('amazon_read').notNull().default('none'),
     startedAt: text('started_at'),
     finishedAt: text('finished_at'),
     createdAt: text('created_at').notNull(),
@@ -202,6 +207,8 @@ export const offers = sqliteTable(
     rank: integer('rank').notNull(),
     /** When the store's own page confirmed its price, size and stock (#1167); null when not. */
     checkedAt: text('checked_at'),
+    /** The owner's own signed-in Amazon price, read from its page (#1163). */
+    signedIn: integer('signed_in', { mode: 'boolean' }).notNull().default(false),
     /** The owner's verdict: good, wrong or null. */
     verdict: text('verdict'),
     verdictWhy: text('verdict_why'),

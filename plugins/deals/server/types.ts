@@ -69,6 +69,8 @@ export interface OfferDraft {
   /** What it costs once money comes back later, and on the next order (#1187); null or out. */
   after?: Money | null
   repeat?: Money | null
+  /** The owner's own signed-in Amazon price, read from its page (#1163); out for false. */
+  signedIn?: boolean
 }
 
 /** What hunt.ts answers. */

@@ -12,6 +12,7 @@ import {
   waitingMessage,
 } from './alerts.ts'
 import { tellAmazonDrops } from './amazon-now.ts'
+import { readSignedIn } from './amazon-product.ts'
 import { syncAmazon } from './amazon.ts'
 import { bestOffer, rankOffers } from './money.ts'
 import { shoppingFacts } from './shopping.ts'
@@ -142,6 +143,8 @@ export async function runNextHunt(deps: HuntDeps, ctx: PluginContext): Promise<s
   const baseline = baselineOf(row)
   try {
     const [{ avoid, wrong }, shopping] = await Promise.all([avoidLists(ctx), shoppingFacts(ctx)])
+    // The owner's own Amazon page first (#1163), before the web's angles.
+    const signedIn = await readSignedIn(row, shopping, ctx)
     const outcome = await deps.runHunt(
       {
         id: row.id,
@@ -156,7 +159,13 @@ export async function runNextHunt(deps: HuntDeps, ctx: PluginContext): Promise<s
       ctx,
     )
     const seenAt = ctx.now().toISOString()
-    const offers = rankOffers(row.id, baseline, outcome.offers, seenAt, randomUUIDv7)
+    const offers = rankOffers(
+      row.id,
+      baseline,
+      [...signedIn.drafts, ...outcome.offers],
+      seenAt,
+      randomUUIDv7,
+    )
     await saveHunt(
       row.id,
       {
@@ -164,7 +173,7 @@ export async function runNextHunt(deps: HuntDeps, ctx: PluginContext): Promise<s
         searches: outcome.searches,
         costUsd: outcome.costUsd,
         offers,
-        checks: outcome.checks,
+        checks: { ...outcome.checks, amazon: signedIn.amazon },
       },
       ctx,
     )

@@ -12,6 +12,7 @@ import {
   type Discount,
   type DiscountLayer,
   type Hunt,
+  HuntChecks,
   type HuntStatus,
   type Item,
   type Money,
@@ -208,6 +209,7 @@ function toOffer(
     discounts: [...discounts],
     yearly: yearlyOf(baseline, end, row.size, everyDays),
     checkedAt: row.checkedAt,
+    signedIn: row.signedIn,
   }
 }
 
@@ -236,7 +238,11 @@ function toHunt(
     cart: null,
     act: null,
     // What it really ran, as saved with it (#1167): nothing yet before it is done.
-    checks: { coupons: row.couponsSearched, pages: row.pagesChecked, amazon: 'none' },
+    checks: {
+      coupons: row.couponsSearched,
+      pages: row.pagesChecked,
+      amazon: HuntChecks.shape.amazon.catch('none').parse(row.amazonRead),
+    },
     beatenBy: null,
     offers: list,
     best: list.length === 0 ? null : bestOffer(list),
@@ -411,7 +417,7 @@ export async function saveHunt(
     searches: number
     costUsd: number
     offers: readonly Offer[]
-    checks: { coupons: boolean; pages: number }
+    checks: HuntChecks
   },
   ctx: PluginContext,
 ): Promise<void> {
@@ -438,6 +444,7 @@ export async function saveHunt(
       confidence: o.confidence,
       rank,
       checkedAt: o.checkedAt,
+      signedIn: o.signedIn,
       seenAt: o.seenAt,
       createdAt: at,
       updatedAt: at,
@@ -468,6 +475,7 @@ export async function saveHunt(
         costUsd: Math.max(0, found.costUsd),
         couponsSearched: found.checks.coupons,
         pagesChecked: Math.max(0, Math.round(found.checks.pages)),
+        amazonRead: found.checks.amazon,
         error: null,
         finishedAt: at,
         updatedAt: at,

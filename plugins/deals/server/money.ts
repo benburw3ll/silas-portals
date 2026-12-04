@@ -398,6 +398,7 @@ export const rankOffers = (
       discounts: d.discounts ?? [],
       yearly: yearlyOf(baseline, end, d.size, everyDays),
       checkedAt: d.checkedAt ?? null,
+      signedIn: d.signedIn ?? false,
     }
   })
 

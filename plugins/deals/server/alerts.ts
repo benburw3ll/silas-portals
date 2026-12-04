@@ -54,6 +54,10 @@ export function offerLine(o: Offer): string {
   return `- ${parts.join(', ')}`
 }
 
+/** Said when the owner's own Amazon page could not be read (#1163). */
+export const AMAZON_UNREAD =
+  "Your Amazon price wasn't read: the Amazon portal is off, signed out or has no browser linked."
+
 const cut = (text: string, most: number) =>
   text.length <= most ? text : `${text.slice(0, most - 1).trimEnd()}…`
 
@@ -62,6 +66,7 @@ export function resultsText(hunt: Hunt): string {
   const lines = [`**Deals:** ${hunt.query}`]
   if (hunt.summary !== null && hunt.summary.trim() !== '')
     lines.push(cut(hunt.summary.trim(), MAX_SUMMARY_CHARS))
+  if (hunt.checks.amazon === 'unread') lines.push(AMAZON_UNREAD)
   const top = hunt.offers.slice(0, TOP)
   if (top.length === 0) lines.push('Nothing cheaper turned up.')
   else lines.push(...top.map(offerLine))
