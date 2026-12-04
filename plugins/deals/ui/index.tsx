@@ -20,23 +20,19 @@ import {
 } from '@silas/ui'
 import { useRef, useState, type ReactNode } from 'react'
 import {
-  cancel,
   find,
   items,
   overview,
-  rate,
   readReceipt,
   RECEIPT_TYPES,
-  results,
   updated,
   watch as watchItem,
   type Hunt,
-  type HuntStatus,
   type Item,
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
-import { ago, dayKey, money, parsePaid, pct, shortDay, usd } from './format.ts'
-import { OfferCard } from './offer.tsx'
+import { dayKey, mainUnit, money, parsePaid, pct, shortDay, usd } from './format.ts'
+import { HuntRow } from './hunt.tsx'
 import {
   between,
   chips,
@@ -51,23 +47,6 @@ import {
   Switch,
   tone,
 } from './shared.tsx'
-
-const STATUS_WORD: Record<HuntStatus, string> = {
-  queued: 'Queued',
-  running: 'Hunting',
-  done: 'Done',
-  failed: 'Failed',
-  waiting: 'Waiting',
-  cancelled: 'Cancelled',
-}
-const STATUS_TONE: Record<HuntStatus, Tone> = {
-  queued: 'neutral',
-  running: 'info',
-  done: 'good',
-  failed: 'bad',
-  waiting: 'warn',
-  cancelled: 'neutral',
-}
 
 /** How long the overview stays fresh: it reloads on deals.updated and every few minutes. */
 const REFRESH_MS = 5 * 60_000
@@ -315,162 +294,6 @@ function BudgetLine({ budget }: { budget: { todayUsd: number; quickHuntsLeft: nu
   )
 }
 
-/** A hunt's state, in a calm line, for the ones without a find to show. */
-function stateLine(h: Hunt): { text: string; tone: Tone } | null {
-  switch (h.status) {
-    case 'queued':
-      return { text: 'In line; it starts in a moment.', tone: 'neutral' }
-    case 'running':
-      return { text: 'Looking at stores, coupons and packs now.', tone: 'info' }
-    case 'waiting':
-      return { text: h.error ?? 'Waiting for AI budget; it runs when there is room.', tone: 'warn' }
-    case 'failed':
-      return { text: h.error ?? 'The hunt failed.', tone: 'bad' }
-    case 'cancelled':
-      return { text: 'Cancelled.', tone: 'neutral' }
-    case 'done':
-      return h.best === null
-        ? { text: h.summary ?? 'Nothing beat what you pay.', tone: 'neutral' }
-        : null
-  }
-}
-
-function HuntRow({ hunt, first }: { hunt: Hunt; first: boolean }) {
-  const stop = useAction(cancel, { invalidates: [overview] })
-  const [open, setOpen] = useState(false)
-  const state = stateLine(hunt)
-  const found = hunt.status === 'done' && hunt.best !== null
-  // A done hunt reads green only when it found a saving; with none it is plain.
-  const chipTone =
-    hunt.status === 'done' && !saves(hunt.best) ? 'neutral' : STATUS_TONE[hunt.status]
-  const meta = [
-    ago(hunt.createdAt),
-    hunt.depth === 'deep' ? 'searched hard' : null,
-    hunt.searches > 0 ? `${String(hunt.searches)} searches` : null,
-  ].filter((s) => s !== null)
-  return (
-    <li style={first ? { padding: '2px 0 8px' } : divider}>
-      <div style={between}>
-        <span
-          title={hunt.query}
-          style={{
-            ...cutAfter(2),
-            flex: '1 1 auto',
-            fontSize: 13,
-            fontWeight: 600,
-            color: 'var(--wb-text)',
-          }}
-        >
-          {hunt.query}
-        </span>
-        <Chip tone={chipTone}>{STATUS_WORD[hunt.status]}</Chip>
-      </div>
-      <div style={muted}>{meta.join(' · ')}</div>
-      {state !== null && (
-        <p
-          role={hunt.status === 'failed' ? 'alert' : undefined}
-          style={{ ...plain, ...tone(state.tone) }}
-        >
-          {state.text}
-        </p>
-      )}
-      {found && hunt.summary !== null && <p style={plain}>{hunt.summary}</p>}
-      {found && hunt.best !== null && <OfferCard offer={hunt.best} />}
-      <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
-        {(hunt.status === 'queued' || hunt.status === 'waiting') && (
-          <Button
-            disabled={stop.isPending}
-            onClick={() => {
-              stop.mutate({ huntId: hunt.id })
-            }}
-          >
-            Cancel
-          </Button>
-        )}
-        {hunt.status === 'done' && (hunt.offers.length > 0 || hunt.best !== null) && (
-          <Button
-            aria-expanded={open}
-            onClick={() => {
-              setOpen(!open)
-            }}
-          >
-            {open
-              ? 'Hide offers'
-              : `All offers${hunt.offers.length > 0 ? ` (${String(hunt.offers.length)})` : ''}`}
-          </Button>
-        )}
-      </div>
-      {stop.error !== null && (
-        <p role="alert" style={{ ...plain, ...tone('bad') }}>
-          {stop.error.message}
-        </p>
-      )}
-      {open && <AllOffers huntId={hunt.id} />}
-    </li>
-  )
-}
-
-/** Everything a hunt found, best first, each with Good / Wrong so later hunts learn. */
-function AllOffers({ huntId }: { huntId: string }) {
-  const r = useQuery(results, { huntId }, { refreshOn: [updated] })
-  const judge = useAction(rate)
-  const [verdicts, setVerdicts] = useState<Record<string, 'good' | 'wrong'>>({})
-  if (r.isError) {
-    return (
-      <p role="alert" style={{ ...plain, ...tone('bad') }}>
-        {r.error.message}
-      </p>
-    )
-  }
-  if (r.data === undefined) return <p style={plain}>Loading the offers…</p>
-  const offers = r.data.hunt?.offers ?? []
-  if (offers.length === 0) return <p style={plain}>No offers to show.</p>
-  const say = (offerId: string, verdict: 'good' | 'wrong') => {
-    judge.mutate(
-      { offerId, verdict },
-      {
-        onSuccess: () => {
-          setVerdicts((v) => ({ ...v, [offerId]: verdict }))
-        },
-      },
-    )
-  }
-  return (
-    <ul aria-label="All offers" style={{ ...list, marginTop: 6 }}>
-      {offers.map((o) => (
-        <li key={o.id} style={{ marginTop: 6 }}>
-          <OfferCard offer={o}>
-            <Button
-              aria-pressed={verdicts[o.id] === 'good'}
-              disabled={judge.isPending}
-              onClick={() => {
-                say(o.id, 'good')
-              }}
-            >
-              Good
-            </Button>
-            <Button
-              aria-pressed={verdicts[o.id] === 'wrong'}
-              disabled={judge.isPending}
-              onClick={() => {
-                say(o.id, 'wrong')
-              }}
-            >
-              Wrong
-            </Button>
-            {verdicts[o.id] !== undefined && <span style={muted}>Noted</span>}
-          </OfferCard>
-        </li>
-      ))}
-      {judge.error !== null && (
-        <li role="alert" style={{ ...plain, ...tone('bad') }}>
-          {judge.error.message}
-        </li>
-      )}
-    </ul>
-  )
-}
-
 /** What the owner buys again and again, with a watch switch each and the best deal found. */
 function ItemsCard({ timeZone }: { timeZone: string | undefined }) {
   const q = useQuery(items, {}, { refreshOn: [updated] })
@@ -524,11 +347,7 @@ function paidNow(item: Item): { paid?: number; currency?: string; store?: string
   const p = item.amazonNow?.price ?? item.lastPrice
   if (p === null) return {}
   return {
-    paid:
-      p.minor /
-      10 **
-        (new Intl.NumberFormat('en', { style: 'currency', currency: p.currency }).resolvedOptions()
-          .maximumFractionDigits ?? 2),
+    paid: mainUnit(p),
     currency: p.currency,
     ...(item.amazonNow !== null ? { store: 'Amazon' } : {}),
   }

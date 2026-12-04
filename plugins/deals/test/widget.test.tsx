@@ -7,7 +7,16 @@ import { WidgetPageContext, type WidgetPage } from '@silas/ui'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { createElement } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { find, items, overview, type Discount, type Hunt, type Offer } from '../contract.ts'
+import {
+  find,
+  items,
+  overview,
+  results,
+  watch,
+  type Discount,
+  type Hunt,
+  type Offer,
+} from '../contract.ts'
 import { money } from '../ui/format.ts'
 import Widget from '../ui/index.tsx'
 import { BUDGET_PLANS, HUNT_EXTRAS, OFFER_EXTRAS } from './defaults.ts'
@@ -201,6 +210,63 @@ describe("Deals's widget", () => {
       `Today${money(usd(2080))}After${money(usd(1538))} once ${money(usd(542))} comes backNext order${money(usd(3040))}`,
     )
     expect(within(card).queryByText('fees unknown')).toBeNull()
+  })
+
+  it("leads a hunt's card with its answer and folds the finds under it (#1171)", async () => {
+    const checked: Offer = { ...offer, checkedAt: AT }
+    const said: Hunt['answer'] = [
+      { kind: 'winner', text: `Example Grocer: ${money(usd(989))} for 6 x 1 L`, tone: 'plain' },
+      { kind: 'total', text: 'Delivery and fees unknown', tone: 'warn' },
+      { kind: 'compare', text: `${money(usd(310))} less than you pay`, tone: 'good' },
+      { kind: 'why', text: 'The same ingredients as the brand you buy.', tone: 'plain' },
+    ]
+    const answered = hunt({ best: checked, offers: [checked], answer: said })
+    const core = mockCore([answered])
+    core.handle(results, () => ({ hunt: answered }))
+    core.handle(watch, (input) => ({
+      item: {
+        id: 'i1',
+        name: input.name,
+        brand: null,
+        size: null,
+        store: null,
+        url: null,
+        lastPrice: null,
+        bought: 0,
+        lastBoughtAt: null,
+        everyDays: null,
+        nextAt: null,
+        watch: true,
+        source: 'hunt' as const,
+        lastHuntAt: null,
+        best: null,
+        amazonNow: null,
+      },
+    }))
+    show(core)
+    const answer = await screen.findByRole('list', { name: 'Answer' })
+    const lines = within(answer).getAllByRole('listitem')
+    expect(lines.map((l) => l.getAttribute('data-kind'))).toEqual(said.map((l) => l.kind))
+    expect(lines.map((l) => l.textContent)).toEqual(said.map((l) => l.text))
+    expect(lines[1]?.style.color).toBe('var(--wb-tone-warn-to)')
+    expect(lines[2]?.style.color).toBe('var(--wb-tone-good-to)')
+    // The winner's store is the link to its checked page.
+    const store = within(answer).getByRole('link', { name: 'Example Grocer' })
+    expect(store.getAttribute('href')).toBe(offer.url)
+    // The finds fold under the answer.
+    expect(screen.queryByTestId('offer')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'All finds (1)' }))
+    const all = await screen.findByRole('list', { name: 'All finds' })
+    expect(within(all).getAllByTestId('offer')).toHaveLength(1)
+    // Watch it is the body's now.
+    fireEvent.click(screen.getByRole('button', { name: 'Watch it' }))
+    await screen.findByText(/^Watching it/)
+    expect(core.calls.find((c) => c.action === 'deals.watch')?.input).toMatchObject({
+      name: 'Oat drink 6 x 1 L',
+      paid: 12.99,
+      currency: 'USD',
+      watch: true,
+    })
   })
 
   it('takes the full width and sets its cards side by side on the page', async () => {

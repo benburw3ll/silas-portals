@@ -96,6 +96,14 @@ const recent = [
   hunt('h1', LONG),
   hunt('h2', LINK, { status: 'waiting', best: null, offers: [], summary: null }),
   hunt('h3', BARE, { status: 'failed', best: null, offers: [], error: `No price for ${BARE}` }),
+  // A hunt answered by code, its winner's store a checked link.
+  hunt('h4', LONG, {
+    best: offer('o1', { checkedAt: AT }),
+    answer: [
+      { kind: 'winner', text: `${STORE}: $24.99 for ${LONG}`, tone: 'plain' },
+      { kind: 'stack', text: `${BARE} at checkout`, tone: 'good' },
+    ],
+  }),
 ]
 
 function show(page: WidgetPage) {
@@ -167,8 +175,10 @@ describe("Deals's body with long names (#1270)", () => {
       const { container } = show(page)
       await screen.findAllByTestId('offer')
       await screen.findByRole('list', { name: 'What I buy' })
-      fireEvent.click(screen.getByRole('button', { name: /^All offers/ }))
-      await screen.findByRole('list', { name: 'All offers' })
+      const [all] = screen.getAllByRole('button', { name: /^All finds/ })
+      if (all === undefined) throw new Error('no All finds')
+      fireEvent.click(all)
+      await screen.findByRole('list', { name: 'All finds' })
       const body = container.querySelector<HTMLElement>('[data-testid="deals-cards"]')
       if (body === null) throw new Error('no cards')
 

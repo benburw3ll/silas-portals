@@ -1,0 +1,280 @@
+// One hunt in the Hunts card. A hunt answered by code (#1171) leads with its answer, one fact a
+// line, as the message gives it; everything it found folds under "All finds". A hunt from before
+// the answer shows its summary and best find, as it did. Watch it lives here, not in the message.
+import { useAction, useQuery } from '@silas/sdk/react'
+import { Button, Chip, LineText, type Tone } from '@silas/ui'
+import { useState, type CSSProperties, type ReactNode } from 'react'
+import {
+  cancel,
+  items,
+  overview,
+  rate,
+  results,
+  updated,
+  watch as watchItem,
+  type AnswerLine,
+  type Hunt,
+  type HuntStatus,
+  type Offer,
+} from '../contract.ts'
+import { ago, mainUnit } from './format.ts'
+import { OfferCard } from './offer.tsx'
+import {
+  actions,
+  anywhere,
+  between,
+  cutAfter,
+  divider,
+  Failed,
+  list,
+  muted,
+  plain,
+  saves,
+  tone,
+} from './shared.tsx'
+
+const STATUS_WORD: Record<HuntStatus, string> = {
+  queued: 'Queued',
+  running: 'Hunting',
+  done: 'Done',
+  failed: 'Failed',
+  waiting: 'Waiting',
+  cancelled: 'Cancelled',
+}
+const STATUS_TONE: Record<HuntStatus, Tone> = {
+  queued: 'neutral',
+  running: 'info',
+  done: 'good',
+  failed: 'bad',
+  waiting: 'warn',
+  cancelled: 'neutral',
+}
+
+/** A hunt's state, in a calm line, for the ones without a find or an answer to show. */
+function stateLine(h: Hunt): { text: string; tone: Tone } | null {
+  switch (h.status) {
+    case 'queued':
+      return { text: 'In line; it starts in a moment.', tone: 'neutral' }
+    case 'running':
+      return { text: 'Looking at stores, coupons and packs now.', tone: 'info' }
+    case 'waiting':
+      return { text: h.error ?? 'Waiting for AI budget; it runs when there is room.', tone: 'warn' }
+    case 'failed':
+      return { text: h.error ?? 'The hunt failed.', tone: 'bad' }
+    case 'cancelled':
+      return { text: 'Cancelled.', tone: 'neutral' }
+    case 'done':
+      return h.best === null && h.answer.length === 0
+        ? { text: h.summary ?? 'Nothing beat what you pay.', tone: 'neutral' }
+        : null
+  }
+}
+
+/** What the owner pays now, for watching what a hunt was for: the hunt's baseline. */
+function watchInput(h: Hunt) {
+  const { price, store, size } = h.baseline
+  return {
+    name: h.query.slice(0, 200),
+    ...(price === null ? {} : { paid: mainUnit(price), currency: price.currency }),
+    ...(store === null ? {} : { store: store.slice(0, 80) }),
+    ...(size === null ? {} : { size: size.slice(0, 60) }),
+    watch: true,
+  }
+}
+
+export function HuntRow({ hunt, first }: { hunt: Hunt; first: boolean }) {
+  const stop = useAction(cancel, { invalidates: [overview] })
+  const watching = useAction(watchItem, { invalidates: [items, overview] })
+  const [open, setOpen] = useState(false)
+  const done = hunt.status === 'done'
+  const answered = done && hunt.answer.length > 0
+  const state = stateLine(hunt)
+  // A hunt from before the answer shows its summary and best find as it did.
+  const found = done && !answered && hunt.best !== null
+  // A done hunt reads green only when it found a saving; with none it is plain.
+  const chipTone = done && !saves(hunt.best) ? 'neutral' : STATUS_TONE[hunt.status]
+  const meta = [
+    ago(hunt.createdAt),
+    hunt.depth === 'deep' ? 'searched hard' : null,
+    hunt.searches > 0 ? `${String(hunt.searches)} searches` : null,
+  ].filter((s) => s !== null)
+  return (
+    <li style={first ? { padding: '2px 0 8px' } : divider}>
+      <div style={between}>
+        <span
+          title={hunt.query}
+          style={{ ...cutAfter(2), flex: '1 1 auto', fontWeight: 600, color: 'var(--wb-text)' }}
+        >
+          {hunt.query}
+        </span>
+        <Chip tone={chipTone}>{STATUS_WORD[hunt.status]}</Chip>
+      </div>
+      <div style={muted}>{meta.join(' · ')}</div>
+      {state !== null && (
+        <p
+          role={hunt.status === 'failed' ? 'alert' : undefined}
+          style={{ ...plain, ...tone(state.tone) }}
+        >
+          {state.text}
+        </p>
+      )}
+      {answered && <Answer hunt={hunt} />}
+      {found && hunt.summary !== null && <p style={plain}>{hunt.summary}</p>}
+      {found && hunt.best !== null && <OfferCard offer={hunt.best} />}
+      <div style={actions}>
+        {(hunt.status === 'queued' || hunt.status === 'waiting') && (
+          <Button
+            disabled={stop.isPending}
+            onClick={() => {
+              stop.mutate({ huntId: hunt.id })
+            }}
+          >
+            Cancel
+          </Button>
+        )}
+        {done && hunt.itemId === null && !watching.isSuccess && (
+          <Button
+            disabled={watching.isPending}
+            onClick={() => {
+              watching.mutate(watchInput(hunt))
+            }}
+          >
+            Watch it
+          </Button>
+        )}
+        {done && (hunt.offers.length > 0 || hunt.best !== null) && (
+          <Button
+            aria-expanded={open}
+            onClick={() => {
+              setOpen(!open)
+            }}
+          >
+            {open
+              ? 'Hide finds'
+              : `All finds${hunt.offers.length > 0 ? ` (${String(hunt.offers.length)})` : ''}`}
+          </Button>
+        )}
+      </div>
+      {watching.isSuccess && (
+        <p role="status" style={{ ...plain, fontSize: 12 }}>
+          Watching it: Deals hunts for it again by itself and says when it is cheaper.
+        </p>
+      )}
+      {stop.error !== null && <Failed message={stop.error.message} />}
+      {watching.error !== null && <Failed message={watching.error.message} />}
+      {open && <AllFinds huntId={hunt.id} />}
+    </li>
+  )
+}
+
+/** How a line of the answer reads: amber for a reason to wait or an unknown fee, green for a saving. */
+function lineStyle(line: AnswerLine): CSSProperties {
+  if (line.tone !== 'plain') return tone(line.tone)
+  return line.kind === 'winner'
+    ? { color: 'var(--wb-text)', fontWeight: 600 }
+    : { color: 'var(--wb-text-secondary)' }
+}
+
+/** The best find's store and its page, when the page was checked: only a checked page is a link. */
+function checkedLink(best: Offer | null): { name: string; url: string } | null {
+  if (best === null) return null
+  const { url, checkedAt } = best
+  return url === null || checkedAt === null ? null : { name: best.store, url }
+}
+
+/** The answer's lines, in order, as code worked them out: the same the message gives. */
+function Answer({ hunt }: { hunt: Hunt }) {
+  const store = checkedLink(hunt.best)
+  return (
+    <ul aria-label="Answer" style={{ ...list, margin: '4px 0' }}>
+      {hunt.answer.map((line, i) => (
+        <li
+          key={i}
+          data-kind={line.kind}
+          style={{ ...anywhere, margin: '2px 0', ...lineStyle(line) }}
+        >
+          {line.kind === 'winner' && store !== null ? (
+            <StoreLinked text={line.text} store={store} />
+          ) : (
+            <LineText text={line.text} />
+          )}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** The winner's line with its store as the link to the find's checked page. */
+function StoreLinked({ text, store }: { text: string; store: { name: string; url: string } }) {
+  const at = store.name === '' ? -1 : text.indexOf(store.name)
+  if (at < 0) return <LineText text={text} />
+  const parts: ReactNode[] = [
+    <LineText key="before" text={text.slice(0, at)} />,
+    <a
+      key="store"
+      href={store.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      style={{ color: 'inherit', textDecorationColor: 'var(--wb-text-muted)' }}
+    >
+      {store.name}
+    </a>,
+    <LineText key="after" text={text.slice(at + store.name.length)} />,
+  ]
+  return <>{parts}</>
+}
+
+/** Everything a hunt found, best first, each with Good / Wrong so later hunts learn. */
+function AllFinds({ huntId }: { huntId: string }) {
+  const r = useQuery(results, { huntId }, { refreshOn: [updated] })
+  const judge = useAction(rate)
+  const [verdicts, setVerdicts] = useState<Record<string, 'good' | 'wrong'>>({})
+  if (r.isError) return <Failed message={r.error.message} />
+  if (r.data === undefined) return <p style={plain}>Loading the finds…</p>
+  const offers = r.data.hunt?.offers ?? []
+  if (offers.length === 0) return <p style={plain}>No finds to show.</p>
+  const say = (offerId: string, verdict: 'good' | 'wrong') => {
+    judge.mutate(
+      { offerId, verdict },
+      {
+        onSuccess: () => {
+          setVerdicts((v) => ({ ...v, [offerId]: verdict }))
+        },
+      },
+    )
+  }
+  return (
+    <ul aria-label="All finds" style={{ ...list, marginTop: 6 }}>
+      {offers.map((o) => (
+        <li key={o.id} style={{ marginTop: 6 }}>
+          <OfferCard offer={o}>
+            <Button
+              aria-pressed={verdicts[o.id] === 'good'}
+              disabled={judge.isPending}
+              onClick={() => {
+                say(o.id, 'good')
+              }}
+            >
+              Good
+            </Button>
+            <Button
+              aria-pressed={verdicts[o.id] === 'wrong'}
+              disabled={judge.isPending}
+              onClick={() => {
+                say(o.id, 'wrong')
+              }}
+            >
+              Wrong
+            </Button>
+            {verdicts[o.id] !== undefined && <span style={muted}>Noted</span>}
+          </OfferCard>
+        </li>
+      ))}
+      {judge.error !== null && (
+        <li role="alert" style={{ ...plain, ...tone('bad') }}>
+          {judge.error.message}
+        </li>
+      )}
+    </ul>
+  )
+}
