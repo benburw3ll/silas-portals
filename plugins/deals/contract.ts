@@ -547,6 +547,12 @@ export const watch = defineAction({
       .describe("The item, as in deals.items or in the owner's words."),
     ...paidFields,
     watch: z.boolean().default(true).describe('false to stop watching.'),
+    huntId: z
+      .string()
+      .optional()
+      .describe(
+        'The hunt this watch comes from, so the hunt is linked to the item. Leave out otherwise.',
+      ),
   }),
   output: z.object({ item: Item }),
   mutates: true,
