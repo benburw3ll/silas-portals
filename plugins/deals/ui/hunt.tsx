@@ -5,6 +5,7 @@ import { useAction, useQuery } from '@silas/sdk/react'
 import { Button, Chip, LineText, type Tone } from '@silas/ui'
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import {
+  basket,
   cancel,
   items,
   overview,
@@ -14,6 +15,7 @@ import {
   watch as watchItem,
   type AnswerLine,
   type Hunt,
+  type HuntAct,
   type HuntStatus,
   type Offer,
 } from '../contract.ts'
@@ -29,6 +31,7 @@ import {
   list,
   muted,
   plain,
+  primaryLink,
   saves,
   tone,
 } from './shared.tsx'
@@ -85,9 +88,12 @@ function watchInput(h: Hunt) {
 export function HuntRow({ hunt, first }: { hunt: Hunt; first: boolean }) {
   const stop = useAction(cancel, { invalidates: [overview] })
   const watching = useAction(watchItem, { invalidates: [items, overview] })
+  const basketing = useAction(basket)
   const [open, setOpen] = useState(false)
   const done = hunt.status === 'done'
   const answered = done && hunt.answer.length > 0
+  // The one primary action under the answer (#1170): only ever on the owner's press.
+  const act = done ? hunt.act : null
   const state = stateLine(hunt)
   // A hunt from before the answer shows its summary and best find as it did.
   const found = done && !answered && hunt.best !== null
@@ -122,6 +128,15 @@ export function HuntRow({ hunt, first }: { hunt: Hunt; first: boolean }) {
       {found && hunt.summary !== null && <p style={plain}>{hunt.summary}</p>}
       {found && hunt.best !== null && <OfferCard offer={hunt.best} />}
       <div style={actions}>
+        {act !== null && (
+          <Act
+            act={act}
+            busy={basketing.isPending}
+            onBasket={() => {
+              basketing.mutate({ huntId: hunt.id })
+            }}
+          />
+        )}
         {(hunt.status === 'queued' || hunt.status === 'waiting') && (
           <Button
             disabled={stop.isPending}
@@ -155,15 +170,44 @@ export function HuntRow({ hunt, first }: { hunt: Hunt; first: boolean }) {
           </Button>
         )}
       </div>
+      {basketing.data !== undefined && (
+        <p
+          role="status"
+          style={{ ...plain, fontSize: 12, ...(basketing.data.added ? {} : tone('warn')) }}
+        >
+          {basketing.data.note}
+        </p>
+      )}
       {watching.isSuccess && (
         <p role="status" style={{ ...plain, fontSize: 12 }}>
           Watching it: Deals hunts for it again by itself and says when it is cheaper.
         </p>
       )}
+      {basketing.error !== null && <Failed message={basketing.error.message} />}
       {stop.error !== null && <Failed message={stop.error.message} />}
       {watching.error !== null && <Failed message={watching.error.message} />}
       {open && <AllFinds huntId={hunt.id} />}
     </li>
+  )
+}
+
+/**
+ * The hunt's one primary button (#1170): "Open <store>", the find's checked page, or "Add to
+ * Amazon basket", which puts the Amazon find in the owner's basket on this press and buys nothing.
+ */
+function Act({ act, busy, onBasket }: { act: HuntAct; busy: boolean; onBasket: () => void }) {
+  if (act.kind === 'open') {
+    if (act.url === null) return null
+    return (
+      <a href={act.url} target="_blank" rel="noopener noreferrer" style={primaryLink}>
+        {act.label}
+      </a>
+    )
+  }
+  return (
+    <Button variant="primary" disabled={busy} onClick={onBasket}>
+      {act.label}
+    </Button>
   )
 }
 

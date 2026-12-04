@@ -8,6 +8,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { createElement } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  basket,
   find,
   items,
   overview,
@@ -267,6 +268,46 @@ describe("Deals's widget", () => {
       currency: 'USD',
       watch: true,
     })
+  })
+
+  it('acts only on a press: the Amazon basket, or the checked link elsewhere (#1170)', async () => {
+    const onAmazon: Offer = {
+      ...offer,
+      id: 'o2',
+      huntId: 'h2',
+      store: 'Amazon',
+      url: 'https://shop.example/amazon-find',
+      checkedAt: AT,
+      signedIn: true,
+    }
+    const core = mockCore([
+      hunt({
+        id: 'h2',
+        best: onAmazon,
+        offers: [onAmazon],
+        act: { kind: 'amazon_basket', label: 'Add to Amazon basket', offerId: 'o2', url: null },
+      }),
+      hunt({
+        act: {
+          kind: 'open',
+          label: 'Open Example Grocer',
+          offerId: 'o1',
+          url: 'https://shop.example/oat-drink',
+        },
+      }),
+    ])
+    core.handle(basket, () => ({ added: true, note: 'In your Amazon basket; nothing is bought.' }))
+    show(core)
+    const open = await screen.findByRole('link', { name: 'Open Example Grocer' })
+    expect(open.getAttribute('href')).toBe('https://shop.example/oat-drink')
+    expect(open.getAttribute('target')).toBe('_blank')
+    const add = screen.getByRole('button', { name: 'Add to Amazon basket' })
+    expect(core.calls.some((c) => c.action === 'deals.basket')).toBe(false)
+    fireEvent.click(add)
+    await screen.findByText('In your Amazon basket; nothing is bought.')
+    expect(core.calls.filter((c) => c.action === 'deals.basket').map((c) => c.input)).toEqual([
+      { huntId: 'h2' },
+    ])
   })
 
   it('takes the full width and sets its cards side by side on the page', async () => {
