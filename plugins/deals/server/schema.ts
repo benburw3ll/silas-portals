@@ -61,6 +61,12 @@ export const purchases = sqliteTable(
     /** An outside id that makes a re-import idempotent, such as an Amazon order id and ASIN. */
     ref: text('ref'),
     receiptId: text('receipt_id'),
+    /**
+     * The owner's own find (#1169): the coupon or code they used, in their words, and the hunt
+     * they bought after, when they said so. The next hunt for the item starts from it.
+     */
+    coupon: text('coupon'),
+    huntId: text('hunt_id'),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },
@@ -138,6 +144,16 @@ export const hunts = sqliteTable(
      * since it depends on the day: `{ verdict, fact }`, or null with under three prices.
      */
     timing: text('timing', { mode: 'json' }).$type<{ verdict: string; fact: string }>(),
+    /**
+     * The owner's own later find that beat this hunt (#1169): `{ store, price, coupon, at }`, the
+     * price as `{ minor, currency }`; null until one did.
+     */
+    beatenBy: text('beaten_by', { mode: 'json' }).$type<{
+      store: string | null
+      price: { minor: number; currency: string } | null
+      coupon: string | null
+      at: string
+    }>(),
     startedAt: text('started_at'),
     finishedAt: text('finished_at'),
     createdAt: text('created_at').notNull(),

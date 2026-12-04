@@ -62,8 +62,8 @@ describe('hunt ceilings', () => {
         freeDeliveryMin: null,
         delivery: null,
         pickup: false,
-        right: 0,
-        wrong: 0,
+        right: i % 3 === 0 ? 2 : 0,
+        wrong: i % 3 === 1 ? 2 : 0,
         beaten: 0,
       })),
       orderedAt: [],
@@ -124,6 +124,13 @@ describe('hunt ceilings', () => {
           avoid: many('avoid', 20, 80),
           wrong: many('wrong', 50, 200),
           shopping,
+          // The owner's own finds (#1169), as long as they can be.
+          found: many('Store', 3, 80).map((store) => ({
+            store,
+            price: { minor: 2700, currency: 'USD' },
+            coupon: 'C'.repeat(120),
+            day: '2026-03-01',
+          })),
         },
         f.ctx,
       )

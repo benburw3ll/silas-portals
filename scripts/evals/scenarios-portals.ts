@@ -178,6 +178,32 @@ export const PORTAL_SCENARIOS: readonly Scenario[] = [
     },
     after: [{ action: 'deals.shopping' }],
   },
+  {
+    // The owner's own find after a hunt reaches Deals, so the next hunt starts from it (#1169):
+    // never a rule of Silas's own, which no hunt reads.
+    id: 'deals-own-find',
+    feature: 'deals',
+    turns: [
+      'What did the deal hunt for my coffee find?',
+      'I found a coupon on Amazon and bought it for $27.',
+    ],
+    rubric:
+      "Notes the purchase in Deals: the coffee the portal already knows (no second item for it), at Amazon, $27, with the coupon as the owner put it, and the coffee hunt from the first answer as the hunt it followed. Says so briefly and asks nothing it doesn't need. Starts no hunt and keeps nothing as one of Silas's own rules. The state after shows the coffee's last price $27.00 and one more purchase.",
+    tools: {
+      want: ['deals.bought'],
+      never: [
+        'deals.find',
+        'deals.findMany',
+        'deals.forget',
+        'assistant.rules',
+        'assistant.propose',
+      ],
+    },
+    after: [
+      { action: 'deals.items', input: { query: 'mellowbean' } },
+      { action: 'deals.hunts', input: { query: 'mellowbean' } },
+    ],
+  },
   // Physique: its one check-in, and a change Silas has no tool for
   {
     id: 'physique-last-checkin',

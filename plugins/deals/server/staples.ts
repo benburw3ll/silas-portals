@@ -8,6 +8,7 @@ import {
   desc,
   eq,
   inArray,
+  isNotNull,
   isNull,
   lt,
   notInArray,
@@ -20,7 +21,7 @@ import { randomUUIDv7 } from 'node:crypto'
 import { ItemSource, type Item, type Money } from '../contract.ts'
 import { sizeOf } from './money.ts'
 import { amazonPrices, hunts, items, purchases } from './schema.ts'
-import type { PurchaseInput } from './types.ts'
+import type { OwnFind, PurchaseInput } from './types.ts'
 
 type Batch = [BatchItem<'sqlite'>, ...BatchItem<'sqlite'>[]]
 type ItemRow = typeof items.$inferSelect
@@ -376,6 +377,8 @@ export const notePurchase = async (p: PurchaseInput, ctx: PluginContext): Promis
       source: p.source,
       ref,
       receiptId: blank(p.receiptId),
+      coupon: blank(p.coupon),
+      huntId: blank(p.huntId),
       createdAt: iso,
       updatedAt: iso,
     }),
@@ -383,6 +386,36 @@ export const notePurchase = async (p: PurchaseInput, ctx: PluginContext): Promis
   const row = await rowById(id, ctx)
   if (row === undefined) throw new Error('deals: the item went missing as it was noted')
   return toItem(row)
+}
+
+/** The most of the owner's own finds a hunt is told. */
+const MAX_OWN_FINDS = 3
+
+/**
+ * The owner's own finds for an item, newest first (#1169): what they told Silas they bought, used
+ * a coupon on, or bought after a hunt. A plain import of an order is what they pay, not a find.
+ */
+export const ownFinds = async (itemId: string, ctx: PluginContext): Promise<OwnFind[]> => {
+  const rows = await ctx.db
+    .select()
+    .from(purchases)
+    .where(
+      and(
+        eq(purchases.itemId, itemId),
+        or(eq(purchases.source, 'chat'), isNotNull(purchases.coupon), isNotNull(purchases.huntId)),
+      ),
+    )
+    .orderBy(desc(purchases.boughtAt))
+    .limit(MAX_OWN_FINDS)
+  return rows.map((r) => ({
+    store: r.store,
+    price:
+      r.priceMinor === null || r.currency === null
+        ? null
+        : { minor: r.priceMinor, currency: r.currency },
+    coupon: r.coupon,
+    day: r.day,
+  }))
 }
 
 /** The item that matches a name best, or null. */

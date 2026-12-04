@@ -65,6 +65,7 @@ import {
   lastCurrency,
   linkItem,
   listHunts,
+  noteOwnFind,
   openHuntFor,
   queueHunt,
   rateOffer,
@@ -258,18 +259,39 @@ export function dealsPlugin(deps: DealsDeps = {}): PluginDef {
         return { item: (await withBest([item], ctx))[0] ?? item }
       }),
       implement(bought, async (input, ctx) => {
+        const price = await paidOf(input, ctx)
+        const store = text(input.store)
+        const coupon = text(input.coupon)
+        const boughtAt =
+          input.day === undefined ? ctx.now().toISOString() : instantOn(input.day, ctx)
+        // A hunt id Silas passes must be a hunt: one that isn't is left out, not stored. A hunt
+        // tied to an item puts the purchase on that item, whatever words the owner used.
+        const hunt = input.huntId === undefined ? null : await getHunt(input.huntId, ctx)
+        const tied = hunt?.itemId == null ? null : await getItem(hunt.itemId, ctx)
         const item = await notePurchase(
           {
-            name: input.name,
-            price: await paidOf(input, ctx),
-            store: text(input.store),
+            name: tied?.name ?? input.name,
+            price,
+            store,
             size: text(input.size),
             quantity: input.quantity,
-            boughtAt: input.day === undefined ? ctx.now().toISOString() : instantOn(input.day, ctx),
+            boughtAt,
             source: 'chat',
+            coupon,
+            huntId: hunt?.id ?? null,
           },
           ctx,
         )
+        // The owner's own find after a hunt (#1169): it teaches the next hunt, and may beat this one.
+        if (hunt !== null) {
+          const beaten = await noteOwnFind(
+            hunt.id,
+            { store, price, coupon, at: boughtAt, size: text(input.size) ?? item.size },
+            item.id,
+            ctx,
+          )
+          ctx.log.info({ huntId: hunt.id, beaten }, 'own find noted')
+        }
         ctx.emit(purchaseNoted, { itemId: item.id, at: ctx.now().toISOString() })
         await emitUpdated(ctx)
         return { item: (await withBest([item], ctx))[0] ?? item }

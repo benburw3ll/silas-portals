@@ -15,6 +15,8 @@ export interface HuntRequest {
   wrong: readonly string[]
   /** Where the owner shops, as their shopping profile says (#1161). */
   shopping: ShoppingFacts
+  /** The owner's own finds for this item, newest first (#1169); out for none. */
+  found?: readonly OwnFind[]
 }
 
 /**
@@ -131,4 +133,17 @@ export interface PurchaseInput {
   source: 'manual' | 'chat' | 'receipt' | 'photo' | 'amazon' | 'list'
   ref?: string | null
   receiptId?: string | null
+  /** The coupon or code the owner used, in their words (#1169). */
+  coupon?: string | null
+  /** The hunt the owner bought after, when they said so (#1169). */
+  huntId?: string | null
+}
+
+/** A price the owner found themselves (#1169): what the next hunt for the item starts from. */
+export interface OwnFind {
+  store: string | null
+  price: Money | null
+  coupon: string | null
+  /** The day they bought it, YYYY-MM-DD. */
+  day: string
 }

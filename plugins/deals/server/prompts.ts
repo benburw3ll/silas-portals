@@ -4,7 +4,7 @@
 // country: the stores are the ones that sell in the owner's currency.
 import type { Money } from '../contract.ts'
 import type { Angle } from './plan.ts'
-import type { HuntRequest } from './types.ts'
+import type { HuntRequest, OwnFind } from './types.ts'
 
 /** The most avoided stores and wrong finds a prompt lists, to keep it short. */
 const MAX_LISTED = 20
@@ -122,6 +122,17 @@ const ANGLE_FOCUS: Readonly<Record<Angle, (req: HuntRequest) => string>> = {
 
 /** The most wishes and profile entries a prompt lists. */
 const MAX_PROFILE = 12
+
+/** One of the owner's own finds as a prompt states it: "Amazon, 27.00 USD with "a clip coupon", 2026-03-01". */
+const ownFindText = (f: OwnFind): string =>
+  [
+    f.store?.slice(0, 60) ?? 'a store',
+    f.price === null ? null : amountText(f.price),
+    f.coupon === null ? null : `with "${f.coupon.slice(0, 120).replace(/"/g, "'")}"`,
+    f.day,
+  ]
+    .filter((s) => s !== null)
+    .join(', ')
 /** The longest product words a prompt quotes (deals.find takes at most 300). */
 const MAX_QUERY_CHARS = 300
 
@@ -129,9 +140,10 @@ const MAX_QUERY_CHARS = 300
  * The product, what the owner pays now, where they shop, where to look and what to skip, for both
  * calls; the area only for the searches. Only what the owner gave (#1161): the stores they use
  * first (a store they don't use is still reported, after them), memberships, pickup, cashback,
- * cards and their standing wishes. It fits in `room` characters, most needed first: the product,
- * the price and the brand rule always; then the wishes, which nothing after the search enforces;
- * then where they shop; then what to skip, which the code drops again anyway.
+ * cards and their standing wishes, and what they found themselves and how stores held up for them
+ * (#1169). It fits in `room` characters, most needed first: the product, the price and the brand
+ * rule always; then the owner's own finds; then the wishes, which nothing after the search
+ * enforces; then where they shop; then what to skip, which the code drops again anyway.
  */
 const huntFacts = (req: HuntRequest, withArea: boolean, room: number): string[] => {
   const { price, store, size } = req.baseline
@@ -150,12 +162,30 @@ const huntFacts = (req: HuntRequest, withArea: boolean, room: number): string[] 
       : `Look in stores that sell in ${price.currency}.`,
   )
   if (!req.generics) f.line('Only this exact brand counts: no store brands or generics.')
+  // What the owner found themselves (#1169): a web search starts cold, this hunt starts here.
+  f.list(
+    'The owner found it themselves before; check these first and report one only when it still holds: ',
+    (req.found ?? []).map(ownFindText),
+    '.',
+    '; ',
+  )
   const most = (xs: readonly string[]): readonly string[] => xs.slice(0, MAX_PROFILE)
   f.list('The owner asks every hunt to follow these wishes:\n- ', most(p.wishes), '', '\n- ')
   f.list(
     'Stores the owner shops at: ',
     most(p.stores.filter((s) => s.shops).map((s) => s.name)),
     '. Report finds there first; a find at any other store still counts, after them.',
+  )
+  // How each store's finds held up for the owner (#1169).
+  f.list(
+    'Stores whose finds were right for the owner before: ',
+    most(p.stores.filter((s) => s.right > s.wrong).map((s) => s.name)),
+    '.',
+  )
+  f.list(
+    'Stores whose finds were wrong for the owner before; check them twice: ',
+    most(p.stores.filter((s) => s.wrong > s.right).map((s) => s.name)),
+    '.',
   )
   f.list(
     'Memberships the owner holds: ',

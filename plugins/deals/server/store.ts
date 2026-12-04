@@ -8,6 +8,7 @@ import {
   updated,
   type AskedVia,
   type Baseline,
+  Beaten,
   type Depth,
   type Discount,
   type DiscountLayer,
@@ -21,9 +22,9 @@ import {
   type Quality,
   Timing,
 } from '../contract.ts'
-import { hostOf } from './links.ts'
+import { hostOf, storeKey } from './links.ts'
 import { bestOffer, landed, plainExtras, savings, unitPrice, yearlyOf } from './money.ts'
-import { hunts, items, offerDiscounts, offers, purchases } from './schema.ts'
+import { hunts, items, offerDiscounts, offers, purchases, stores } from './schema.ts'
 import { itemCounts } from './staples.ts'
 
 export type HuntRow = typeof hunts.$inferSelect
@@ -244,7 +245,7 @@ function toHunt(
       pages: row.pagesChecked,
       amazon: HuntChecks.shape.amazon.catch('none').parse(row.amazonRead),
     },
-    beatenBy: null,
+    beatenBy: Beaten.nullable().catch(null).parse(row.beatenBy),
     offers: list,
     best: list.length === 0 ? null : bestOffer(list),
     searches: row.searches,
@@ -640,19 +641,92 @@ export async function avoidLists(
   return { avoid, wrong: [...wrong] }
 }
 
-/** Keeps the owner's verdict on an offer; answers it, or null when there is no such offer. */
+/**
+ * Keeps the owner's verdict on an offer, and its store's record when the store is in the profile
+ * (#1169): one more right or wrong, the old verdict's taken back. Answers the offer, or null when
+ * there is no such offer.
+ */
 export async function rateOffer(
   id: string,
   verdict: 'good' | 'wrong',
   why: string | null,
   ctx: PluginContext,
 ): Promise<Offer | null> {
-  const rows = await ctx.db
-    .update(offers)
-    .set({ verdict, verdictWhy: why, updatedAt: iso(ctx) })
+  const [was] = await ctx.db
+    .select({ store: offers.store, verdict: offers.verdict })
+    .from(offers)
     .where(eq(offers.id, id))
-    .returning({ id: offers.id })
-  return rows.length === 0 ? null : getOffer(id, ctx)
+    .limit(1)
+  if (was === undefined) return null
+  const at = iso(ctx)
+  const rate = ctx.db
+    .update(offers)
+    .set({ verdict, verdictWhy: why, updatedAt: at })
+    .where(eq(offers.id, id))
+  if (was.verdict === verdict) {
+    await rate
+  } else {
+    const less = (c: typeof stores.rightCount) => sql`max(0, ${c} - 1)`
+    const more = (c: typeof stores.rightCount) => sql`${c} + 1`
+    await ctx.db.batch([
+      rate,
+      ctx.db
+        .update(stores)
+        .set({
+          ...(was.verdict === 'good' ? { rightCount: less(stores.rightCount) } : {}),
+          ...(was.verdict === 'wrong' ? { wrongCount: less(stores.wrongCount) } : {}),
+          ...(verdict === 'good'
+            ? { rightCount: more(stores.rightCount) }
+            : { wrongCount: more(stores.wrongCount) }),
+          updatedAt: at,
+        })
+        .where(eq(stores.key, storeKey(was.store))),
+    ])
+  }
+  return getOffer(id, ctx)
+}
+
+/**
+ * The owner's own find after a hunt (#1169). The hunt is tied to the item when it was not, and
+ * is marked beaten when their price is under its best find (per like unit when both sizes read,
+ * in one currency), or it found nothing; the store of that find, when in the profile, counts one
+ * more hunt beaten there, once a hunt. Answers whether it was beaten, or null with no such hunt.
+ */
+export async function noteOwnFind(
+  huntId: string,
+  find: Beaten & { size: string | null },
+  itemId: string,
+  ctx: PluginContext,
+): Promise<boolean | null> {
+  const hunt = await getHunt(huntId, ctx)
+  if (hunt === null) return null
+  const top = hunt.best ?? hunt.offers[0] ?? null
+  const under =
+    top === null || find.price === null
+      ? null
+      : savings({ price: top.landed, store: top.store, size: top.size }, find.price, find.size)
+  const beaten = top === null || (under !== null && under.pct > 0)
+  const beatenBy = { store: find.store, price: find.price, coupon: find.coupon, at: find.at }
+  const at = iso(ctx)
+  await ctx.db.batch([
+    ctx.db
+      .update(hunts)
+      .set({
+        ...(hunt.itemId === null ? { itemId } : {}),
+        ...(beaten ? { beatenBy } : {}),
+        updatedAt: at,
+      })
+      .where(eq(hunts.id, huntId)),
+    ...(beaten && top !== null && hunt.beatenBy === null
+      ? [
+          ctx.db
+            .update(stores)
+            .set({ beatenCount: sql`${stores.beatenCount} + 1`, updatedAt: at })
+            .where(eq(stores.key, storeKey(top.store))),
+        ]
+      : []),
+  ])
+  return beaten
 }
 
 /** The currency the owner used last, in a purchase or a hunt, or null. */

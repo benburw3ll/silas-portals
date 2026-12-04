@@ -16,7 +16,7 @@ import { readSignedIn } from './amazon-product.ts'
 import { syncAmazon } from './amazon.ts'
 import { bestOffer, rankOffers } from './money.ts'
 import { shoppingFacts } from './shopping.ts'
-import { backfillSizes, dueForHunt, markHunted, relearn } from './staples.ts'
+import { backfillSizes, dueForHunt, markHunted, ownFinds, relearn } from './staples.ts'
 import { timingFor } from './timing.ts'
 import {
   avoidLists,
@@ -143,7 +143,12 @@ export async function runNextHunt(deps: HuntDeps, ctx: PluginContext): Promise<s
   await emitUpdated(ctx)
   const baseline = baselineOf(row)
   try {
-    const [{ avoid, wrong }, shopping] = await Promise.all([avoidLists(ctx), shoppingFacts(ctx)])
+    const [{ avoid, wrong }, shopping, found] = await Promise.all([
+      avoidLists(ctx),
+      shoppingFacts(ctx),
+      // What the owner found themselves for this item (#1169): the hunt starts from it.
+      row.itemId === null ? [] : ownFinds(row.itemId, ctx),
+    ])
     // The owner's own Amazon page first (#1163), before the web's angles.
     const signedIn = await readSignedIn(row, shopping, ctx)
     const outcome = await deps.runHunt(
@@ -156,6 +161,7 @@ export async function runNextHunt(deps: HuntDeps, ctx: PluginContext): Promise<s
         avoid,
         wrong,
         shopping,
+        found,
       },
       ctx,
     )
