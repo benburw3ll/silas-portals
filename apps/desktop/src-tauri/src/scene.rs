@@ -42,6 +42,7 @@ use windows_sys::Win32::Graphics::Dwm::DwmFlush;
 
 use crate::bar;
 use crate::core_api::{Core, SceneSettings};
+use crate::held::{self, Held};
 use crate::layout::scene::console::{
     self as console_geo, ConsoleInput, ConsoleParts, KeptBody, KeptSize, MAX_KEPT, MAX_TILES,
 };
@@ -507,12 +508,8 @@ fn life() -> MutexGuard<'static, ()> {
     LIFE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn state(app: &AppHandle) -> MutexGuard<'_, State> {
-    app.state::<Scene>()
-        .inner()
-        .0
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
+fn state(app: &AppHandle) -> Held<'_, State> {
+    held::lock(&app.state::<Scene>().inner().0)
 }
 
 pub fn set_settings(app: &AppHandle, settings: SceneSettings) {
@@ -2639,7 +2636,10 @@ fn reconcile_cards(app: &AppHandle, m: &Monitor, plan: &ScenePlan) {
                 Ok(token) => {
                     // Placed at its tile: a move starts from there.
                     if let Some(w) = app.get_webview_window(&label) {
-                        state(app).at.insert(label.clone(), (hwnd(&w), *r));
+                        // Read first: hwnd waits on the main thread, which may want the state's
+                        // lock just then (scene_ready), and neither ever ended (#1425).
+                        let h = hwnd(&w);
+                        state(app).at.insert(label.clone(), (h, *r));
                     }
                     *slot = Some(OpenCard {
                         plugin: plugin.clone(),
@@ -3387,12 +3387,14 @@ pub fn reopen_kept(app: &AppHandle, label: &str, crashed: Hwnd) {
         }
         windows::close_and_wait(app, vec![w]);
         let plugin = label.trim_start_matches(WIDGET_PREFIX);
+        // Read first: stuck_kept asks core, never with the state's lock held.
+        let kept = state(app).kept.iter().find(|k| k.plugin == plugin).cloned();
         if app.get_webview_window(label).is_none() {
             let mut s = state(app);
             s.kept.retain(|k| k.plugin != plugin);
             // Its page comes back locked, and so does the shell's record of it.
             lock_again(&mut s, plugin);
-        } else if let Some(k) = state(app).kept.iter().find(|k| k.plugin == plugin).cloned() {
+        } else if let Some(k) = kept {
             stuck_kept(app, label, &k);
         }
     }
