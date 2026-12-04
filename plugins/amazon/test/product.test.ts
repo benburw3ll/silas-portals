@@ -1,6 +1,7 @@
 // What a product is (#1040): the hand-written product page (an invented product, in the shape of
 // Amazon's public product page, unverified on a real one) parses into amazon.product's answer,
-// and a sign-in stops the reading as it stops any read. A fake browser and a fake clock.
+// and a sign-in stops the reading as it stops any read. A fake browser and a fake clock. Its clip
+// coupon, Subscribe & Save and sizes (#1163) come from a second invented page, as unverified.
 import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
@@ -13,6 +14,8 @@ import { fixture } from './fixtures.ts'
 
 const plugin = amazonPlugin({ fetchPicture: () => Promise.reject(new Error('no pictures here')) })
 const PRODUCT = fixture('product.html')
+/** An invented product with a clip coupon, Subscribe & Save and seven sizes (#1163). */
+const KIBBLE = fixture('product-kibble.html')
 
 const read = async (page: (url: string) => { url: string; html: string }, asins: string[]) => {
   const fake = fakeContext({
@@ -53,8 +56,63 @@ describe('amazon.product', () => {
         ratings: 1234,
         delivery: 'FREE delivery Example day, Example month 7',
         inStock: true,
+        // A page with no coupon, no Subscribe & Save and no size picker (#1163).
+        coupon: null,
+        subscribe: null,
+        sizes: [],
       },
     ])
+  })
+
+  it('reads the clip coupon, Subscribe & Save and up to six sizes, never from another product', async () => {
+    const { out } = await read((url) => ({ url, html: KIBBLE }), ['B0EXKIBBL2'])
+    const usd = (minor: number) => ({ minor, currency: 'USD' })
+    const [kibble] = out.products
+    expect(kibble?.price).toEqual(usd(2499))
+    expect(kibble?.coupon).toEqual({ text: 'Apply $2.00 coupon', amount: usd(200), pct: null })
+    expect(kibble?.subscribe).toEqual({ price: usd(2374), pct: 5 })
+    // Seven on the page, six kept in its order; one shows no price; the page's own is selected.
+    expect(kibble?.sizes).toEqual([
+      { label: '2 Pound (Pack of 1)', asin: 'B0EXKIBBL1', price: usd(1199), selected: false },
+      { label: '5 Pound (Pack of 1)', asin: 'B0EXKIBBL2', price: usd(2499), selected: true },
+      { label: '10 Pound (Pack of 1)', asin: 'B0EXKIBBL3', price: usd(4499), selected: false },
+      { label: '15 Pound (Pack of 1)', asin: 'B0EXKIBBL4', price: usd(5999), selected: false },
+      { label: '20 Pound (Pack of 1)', asin: 'B0EXKIBBL5', price: null, selected: false },
+      { label: '25 Pound (Pack of 1)', asin: 'B0EXKIBBL6', price: usd(8999), selected: false },
+    ])
+    // The page shows the seventh: it takes the sixth place.
+    const seventh = parseProduct(KIBBLE, 'USD', 'B0EXKIBBL7')?.sizes
+    expect(seventh?.map((s) => [s.asin, s.selected]).slice(4)).toEqual([
+      ['B0EXKIBBL5', false],
+      ['B0EXKIBBL7', true],
+    ])
+    // With its own blocks gone, an "about" line and the carousel's coupon words aren't its own.
+    const bare = KIBBLE.replace(/<!-- coupon -->[\s\S]*<!-- \/coupon -->/, '').replace(
+      /<!-- subscribe -->[\s\S]*<!-- \/subscribe -->/,
+      '',
+    )
+    expect(bare).toContain('Save 30% with coupon')
+    expect(parseProduct(bare, 'USD')).toMatchObject({ coupon: null, subscribe: null })
+  })
+
+  it('reads a percent coupon, and every field again when the blocks are renamed', () => {
+    const percent = parseProduct(
+      KIBBLE.replace('Apply $2.00 coupon', 'Save 15% with coupon'),
+      'USD',
+    )
+    expect(percent?.coupon).toEqual({ text: 'Save 15% with coupon', amountMinor: null, pct: 15 })
+    // Every block's id renamed: the words in the product's own columns still give the same.
+    const renamed = ['promoPriceBlockMessage_feature_div', 'couponBadgeRegularVpc', 'couponText']
+      .concat(['snsAccordionRowMiddle', 'inline-twister-expander-content-size_name'])
+      .reduce((page, id) => page.replaceAll(id, `renamed-${id.length}`), KIBBLE)
+    const before = parseProduct(KIBBLE, 'USD')
+    const after = parseProduct(renamed, 'USD')
+    expect(before?.coupon?.amountMinor).toBe(200)
+    expect(after).toMatchObject({
+      coupon: before?.coupon,
+      subscribe: { priceMinor: 2374, pct: 5 },
+      sizes: before?.sizes,
+    })
   })
 
   it('never passes on where a delivery goes, on a product page or in a delivery line', () => {
