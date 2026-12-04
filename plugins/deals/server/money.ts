@@ -165,6 +165,26 @@ export const parseSize = (text: string | null): Size | null => {
   return Number.isFinite(amount) && amount > 0 ? { amount, unit } : null
 }
 
+/** A size's words in a product's title: "6 x", "pack of 2", and a number with its unit. */
+const TITLE_SIZE = new RegExp(
+  [
+    '\\b\\d+(?:[.,]\\d+)?\\s*[x×]\\s*(?=\\d)',
+    '\\b(?:pack|case|set|box)\\s+of\\s+\\d+\\b',
+    `\\b\\d+(?:[.,]\\d+)?\\s*-?\\s*(?:fl\\.?\\s*oz|fluid\\s+ounces?|ounces?|pounds?|kilo(?:gram)?s?|grams?|millilit(?:er|re)s?|lit(?:er|re)s?|gallons?|quarts?|pints?|${UNIT_WORDS})\\b`,
+  ].join('|'),
+  'gi',
+)
+
+/**
+ * The pack size a product's title gives ("Example Kibble, 5 lb Bag" to "5 lb", "Oat Drink,
+ * 6 x 1 L" to "6 x 1 L"), as its words, or null when there is none parseSize() reads (#1162).
+ */
+export const sizeOf = (title: string): string | null => {
+  const parts = [...title.matchAll(TITLE_SIZE)].map((m) => m[0].trim())
+  const size = parts.join(' ')
+  return parts.length === 0 || parseSize(size) === null ? null : size
+}
+
 /** What an offer costs in the end: price plus shipping, less the coupon, never below 0. */
 export const landed = (d: OfferDraft): Money => {
   // Shipping in another currency can't be added to the price; the listing's price stands.
@@ -264,6 +284,31 @@ export const savings = (
   }
 }
 
+const DAYS_A_YEAR = 365
+
+/**
+ * What switching to an offer saves in a year (#1162): the packs the owner buys in a year at their
+ * cadence, times what the offer saves per like unit on one of their packs. Negative when it costs
+ * more. Null without a cadence, a baseline price in the offer's currency, or both sizes in one unit:
+ * a size that can't be read leaves it out rather than guessing.
+ */
+export const yearlyOf = (
+  baseline: Baseline,
+  landedPrice: Money,
+  size: string | null,
+  everyDays: number | null,
+): Money | null => {
+  const base = baseline.price
+  if (everyDays === null || !(everyDays > 0)) return null
+  if (base?.currency !== landedPrice.currency || base.minor <= 0) return null
+  const was = parseSize(baseline.size)
+  const now = parseSize(size)
+  if (was === null || was.unit !== now?.unit) return null
+  const per = was.unit === 'each' ? was.amount : was.amount / 100
+  const perPack = (perUnit(base.minor, was) - perUnit(landedPrice.minor, now)) * per
+  return { minor: roundHalfAway((perPack * DAYS_A_YEAR) / everyDays), currency: base.currency }
+}
+
 const QUALITY_RANK: Readonly<Record<Quality, number>> = {
   same: 0,
   equal: 1,
@@ -285,6 +330,8 @@ export const rankOffers = (
   drafts: readonly OfferDraft[],
   seenAt: string,
   newId: () => string,
+  /** How often the owner buys it, in days, for each offer's yearly saving; null when not known. */
+  everyDays: number | null = null,
 ): Offer[] => {
   const offers = drafts.map((d): Offer => {
     const end = landed(d)
@@ -309,6 +356,7 @@ export const rankOffers = (
       confidence: Math.min(100, Math.max(0, Math.round(d.confidence))),
       seenAt,
       ...plainExtras(d.price, d.shipping),
+      yearly: yearlyOf(baseline, end, d.size, everyDays),
     }
   })
 

@@ -15,7 +15,7 @@ import { tellAmazonDrops } from './amazon-now.ts'
 import { syncAmazon } from './amazon.ts'
 import { bestOffer, rankOffers } from './money.ts'
 import { shoppingFacts } from './shopping.ts'
-import { dueForHunt, markHunted, relearn } from './staples.ts'
+import { backfillSizes, dueForHunt, markHunted, relearn } from './staples.ts'
 import {
   avoidLists,
   baselineOf,
@@ -237,9 +237,12 @@ export async function sweep(ctx: PluginContext): Promise<number> {
   return queued
 }
 
-/** Learns how often the owner buys each item again, and reads new Amazon orders. */
+/**
+ * Learns how often the owner buys each item again, fills in sizes from names that give one, and
+ * reads new Amazon orders.
+ */
 export async function learn(ctx: PluginContext): Promise<number> {
-  const changed = await relearn(ctx)
+  const changed = (await relearn(ctx)) + (await backfillSizes(ctx))
   let synced = 0
   try {
     const { added, removed } = await syncAmazon(ctx)

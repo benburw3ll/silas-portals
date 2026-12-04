@@ -89,6 +89,8 @@ vi.mock('../server/staples.ts', () => ({
   forgetItem: vi.fn(),
   dueForHunt: () => Promise.resolve([]),
   relearn: () => Promise.resolve(0),
+  sameProductItem: () => Promise.resolve(null),
+  backfillSizes: () => Promise.resolve(0),
 }))
 
 const { dealsPlugin } = await import('../server/index.ts')

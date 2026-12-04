@@ -17,9 +17,9 @@ import {
   type Quality,
 } from '../contract.ts'
 import { hostOf } from './links.ts'
-import { bestOffer, landed, plainExtras, savings, unitPrice } from './money.ts'
+import { bestOffer, landed, plainExtras, savings, unitPrice, yearlyOf } from './money.ts'
 import { anglesFor } from './plan.ts'
-import { hunts, offers, purchases } from './schema.ts'
+import { hunts, items, offers, purchases } from './schema.ts'
 import { itemCounts } from './staples.ts'
 
 export type HuntRow = typeof hunts.$inferSelect
@@ -55,7 +55,21 @@ export function baselineOf(row: HuntRow): Baseline {
   }
 }
 
-function toOffer(row: OfferRow, baseline: Baseline): Offer {
+/** How often the owner buys each of these items, in days, where it is learned (#1162). */
+async function cadences(
+  itemIds: readonly (string | null)[],
+  ctx: PluginContext,
+): Promise<Map<string, number>> {
+  const ids = [...new Set(itemIds.filter((id) => id !== null))]
+  if (ids.length === 0) return new Map()
+  const rows = await ctx.db
+    .select({ id: items.id, everyDays: items.everyDays })
+    .from(items)
+    .where(inArray(items.id, ids))
+  return new Map(rows.flatMap((r) => (r.everyDays === null ? [] : [[r.id, r.everyDays]])))
+}
+
+function toOffer(row: OfferRow, baseline: Baseline, everyDays: number | null): Offer {
   const price = { minor: row.priceMinor, currency: row.currency }
   const shipping =
     row.shippingMinor === null ? null : { minor: row.shippingMinor, currency: row.currency }
@@ -97,12 +111,15 @@ function toOffer(row: OfferRow, baseline: Baseline): Offer {
     confidence: row.confidence,
     seenAt: row.seenAt,
     ...plainExtras(price, shipping),
+    yearly: yearlyOf(baseline, end, row.size, everyDays),
   }
 }
 
-function toHunt(row: HuntRow, offerRows: readonly OfferRow[]): Hunt {
+function toHunt(row: HuntRow, offerRows: readonly OfferRow[], everyDays: number | null): Hunt {
   const baseline = baselineOf(row)
-  const list = [...offerRows].sort((a, b) => a.rank - b.rank).map((o) => toOffer(o, baseline))
+  const list = [...offerRows]
+    .sort((a, b) => a.rank - b.rank)
+    .map((o) => toOffer(o, baseline, everyDays))
   return {
     id: row.id,
     query: row.query,
@@ -136,19 +153,26 @@ function toHunt(row: HuntRow, offerRows: readonly OfferRow[]): Hunt {
 /** The hunts of these rows with their offers, in the rows' order. */
 async function withOffers(rows: readonly HuntRow[], ctx: PluginContext): Promise<Hunt[]> {
   if (rows.length === 0) return []
-  const found = await ctx.db
-    .select()
-    .from(offers)
-    .where(
-      inArray(
-        offers.huntId,
-        rows.map((r) => r.id),
+  const [found, every] = await Promise.all([
+    ctx.db
+      .select()
+      .from(offers)
+      .where(
+        inArray(
+          offers.huntId,
+          rows.map((r) => r.id),
+        ),
       ),
-    )
+    cadences(
+      rows.map((r) => r.itemId),
+      ctx,
+    ),
+  ])
   return rows.map((r) =>
     toHunt(
       r,
       found.filter((o) => o.huntId === r.id),
+      r.itemId === null ? null : (every.get(r.itemId) ?? null),
     ),
   )
 }
@@ -175,7 +199,7 @@ export async function queueHunt(input: QueueInput, ctx: PluginContext): Promise<
     })
     .returning()
   if (row === undefined) throw new Error('the hunt insert returned no row')
-  return toHunt(row, [])
+  return toHunt(row, [], null)
 }
 
 /** One hunt row, or the latest when id is undefined. */
@@ -221,7 +245,13 @@ export async function getOffer(id: string, ctx: PluginContext): Promise<Offer | 
   const [row] = await ctx.db.select().from(offers).where(eq(offers.id, id)).limit(1)
   if (row === undefined) return null
   const hunt = await huntRow(row.huntId, ctx)
-  return hunt === null ? null : toOffer(row, baselineOf(hunt))
+  if (hunt === null) return null
+  const every = await cadences([hunt.itemId], ctx)
+  return toOffer(
+    row,
+    baselineOf(hunt),
+    hunt.itemId === null ? null : (every.get(hunt.itemId) ?? null),
+  )
 }
 
 /** What the hunts job may run next: the oldest queued hunt, else the oldest waiting ones. */

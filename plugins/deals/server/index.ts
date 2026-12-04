@@ -46,7 +46,14 @@ import { findMany as findList, noteListPurchase, priceList } from './list.ts'
 import { toMinor } from './money.ts'
 import { readAndNote } from './receipts.ts'
 import { changeShopping, describeShopping, readShopping } from './shopping.ts'
-import { forgetItem, getItem, listItems, notePurchase, setWatch } from './staples.ts'
+import {
+  forgetItem,
+  getItem,
+  listItems,
+  notePurchase,
+  sameProductItem,
+  setWatch,
+} from './staples.ts'
 import {
   cancelHunt,
   counts,
@@ -158,10 +165,25 @@ export function dealsPlugin(deps: DealsDeps = {}): PluginDef {
       }),
       implement(find, async (input, ctx) => {
         const price = await paidOf(input, ctx)
-        const baseline = { price, store: text(input.store), size: text(input.size) }
-        const item = input.watch
-          ? await setWatch(input.query, { ...baseline, watch: true }, ctx)
-          : null
+        const given = { price, store: text(input.store), size: text(input.size) }
+        // The item the owner buys that this is, in any size (#1162): with no price from Silas,
+        // what they last paid for it, its size and its store are the yardstick.
+        const same = await sameProductItem(input.query, ctx)
+        const baseline =
+          price === null && same !== null
+            ? { price: same.lastPrice, store: same.store, size: same.size }
+            : given
+        let item = same
+        if (input.watch) {
+          item =
+            same !== null && price === null
+              ? await setWatch(
+                  same.name,
+                  { price: null, store: null, size: null, watch: true },
+                  ctx,
+                )
+              : await setWatch(input.query, { ...given, watch: true }, ctx)
+        }
         const open = await openHuntFor(input.query, ctx)
         if (open !== null && item !== null && open.itemId === null) {
           await linkItem(open.id, item.id, ctx)
@@ -182,7 +204,7 @@ export function dealsPlugin(deps: DealsDeps = {}): PluginDef {
           ))
         await emitUpdated(ctx)
         const budget = await budgetOf(await ctx.ai.usage(), ctx.ai)
-        return { hunt, note: findNote(hunt, budget, open !== null, item !== null) }
+        return { hunt, note: findNote(hunt, budget, open !== null, input.watch) }
       }),
       implement(compare, async ({ items: list }, ctx) => await priceList(list, ctx)),
       implement(findMany, async ({ items: names }, ctx) => await findList(names, ctx)),

@@ -9,6 +9,7 @@ import {
   savings,
   toMinor,
   unitPrice,
+  yearlyOf,
 } from '../server/money.ts'
 import type { OfferDraft } from '../server/types.ts'
 
@@ -86,6 +87,25 @@ describe('landed cost and savings', () => {
     // 48 oz for 24.00 is dearer per ounce.
     expect(savings(baseline, usd(2400), '3 lb', 'bulk')?.pct).toBeLessThan(0)
     expect(unitPrice(usd(1600), '48 oz')).toMatchObject({ per: '100g', currency: 'USD' })
+  })
+
+  it('gives a lower price per unit its saving per pack and per year at a 20-day cadence (#1162)', () => {
+    const baseline: Baseline = { price: usd(2500), store: 'Amazon', size: '5 lb' }
+    // 15 lb for 66.00 is 4.40 a pound against 5.00: 3.00 off each 5 lb, 12% less.
+    const [offer] = rankOffers(
+      'h1',
+      baseline,
+      [draft({ title: 'Example Kibble, 15 lb Bag', price: usd(6600), size: '15 lb' })],
+      '2026-03-04T10:00:00.000Z',
+      () => 'o1',
+      20,
+    )
+    expect(offer).toMatchObject({ savings: usd(300), savingsPct: 12, unitPrice: { per: '100g' } })
+    // 365 / 20 bags a year, each 3.00 less.
+    expect(offer?.yearly).toEqual(usd(5475))
+    // No cadence, or a size that can't be read: no yearly saving.
+    expect(yearlyOf(baseline, usd(6600), '15 lb', null)).toBeNull()
+    expect(yearlyOf(baseline, usd(6600), 'family size', 20)).toBeNull()
   })
 
   it('compares pack prices only for the same product, and never across currencies', () => {

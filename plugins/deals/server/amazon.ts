@@ -6,6 +6,7 @@ import type { PluginContext } from '@silas/sdk'
 import { eq, max } from 'drizzle-orm'
 import { z } from 'zod'
 import { purchaseNoted } from '../contract.ts'
+import { sizeOf } from './money.ts'
 import { purchases } from './schema.ts'
 import { dropPurchase, knownRefs, notePurchase } from './staples.ts'
 
@@ -113,6 +114,8 @@ export const syncAmazon = async (
       {
         name: line.name,
         asin: line.asin,
+        // The size its title gives, such as "5 lb" (#1162).
+        size: sizeOf(line.name),
         store: 'Amazon',
         price: line.unitPrice,
         quantity: line.quantity,

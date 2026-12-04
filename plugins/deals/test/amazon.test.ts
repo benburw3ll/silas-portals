@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { syncAmazon } from '../server/amazon.ts'
 import plugin from '../server/index.ts'
 import { purchases } from '../server/schema.ts'
-import { listItems } from '../server/staples.ts'
+import { backfillSizes, listItems, notePurchase } from '../server/staples.ts'
 
 const NOW = new Date('2026-03-10T12:00:00.000Z')
 
@@ -103,6 +103,26 @@ describe('the Amazon sync', () => {
 
     const third = await sync()
     expect(third.emitted).toEqual([])
+  })
+
+  it("reads an item's size out of its Amazon title, and fills it in once for older items (#1162)", async () => {
+    const db = testDb(plugin.migrations)
+    const lines = [line('order-1', 'B000TEST05', 'Example Kibble, 5 lb Bag', '2026-03-01')]
+    const fake = fakeContext({
+      now: NOW,
+      db,
+      calls: { 'amazon.orders': () => ({ lines, total: lines.length }) },
+    })
+    await syncAmazon(fake.ctx)
+    const [kibble] = await listItems({ query: 'kibble', limit: 5 }, fake.ctx)
+    expect(kibble?.size).toBe('5 lb')
+
+    // Saved before sizes were read: filled in once, then nothing left to fill.
+    await notePurchase({ name: 'Example Oat Drink, 6 x 1 L', source: 'amazon' }, fake.ctx)
+    expect(await backfillSizes(fake.ctx)).toBe(1)
+    expect(await backfillSizes(fake.ctx)).toBe(0)
+    const [oat] = await listItems({ query: 'oat drink', limit: 5 }, fake.ctx)
+    expect(oat?.size).toBe('6 x 1 L')
   })
 
   it('answers not linked when core refuses the call', async () => {
