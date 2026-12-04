@@ -16,7 +16,14 @@ const T0 = new Date('2026-04-02T07:20:00.000Z')
 const usd = (minor: number) => ({ minor, currency: 'USD' })
 const plugin = dealsPlugin({
   runHunt: () =>
-    Promise.resolve({ summary: 'None.', offers: [], product: null, searches: 1, costUsd: 0 }),
+    Promise.resolve({
+      summary: 'None.',
+      offers: [],
+      product: null,
+      searches: 1,
+      costUsd: 0,
+      checks: { coupons: true, pages: 0 },
+    }),
   fitsHunt: () => Promise.resolve({ ok: true }),
 })
 const run = async (

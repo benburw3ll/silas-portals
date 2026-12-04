@@ -132,6 +132,7 @@ const outcome: HuntOutcome = {
   product: null,
   searches: 3,
   costUsd: 0.01,
+  checks: { coupons: true, pages: 1 },
 }
 
 function setup(opts: { usage?: Partial<AiUsageStatus>; runHunt?: () => Promise<HuntOutcome> }) {
@@ -184,6 +185,11 @@ describe('deals hunts', () => {
       offers: [],
     })
     expect(out.note).toMatch(/by message/)
+    // Only what the quick plan runs (#1167).
+    expect(out.note).toContain(
+      "It searches other stores, coupons and generic versions, then opens the top 3 finds' own pages to confirm price, size and stock.",
+    )
+    expect(hunt.checks).toEqual({ coupons: false, pages: 0, amazon: 'none' })
     expect(fake.emitted.map((e) => e.topic)).toEqual(['deals.updated'])
     expect(fake.asked).toEqual([])
   })
@@ -204,6 +210,8 @@ describe('deals hunts', () => {
     expect(done.offers[0]?.landed).toEqual({ minor: 999, currency: 'USD' })
     expect(done.best?.store).toBe('Store A')
     expect(done.searches).toBe(3)
+    // What it ran is kept with it (#1167).
+    expect(done.checks).toEqual({ coupons: true, pages: 1, amazon: 'none' })
 
     const doneEvent = fake.emitted.find((e) => e.topic === 'deals.huntDone')
     expect(doneEvent?.payload).toMatchObject({ huntId: queued.id, offers: 2, found: true })

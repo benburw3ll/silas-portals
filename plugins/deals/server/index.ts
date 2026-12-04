@@ -44,6 +44,7 @@ import { commands } from './intake.ts'
 import { huntJobs, type HuntDeps } from './jobs.ts'
 import { findMany as findList, noteListPurchase, priceList } from './list.ts'
 import { toMinor } from './money.ts'
+import { anglesFor, planWords, PLANS } from './plan.ts'
 import { readAndNote } from './receipts.ts'
 import { changeShopping, describeShopping, readShopping } from './shopping.ts'
 import {
@@ -95,12 +96,16 @@ async function paidOf(
 
 const text = (s: string | undefined) => (s === undefined || s.trim() === '' ? null : s.trim())
 
-/** What happens after deals.find, in words Silas can pass on. */
+/**
+ * What happens after deals.find, in words Silas can pass on: only what the hunt's plan runs
+ * (#1167), so a reply never promises a search that won't happen.
+ */
 function findNote(hunt: Hunt, budget: Budget, again: boolean, watching: boolean): string {
   const lines = [
     again
       ? 'A hunt for this is already on its way: the results come by message.'
       : 'The hunt is queued: the results come by message within a few minutes, and in deals.results.',
+    planWords(anglesFor(hunt.depth, hunt.generics), PLANS[hunt.depth].check.pages),
   ]
   if (hunt.status === 'waiting' || budget.quickHuntsLeft === 0) {
     lines.push("Today's AI budget is spent, so it waits and runs by itself when there is room.")

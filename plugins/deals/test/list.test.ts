@@ -18,7 +18,14 @@ const DAY = 86_400_000
 const iso = (ms: number) => new Date(ms).toISOString()
 const plugin = dealsPlugin({
   runHunt: () =>
-    Promise.resolve({ summary: 'Two stores.', offers: [], product: null, searches: 1, costUsd: 0 }),
+    Promise.resolve({
+      summary: 'Two stores.',
+      offers: [],
+      product: null,
+      searches: 1,
+      costUsd: 0,
+      checks: { coupons: true, pages: 0 },
+    }),
   fitsHunt: () => Promise.resolve({ ok: true }),
 })
 
@@ -110,7 +117,17 @@ async function seed() {
   )
   await startHunt(hunt.id, ctx)
   const found = offer(hunt.id, 'Store B', 299, iso(T0))
-  await saveHunt(hunt.id, { summary: 'One store.', searches: 1, costUsd: 0, offers: [found] }, ctx)
+  await saveHunt(
+    hunt.id,
+    {
+      summary: 'One store.',
+      searches: 1,
+      costUsd: 0,
+      offers: [found],
+      checks: { coupons: true, pages: 0 },
+    },
+    ctx,
+  )
 }
 
 beforeEach(() => {

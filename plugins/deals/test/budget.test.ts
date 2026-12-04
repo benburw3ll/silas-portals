@@ -1,7 +1,7 @@
 import type { AiEstimate, AiUsageStatus } from '@silas/sdk'
 import { fakeContext } from '@silas/sdk/testing'
 import { describe, expect, it } from 'vitest'
-import { budgetOf, fits, huntCeilingUsd } from '../server/budget.ts'
+import { budgetOf, fits, huntCalls, huntCeilingUsd } from '../server/budget.ts'
 
 const usage = (over: Partial<AiUsageStatus> = {}, deals = 0): AiUsageStatus => ({
   today: deals,
@@ -25,11 +25,25 @@ describe('hunt ceilings', () => {
     expect(await huntCeilingUsd(ai, 'deep', true)).toBeGreaterThan(quick)
   })
 
-  it('leaves room in the default day for six quick hunts, or a quick one and a deep one (#1391)', async () => {
-    expect((await budgetOf(usage(), ai)).quickHuntsLeft).toBe(6)
-    const both =
-      (await huntCeilingUsd(ai, 'quick', true)) + (await huntCeilingUsd(ai, 'deep', true))
+  it('leaves room in the default day for four quick hunts, or a quick one and a deep one (#1167)', async () => {
+    const quick = await huntCeilingUsd(ai, 'quick', true)
+    expect((await budgetOf(usage(), ai)).quickHuntsLeft).toBe(4)
+    const both = quick + (await huntCeilingUsd(ai, 'deep', true))
     expect(fits(usage(), both, { sweep: false })).toEqual({ ok: true })
+    // The sweep's quick hunt fits in the half of the portal's day it may use.
+    expect(fits(usage(), quick, { sweep: true })).toEqual({ ok: true })
+  })
+
+  it('prices the page check, and keeps every call under the long-context line (#1167)', async () => {
+    for (const depth of ['quick', 'deep'] as const) {
+      const calls = huntCalls(depth, true)
+      expect(calls.at(-1)?.estimate).toMatchObject({ model: 'claude-haiku-5-5' })
+      expect(calls.at(-1)?.estimate.searches).toBeUndefined()
+      for (const { estimate } of calls) expect(estimate.promptTokens).toBeLessThan(100_000)
+    }
+    const { ctx } = fakeContext({ estimate: (e) => (e.searches === undefined ? 0 : 1) })
+    // Only the angles search: a quick hunt with generics runs three.
+    expect(await huntCeilingUsd(ctx.ai, 'quick', true)).toBe(3)
   })
 
   it("follows core's price for the hunt's models, with no table of its own (#1153)", async () => {

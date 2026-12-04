@@ -34,6 +34,7 @@ const outcome: HuntOutcome = {
   product: null,
   searches: 3,
   costUsd: 0.01,
+  checks: { coupons: true, pages: 0 },
 }
 
 describe('what the owner pays, for a hunt', () => {

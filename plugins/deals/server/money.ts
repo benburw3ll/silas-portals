@@ -357,6 +357,7 @@ export const rankOffers = (
       seenAt,
       ...plainExtras(d.price, d.shipping),
       yearly: yearlyOf(baseline, end, d.size, everyDays),
+      checkedAt: d.checkedAt ?? null,
     }
   })
 

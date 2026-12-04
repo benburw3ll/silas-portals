@@ -21,6 +21,7 @@ function setup() {
         product: null,
         searches: 0,
         costUsd: 0,
+        checks: { coupons: true, pages: 0 },
       })
     },
     fitsHunt: () => Promise.resolve({ ok: true }),

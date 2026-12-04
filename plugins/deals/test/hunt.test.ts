@@ -17,15 +17,22 @@ const request = (over: Partial<HuntRequest> = {}): HuntRequest => ({
   ...over,
 })
 
-const searched = (): Partial<AiReply> => ({
-  text: 'FIND | same | Shop B | Example Oats 24 oz | 4.99 USD | 24 oz | free | none | https://shop-b.example/p/oats | same product',
-  usd: 0.02,
-  web: {
-    searches: 3,
-    fetches: 0,
-    sources: [{ url: 'https://www.shop-b.example/p/oats', title: 'Oats' }],
-  },
-})
+/** The page check's request: it opens pages and searches nothing (#1167). */
+const isCheck = (r: AiRequest): boolean => r.web?.maxSearches === 0
+
+/** An angle's search; the page check opens nothing unless a test says so. */
+const searched = (r?: AiRequest): Partial<AiReply> =>
+  r !== undefined && isCheck(r)
+    ? { text: '', usd: 0, web: { searches: 0, fetches: 0, sources: [] } }
+    : {
+        text: 'FIND | same | Shop B | Example Oats 24 oz | 4.99 USD | 24 oz | free | none | https://shop-b.example/p/oats | same product',
+        usd: 0.02,
+        web: {
+          searches: 3,
+          fetches: 0,
+          sources: [{ url: 'https://www.shop-b.example/p/oats', title: 'Oats' }],
+        },
+      }
 
 const found = (over: Record<string, unknown> = {}) => ({
   kind: 'same',
@@ -66,11 +73,13 @@ describe('runHunt', () => {
     })
     const out = await runHunt(request(), f.ctx)
 
-    const searches = f.asked.filter((r: AiRequest) => r.web !== undefined)
-    expect(searches).toHaveLength(2)
+    // Stores, coupons and generics, three searches each.
+    const searches = f.asked.filter((r: AiRequest) => r.web !== undefined && !isCheck(r))
+    expect(searches).toHaveLength(3)
     expect(searches[0]?.web?.maxSearches).toBe(3)
-    expect(out.searches).toBe(6)
-    expect(out.costUsd).toBeCloseTo(0.04)
+    expect(out.searches).toBe(9)
+    expect(out.costUsd).toBeCloseTo(0.06)
+    expect(out.checks).toEqual({ coupons: true, pages: 0 })
     expect(out.offers[0]).toMatchObject({
       store: 'Shop B',
       url: 'https://shop-b.example/p/oats',
@@ -79,6 +88,57 @@ describe('runHunt', () => {
       confidence: 90,
     })
     expect(out.product?.brand).toBe('Example')
+  })
+
+  it("opens the top three finds' pages: a page's price corrects its find, another product drops out, and the rest carry their checked time (#1167)", async () => {
+    const NOW = new Date('2026-03-04T10:00:00.000Z')
+    const shops = ['b', 'c', 'd', 'e'].map((s) => ({
+      url: `https://shop-${s}.example/p/oats`,
+      title: 'Oats',
+    }))
+    const f = fakeContext({
+      now: NOW,
+      reply: (r) =>
+        isCheck(r)
+          ? {
+              // In the first ranking's order: Shop D, Shop C, Shop B. Shop E is fourth.
+              text: [
+                'CHECK | 1 | 4.59 USD | 12 oz | yes | other',
+                'CHECK | 2 | 5.29 USD | 24 oz | yes | same',
+                'CHECK | 3 | 4.99 USD | 24 oz | yes | same',
+              ].join('\n'),
+              usd: 0.005,
+              web: { searches: 0, fetches: 3, sources: [] },
+            }
+          : { ...searched(r), web: { searches: 3, fetches: 0, sources: shops } },
+      json: structured([
+        found(),
+        found({ store: 'Shop C', url: shops[1]?.url, price: 4.79 }),
+        found({ store: 'Shop D', url: shops[2]?.url, price: 4.59 }),
+        found({ store: 'Shop E', url: shops[3]?.url, price: 5.19 }),
+      ]),
+    })
+    const out = await runHunt(request(), f.ctx)
+
+    const check = f.asked.find(isCheck)
+    expect(check).toMatchObject({
+      model: 'claude-haiku-5-5',
+      maxTokens: 1500,
+      web: {
+        maxSearches: 0,
+        maxFetches: 3,
+        allowedDomains: ['shop-d.example', 'shop-c.example', 'shop-b.example'],
+      },
+    })
+    expect(check?.messages[0]?.content).toContain('https://shop-d.example/p/oats')
+    const at = NOW.toISOString()
+    expect(out.offers.map((o) => [o.store, o.price.minor, o.checkedAt ?? null])).toEqual([
+      ['Shop B', 499, at],
+      ['Shop C', 529, at],
+      ['Shop E', 519, null],
+    ])
+    expect(out.checks).toEqual({ coupons: true, pages: 3 })
+    expect(out.summary).toMatch(/1 price changed, 1 find dropped out/)
   })
 
   it('drops a link the searches never returned, and caps its confidence', async () => {

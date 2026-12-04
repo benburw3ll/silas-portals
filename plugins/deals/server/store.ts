@@ -18,7 +18,6 @@ import {
 } from '../contract.ts'
 import { hostOf } from './links.ts'
 import { bestOffer, landed, plainExtras, savings, unitPrice, yearlyOf } from './money.ts'
-import { anglesFor } from './plan.ts'
 import { hunts, items, offers, purchases } from './schema.ts'
 import { itemCounts } from './staples.ts'
 
@@ -112,6 +111,7 @@ function toOffer(row: OfferRow, baseline: Baseline, everyDays: number | null): O
     seenAt: row.seenAt,
     ...plainExtras(price, shipping),
     yearly: yearlyOf(baseline, end, row.size, everyDays),
+    checkedAt: row.checkedAt,
   }
 }
 
@@ -134,11 +134,8 @@ function toHunt(row: HuntRow, offerRows: readonly OfferRow[], everyDays: number 
     timing: null,
     cart: null,
     act: null,
-    checks: {
-      coupons: anglesFor(row.depth as Depth, row.generics).includes('coupons'),
-      pages: 0,
-      amazon: 'none',
-    },
+    // What it really ran, as saved with it (#1167): nothing yet before it is done.
+    checks: { coupons: row.couponsSearched, pages: row.pagesChecked, amazon: 'none' },
     beatenBy: null,
     offers: list,
     best: list.length === 0 ? null : bestOffer(list),
@@ -296,10 +293,16 @@ export async function startHunt(id: string, ctx: PluginContext): Promise<boolean
   return rows.length > 0
 }
 
-/** Saves what a hunt found, ranked, and marks it done. */
+/** Saves what a hunt found, ranked, and what it checked, and marks it done. */
 export async function saveHunt(
   id: string,
-  found: { summary: string; searches: number; costUsd: number; offers: readonly Offer[] },
+  found: {
+    summary: string
+    searches: number
+    costUsd: number
+    offers: readonly Offer[]
+    checks: { coupons: boolean; pages: number }
+  },
   ctx: PluginContext,
 ): Promise<void> {
   const at = iso(ctx)
@@ -321,6 +324,7 @@ export async function saveHunt(
       why: o.why,
       confidence: o.confidence,
       rank,
+      checkedAt: o.checkedAt,
       seenAt: o.seenAt,
       createdAt: at,
       updatedAt: at,
@@ -336,6 +340,8 @@ export async function saveHunt(
         summary: found.summary,
         searches: Math.max(0, Math.round(found.searches)),
         costUsd: Math.max(0, found.costUsd),
+        couponsSearched: found.checks.coupons,
+        pagesChecked: Math.max(0, Math.round(found.checks.pages)),
         error: null,
         finishedAt: at,
         updatedAt: at,

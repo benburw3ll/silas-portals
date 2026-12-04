@@ -102,6 +102,12 @@ export const hunts = sqliteTable(
     error: text('error'),
     /** How many times it was tried; a hunt that fails twice stays failed. */
     tries: integer('tries').notNull().default(0),
+    /**
+     * What it checked, as it ran (#1167): whether its coupons search ran, and how many of its
+     * finds' own pages it opened. Kept with the hunt, so an old hunt says what it ran.
+     */
+    couponsSearched: integer('coupons_searched', { mode: 'boolean' }).notNull().default(false),
+    pagesChecked: integer('pages_checked').notNull().default(0),
     startedAt: text('started_at'),
     finishedAt: text('finished_at'),
     createdAt: text('created_at').notNull(),
@@ -182,6 +188,8 @@ export const offers = sqliteTable(
     confidence: integer('confidence').notNull(),
     /** Its place in the hunt's ranking, 0 best. */
     rank: integer('rank').notNull(),
+    /** When the store's own page confirmed its price, size and stock (#1167); null when not. */
+    checkedAt: text('checked_at'),
     /** The owner's verdict: good, wrong or null. */
     verdict: text('verdict'),
     verdictWhy: text('verdict_why'),

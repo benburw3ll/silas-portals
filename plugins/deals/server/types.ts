@@ -57,6 +57,8 @@ export interface OfferDraft {
   quality: Quality
   why: string
   confidence: number
+  /** When the store's own page confirmed the price, size and stock (#1167); else null or out. */
+  checkedAt?: string | null
 }
 
 /** What hunt.ts answers. */
@@ -68,6 +70,8 @@ export interface HuntOutcome {
   product: { name: string; brand: string | null; size: string | null } | null
   searches: number
   costUsd: number
+  /** What really ran: whether the coupons angle searched, and how many pages the check opened. */
+  checks: { coupons: boolean; pages: number }
 }
 
 /** One line read off a receipt. */

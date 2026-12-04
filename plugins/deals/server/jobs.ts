@@ -159,7 +159,13 @@ export async function runNextHunt(deps: HuntDeps, ctx: PluginContext): Promise<s
     const offers = rankOffers(row.id, baseline, outcome.offers, seenAt, randomUUIDv7)
     await saveHunt(
       row.id,
-      { summary: outcome.summary, searches: outcome.searches, costUsd: outcome.costUsd, offers },
+      {
+        summary: outcome.summary,
+        searches: outcome.searches,
+        costUsd: outcome.costUsd,
+        offers,
+        checks: outcome.checks,
+      },
       ctx,
     )
   } catch (err) {
