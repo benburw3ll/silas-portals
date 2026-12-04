@@ -108,8 +108,8 @@ function fakeSystem(over: Partial<InstallSystem> = {}) {
     return Promise.resolve()
   }
   const sys: InstallSystem = {
-    askQuit: note('quit'),
-    restartCore: note('restart-core'),
+    askQuit: async () => (await note('quit')(), true),
+    restartCore: async () => (await note('restart-core')(), true),
     running: () => Promise.resolve(false),
     shellRunning: () => Promise.resolve(false),
     coreRunning: () => Promise.resolve(false),
@@ -292,7 +292,7 @@ describe('install', () => {
     const { sys } = fakeSystem({
       askQuit: () => {
         migrate('gratitude', '0000_first')
-        return Promise.resolve()
+        return Promise.resolve(true)
       },
     })
     expect(await install(opts, sys)).toBe(0)
@@ -365,6 +365,43 @@ describe('install', () => {
     const last = said.at(-1) ?? ''
     expect(last).toContain('has already migrated the database (core/0001_second)')
     expect(last).toContain(resolvePaths(opts.home).backups)
+  })
+
+  it("names a shell that doesn't answer, and ends it only with --force (#1425)", async () => {
+    // Its shell runs, and takes neither --restart-core nor --quit.
+    await shareShell()
+    let appRuns = true
+    const running = (): Promise<boolean> => Promise.resolve(appRuns)
+    const no = (): Promise<boolean> => Promise.resolve(false)
+    const over = {
+      running,
+      shellRunning: running,
+      coreRunning: running,
+      askQuit: no,
+      restartCore: no,
+    }
+
+    const stuck = fakeSystem(over)
+    await expect(install(opts, stuck.sys)).rejects.toThrow(
+      /didn't quit .* It doesn't answer: it is/,
+    )
+    const all = stuck.said.join('\n')
+    expect(all).toContain("The running shell doesn't answer, so this is a full install instead.")
+    expect(all).toContain("Silas Portals doesn't answer: it is stuck")
+    expect(all).not.toContain('Quit Silas Portals from its tray icon')
+    expect(stuck.calls).toEqual([])
+    expect(buildId(opts.install)).toBe(OLD)
+
+    const forced = fakeSystem({
+      ...over,
+      forceQuit: () => {
+        appRuns = false
+        return Promise.resolve()
+      },
+    })
+    expect(await install({ ...opts, force: true }, forced.sys)).toBe(0)
+    expect(forced.said).toContain("Silas Portals doesn't answer.")
+    expect(buildId(opts.install)).toBe(NEW)
   })
 
   it('changes nothing while the app keeps running, and --force ends it', async () => {
@@ -589,7 +626,7 @@ function runningShell(healthy: (build: string) => boolean = () => true) {
   fake.sys.restartCore = () => {
     fake.calls.push('restart-core')
     core.up = false
-    return Promise.resolve()
+    return Promise.resolve(true)
   }
   return fake
 }

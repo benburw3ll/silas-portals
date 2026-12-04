@@ -42,12 +42,17 @@
 // the box it opens is never in a capture, only the box's save is taken and it carries the capture
 // to core (the self-test's own finding, deleted after) and closes the box, and the hotkey again
 // closes a box and drops its capture.
+// busyOpen (#1425): the desktop opened again and again, core restarted too, while the main thread
+// keeps taking the locks its commands and window events take; an open that never ends stops the
+// self-test there, with `hung` in the report (busy_open_check).
 // Bodies the home keeps open stay beside the console through every stage, and the focus stages
 // count only the focus views (#703).
 // `pnpm desktop dev --selftest <report.json>` runs it once (scripts/desktop.ts).
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -90,6 +95,10 @@ pub fn run(app: AppHandle, report: PathBuf, user_app: Hwnd, started: Instant) {
             if pass { "passed" } else { "FAILED" },
             report.display()
         );
+        if result["hung"] == true {
+            // The main thread takes nothing more: no clean exit. Core goes with the job object.
+            std::process::exit(1);
+        }
         core_proc::stop(&app);
         app.exit(if pass { 0 } else { 1 });
     });
@@ -408,6 +417,11 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         .filter(|p| p.widget)
         .map(|p| p.id)
         .collect();
+    let busy_open = busy_open_check(app, &widgets);
+    if busy_open["hung"] == true {
+        return json!({ "mode": "scene", "style": style, "pass": false, "hung": true,
+            "busyOpen": busy_open });
+    }
     let belt = scene::belt(app);
     let (free, portal) = free_portals(&widgets, &scene::kept_open(app), &belt);
     // Every portal off (#395), or every one kept: no focus view to open.
@@ -578,8 +592,9 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
     json!({
         "mode": "scene",
         "style": style,
-        "pass": scene_ok && scene_kept && recovered && entry_ok && fallback_ok && fall_back_ok
-            && finding_ok,
+        "pass": busy_open["ok"] == true && scene_ok && scene_kept && recovered && entry_ok
+            && fallback_ok && fall_back_ok && finding_ok,
+        "busyOpen": busy_open,
         "finding": finding,
         "fallBack": fall_back,
         "portals": widgets.len(),
@@ -614,6 +629,112 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
             .collect::<Vec<_>>(),
         "snapshots": snaps,
     })
+}
+
+/// How many times busy_open_check opens the desktop, every fifth time by a core restart, and how
+/// long one open may take.
+const BUSY_OPENS: usize = 20;
+const BUSY_OPEN_WITHIN: Duration = Duration::from_secs(30);
+
+/// busyOpen (#1425): the desktop, with a card on its rail and the prompt, opens while the main
+/// thread takes the scene's and the windows' locks over and over, as `scene_ready`, a fit and the
+/// windows' events do. A worker that waited on the main thread with one of them held would never
+/// end: `hung` then, and no later stage runs.
+fn busy_open_check(app: &AppHandle, widgets: &[String]) -> Value {
+    // Two cards on the tiles, from portals that were off: they go back off after.
+    let set =
+        |w: &str, show: &str| windows::core(app).is_some_and(|c| c.save_desktop(w, show).is_ok());
+    let cards = || scene::cards(app).iter().flatten().count();
+    let on = windows::core(app)
+        .and_then(|c| c.layout().ok())
+        .map(|l| l.scene)
+        .unwrap_or_default();
+    let mut glanced = Vec::new();
+    for w in widgets {
+        if cards() >= 2 {
+            break;
+        }
+        let off = !on.kept.contains(w) && !on.slot_portals.iter().flatten().any(|p| p == w);
+        if off && set(w, "glance") {
+            glanced.push(w);
+            scene::read_settings(app);
+            scene::apply(app);
+        }
+    }
+    let with_cards = cards();
+    let busy = Arc::new(AtomicBool::new(true));
+    let (a, b) = (app.clone(), busy.clone());
+    let load = std::thread::spawn(move || {
+        while b.load(Ordering::SeqCst) {
+            let a2 = a.clone();
+            let took = on_main(&a, move || {
+                let t = Instant::now();
+                while t.elapsed() < Duration::from_millis(4) {
+                    let _ = (scene::ready(&a2), windows::hidden(&a2));
+                }
+            });
+            if took.is_none() {
+                return;
+            }
+        }
+    });
+    let mut slowest = Duration::ZERO;
+    for i in 0..BUSY_OPENS {
+        let t = Instant::now();
+        let ended = if i % 5 == 4 {
+            let (generation, _) = windows::generation(app);
+            core_proc::restart(app);
+            wait_for_prompt(app, generation)
+        } else {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let a = app.clone();
+            std::thread::spawn(move || {
+                scene::reopen(&a);
+                let _ = tx.send(());
+            });
+            rx.recv_timeout(BUSY_OPEN_WITHIN).is_ok()
+        };
+        if !ended {
+            error!(
+                "self-test: the desktop did not open under load, open {}",
+                i + 1
+            );
+            return json!({ "ok": false, "hung": true, "opened": i });
+        }
+        slowest = slowest.max(t.elapsed());
+    }
+    busy.store(false, Ordering::SeqCst);
+    let _ = load.join();
+    let prompt = app.get_webview_window(BAR).is_some();
+    let back_off = glanced.iter().all(|w| set(w, "off"));
+    scene::read_settings(app);
+    scene::apply(app);
+    sleep(Duration::from_secs(2));
+    json!({
+        "ok": prompt && back_off && (with_cards > 0 || widgets.is_empty()),
+        "opened": BUSY_OPENS,
+        "cards": with_cards,
+        "promptOpen": prompt,
+        "msSlowest": slowest.as_millis(),
+    })
+}
+
+/// Waits for the desktop of the core after `generation`, its prompt open and the opening over
+/// (the scene's page said it is ready). False when that takes longer than one open may.
+fn wait_for_prompt(app: &AppHandle, generation: u64) -> bool {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let a = app.clone();
+    // On a thread of its own: its own reads wait on the locks a hung shell holds.
+    std::thread::spawn(move || {
+        while windows::generation(&a).0 == generation
+            || !scene::ready(&a)
+            || a.get_webview_window(BAR).is_none()
+        {
+            sleep(Duration::from_millis(50));
+        }
+        let _ = tx.send(());
+    });
+    rx.recv_timeout(BUSY_OPEN_WITHIN).is_ok()
 }
 
 /// The gate opens the hub with core's page, then leaves again: the way into the hub that every

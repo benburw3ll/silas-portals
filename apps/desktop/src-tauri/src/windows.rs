@@ -15,8 +15,8 @@
 // Never hold the state lock while calling into Tauri: Tauri calls from other threads wait for the
 // main thread, which may itself be waiting for the lock (in widget_fit).
 use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
 use std::sync::mpsc;
-use std::sync::{Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -35,6 +35,7 @@ use webview2_com::ProcessFailedEventHandler;
 use crate::bar;
 use crate::config::Config;
 use crate::core_api::Core;
+use crate::held::{self, Held};
 use crate::layout;
 use crate::log::{error, info, warn};
 use crate::scene;
@@ -172,7 +173,7 @@ impl Tokens {
     }
 }
 
-fn state(app: &AppHandle) -> MutexGuard<'_, State> {
+fn state(app: &AppHandle) -> Held<'_, State> {
     lock(record(app))
 }
 
@@ -180,11 +181,14 @@ fn record(app: &AppHandle) -> &Mutex<State> {
     &app.state::<Windows>().inner().0
 }
 
-fn lock(record: &Mutex<State>) -> MutexGuard<'_, State> {
-    record.lock().unwrap_or_else(|e| e.into_inner())
+fn lock(record: &Mutex<State>) -> Held<'_, State> {
+    held::lock(record)
 }
 
+/// The window's handle. Waits on the main thread, with no timeout: never with a lock held that
+/// the main thread takes too (held.rs).
 pub fn hwnd(w: &WebviewWindow) -> Hwnd {
+    held::none_before_waiting();
     w.hwnd().map(|h| h.0 as Hwnd).unwrap_or(0)
 }
 
@@ -194,6 +198,7 @@ pub fn on_main<T: Send + 'static>(
     app: &AppHandle,
     f: impl FnOnce() -> T + Send + 'static,
 ) -> Option<T> {
+    held::none_before_waiting();
     let (tx, rx) = mpsc::channel();
     app.run_on_main_thread(move || {
         let _ = tx.send(f());
@@ -290,6 +295,7 @@ pub fn core_ready(app: &AppHandle, core: Core) {
 /// Closes windows and waits until they're gone: destroy() returns first, and a window's label
 /// stays taken until then, so a new window with it would fail. Not on the main thread.
 pub(crate) fn close_and_wait(app: &AppHandle, windows: Vec<WebviewWindow>) {
+    held::none_before_waiting();
     let labels: Vec<String> = windows.iter().map(|w| w.label().to_string()).collect();
     for w in windows {
         let _ = w.destroy();
@@ -331,6 +337,7 @@ pub(crate) fn builder<'a>(
     url: WebviewUrl,
     core: Option<(&Core, &str)>,
 ) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
+    held::none_before_waiting();
     let config = app.state::<Config>();
     let args = if config.shared_renderer {
         format!("{BROWSER_ARGS} {SHARED_RENDERER_ARG}")

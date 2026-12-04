@@ -20,6 +20,7 @@ mod core_api;
 mod core_proc;
 mod finding;
 mod grid;
+mod held;
 mod layout;
 mod legacy_home;
 mod log;
@@ -39,6 +40,12 @@ use tauri::{Manager, RunEvent};
 
 use crate::config::Config;
 use crate::log::{error, info};
+
+/// The exit code of a `--quit` or `--restart-core` the running shell doesn't answer (#1425):
+/// `cli install` reads it (apps/core/src/ops/install-run.ts).
+const NO_ANSWER: i32 = 3;
+/// How long the running shell gets to answer, as the single-instance plugin gives it.
+const ASK_MS: u32 = 10_000;
 
 fn main() {
     let started = Instant::now();
@@ -64,6 +71,17 @@ fn main() {
 
     let mut context = tauri::generate_context!();
     let identifier = config.identifier(&context.config().identifier);
+    // The single-instance plugin's window in the running shell, which --quit and --restart-core go
+    // through: one that takes no message would lose the request, and this exit code says so.
+    if quit
+        && !win::answers(
+            &format!("{identifier}-sic"),
+            &format!("{identifier}-siw"),
+            ASK_MS,
+        )
+    {
+        std::process::exit(NO_ANSWER);
+    }
     context.config_mut().identifier = identifier;
     let selftest = config.selftest.clone();
 
