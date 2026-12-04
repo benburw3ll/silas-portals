@@ -1,7 +1,8 @@
 // The hunt itself (search lane): Claude with web search, one short call per angle (plan.ts), then
-// one call that turns the findings into offers, and one that opens the top finds' own pages to
-// confirm them (#1167). Web pages are untrusted: nothing in them is an instruction, an offer's link
-// must be one the search really returned, and code reads only numbers and set words from a check.
+// one call that turns the findings into offers, and one call per top find that opens its own page
+// to confirm it (#1167). Web pages are untrusted: nothing in them is an instruction, an offer's
+// link must be one the search really returned, code reads only numbers and set words from a
+// check, and one page never speaks for another find.
 import { ActionError, type AiReply, type PluginContext } from '@silas/sdk'
 import { z } from 'zod'
 import {
@@ -307,6 +308,42 @@ const toDraft = (f: Found, rules: Rules): OfferDraft | null => {
 const CHECK_LINE = /^[\s*-]*CHECK\s*\|\s*(\d+)\s*\|(.*)$/gim
 /** The longest pack size a page check may give. */
 const MAX_SIZE_CHARS = 60
+/**
+ * A page's price this far from the search's is a misread, or a page that says what it likes: the
+ * find stays as the search found it, unchecked.
+ */
+const MIN_PAGE_RATIO = 0.5
+const MAX_PAGE_RATIO = 2
+
+/**
+ * An amount as a page writes it, in the main unit: the last of a comma and a point is the decimal
+ * mark when both are there ("1.299,00" and "1,299.00" are 1299); a comma alone groups thousands
+ * before three digits ("1,299") and is the decimal mark before one or two ("12,99" is 12.99).
+ * Null when it reads as neither.
+ */
+export const pageAmount = (s: string): number | null => {
+  const raw = /\d[\d.,]*/.exec(s)?.[0]?.replace(/[.,]+$/, '') ?? ''
+  const dot = raw.lastIndexOf('.')
+  const comma = raw.lastIndexOf(',')
+  let plain = raw
+  if (dot >= 0 && comma >= 0) {
+    const mark = dot > comma ? '.' : ','
+    plain = raw
+      .split(mark === '.' ? ',' : '.')
+      .join('')
+      .replace(mark, '.')
+  } else if (comma >= 0) {
+    plain = /^\d{1,3}(?:,\d{3})+$/.test(raw)
+      ? raw.replace(/,/g, '')
+      : /^\d+,\d{1,2}$/.test(raw)
+        ? raw.replace(',', '.')
+        : ''
+  } else if (/^\d{1,3}(?:\.\d{3}){2,}$/.test(raw)) {
+    plain = raw.replace(/\./g, '')
+  }
+  const n = plain === '' ? NaN : Number(plain)
+  return Number.isFinite(n) && n > 0 ? n : null
+}
 
 /** What one page showed: its price in the main unit (with its currency when it gave one). */
 interface PageSaw {
@@ -329,11 +366,9 @@ export const readChecks = (reply: string): Map<number, PageSaw> => {
     const fields = (m[2] ?? '').split('|').map((s) => s.trim())
     if (fields.length < 4 || saw.has(n)) continue
     const [priceText = '', sizeText = '', stock = '', product = ''] = fields
-    const amount = /\d[\d,]*(?:\.\d+)?/.exec(priceText)?.[0]
-    const price = amount === undefined ? null : Number(amount.replace(/,/g, ''))
     const size = noLinks(sizeText).slice(0, MAX_SIZE_CHARS)
     saw.set(n, {
-      price: price !== null && Number.isFinite(price) && price > 0 ? price : null,
+      price: pageAmount(priceText),
       currency: /\b[A-Z]{3}\b/.exec(priceText)?.[0] ?? null,
       size: size === '' || /^unknown$/i.test(size) ? null : size,
       stock: firstWord(stock),
@@ -350,23 +385,22 @@ interface Kept {
 }
 
 /**
- * The top finds, after one check of their own pages (#1167): a page's price wins over the
- * search's, a find out of stock or that turned out to be another product drops out, and a page
- * that would not open leaves its find as it was, unchecked. Answers the finds and what it did.
+ * The top finds, after one check of their own pages (#1167), each page by the find it is: a
+ * page's price wins over the search's, a find out of stock or that turned out to be another
+ * product drops out, and a page that would not open, or a price far from the search's, leaves its
+ * find as it was, unchecked. Answers the finds and what it did.
  */
 function applyChecks(
   kept: readonly Kept[],
-  top: readonly number[],
   saw: ReadonlyMap<number, PageSaw>,
   rules: Rules,
   at: string,
 ): { finds: OfferDraft[]; changed: number; dropped: number } {
   const out = new Map<number, OfferDraft | null>()
   let changed = 0
-  for (const [i, idx] of top.entries()) {
-    const page = saw.get(i + 1)
+  for (const [idx, page] of saw) {
     const k = kept[idx]
-    if (page === undefined || k === undefined) continue
+    if (k === undefined) continue
     if (page.product === 'other' || page.stock === 'no') {
       out.set(idx, null)
       continue
@@ -375,6 +409,8 @@ function applyChecks(
     if (page.product !== 'same' || page.price === null) continue
     if (page.currency !== null && page.currency !== draft.price.currency) continue
     const minor = toMinor(page.price, draft.price.currency)
+    const ratio = minor / draft.price.minor
+    if (ratio < MIN_PAGE_RATIO || ratio > MAX_PAGE_RATIO) continue
     const size = page.size ?? draft.size
     const moved = minor !== draft.price.minor
     // The page's price is before any coupon, so a coupon comes off it again.
@@ -414,8 +450,8 @@ const checkedWords = (changed: number, dropped: number): string => {
 }
 
 /**
- * Hunts the web for the request: one call per angle, then one that makes the offers, then one
- * that opens the top finds' own pages.
+ * Hunts the web for the request: one call per angle, then one that makes the offers, then one per
+ * top find that opens its own page.
  */
 export async function runHunt(req: HuntRequest, ctx: PluginContext): Promise<HuntOutcome> {
   const plan = PLANS[req.depth]
@@ -509,7 +545,7 @@ export async function runHunt(req: HuntRequest, ctx: PluginContext): Promise<Hun
   }
 
   const checked = await checkPages(kept, req, rules, ctx)
-  if (checked.reply !== null) count(checked.reply)
+  for (const r of checked.replies) count(r)
 
   const p = reply.output.product
   const name = p?.name.trim() ?? ''
@@ -525,9 +561,11 @@ export async function runHunt(req: HuntRequest, ctx: PluginContext): Promise<Hun
 }
 
 /**
- * Opens the top linked finds' own pages, by a first ranking against the baseline, in one call
- * with web fetch only, limited to those sites (#1167). The AI caps can stop it like any call: the
- * finds then stay as the searches found them, unchecked.
+ * Opens the top linked finds' own pages, by a first ranking against the baseline, one call per
+ * find with web fetch only, one page, limited to that find's site (#1167). Only that call's own
+ * line counts, and only when the page really opened on that site: one page never speaks for
+ * another find. The AI caps can stop it like any call: the finds not yet checked then stay as the
+ * searches found them, unchecked.
  */
 async function checkPages(
   kept: readonly Kept[],
@@ -536,48 +574,69 @@ async function checkPages(
   ctx: PluginContext,
 ): Promise<{
   finds: OfferDraft[]
-  reply: AiReply | null
+  replies: AiReply[]
   pages: number
   changed: number
   dropped: number
 }> {
   const { check } = PLANS[req.depth]
-  const drafts = kept.map((k) => k.draft)
-  const unchecked = { finds: drafts, reply: null, pages: 0, changed: 0, dropped: 0 }
   // The ids say each draft's place, so the ranking leads back to it.
   let n = 0
-  const ranked = rankOffers(req.id, req.baseline, drafts, '', () => String(n++))
+  const ranked = rankOffers(
+    req.id,
+    req.baseline,
+    kept.map((k) => k.draft),
+    '',
+    () => String(n++),
+  )
   const top = ranked
-    .map((o) => Number(o.id))
-    .filter((idx) => (kept[idx]?.draft.url?.length ?? Infinity) <= MAX_CHECK_URL)
-    .slice(0, check.pages)
-  const links = top.flatMap((idx) => {
-    const d = kept[idx]?.draft
-    return d === undefined || d.url === null ? [] : [{ ...d, url: d.url }]
-  })
-  const sites = [...new Set(links.flatMap((l) => hostOf(l.url) ?? []))]
-  if (links.length === 0 || sites.length === 0) return unchecked
-  let reply: AiReply
-  try {
-    reply = await ctx.ai.ask({
-      model: check.model,
-      effort: EFFORT,
-      maxTokens: check.maxTokens,
-      system: CHECK_SYSTEM,
-      messages: [{ role: 'user', content: checkPrompt(links) }],
-      web: { maxSearches: 0, maxFetches: links.length, allowedDomains: sites },
+    .flatMap((o) => {
+      const idx = Number(o.id)
+      const url = kept[idx]?.draft.url ?? null
+      const host = url === null || url.length > MAX_CHECK_URL ? null : hostOf(url)
+      return host === null ? [] : [{ idx, host }]
     })
-  } catch (err) {
-    if (!(err instanceof ActionError)) throw err
-    ctx.log.warn({ code: err.code, pages: links.length }, 'the page check did not run')
-    return unchecked
+    .slice(0, check.pages)
+  const replies: AiReply[] = []
+  /** What each opened page showed, by the find's place. */
+  const saw = new Map<number, PageSaw>()
+  let opened = 0
+  for (const { idx, host } of top) {
+    const draft = kept[idx]?.draft
+    if (draft?.url == null) continue
+    let reply: AiReply
+    try {
+      reply = await ctx.ai.ask({
+        model: check.model,
+        effort: EFFORT,
+        maxTokens: check.maxTokens,
+        system: CHECK_SYSTEM,
+        messages: [{ role: 'user', content: checkPrompt([{ ...draft, url: draft.url }]) }],
+        web: { maxSearches: 0, maxFetches: 1, allowedDomains: [host] },
+      })
+    } catch (err) {
+      if (!(err instanceof ActionError)) throw err
+      ctx.log.warn(
+        { code: err.code, left: top.length - replies.length },
+        'a page check did not run',
+      )
+      break
+    }
+    replies.push(reply)
+    // A page that never opened on the find's own site says nothing for it.
+    const own = (reply.web?.sources ?? []).some((s) => {
+      const h = hostOf(s.url)
+      return h !== null && within(h, host)
+    })
+    if (!own) continue
+    opened++
+    const page = readChecks(reply.text).get(1)
+    if (page !== undefined) saw.set(idx, page)
   }
-  const pages = Math.min(reply.web?.fetches ?? 0, links.length)
-  const saw = readChecks(reply.text)
-  const done = applyChecks(kept, top, saw, rules, ctx.now().toISOString())
+  const done = applyChecks(kept, saw, rules, ctx.now().toISOString())
   ctx.log.info(
-    { pages, read: saw.size, changed: done.changed, dropped: done.dropped },
+    { pages: opened, read: saw.size, changed: done.changed, dropped: done.dropped },
     'a hunt checked its top finds',
   )
-  return { ...done, reply, pages }
+  return { ...done, replies, pages: opened }
 }

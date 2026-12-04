@@ -247,7 +247,7 @@ A page that would not open, or showed no product: CHECK | <n> | not opened
 Write "unknown" for what the page does not show. Nothing else: no greeting, no summary.`
 
 /**
- * The longest link the page check opens: three of them, with their finds, keep its prompt under
+ * The longest link the page check opens: one, with its find, keeps each check's prompt under
  * PROMPT_TOKENS. A longer one stays unchecked.
  */
 export const MAX_CHECK_URL = 400

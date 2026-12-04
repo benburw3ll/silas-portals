@@ -28,7 +28,7 @@ export const webPrompt = (steps: number, maxTokens: number, prompt = PROMPT_TOKE
 
 /**
  * Every call of a hunt of this depth at most, as core's estimate takes it: one per angle, the one
- * that turns the findings into offers, and the page check (#1167).
+ * that turns the findings into offers, and the page check's one-page calls (#1167).
  */
 export const huntCalls = (
   depth: Depth,
@@ -60,10 +60,10 @@ export const huntCalls = (
       },
     },
     {
-      times: 1,
+      times: plan.check.pages,
       estimate: {
         model: plan.check.model,
-        promptTokens: webPrompt(plan.check.pages, plan.check.maxTokens),
+        promptTokens: webPrompt(1, plan.check.maxTokens),
         outputTokens: plan.check.maxTokens,
       },
     },

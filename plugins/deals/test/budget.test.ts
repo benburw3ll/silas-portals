@@ -74,7 +74,7 @@ describe('hunt ceilings', () => {
       cashback: many('Portal', MAX_SHOP_LIST, 80),
       cards: many('Card', MAX_SHOP_LIST, 80),
     }
-    // The longest links the page check opens, many more than the structuring call may list.
+    // The longest links the page checks open, many more than the structuring call may list.
     const sources = Array.from({ length: 80 }, (_, i) => ({
       url: `https://shop-${String(i)}.example/p/`.padEnd(MAX_CHECK_URL, 'x'),
       title: 'A product',
@@ -138,7 +138,8 @@ describe('hunt ceilings', () => {
       expect(f.asked.map((r) => r.web?.maxSearches ?? 'json')).toEqual([
         ...anglesFor(depth, true).map(() => PLANS[depth].searches),
         'json',
-        0,
+        // One page check per top find (#1167).
+        ...Array.from({ length: PLANS[depth].check.pages }, () => 0),
       ])
       for (const r of f.asked) {
         const chars =

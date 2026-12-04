@@ -1,11 +1,10 @@
 // The cart math and the one button (#1170). When a hunt's winner is under its store's
 // free-delivery minimum, what else the owner buys there and will buy soon would clear it: a
-// suggestion in words, never added by itself. The one button puts an Amazon find in the owner's
-// Amazon basket through the Amazon portal (`uses`), on their press only, or opens the store's
-// page. Nothing is bought here, and there is no AI. Logs hold ids, counts and codes only.
+// suggestion in words, never added by itself. The one button puts the owner's own signed-in
+// Amazon find in their Amazon basket through the Amazon portal (`uses`), on their press only, or
+// opens the store's page. Nothing is bought here, and there is no AI. Logs hold ids, counts and codes only.
 import type { PluginContext } from '@silas/sdk'
 import type { CartMath, Hunt, HuntAct, Item, Offer, OfferKind } from '../contract.ts'
-import { hostOf, storeKey } from './links.ts'
 import { formatMoney } from './money.ts'
 import { asinOfItem } from './staples.ts'
 
@@ -81,17 +80,25 @@ export function cartText(c: CartMath): string {
 export const asinOf = (url: string | null): string | null =>
   url?.match(/\/(?:dp|gp\/product)\/([A-Z0-9]{10})(?=[/?#]|$)/)?.[1] ?? null
 
-const onAmazon = (o: Offer): boolean =>
-  storeKey(o.store) === 'amazon' || /(?:^|\.)amazon\.[a-z.]+$/.test(hostOf(o.url ?? '') ?? '')
+/**
+ * The Amazon product a find puts in the basket, or null. Only the owner's own signed-in read
+ * (#1163) counts: its store, link and sizes came from their Amazon page through the Amazon portal,
+ * never from a web page, which could name any store and any product id. The item's own product id
+ * goes first for the item itself; a bigger size on their page is its own link's.
+ */
+const basketAsin = (o: Offer, itemAsin: string | null): string | null => {
+  if (!o.signedIn) return null
+  return (SAME_PRODUCT.has(o.kind) ? itemAsin : null) ?? asinOf(o.url)
+}
 
 /**
- * The one button under a hunt's answer, pure: an Amazon find with a product id goes in the Amazon
- * basket; any other find with a link opens it. Null with no winner, or no way to act on it.
+ * The one button under a hunt's answer, pure: the owner's own Amazon find goes in their Amazon
+ * basket; any other find with a link, one a web page calls Amazon too, opens it. Null with no
+ * winner, or no way to act on it.
  */
 export function actOf(winner: Offer | null, itemAsin: string | null): HuntAct | null {
   if (winner === null) return null
-  const asin = asinOf(winner.url) ?? (SAME_PRODUCT.has(winner.kind) ? itemAsin : null)
-  if (onAmazon(winner) && asin !== null) {
+  if (basketAsin(winner, itemAsin) !== null) {
     return { kind: 'amazon_basket', label: 'Add to Amazon basket', offerId: winner.id, url: null }
   }
   if (winner.url === null) return null
@@ -115,8 +122,9 @@ export async function addToBasket(
   const offer =
     act?.kind === 'amazon_basket' ? hunt.offers.find((o) => o.id === act.offerId) : undefined
   if (offer === undefined) return { added: false, note: "This hunt's best find isn't on Amazon." }
+  if (!offer.signedIn) return { added: false, note: "This hunt's best find isn't on Amazon." }
   const itemAsin = hunt.itemId === null ? null : await asinOfItem(hunt.itemId, ctx)
-  const asin = asinOf(offer.url) ?? (SAME_PRODUCT.has(offer.kind) ? itemAsin : null)
+  const asin = basketAsin(offer, itemAsin)
   if (asin === null) return { added: false, note: "This find's Amazon product isn't known." }
   try {
     await ctx.call('amazon.basketAdd', { items: [{ query: asin, quantity: 1 }] })

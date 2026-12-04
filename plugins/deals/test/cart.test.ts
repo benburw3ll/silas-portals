@@ -5,6 +5,7 @@ import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
 import { basket, find, Hunt, results, watch } from '../contract.ts'
 import { found } from '../server/alerts.ts'
+import { addToBasket } from '../server/cart.ts'
 import { dealsPlugin } from '../server/index.ts'
 import { notePurchase } from '../server/staples.ts'
 import type { HuntOutcome, OfferDraft } from '../server/types.ts'
@@ -106,7 +107,12 @@ describe('the cart math and the one button', () => {
 
   it("puts an Amazon find in the Amazon basket only on the owner's press", async () => {
     const { fake, run, hunt } = setup(
-      draft({ store: 'Amazon', url: 'https://www.amazon.com/dp/B0EXAMPLE2', shipping: usd(0) }),
+      draft({
+        store: 'Amazon',
+        url: 'https://www.amazon.com/dp/B0EXAMPLE2',
+        shipping: usd(0),
+        signedIn: true,
+      }),
     )
     const done = await hunt({ query: 'Example Kibble 5 lb' })
     expect(done.act).toMatchObject({ kind: 'amazon_basket', label: 'Add to Amazon basket' })
@@ -119,5 +125,26 @@ describe('the cart math and the one button', () => {
       { name: 'amazon.basketAdd', input: { items: [{ query: 'B0EXAMPLE2', quantity: 1 }] } },
       { name: 'amazon.basketAdd', input: { items: [{ query: 'B0EXAMPLE2', quantity: 1 }] } },
     ])
+  })
+
+  it('opens a find a web page calls Amazon, and never puts it in the basket', async () => {
+    const { fake, run, hunt } = setup(
+      draft({ store: 'Amazon', url: 'https://www.amazon.com/dp/B0EXAMPLE3', shipping: usd(0) }),
+    )
+    const done = await hunt({ query: 'Example Kibble 5 lb' })
+    expect(done.act).toMatchObject({ kind: 'open', url: 'https://www.amazon.com/dp/B0EXAMPLE3' })
+    expect(await run(basket, { huntId: done.id })).toMatchObject({ added: false })
+    // Even a stored act that says basket adds nothing for a find that isn't the owner's own read.
+    const forged = {
+      ...done,
+      act: {
+        kind: 'amazon_basket' as const,
+        label: 'Add to Amazon basket',
+        offerId: done.offers[0]?.id ?? '',
+        url: null,
+      },
+    }
+    expect(await addToBasket(forged, fake.ctx)).toMatchObject({ added: false })
+    expect(fake.called.filter((c) => c.name === 'amazon.basketAdd')).toEqual([])
   })
 })

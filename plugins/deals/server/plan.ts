@@ -1,8 +1,8 @@
 // How hard each depth of hunt looks. A hunt fans out into angles, each its own short AI call with
 // web search, so no call's context grows long (a server-tool loop re-reads everything found so
 // far on every search, so one long call costs far more than several short ones). Then one call
-// with no web tools turns the findings into offers, and one more opens the top finds' own pages
-// to confirm them (#1167). budget.ts prices these plans before a hunt.
+// with no web tools turns the findings into offers, and one more per top find opens its own page
+// to confirm it (#1167). budget.ts prices these plans before a hunt.
 import type { AiModel } from '@silas/sdk'
 import type { Depth } from '../contract.ts'
 
@@ -16,11 +16,12 @@ import type { Depth } from '../contract.ts'
 export const ANGLES = ['stores', 'coupons', 'bulk', 'generics'] as const
 export type Angle = (typeof ANGLES)[number]
 
-/** The call that opens the top finds' own pages to confirm price, size and stock. */
+/** The calls that open the top finds' own pages to confirm price, size and stock. */
 export interface PageCheck {
   model: AiModel
-  /** The most finds' pages it opens: one fetch each, and no search. */
+  /** The most finds' pages it opens: one call each, with one fetch and no search. */
   pages: number
+  /** The most output tokens of each call. */
   maxTokens: number
 }
 
@@ -41,7 +42,7 @@ export interface HuntPlan {
   check: PageCheck
 }
 
-/** Three lines of a few words each, after reading up to three pages. */
+/** Up to three calls, each one line of a few words after reading one page. */
 const CHECK: PageCheck = { model: 'claude-haiku-5-5', pages: 3, maxTokens: 1_500 }
 
 // Sized under the home's default caps at core's prices (budget.ts, ADR-0089), so a quick and a
