@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Baseline } from '../contract.ts'
 import {
   bestOffer,
+  deliveryFor,
   formatMoney,
   landed,
   parseSize,
@@ -168,5 +169,47 @@ describe('ranking', () => {
       newId,
     )
     expect(bestOffer(unsure)).toBeNull()
+  })
+
+  it('ranks an offer with unknown fees after a known total within 3% of its price, and above one it clearly beats (#1165)', () => {
+    const offers = rankOffers(
+      'h4',
+      { price: usd(599), store: null, size: '24 oz' },
+      [
+        draft({ title: 'platform, 2% under', store: 'Delivery Platform', price: usd(469) }),
+        draft({ title: 'store, known total', store: 'Store A', price: usd(479), shipping: usd(0) }),
+        draft({ title: 'platform, 6% under', store: 'Delivery Platform B', price: usd(449) }),
+      ],
+      at,
+      newId,
+    )
+    expect(offers.map((o) => [o.title, o.landedKnown])).toEqual([
+      ['platform, 6% under', false],
+      ['store, known total', true],
+      ['platform, 2% under', false],
+    ])
+  })
+})
+
+describe('delivery by the store’s rules (#1165)', () => {
+  const rule = { min: usd(3500), fee: usd(599), memberFree: false }
+
+  it('is free at or over the minimum, and the fee and how far under it below', () => {
+    expect(deliveryFor(usd(3500), null, rule)).toEqual({ shipping: usd(0), shortOfFree: null })
+    expect(deliveryFor(usd(3200), null, rule)).toEqual({
+      shipping: usd(599),
+      shortOfFree: usd(300),
+    })
+    // A minimum from the page, no fee known: delivery stays unknown, and so does the total.
+    expect(deliveryFor(usd(3000), null, { ...rule, min: usd(4900), fee: null })).toEqual({
+      shipping: null,
+      shortOfFree: usd(1900),
+    })
+    // A membership the owner holds makes it free; no rule leaves it as the find said.
+    expect(deliveryFor(usd(1000), null, { ...rule, memberFree: true }).shipping).toEqual(usd(0))
+    expect(deliveryFor(usd(1000), null, { min: null, fee: null, memberFree: false })).toEqual({
+      shipping: null,
+      shortOfFree: null,
+    })
   })
 })

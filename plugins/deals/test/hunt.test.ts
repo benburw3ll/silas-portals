@@ -42,6 +42,8 @@ const found = (over: Record<string, unknown> = {}) => ({
   currency: 'usd',
   price: 4.99,
   shipping: 0,
+  freeShipMin: null,
+  freeShipWith: null,
   coupon: null,
   couponOff: null,
   couponPct: null,
@@ -191,6 +193,55 @@ describe('runHunt', () => {
       )
     },
   )
+
+  it("fills delivery by the store's free-delivery minimum: free at or over it, under the minimum below (#1165)", async () => {
+    const usd = (minor: number) => ({ minor, currency: 'USD' })
+    const shopB = {
+      name: 'Shop B',
+      shops: true,
+      ordered: true,
+      freeDeliveryMin: usd(3500),
+      delivery: usd(599),
+      pickup: false,
+      right: 0,
+      wrong: 0,
+      beaten: 0,
+    }
+    const f = fakeContext({
+      reply: searched,
+      json: structured([
+        found({ title: 'Example Oats 6 pack', price: 35, shipping: null }),
+        found({ title: 'Example Oats 5 pack', price: 32, shipping: null }),
+        // A minimum only the page gave, at a store not in the profile: delivery stays unknown.
+        found({
+          store: 'Shop C',
+          title: 'Oats',
+          url: null,
+          price: 30,
+          shipping: null,
+          freeShipMin: 49,
+        }),
+        // Free with a membership the owner holds, as the notes say.
+        found({
+          store: 'Shop D',
+          title: 'Oats',
+          url: null,
+          shipping: null,
+          freeShipWith: 'a Shop D Pass',
+        }),
+      ]),
+    })
+    const req = request({
+      shopping: { ...NO_SHOPPING, stores: [shopB], memberships: ['Shop D Pass'] },
+    })
+    const out = await runHunt(req, f.ctx)
+    expect(out.offers.map((o) => [o.store, o.shipping, o.shortOfFree])).toEqual([
+      ['Shop B', usd(0), null],
+      ['Shop B', usd(599), usd(300)],
+      ['Shop C', null, usd(1900)],
+      ['Shop D', usd(0), null],
+    ])
+  })
 
   it.each([
     ['says they never ordered there', false, 5000],

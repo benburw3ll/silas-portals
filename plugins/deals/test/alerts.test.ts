@@ -1,7 +1,7 @@
 // The hunt's messages (#1160): each find is its store as a link. Synthetic stores only.
 import { describe, expect, it } from 'vitest'
 import type { Hunt, Offer } from '../contract.ts'
-import { resultsText } from '../server/alerts.ts'
+import { offerLine, resultsText } from '../server/alerts.ts'
 import { HUNT_EXTRAS, OFFER_EXTRAS } from './defaults.ts'
 
 const usd = (minor: number) => ({ minor, currency: 'USD' })
@@ -62,5 +62,15 @@ describe('the results of a hunt', () => {
     expect(text).toContain('(https://shop-c.example/p/oats_%2824_oz%29)')
     expect(text).toContain('**Shop D**')
     expect(text.replace(/\[[^\]\n]+\]\(https:[^\s)]+\)/g, '')).not.toContain('https://')
+  })
+
+  it('says "fees unknown" for an unknown fee, never a total, and how far under a minimum (#1165)', () => {
+    const known = offerLine(offer({ shipping: usd(0), landedKnown: true }))
+    expect(known).not.toMatch(/fees unknown/)
+    const unknown = offerLine(
+      offer({ landed: usd(3000), shortOfFree: usd(1900), savingsPct: 12, landedKnown: false }),
+    )
+    expect(unknown).toMatch(/30[.,]00, fees unknown, \S*19[.,]00 under the free-delivery minimum/)
+    expect(unknown).toMatch(/12% less before fees/)
   })
 })

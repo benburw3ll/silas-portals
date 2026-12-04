@@ -4,9 +4,9 @@
 // must be one the search really returned, and code reads only numbers and set words from a check.
 import { ActionError, type AiReply, type PluginContext } from '@silas/sdk'
 import { z } from 'zod'
-import { OfferKind, Quality, type Money } from '../contract.ts'
+import { OfferKind, Quality, type Money, type ShopStore } from '../contract.ts'
 import { cleanUrl, hostOf, isHost, storeKey } from './links.ts'
-import { rankOffers, toMinor } from './money.ts'
+import { deliveryFor, rankOffers, toMinor } from './money.ts'
 import { anglesFor, PLANS, type Angle } from './plan.ts'
 import {
   CHECK_SYSTEM,
@@ -44,6 +44,14 @@ const Found = z.object({
   currency: z.string().describe('The ISO currency code of every amount, such as USD.'),
   price: z.number().describe('The pack price before any coupon, in the main unit, such as 23.99.'),
   shipping: z.number().nullable().describe('Delivery, fees and tip; 0 when free, null unknown.'),
+  freeShipMin: z
+    .number()
+    .nullable()
+    .describe('The order total from which delivery is free there, when the notes say; else null.'),
+  freeShipWith: z
+    .string()
+    .nullable()
+    .describe('A membership that makes delivery free there, when the notes say; else null.'),
   coupon: z.string().nullable(),
   couponOff: z.number().nullable().describe('What the coupon takes off, in the main unit.'),
   couponPct: z.number().nullable().describe('What the coupon takes off, as a percent.'),
@@ -149,6 +157,16 @@ interface Rules {
   wrong: ReadonlySet<string>
   /** The stores the profile says the owner never ordered from, as store keys. */
   newAt: ReadonlySet<string>
+  /** The profile's stores by store key, for their delivery rules (#1165). */
+  stores: ReadonlyMap<string, ShopStore>
+  /** The memberships the owner holds, lowercased. */
+  memberships: readonly string[]
+}
+
+/** Whether a membership the notes name is one the owner holds ("Prime" and "Amazon Prime"). */
+const holds = (memberships: readonly string[], named: string | null): boolean => {
+  const n = norm(named ?? '')
+  return n.length >= 3 && memberships.some((m) => m.length >= 3 && (n.includes(m) || m.includes(n)))
 }
 
 /** One find as an offer draft, or null when it can't be trusted or the owner ruled it out. */
@@ -172,10 +190,23 @@ const toDraft = (f: Found, rules: Rules): OfferDraft | null => {
   const linked = host !== null && rules.seen.some((s) => within(host, s))
 
   const price: Money = { minor: toMinor(f.price, currency), currency }
-  const shipping =
-    f.shipping === null || !Number.isFinite(f.shipping) || f.shipping < 0
-      ? null
-      : { minor: toMinor(f.shipping, currency), currency }
+  const amount = (n: number | null): Money | null =>
+    n === null || !Number.isFinite(n) || n < 0 ? null : { minor: toMinor(n, currency), currency }
+  const off = couponMinor(f, price, rules.newAt.has(storeKey(store)))
+  // Delivery by the store's rules (#1165): the profile's minimum and fee, else a minimum the
+  // notes gave; nothing guessed. The minimum counts against what the items cost at checkout.
+  const known = rules.stores.get(storeKey(store))
+  const profileMin = known?.freeDeliveryMin?.currency === currency ? known.freeDeliveryMin : null
+  const notesMin = amount(f.freeShipMin)
+  const { shipping, shortOfFree } = deliveryFor(
+    { minor: price.minor - (off ?? 0), currency },
+    amount(f.shipping),
+    {
+      min: profileMin ?? (notesMin !== null && notesMin.minor > 0 ? notesMin : null),
+      fee: known?.delivery ?? null,
+      memberFree: holds(rules.memberships, f.freeShipWith),
+    },
+  )
   const coupon = text(f.coupon === null ? null : noLinks(f.coupon))
   const sure = Number.isFinite(f.confidence) ? Math.round(f.confidence) : 0
   const confidence = Math.min(Math.max(sure, 0), linked ? 100 : UNLINKED_CONFIDENCE)
@@ -186,9 +217,10 @@ const toDraft = (f: Found, rules: Rules): OfferDraft | null => {
     url: linked ? url : null,
     price,
     shipping,
+    shortOfFree,
     // Said, so nobody takes it off again.
     coupon: coupon !== null && f.priceIncludesCoupon ? `${coupon} (already in the price)` : coupon,
-    couponMinor: couponMinor(f, price, rules.newAt.has(storeKey(store))),
+    couponMinor: off,
     size: text(f.size),
     quality: f.quality,
     why: toYou(noLinks(f.why)),
@@ -383,6 +415,8 @@ export async function runHunt(req: HuntRequest, ctx: PluginContext): Promise<Hun
     avoidStores: new Set(req.avoid.map(storeKey).filter((k) => k !== '')),
     wrong: new Set(req.wrong.map(norm)),
     newAt: new Set(req.shopping.stores.filter((s) => !s.ordered).map((s) => storeKey(s.name))),
+    stores: new Map(req.shopping.stores.map((s) => [storeKey(s.name), s])),
+    memberships: req.shopping.memberships.map(norm),
   }
   const kept: Kept[] = []
   const keys = new Set<string>()

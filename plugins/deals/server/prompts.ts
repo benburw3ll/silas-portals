@@ -44,7 +44,7 @@ Rules:
 - You only read: no sign-ups, no carts, no personal details.
 
 Report each find as one plain line, in this form:
-FIND | <kind: same, coupon, bulk, generic or similar> | <store> | <title as listed> | <price and currency> | <size> | <delivery, fees and tip, "free" or "unknown"> | <coupon or code and its terms, or "none"> | <link> | <quality evidence, and any doubt>
+FIND | <kind: same, coupon, bulk, generic or similar> | <store> | <title as listed> | <price and currency> | <size> | <delivery, fees and tip, "free" or "unknown"; the order total from which delivery is free, or the membership that makes it free, when shown> | <coupon or code and its terms, or "none"> | <link> | <quality evidence, and any doubt>
 Then one line starting "NOTE:" with what you could not find or check. Nothing else: no greeting, no table, no summary.`
 
 const ANGLE_FOCUS: Readonly<Record<Angle, (req: HuntRequest) => string>> = {
@@ -150,7 +150,8 @@ For each find:
 - kind: same (the same product at another store), coupon (the same product with a code, a clip coupon, a subscribe discount or cashback), bulk (a bigger pack of the same product), generic (a store brand or generic), similar (another size, flavour or model).
 - url: the product's page exactly as the notes give it, only when it is among the sources; otherwise null.
 - price: the listed price of the pack before any coupon, in the main unit (23.99), with its currency code.
-- shipping: delivery, service fees and the usual tip together, in the main unit; 0 when free; null when unknown.
+- shipping: delivery, service fees and the usual tip together, in the main unit; 0 when free; null when unknown. Never 0 because an order would clear a minimum: give the minimum instead.
+- freeShipMin: the order total from which delivery is free at that store, in the main unit, only when the notes say; else null. freeShipWith: a membership the notes say makes delivery free there (a delivery pass, a club membership), only when they say; else null.
 - coupon: the code, or what to clip or join, with its terms; null when none. couponOff: the amount it takes off, or couponPct: the percent it takes off, when the notes say; else null. couponMin: the smallest order it works on, and couponCap: the most it takes off; null when none. couponFirstOrder: true when it is for a first order, a first subscription or a new customer.
 - priceIncludesCoupon: true when the price already has the coupon or the subscribe discount taken off, as a search result's subscribe price does. Never take a discount off twice.
 - A first-order price and the price after it are two finds, each with its own price, never one conflict: say which in the title, and set couponFirstOrder on the first.

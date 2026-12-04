@@ -59,6 +59,8 @@ export interface OfferDraft {
   confidence: number
   /** When the store's own page confirmed the price, size and stock (#1167); else null or out. */
   checkedAt?: string | null
+  /** How far the order is under the store's free-delivery minimum (#1165); else null or out. */
+  shortOfFree?: Money | null
 }
 
 /** What hunt.ts answers. */

@@ -178,6 +178,11 @@ export const offers = sqliteTable(
     priceMinor: integer('price_minor').notNull(),
     currency: text('currency').notNull(),
     shippingMinor: integer('shipping_minor'),
+    /**
+     * How far the order was under the store's free-delivery minimum when the hunt saved it
+     * (#1165), in the offer's currency; null when it cleared it or none was known.
+     */
+    shortOfFreeMinor: integer('short_of_free_minor'),
     coupon: text('coupon'),
     /** What it costs in the end, as money.ts worked it out when the hunt saved it (the coupon's
      * amount is not kept, so it can't be worked out again from the columns above). */

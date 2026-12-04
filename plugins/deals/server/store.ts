@@ -110,6 +110,10 @@ function toOffer(row: OfferRow, baseline: Baseline, everyDays: number | null): O
     confidence: row.confidence,
     seenAt: row.seenAt,
     ...plainExtras(price, shipping),
+    shortOfFree:
+      row.shortOfFreeMinor === null
+        ? null
+        : { minor: row.shortOfFreeMinor, currency: row.currency },
     yearly: yearlyOf(baseline, end, row.size, everyDays),
     checkedAt: row.checkedAt,
   }
@@ -317,6 +321,7 @@ export async function saveHunt(
       priceMinor: o.price.minor,
       currency: o.price.currency,
       shippingMinor: o.shipping?.minor ?? null,
+      shortOfFreeMinor: o.shortOfFree?.minor ?? null,
       coupon: o.coupon,
       landedMinor: o.landed.minor,
       size: o.size,

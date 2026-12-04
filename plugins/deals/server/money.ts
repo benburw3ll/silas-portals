@@ -197,6 +197,42 @@ export const landed = (d: OfferDraft): Money => {
   }
 }
 
+/** A store's delivery rules for one find (#1165): only what the profile or the page gave. */
+export interface DeliveryRule {
+  /** The order total from which delivery is free. */
+  min: Money | null
+  /** What delivery costs under it. */
+  fee: Money | null
+  /** A membership the owner holds makes delivery free there, as the find's notes say. */
+  memberFree: boolean
+}
+
+/**
+ * What delivery costs on an order by its store's rules, and how far the order is under the
+ * free-delivery minimum (#1165). At or over the minimum, or free with the owner's membership,
+ * delivery is 0; under it, delivery is the store's fee when known, else what the find said, and
+ * `shortOfFree` says by how much. No minimum: delivery is as the find said, unknown when it said
+ * nothing. Amounts in another currency than the order's are not used.
+ */
+export const deliveryFor = (
+  order: Money,
+  shipping: Money | null,
+  rule: DeliveryRule,
+): { shipping: Money | null; shortOfFree: Money | null } => {
+  const free = { minor: 0, currency: order.currency }
+  if (rule.memberFree) return { shipping: free, shortOfFree: null }
+  // The find says delivery is free (a promotion, say): no minimum to reach.
+  if (shipping?.minor === 0) return { shipping, shortOfFree: null }
+  const min = rule.min?.currency === order.currency ? rule.min : null
+  if (min === null) return { shipping, shortOfFree: null }
+  if (order.minor >= min.minor) return { shipping: free, shortOfFree: null }
+  const fee = rule.fee?.currency === order.currency ? rule.fee : null
+  return {
+    shipping: fee ?? shipping,
+    shortOfFree: { minor: min.minor - order.minor, currency: order.currency },
+  }
+}
+
 /** An offer's fields that the stack, the profile and the page check fill (#1165, #1187). */
 export type OfferExtras = Pick<
   Offer,
@@ -356,6 +392,7 @@ export const rankOffers = (
       confidence: Math.min(100, Math.max(0, Math.round(d.confidence))),
       seenAt,
       ...plainExtras(d.price, d.shipping),
+      shortOfFree: d.shortOfFree ?? null,
       yearly: yearlyOf(baseline, end, d.size, everyDays),
       checkedAt: d.checkedAt ?? null,
     }
@@ -367,11 +404,13 @@ export const rankOffers = (
       if (o.savingsPct !== null) return o.savingsPct > 0 ? 0 : o.savingsPct < 0 ? 3 : 1
       return o.landed.currency === base.currency ? 1 : 2
     }
-    return offers.sort(
-      (a, b) =>
-        group(a) - group(b) ||
-        (a.savingsPct !== null && b.savingsPct !== null ? b.savingsPct - a.savingsPct : 0) ||
-        byQuality(a, b),
+    return knownFirst(
+      offers.sort(
+        (a, b) =>
+          group(a) - group(b) ||
+          (a.savingsPct !== null && b.savingsPct !== null ? b.savingsPct - a.savingsPct : 0) ||
+          byQuality(a, b),
+      ),
     )
   }
 
@@ -386,12 +425,50 @@ export const rankOffers = (
   let lead: string | null = null
   for (const [k, n] of tally) if (lead === null || n > (tally.get(lead) ?? 0)) lead = k
   const priced = (o: Offer): boolean => lead !== null && keyOf(o) === lead
-  return offers.sort(
-    (a, b) =>
-      Number(priced(b)) - Number(priced(a)) ||
-      (priced(a) && priced(b) ? (a.unitPrice?.minor ?? 0) - (b.unitPrice?.minor ?? 0) : 0) ||
-      byQuality(a, b),
+  return knownFirst(
+    offers.sort(
+      (a, b) =>
+        Number(priced(b)) - Number(priced(a)) ||
+        (priced(a) && priced(b) ? (a.unitPrice?.minor ?? 0) - (b.unitPrice?.minor ?? 0) : 0) ||
+        byQuality(a, b),
+    ),
   )
+}
+
+/** How much cheaper than a known total an offer with unknown fees must be to rank above it. */
+export const UNKNOWN_FEES_MARGIN = 0.03
+
+/** What two offers are compared on: the price per unit, else the pack's landed price and size. */
+const yardstick = (o: Offer): { key: string; value: number } =>
+  o.unitPrice === null
+    ? {
+        key: `${o.landed.currency}/pack:${(o.size ?? '').trim().toLowerCase()}`,
+        value: o.landed.minor,
+      }
+    : { key: `${o.unitPrice.currency}/${o.unitPrice.per}`, value: o.unitPrice.minor }
+
+/**
+ * The ranking with one guard (#1165): an offer whose delivery or fees are unknown never ranks
+ * above one with a known total that it doesn't beat by more than UNKNOWN_FEES_MARGIN, like for
+ * like. Each such offer moves to just after the last known total it doesn't clearly beat; the
+ * rest keep their order.
+ */
+const knownFirst = (ranked: Offer[]): Offer[] => {
+  const out = [...ranked]
+  for (let i = out.length - 1; i >= 0; i--) {
+    const o = out[i]
+    if (o === undefined || o.landedKnown) continue
+    const mine = yardstick(o)
+    let to = i
+    for (let j = i + 1; j < out.length; j++) {
+      const k = out[j]
+      if (k?.landedKnown !== true) continue
+      const theirs = yardstick(k)
+      if (theirs.key === mine.key && mine.value >= theirs.value * (1 - UNKNOWN_FEES_MARGIN)) to = j
+    }
+    if (to > i) out.splice(to, 0, ...out.splice(i, 1))
+  }
+  return out
 }
 
 /**

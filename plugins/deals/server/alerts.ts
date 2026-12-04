@@ -25,11 +25,20 @@ const storeLink = ({ store, url }: Offer): string =>
     ? `**${store}**`
     : `**[${store.replace(/[[\]\n]/g, ' ').trim()}](${url.replace(/\(/g, '%28').replace(/\)/g, '%29')})**`
 
-/** One offer as a plain line: the store as a link, landed price, savings, the coupon. */
+/**
+ * One offer as a plain line: the store as a link, its total (or "fees unknown" beside the price
+ * when delivery or fees are unknown, never as a total: #1165), how far it is under a free-delivery
+ * minimum, savings, the coupon.
+ */
 export function offerLine(o: Offer): string {
   const parts = [storeLink(o), formatMoney(o.landed)]
-  if (o.savingsPct !== null && o.savingsPct > 0)
-    parts.push(`${String(Math.round(o.savingsPct))}% less`)
+  if (!o.landedKnown) parts.push('fees unknown')
+  if (o.shortOfFree !== null) {
+    parts.push(`${formatMoney(o.shortOfFree)} under the free-delivery minimum`)
+  }
+  if (o.savingsPct !== null && o.savingsPct > 0) {
+    parts.push(`${String(Math.round(o.savingsPct))}% less${o.landedKnown ? '' : ' before fees'}`)
+  }
   // "with" only when the price has it taken off (#1186); else it is a coupon to look at.
   if (o.coupon !== null) {
     const used = o.landed.minor < o.price.minor + (o.shipping?.minor ?? 0)
