@@ -3,5 +3,9 @@
   {"query":"Can we make a widget thats exactly for that, it saves every picture and i can look at a gallery","should_trigger":true},
   {"query":"I also want a find this item cheaper portal","should_trigger":true},
   {"query":"add a nudge to the weight portal","should_trigger":true},
-  {"query":"do the planning for a github runners widget but dont build yet","should_trigger":false}
+  {"query":"do the planning for a github runners widget but dont build yet","should_trigger":false},
+  {"query":"i want a way in our photos widget to pick which album it shows","should_trigger":true},
+  {"query":"i need a way for the meals portal to add a saved meal in one tap","should_trigger":true},
+  {"query":"put a goal in too as a feature, from start to deployed on the mini widget","should_trigger":true},
+  {"query":"the text on the lights widget is too small and the colour is off","should_trigger":false}
 ]
