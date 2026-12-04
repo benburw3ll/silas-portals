@@ -1,5 +1,6 @@
-// Deals's widget: ask for something cheaper, watch the hunts come back, and keep an eye on what
-// the owner buys. Colour means state: a saving reads green, waiting or unsure amber, failed red;
+// Deals's widget: ask for something cheaper, watch the hunts come back, keep an eye on what the
+// owner buys, and see and change where they shop. Colour means state: a saving reads green,
+// waiting or unsure amber, failed red;
 // the rest stays plain. A hunt runs in core's job, so Find only queues it: the hunt list fills in
 // as deals.updated arrives. In the grown console (#468, ADR-0069) the cards sit side by side; in
 // the pane, one under another, and no long name makes the body wider than the pane (#1270).
@@ -33,6 +34,7 @@ import {
 import { manifest } from '../manifest.ts'
 import { dayKey, mainUnit, money, parsePaid, pct, shortDay, usd } from './format.ts'
 import { HuntRow } from './hunt.tsx'
+import { ShoppingCard } from './shopping.tsx'
 import {
   between,
   chips,
@@ -131,6 +133,7 @@ export default function DealsWidget() {
     </Card>
   )
   const itemsCard = <ItemsCard timeZone={timeZone} />
+  const shopCard = <ShoppingCard />
 
   return (
     <WidgetFrame
@@ -162,6 +165,7 @@ export default function DealsWidget() {
           <div style={{ minWidth: 0 }}>
             {findCard}
             {itemsCard}
+            {shopCard}
           </div>
           <div style={{ minWidth: 0 }}>{huntsCard}</div>
         </div>
@@ -170,6 +174,7 @@ export default function DealsWidget() {
           {findCard}
           {huntsCard}
           {itemsCard}
+          {shopCard}
         </div>
       )}
     </WidgetFrame>

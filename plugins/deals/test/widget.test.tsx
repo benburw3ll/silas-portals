@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-// Deals's widget against a MockCore: a done hunt's best find, the Find form, and the page layout.
-// Synthetic data only.
+// Deals's widget against a MockCore: a hunt's answer and its one button, the offer card's total and
+// stack, the shopping profile, the Find form, and the page layout. Synthetic data only.
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
 import { WidgetPageContext, type WidgetPage } from '@silas/ui'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createElement } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
@@ -13,10 +13,12 @@ import {
   items,
   overview,
   results,
+  shopping,
   watch,
   type Discount,
   type Hunt,
   type Offer,
+  type Shopping,
 } from '../contract.ts'
 import { money } from '../ui/format.ts'
 import Widget from '../ui/index.tsx'
@@ -113,7 +115,19 @@ function mockCore(recent: Hunt[]) {
     budget: { todayUsd: 0.04, leftUsd: 0.46, quickHuntsLeft: 9, ...BUDGET_PLANS },
   }))
   core.handle(items, () => ({ items: [] }))
+  core.handle(shopping, () => ({ shopping: EMPTY_PROFILE, note: '' }))
   return core
+}
+
+const EMPTY_PROFILE: Shopping = {
+  stores: [],
+  memberships: [],
+  pickup: false,
+  area: null,
+  wishes: [],
+  cashback: [],
+  cards: [],
+  saleWeeks: [],
 }
 
 describe("Deals's widget", () => {
@@ -356,6 +370,96 @@ describe("Deals's widget", () => {
       `Beaten by your find: ${money(usd(899))} at Store A with a clip coupon`,
     ])
     expect(screen.queryByRole('link', { name: 'Open Example Grocer' })).toBeNull()
+  })
+
+  it('shows the shopping profile and changes it through deals.shopping (#1161)', async () => {
+    const profile: Shopping = {
+      stores: [
+        {
+          name: 'Store A',
+          shops: true,
+          ordered: true,
+          freeDeliveryMin: usd(3500),
+          delivery: usd(599),
+          pickup: false,
+          right: 2,
+          wrong: 0,
+          beaten: 1,
+        },
+      ],
+      memberships: ['Example Club'],
+      pickup: false,
+      area: null,
+      wishes: ['always check coupons'],
+      cashback: [],
+      cards: [],
+      saleWeeks: [{ name: 'Example Sale', from: '2026-07-08', to: '2026-07-11' }],
+    }
+    const core = mockCore([])
+    core.handle(shopping, (input) => {
+      for (const name of input.add?.stores ?? []) {
+        profile.stores.push({
+          name,
+          shops: true,
+          ordered: false,
+          freeDeliveryMin: null,
+          delivery: null,
+          pickup: false,
+          right: 0,
+          wrong: 0,
+          beaten: 0,
+        })
+      }
+      const gone = input.remove?.memberships ?? []
+      profile.memberships = profile.memberships.filter((m) => !gone.includes(m))
+      return { shopping: profile, note: input.add === undefined ? '' : 'Added Store B.' }
+    })
+    show(core)
+    const card = await screen.findByRole('region', { name: 'Where I shop' })
+    const a = await within(card).findByText('Store A')
+    const row = a.closest('li')
+    if (row === null) throw new Error('no store row')
+    expect(row.textContent).toContain(`free delivery from ${money(usd(3500))}`)
+    expect(row.querySelector('[data-record]')?.textContent).toBe('2 right · 1 beaten by your finds')
+    expect(within(card).getByText('Example Club')).toBeTruthy()
+    expect(within(card).getByText('always check coupons')).toBeTruthy()
+    expect(within(card).getByText('Example Sale')).toBeTruthy()
+
+    fireEvent.change(within(card).getByRole('textbox', { name: 'Add a store you shop at' }), {
+      target: { value: 'Store B' },
+    })
+    fireEvent.submit(within(card).getByRole('form', { name: 'Add a store you shop at' }))
+    await within(card).findByText('Store B')
+    expect(within(card).getByRole('status').textContent).toBe('Added Store B.')
+    fireEvent.click(within(card).getByRole('button', { name: 'Remove Example Club' }))
+    await waitFor(() => {
+      expect(within(card).queryByText('Example Club')).toBeNull()
+    })
+    fireEvent.click(within(card).getByRole('switch', { name: 'Pickup is fine' }))
+    await waitFor(() => {
+      expect(writes()).toHaveLength(3)
+    })
+    fireEvent.click(within(card).getByRole('button', { name: 'Change Store A' }))
+    fireEvent.change(within(card).getByRole('textbox', { name: 'Free delivery from' }), {
+      target: { value: '49' },
+    })
+    fireEvent.submit(within(card).getByRole('form', { name: 'Delivery at Store A' }))
+    await waitFor(() => {
+      expect(writes()).toEqual([
+        { add: { stores: ['Store B'] } },
+        { remove: { memberships: ['Example Club'] } },
+        { pickup: true },
+        { store: { name: 'Store A', freeDeliveryMin: 49, delivery: 5.99, currency: 'USD' } },
+      ])
+    })
+
+    /** What the card asked to change, without its reads. */
+    function writes() {
+      return core.calls
+        .filter((c) => c.action === 'deals.shopping')
+        .map((c) => c.input)
+        .filter((i) => typeof i === 'object' && i !== null && Object.keys(i).length > 0)
+    }
   })
 
   it('takes the full width and sets its cards side by side on the page', async () => {
