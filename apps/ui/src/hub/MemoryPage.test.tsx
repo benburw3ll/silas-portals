@@ -11,6 +11,8 @@ import type { MemoryFact } from './memoryApi.ts'
 import { aboutMePieces, MemoryPage } from './MemoryPage.tsx'
 
 const AT = '2030-01-01T00:00:00.000Z'
+/** The export's instant: late on the screen's own 1 January, whatever its zone. */
+const EXPORTED_AT = new Date(2030, 0, 1, 23, 30).toISOString()
 const id = (n: number) => `0190a000-0000-7000-8000-${String(n).padStart(12, '0')}`
 
 const fact = (over: Partial<MemoryFact>): MemoryFact => ({
@@ -86,7 +88,7 @@ function fakeCore(opts: Opts = {}) {
       return Promise.resolve(json({ fact: made }, 201))
     }
     if (path === '/v1/memory/export') {
-      return Promise.resolve(json({ exportedAt: AT, count: facts.length, facts }))
+      return Promise.resolve(json({ exportedAt: EXPORTED_AT, count: facts.length, facts }))
     }
     if (path === '/v1/memory/forget-all' && method === 'POST') {
       const n = facts.length
