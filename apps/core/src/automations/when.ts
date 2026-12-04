@@ -13,6 +13,16 @@ export interface Latest {
   at: number
 }
 
+/** A condition that asks a portal about now (ADR-0088): the engine asks, this file only compares. */
+export type CheckCondition = Extract<AutomationCondition, { check: string }>
+export const isCheck = (c: AutomationCondition): c is CheckCondition => 'check' in c
+
+/** What a portal answered a check, or why there is no answer, in the owner's words. */
+export type CheckAnswer = { ok: true; output: unknown } | { ok: false; why: string }
+
+/** A check nobody asked: there is nothing to compare, so it is false. */
+export const CHECK_NOT_ASKED = 'its portal was not asked'
+
 export interface Situation {
   now: Date
   timeZone: string
@@ -21,6 +31,8 @@ export interface Situation {
   /** The trigger event's payload; none for a time trigger. */
   payload?: unknown
   latest: (topic: string) => Latest | undefined
+  /** What each check was answered (ADR-0088); a check with no entry reads false. */
+  answers?: ReadonlyMap<CheckCondition, CheckAnswer>
 }
 
 const CRON_DAYS: Record<string, number> = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 }
@@ -132,7 +144,22 @@ export interface Reading {
 /** A condition's event that hasn't come: no trigger payload, or no latest of its topic. */
 export const NO_EVENT_YET = 'no such event yet'
 
+/**
+ * A check's answer compared (ADR-0088). No answer, a refused one, or nothing at its path is false.
+ */
+export function readCheck(
+  c: CheckCondition,
+  answer: CheckAnswer | undefined,
+  values: Record<string, unknown>,
+): Reading {
+  if (answer === undefined) return { holds: false, why: CHECK_NOT_ASKED }
+  if (!answer.ok) return { holds: false, why: answer.why }
+  const value = at(answer.output, c.path)
+  return { holds: compare(c.op, value, resolve(c.value, values)), value }
+}
+
 export function readCondition(c: AutomationCondition, s: Situation): Reading {
+  if (isCheck(c)) return readCheck(c, s.answers?.get(c), s.values)
   if ('payload' in c) {
     if (s.payload === undefined) return { holds: false, why: NO_EVENT_YET }
     const value = at(s.payload, c.payload)
@@ -180,6 +207,9 @@ export const matchHolds = (
   values: Record<string, unknown>,
 ): boolean => compare(m.op, at(payload, m.path), resolve(m.value, values))
 
-/** Whether every condition holds now. */
+/**
+ * Whether every condition that can be read here holds now. A check is left out: the engine asks
+ * its portal afterwards, once the limits pass, and reads the answer with `readCondition`.
+ */
 export const conditionsHold = (spec: AutomationSpec, s: Situation): boolean =>
-  spec.conditions.every((c) => readCondition(c, s).holds)
+  spec.conditions.every((c) => isCheck(c) || readCondition(c, s).holds)

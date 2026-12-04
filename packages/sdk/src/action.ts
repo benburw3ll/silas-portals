@@ -155,12 +155,15 @@ export function checkProblem(def: {
   }
   const fields = Object.entries(props as Record<string, Record<string, unknown>>)
   if (fields.length === 0) return 'its output needs at least one field'
+  // A nullable field's type is a list (`["number", "null"]`); a text only as an enum or a constant.
+  const plain = (t: unknown, f: Record<string, unknown>): boolean =>
+    t === 'boolean' ||
+    t === 'number' ||
+    t === 'integer' ||
+    t === 'null' ||
+    (t === 'string' && (Array.isArray(f.enum) || f.const !== undefined))
   const flat = (f: Record<string, unknown>): boolean =>
-    f.type === 'boolean' ||
-    f.type === 'number' ||
-    f.type === 'integer' ||
-    f.type === 'null' ||
-    (f.type === 'string' && (Array.isArray(f.enum) || f.const !== undefined))
+    (Array.isArray(f.type) ? (f.type as unknown[]) : [f.type]).every((t) => plain(t, f))
   for (const [name, f] of fields) {
     const kinds = Array.isArray(f.anyOf) ? (f.anyOf as Record<string, unknown>[]) : [f]
     if (!kinds.every(flat)) return `its output's "${name}" must be a boolean, a number or an enum`

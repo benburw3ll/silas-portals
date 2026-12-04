@@ -128,7 +128,18 @@ function trigger(spec: AutomationSpec, targets: Targets): string {
   return `When "${alert}" is answered${t.answer.button === undefined ? '' : ` with "${t.answer.button}"`}`
 }
 
-function condition(c: AutomationCondition, spec: AutomationSpec): string {
+function condition(c: AutomationCondition, spec: AutomationSpec, targets: Targets): string {
+  // A check (ADR-0088): its portal's read by its label, the params it asks with, and what it
+  // must say. A yes-or-no answer reads as the field alone: "today's weigh-in says not logged".
+  if ('check' in c) {
+    const name = actionName(c.check, targets.action(c.check)?.contract.label)
+    const params = paramLabels(c.input, spec)
+    const yesNo = typeof c.value === 'boolean' && (c.op === 'eq' || c.op === 'ne')
+    const says = yesNo
+      ? `${(c.op === 'eq') === c.value ? '' : 'not '}${fieldWords(c.path)}`
+      : `${fieldWords(c.path)} ${OPS[c.op]} ${shown(c.value, spec)}`
+    return `${name}${params.length === 0 ? '' : ` (${params.join(', ')})`} says ${says}`
+  }
   if ('payload' in c) return `${fieldWords(c.payload)} ${OPS[c.op]} ${shown(c.value, spec)}`
   if ('latest' in c) {
     const latest = `${fieldWords(c.path)} in the latest "${nameWords(c.latest)}"`
@@ -161,7 +172,7 @@ function paramLabels(input: unknown, spec: AutomationSpec): string[] {
  * description a contract doesn't have falls back to the name as words.
  */
 export function summarize(spec: AutomationSpec, targets: Targets): string {
-  const conditions = spec.conditions.map((c) => condition(c, spec))
+  const conditions = spec.conditions.map((c) => condition(c, spec, targets))
   // Each action joins with ", then", but the one after a wait, whose words already say when.
   let actions = ''
   let afterWait = false
@@ -339,6 +350,23 @@ export function partLines(spec: AutomationSpec, targets: Targets, known: PartVal
 
   const conditions = spec.conditions.map((c): Part => {
     const exact = exactCondition(c)
+    // A check (ADR-0088): what it asks with, each value shown, and what the answer must say.
+    if ('check' in c) {
+      const name = actionName(c.check, targets.action(c.check)?.contract.label)
+      const fields: string[] = []
+      const held: string[] = []
+      for (const [field, v] of Object.entries(c.input)) {
+        const shownValue = value(v)
+        held.push(...shownValue.held)
+        if (shownValue.text !== '') fields.push(`${fieldWords(field)} ${shownValue.text}`)
+      }
+      const cmp = compare(c.path, c.op, c.value)
+      return {
+        words: `${name}${fields.length === 0 ? '' : ` (${fields.join(' · ')})`} says ${cmp.words}`,
+        held: [...held, ...cmp.held],
+        exact,
+      }
+    }
     if ('payload' in c) return { ...compare(c.payload, c.op, c.value), exact }
     if ('latest' in c) {
       const cmp = compare(c.path, c.op, c.value)

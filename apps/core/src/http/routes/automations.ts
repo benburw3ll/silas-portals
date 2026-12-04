@@ -72,8 +72,9 @@ export function automationRoutes(engine: AutomationEngine): Hono<{ Variables: Au
 
   r.get('/', async (c) => c.json({ automations: await engine.list() }))
 
-  // The dry run (#158): what would happen if the trigger came now. It calls, sends and stores
-  // nothing; what it answers is for the admin and is never logged.
+  // The dry run (#158): what would happen if the trigger came now. It changes, sends and stores
+  // nothing; what it answers is for the admin and is never logged. The admin's own screen, so it
+  // asks a spec's checks (ADR-0088) and shows their readings.
   r.post('/dry-run', async (c) => {
     const parsed = DryRunSpec.safeParse(await body(c))
     if (!parsed.success) return c.json({ error: 'invalid_input', issues: parsed.error.issues }, 400)
@@ -81,6 +82,7 @@ export function automationRoutes(engine: AutomationEngine): Hono<{ Variables: Au
     try {
       return c.json(
         await engine.dryRun({
+          ask: true,
           spec,
           ...(params === undefined ? {} : { params }),
           ...(payload === undefined ? {} : { payload }),
@@ -99,6 +101,7 @@ export function automationRoutes(engine: AutomationEngine): Hono<{ Variables: Au
     try {
       return c.json(
         await engine.dryRun({
+          ask: true,
           id: c.req.param('id'),
           ...(payload === undefined ? {} : { payload }),
         }),

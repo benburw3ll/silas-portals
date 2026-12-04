@@ -72,6 +72,7 @@ import {
   keptParams,
   loopWarnings,
   refusedAction,
+  refusedCheck,
   specProblems,
   type Targets,
 } from './checks.ts'
@@ -92,16 +93,40 @@ import { sunTimesOn } from './sun.ts'
 import { availability, summarize, type Availability } from './summary.ts'
 import {
   conditionsHold,
+  isCheck,
   matchHolds,
   nextTime,
   NO_EVENT_YET,
+  readCheck,
   readCondition,
+  type CheckAnswer,
+  type CheckCondition,
   type Latest,
   type Situation,
 } from './when.ts'
 
 /** The most actions all automations together may run in a minute (#158): not in any spec. */
 export const MAX_CALLS_PER_MINUTE = 30
+/** How long a portal has to answer a check (ADR-0088); past it the check is false. */
+export const CHECK_TIMEOUT_MS = 2_000
+/** How often in a minute one automation may ask its checks (ADR-0088): not in any spec. */
+export const MAX_CHECK_ROUNDS_PER_MINUTE = 12
+/** The caller a dry run asks an unsaved spec's checks as: no automation has this id. */
+const DRY_RUN_CALLER = 'core.dryRun'
+/** A check read for a time trigger's dry run: its portal answers for now, not for that time. */
+export const CHECK_AS_OF_NOW = 'as its portal answers now'
+
+/** Why a check has no answer, by the host's error, in the owner's words; the rest couldn't answer. */
+const CHECK_WHY: Readonly<Record<string, string>> = {
+  unknown_action: 'no such check runs here',
+  portal_off: 'its portal is off',
+  not_allowed: "the owner's settings refuse it",
+  needs_ok: "the owner's settings refuse it",
+  invalid_input: "its input doesn't fit",
+  timeout: 'its portal took too long',
+  aborted: 'its portal took too long',
+  not_here: 'no core is running here to ask it',
+}
 /** Loop stops in an hour that switch an automation off (#158). */
 export const LOOP_STRIKES = 3
 
@@ -246,7 +271,11 @@ export interface DryRun {
     /** A wait (ADR-0068): its minutes, and the topic it waits for and what that event does. */
     | { at: string; wait: { minutes: number; until?: string; onEvent?: 'continue' | 'stop' } }
   )[]
-  verdict: { fires: boolean; reason?: string; warnings: string[] }
+  /**
+   * `checks: 'unasked'` when the spec has checks (ADR-0088) and no portal was asked: `fires` and
+   * `reason` then say what everything else allows, and each check reads false, not asked.
+   */
+  verdict: { fires: boolean; reason?: string; checks?: 'unasked'; warnings: string[] }
 }
 
 /**
@@ -423,6 +452,9 @@ export class AutomationEngine {
   #calls: number[] = []
   #globalWarnAt = -Infinity
   #globalSkipped = 0
+  /** When each automation asked its checks in the last minute (epoch ms, ADR-0088). */
+  readonly #asked = new Map<string, number[]>()
+  #askWarnAt = -Infinity
   /** The run parked at a wait, per automation id (ADR-0068): at most one each. */
   readonly #parked = new Map<string, Parked>()
   #putOffWarnAt = -Infinity
@@ -647,6 +679,7 @@ export class AutomationEngine {
     }
     this.#live = live
     for (const id of this.#covered.keys()) if (!live.has(id)) this.#covered.delete(id)
+    for (const id of this.#asked.keys()) if (!live.has(id)) this.#asked.delete(id)
     for (const [id, { row }] of live) {
       if (this.#covered.has(id)) continue
       // At start, a time trigger counts from its last run, so a time due in the two minutes
@@ -885,31 +918,80 @@ export class AutomationEngine {
       this.#skip(id, 'running', now)
       return
     }
-    const limits = this.#limits(live.spec, now, this.#recentRuns(id, now), live.row.lastFiredAt)
-    if (limits.cooldownLeftSeconds > 0) {
-      this.#skip(id, 'cooldown', now)
+    const at = { trigger, topic: event?.topic ?? null }
+    const checks = live.spec.conditions.filter(isCheck)
+    if (checks.length === 0) {
+      this.#begin(live, now, cause, at)
       return
     }
-    if (limits.runsThisHour >= limits.maxRunsPerHour) {
-      this.#skip(id, 'hourly', now)
+    // Checks come last (ADR-0088): a portal is asked only for a trigger that would run otherwise,
+    // and by one automation only so often. Asking takes a moment, so the automation counts as
+    // running meanwhile, and the limits are read again before its run starts.
+    const limited = this.#limited(live, now)
+    if (limited !== null) {
+      this.#skip(id, limited, now)
       return
     }
-    // Only the actions before the first wait run now; the rest count when they run (ADR-0068).
-    const n = stretch(live.spec, 0)
-    if (limits.callsThisMinute + n > MAX_CALLS_PER_MINUTE) {
-      this.#globalSkipped++
-      if (now.getTime() - this.#globalWarnAt >= MINUTE_MS) {
-        this.#globalWarnAt = now.getTime()
+    let asked = this.#asked.get(id)
+    if (asked === undefined) {
+      asked = []
+      this.#asked.set(id, asked)
+    }
+    if (within(asked, now, MINUTE_MS).length >= MAX_CHECK_ROUNDS_PER_MINUTE) {
+      if (now.getTime() - this.#askWarnAt >= MINUTE_MS) {
+        this.#askWarnAt = now.getTime()
         this.#log.warn(
-          { skipped: this.#globalSkipped, max: MAX_CALLS_PER_MINUTE },
-          'automations over their limit of actions a minute; runs skipped',
+          { automation: id, max: MAX_CHECK_ROUNDS_PER_MINUTE },
+          'an automation asked its checks too often in a minute; triggers skipped',
         )
-        this.#globalSkipped = 0
       }
-      this.#skip(id, 'global', now)
+      // Not asked, so not known to hold: false, like any other doubt.
+      this.#skip(id, 'condition', now)
+      return
+    }
+    asked.push(now.getTime())
+    this.#running.add(id)
+    this.#track(this.#askThenBegin(live, checks, now, cause, at), id)
+  }
+
+  /**
+   * The limit a run starting at `now` would pass (#158), or null: its cooldown, its hour, or all
+   * automations' minute. Reserves nothing.
+   */
+  #limited(live: Live, now: Date): SkipReason | null {
+    const { id } = live.row
+    const limits = this.#limits(live.spec, now, this.#recentRuns(id, now), live.row.lastFiredAt)
+    if (limits.cooldownLeftSeconds > 0) return 'cooldown'
+    if (limits.runsThisHour >= limits.maxRunsPerHour) return 'hourly'
+    // Only the actions before the first wait run now; the rest count when they run (ADR-0068).
+    if (limits.callsThisMinute + stretch(live.spec, 0) <= MAX_CALLS_PER_MINUTE) return null
+    this.#globalSkipped++
+    if (now.getTime() - this.#globalWarnAt >= MINUTE_MS) {
+      this.#globalWarnAt = now.getTime()
+      this.#log.warn(
+        { skipped: this.#globalSkipped, max: MAX_CALLS_PER_MINUTE },
+        'automations over their limit of actions a minute; runs skipped',
+      )
+      this.#globalSkipped = 0
+    }
+    return 'global'
+  }
+
+  /** Starts the run of a trigger whose conditions hold, unless a limit skips it (#158). */
+  #begin(
+    live: Live,
+    now: Date,
+    cause: Cause,
+    at: { trigger: TriggerKind; topic: string | null },
+  ): void {
+    const { id } = live.row
+    const limited = this.#limited(live, now)
+    if (limited !== null) {
+      this.#skip(id, limited, now)
       return
     }
     // Reserved before the run starts, so runs that start together can't pass the limits.
+    const n = stretch(live.spec, 0)
     within(this.#calls, now, MINUTE_MS)
     this.#recentRuns(id, now).push(now.getTime())
     for (let i = 0; i < n; i++) this.#calls.push(now.getTime())
@@ -921,13 +1003,80 @@ export class AutomationEngine {
       this.#follow()
     }
     this.#track(
-      this.#run(live, now, cause, { trigger, topic: event?.topic ?? null }, replaced).finally(
-        () => {
-          this.#running.delete(id)
-        },
-      ),
+      this.#run(live, now, cause, at, replaced).finally(() => {
+        this.#running.delete(id)
+      }),
       id,
     )
+  }
+
+  /**
+   * Asks a trigger's checks (ADR-0088), then starts its run when every one holds. A false check
+   * is a skip like any false condition: no run, no run-log row, no cooldown used, and a parked
+   * run left as it is. Never throws.
+   */
+  async #askThenBegin(
+    live: Live,
+    checks: readonly CheckCondition[],
+    now: Date,
+    cause: Cause,
+    at: { trigger: TriggerKind; topic: string | null },
+  ): Promise<void> {
+    const { id } = live.row
+    const holds = await this.#checksHold(live, checks, cause).finally(() => {
+      this.#running.delete(id)
+    })
+    if (this.#stop.signal.aborted) return
+    if (!holds) {
+      this.#skip(id, 'condition', now)
+      return
+    }
+    // Switched off, removed or changed while its portal answered: the answer was for another rule.
+    const current = this.#live.get(id)
+    if (current === undefined || shapeOf(current.row) !== shapeOf(live.row)) return
+    this.#begin(current, now, cause, at)
+  }
+
+  /** Whether every check holds, asked in the spec's order; the first false one ends the asking. */
+  async #checksHold(live: Live, checks: readonly CheckCondition[], cause: Cause): Promise<boolean> {
+    for (const c of checks) {
+      const answer = await this.#ask(c, live.spec, live.values, live.row.id, cause)
+      if (!readCheck(c, answer, live.values).holds) return false
+    }
+    return true
+  }
+
+  /**
+   * Asks one check's portal about now (ADR-0088), as the automation's own read: its `may` applies,
+   * no AI runs under it and it has `CHECK_TIMEOUT_MS`. Whatever goes wrong is no answer, with the
+   * reason in words. Logs hold the automation, the action and the outcome, never an input or an
+   * answer.
+   */
+  async #ask(
+    c: CheckCondition,
+    spec: Spec,
+    values: Record<string, unknown>,
+    id: string,
+    cause: Cause,
+  ): Promise<CheckAnswer> {
+    // Checked again here, so a row changed by hand can't ask what a save refuses: a write least.
+    if (refusedCheck(this.#registry.action(c.check), c.check) !== null) {
+      this.#log.warn({ automation: id, check: c.check }, 'automation check refused; it reads false')
+      return { ok: false, why: "it isn't a check here" }
+    }
+    const input = fillInput(c.input, spec, values)
+    if (input === null) return { ok: false, why: 'a param has no value' }
+    const result = await this.#host.call(c.check, input, {
+      caller: { kind: 'automation', id },
+      cause,
+      signal: AbortSignal.any([this.#stop.signal, AbortSignal.timeout(CHECK_TIMEOUT_MS)]),
+    })
+    if (result.ok) return { ok: true, output: result.output }
+    this.#log.debug(
+      { automation: id, check: c.check, error: result.error },
+      'automation check had no answer; it reads false',
+    )
+    return { ok: false, why: CHECK_WHY[result.error] ?? "its portal couldn't answer" }
   }
 
   /**
@@ -1457,14 +1606,20 @@ export class AutomationEngine {
 
   /**
    * What would happen if the automation's trigger came now (#158), with the same readings and
-   * checks a run makes, and nothing called, sent, logged or stored. An event trigger looks at
-   * `payload` when given, else the topic's latest; a time trigger at its next time.
+   * checks a run makes, and nothing changed, sent, logged or stored. An event trigger looks at
+   * `payload` when given, else the topic's latest; a time trigger at its next time. A check's
+   * portal is asked (ADR-0088): a read, which answers for now whatever time the trigger looks at.
    */
   async dryRun(input: {
     id?: string
     spec?: unknown
     params?: Record<string, unknown>
     payload?: unknown
+    /**
+     * Ask each check's portal (ADR-0088). Only the admin's own screens do: a check's reading, and
+     * so the verdict, tells what its portal knows. Silas's and a portal body's previews never do.
+     */
+    ask?: boolean
   }): Promise<DryRun> {
     let row: AutomationRow | undefined
     let spec: Spec
@@ -1534,6 +1689,21 @@ export class AutomationEngine {
         at = next
       }
     }
+    // With `ask`, each check's portal is asked as a run would (ADR-0088): a read, as this
+    // automation. All of them, so the admin sees every reading; a spec that can't run here asks
+    // nothing. Without it no portal is asked, and the verdict says what the rest allows.
+    const checks = spec.conditions.filter(isCheck)
+    const unasked = checks.length > 0 && input.ask !== true
+    const told = new Map<CheckCondition, CheckAnswer>()
+    if (!unasked && problems.length === 0) {
+      const cause = freshCause('automation')
+      const caller = row?.id ?? DRY_RUN_CALLER
+      await Promise.all(
+        checks.map(async (c) => {
+          told.set(c, await this.#ask(c, spec, values, caller, cause))
+        }),
+      )
+    }
     const situation: Situation = {
       now: at,
       timeZone,
@@ -1541,11 +1711,19 @@ export class AutomationEngine {
       values,
       ...(payload === undefined ? {} : { payload }),
       latest: latestOf,
+      answers: told,
     }
-    const conditions = spec.conditions.map((c, i) => ({
-      at: `conditions.${String(i)}`,
-      ...readCondition(c, situation),
-    }))
+    const timed = !('event' in t || 'answer' in t)
+    const conditions = spec.conditions.map((c, i) => {
+      const reading = readCondition(c, situation)
+      // A time trigger is looked at its next time, but a portal can only answer for now.
+      const asOfNow = timed && isCheck(c) && !reading.holds && reading.why === undefined
+      return {
+        at: `conditions.${String(i)}`,
+        ...reading,
+        ...(asOfNow ? { why: CHECK_AS_OF_NOW } : {}),
+      }
+    })
     // The hour's runs as a run would count them: the engine's, else the run log's (read only).
     let recent: number[] = []
     if (row !== undefined) {
@@ -1597,7 +1775,10 @@ export class AutomationEngine {
     })
     // The verdict names a condition or an action by its number from 1, as the owner counts (#812);
     // each entry's `at` keeps its place in the spec.
-    const falseAt = conditions.findIndex((c) => !c.holds)
+    const falseAt = conditions.findIndex((c, i) => {
+      const asked = spec.conditions[i]
+      return !c.holds && !(unasked && asked !== undefined && isCheck(asked))
+    })
     const why = conditions[falseAt]?.why
     const n = stretch(spec, 0)
     reason ??=
@@ -1633,6 +1814,7 @@ export class AutomationEngine {
       verdict: {
         fires: reason === undefined,
         ...(reason === undefined ? {} : { reason }),
+        ...(unasked ? { checks: 'unasked' as const } : {}),
         warnings: loopWarnings(spec),
       },
     }

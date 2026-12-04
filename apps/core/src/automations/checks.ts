@@ -179,6 +179,18 @@ export function refusedAction(action: ActionImpl | undefined, name: string): str
 }
 
 /**
+ * Why an automation may not ask this action as a check (ADR-0088), or null: it must be one an
+ * automation may call at all, change nothing, and be marked `check` by its portal.
+ */
+export function refusedCheck(action: ActionImpl | undefined, name: string): string | null {
+  const refused = refusedAction(action, name)
+  if (refused !== null || action === undefined) return refused ?? `no action "${name}" runs here`
+  if (action.contract.mutates) return `"${name}" changes something`
+  if (action.contract.check !== true) return `"${name}" isn't a check`
+  return null
+}
+
+/**
  * Every problem with a spec against what runs now, each naming its field. `values` are the
  * params as they apply; a call whose input still misses a param is checked once it has them.
  */
@@ -218,6 +230,27 @@ export function specProblems(
       if (event === undefined) problems.push(`${at}.latest: no event "${c.latest}" runs here`)
       else if (!hasPath(payloadSchema(event), c.path)) {
         problems.push(`${at}.path: "${c.path}" isn't in "${c.latest}"'s payload`)
+      }
+    } else if ('check' in c) {
+      // A check (ADR-0088): a running portal's read marked as one, its input and its answer's field.
+      const action = targets.action(c.check)
+      const refused = refusedCheck(action, c.check)
+      if (refused !== null || action === undefined) {
+        problems.push(`${at}.check: ${refused ?? 'unknown'}`)
+        return
+      }
+      const answer = z.toJSONSchema(action.contract.output, { io: 'output', reused: 'inline' })
+      if (!hasPath(answer, c.path)) {
+        problems.push(`${at}.path: "${c.path}" isn't in "${c.check}"'s answer`)
+      }
+      const input = fillInput(c.input, spec, values)
+      if (input === null) return
+      const parsed = action.contract.input.safeParse(input)
+      if (!parsed.success) {
+        for (const issue of parsed.error.issues) {
+          const field = [`${at}.input`, ...issue.path.map(String)].join('.')
+          problems.push(`${field}: ${issue.message}`)
+        }
       }
     }
   })

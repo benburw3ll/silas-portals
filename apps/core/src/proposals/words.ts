@@ -62,7 +62,16 @@ const OPS: Record<string, string> = {
 }
 
 /** Each condition in full, so the owner sees when it will run. */
-function conditionWords(c: Spec['conditions'][number], values: Values): string {
+function conditionWords(c: Spec['conditions'][number], values: Values, label: ActionLabel): string {
+  // A check (ADR-0088): the portal's read by its label, its input, and what it must say.
+  if ('check' in c) {
+    const input = Object.entries(c.input)
+      .map(([k, v]) => `${fieldWords(k)} ${valueText(v, values)}`)
+      .join(', ')
+    const name = actionName(c.check, label(c.check))
+    const says = `${fieldWords(c.path)} ${OPS[c.op] ?? c.op} ${valueText(c.value, values)}`
+    return `${name}${input === '' ? '' : ` (${input})`} says ${says}`
+  }
   if ('payload' in c) {
     return `${fieldWords(c.payload)} ${OPS[c.op] ?? c.op} ${valueText(c.value, values)}`
   }
@@ -108,7 +117,7 @@ export function specLine(spec: Spec, params: Values = {}, label: ActionLabel = n
     const value = params[name] ?? (def as { default?: unknown }).default
     if (value !== undefined) values[name] = value
   }
-  const conds = spec.conditions.map((c) => conditionWords(c, values))
+  const conds = spec.conditions.map((c) => conditionWords(c, values, label))
   const cond = conds.length === 0 ? '' : `, if ${conds.join(' and ')}`
   const actions = spec.actions.map((a) => actionWords(a, values, label)).join(', ')
   return `When ${triggerWords(spec.trigger, values)}${cond}: ${actions}`
