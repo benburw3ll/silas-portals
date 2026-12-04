@@ -57,6 +57,8 @@ function task(id: string, title: string, over: Partial<Task> = {}): Task {
     minutes: null,
     note: '',
     repeatDays: null,
+    repeatOn: null,
+    choreId: id,
     day: DAY,
     carried: false,
     blockMinutes: 15,

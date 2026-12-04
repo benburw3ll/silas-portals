@@ -507,13 +507,16 @@ async function shrinkTask(ctx: PluginContext, id: string, given?: readonly Split
   const now = ctx.now().getTime()
   const rows: TaskRow[] = steps.slice(0, MAX_SPLIT_STEPS).map((s, i) => {
     const at = new Date(now + i).toISOString()
+    const stepId = randomUUIDv7()
     return {
-      id: randomUUIDv7(),
+      id: stepId,
       title: s.title.trim().slice(0, 120),
       areaId: task.areaId,
       minutes: Math.min(Math.max(Math.round(s.minutes), 1), MAX_BLOCK_MINUTES),
       note: '',
       repeatDays: null,
+      repeatOn: null,
+      choreId: stepId,
       day: task.day,
       roomId: task.roomId,
       status: 'open',

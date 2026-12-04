@@ -21,6 +21,8 @@ export interface RotationTask {
   id: string
   areaId: string | null
   repeatDays: number | null
+  /** The weekdays it repeats on, as stored; a chore too. */
+  repeatOn?: string | null
   /** The owner day it is planned for; null is the Backlog. */
   day: string | null
   status: string
@@ -39,8 +41,10 @@ export const isCarried = (t: Pick<RotationTask, 'status' | 'day'>, today: string
 const areaOf = (t: RotationTask): string => t.areaId ?? ANYWHERE
 
 /** Within one area: a repeat chore first, then the oldest; ties by id. */
+const isChore = (t: RotationTask): boolean => t.repeatDays !== null || (t.repeatOn ?? null) !== null
+
 function byTaskOrder(a: RotationTask, b: RotationTask): number {
-  const chore = Number(b.repeatDays !== null) - Number(a.repeatDays !== null)
+  const chore = Number(isChore(b)) - Number(isChore(a))
   if (chore !== 0) return chore
   if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? -1 : 1
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0

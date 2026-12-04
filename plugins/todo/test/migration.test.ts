@@ -61,7 +61,13 @@ describe('the days migration', () => {
       expect(byId.get('t-stuck')).toMatchObject({ day: null, carried: false, blockMinutes: 25 })
       // Resting until a day: planned for that day, and so is a chore's next time.
       expect(byId.get('t-rest')).toMatchObject({ day: '2026-03-09', carried: false })
-      expect(byId.get('t-chore')).toMatchObject({ day: '2026-03-04', repeatDays: 7 })
+      // A row from before chore ids (#1415) reads its own id as its chore id, with no backfill.
+      expect(byId.get('t-chore')).toMatchObject({
+        day: '2026-03-04',
+        repeatDays: 7,
+        repeatOn: null,
+        choreId: 't-chore',
+      })
       // Only today's list is picked from: the carried task.
       expect(b.next).toEqual(['t-open'])
 

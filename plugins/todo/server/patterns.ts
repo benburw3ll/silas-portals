@@ -47,6 +47,8 @@ interface TaskRow {
   title: string
   areaId: string | null
   repeatDays: number | null
+  /** The weekdays it repeats on, as stored; null unless it does. */
+  repeatOn: string | null
   /** The owner day it is planned for; null is the Backlog. */
   day: string | null
   status: string
@@ -107,6 +109,7 @@ async function load(ctx: PluginContext, span: number): Promise<Data> {
         title: tasks.title,
         areaId: tasks.areaId,
         repeatDays: tasks.repeatDays,
+        repeatOn: tasks.repeatOn,
         day: tasks.day,
         status: tasks.status,
         createdAt: tasks.createdAt,
@@ -214,7 +217,7 @@ function repeats(data: Data): Finding[] {
   }
   const found: { f: Finding; last: string }[] = []
   for (const group of groups.values()) {
-    if (group.some((t) => t.repeatDays !== null)) continue
+    if (group.some((t) => t.repeatDays !== null || t.repeatOn !== null)) continue
     const done = group
       .filter((t) => t.status === 'done' && t.doneDay !== null)
       .sort((a, b) => (a.doneAt ?? '').localeCompare(b.doneAt ?? ''))

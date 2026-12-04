@@ -17,6 +17,8 @@ const SHELF: Task = {
   minutes: null,
   note: 'Needs the small screwdriver.',
   repeatDays: null,
+  repeatOn: null,
+  choreId: 't-shelf',
   day: null,
   carried: false,
   blockMinutes: 15,

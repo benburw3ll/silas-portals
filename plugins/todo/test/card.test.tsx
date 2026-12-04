@@ -83,6 +83,8 @@ const NEXT: Task = {
   minutes: null,
   note: '',
   repeatDays: null,
+  repeatOn: null,
+  choreId: 't1',
   day: DAY,
   carried: false,
   blockMinutes: 25,

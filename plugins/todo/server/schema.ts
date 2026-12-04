@@ -31,6 +31,16 @@ export const tasks = sqliteTable(
     note: text('note').notNull().default(''),
     repeatDays: integer('repeat_days'),
     /**
+     * The weekdays a chore comes back on, "mon" to "sun" comma-joined in week order ("tue,fri");
+     * null unless it repeats on weekdays. Never set beside repeat_days: setting one clears the other.
+     */
+    repeatOn: text('repeat_on'),
+    /**
+     * The id a repeating chore's copies share: a copy made on done keeps it. Null reads as the row's
+     * own id (rows from before it, never backfilled).
+     */
+    choreId: text('chore_id'),
+    /**
      * The owner day (YYYY-MM-DD) it is planned for; null is the Backlog (ADR-0055). An open task
      * whose day has passed is carried: read, never written.
      */
