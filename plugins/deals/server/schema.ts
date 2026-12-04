@@ -4,6 +4,7 @@
 // After a change, run `pnpm --filter @silas/plugin-deals db:generate --name <what-changed>` and
 // commit the new folder under migrations/. Never edit a migration that has been merged.
 import { index, integer, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import type { OfferDraft } from './types.ts'
 
 /** Something the owner buys: learned or added. */
 export const items = sqliteTable(
@@ -139,6 +140,11 @@ export const hunts = sqliteTable(
      * browser) or none (nothing to read, or a hunt they did not ask for).
      */
     amazonRead: text('amazon_read').notNull().default('none'),
+    /**
+     * The offers the owner's own Amazon page gave (#1163), kept as the first try read them, so a
+     * retried hunt reads Amazon once: OfferDraft[] as server/types.ts has it; null before a read.
+     */
+    amazonOffers: text('amazon_offers', { mode: 'json' }).$type<OfferDraft[]>(),
     /**
      * Buy now or wait (#1168), worked out from the item's stored prices when the hunt was saved,
      * since it depends on the day: `{ verdict, fact }`, or null with under three prices.

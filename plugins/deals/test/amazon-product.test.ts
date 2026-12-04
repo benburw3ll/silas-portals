@@ -1,6 +1,7 @@
 // The owner's own Amazon price (#1163): a hunt they asked for, for something they buy on Amazon,
 // reads its page once through amazon.product (fake ctx.call), and runs on without it when Amazon
 // refuses. Synthetic products and prices; the web hunt is a stand-in.
+import { ActionError } from '@silas/sdk'
 import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
@@ -56,9 +57,14 @@ const page = {
   sizes: [],
 }
 
-async function huntWith(product: (input: unknown) => unknown) {
+async function huntWith(product: (input: unknown) => unknown, tries = 1) {
+  let tried = 0
   const plugin = dealsPlugin({
-    runHunt: () => Promise.resolve(web),
+    // Every try but the last fails, as a web hunt can.
+    runHunt: () =>
+      ++tried < tries
+        ? Promise.reject(new ActionError('ai_unavailable', 'Claude is unavailable.'))
+        : Promise.resolve(web),
     fitsHunt: () => Promise.resolve({ ok: true }),
   })
   const fake = fakeContext({
@@ -89,7 +95,9 @@ async function huntWith(product: (input: unknown) => unknown) {
       }
     ).hunt,
   )
-  await plugin.jobs.find((j) => j.name === 'deals.runHunts')?.run(fake.job)
+  for (let i = 0; i < tries; i++) {
+    await plugin.jobs.find((j) => j.name === 'deals.runHunts')?.run(fake.job)
+  }
   const done = results.output.parse(await action(results).run({ huntId: queued.id }, fake.ctx))
   return { fake, hunt: done.hunt }
 }
@@ -113,6 +121,16 @@ describe("the owner's own Amazon price", () => {
       layer: 'store_code',
       applies: true,
       off: usd(300),
+    })
+  })
+
+  it('reads Amazon once when the hunt is tried again, and keeps what that read gave', async () => {
+    const { fake, hunt } = await huntWith(() => ({ products: [page], note: null }), 2)
+    expect(fake.called.filter((c) => c.name === 'amazon.product')).toHaveLength(1)
+    expect(hunt).toMatchObject({ status: 'done', checks: { amazon: 'read' } })
+    expect(hunt?.offers.find((o) => o.store === 'Amazon')).toMatchObject({
+      signedIn: true,
+      landed: usd(2599),
     })
   })
 

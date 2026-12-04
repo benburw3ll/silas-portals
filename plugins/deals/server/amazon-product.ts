@@ -1,8 +1,9 @@
 // The owner's own signed-in Amazon price (#1163): a hunt they asked for, for something they buy
 // on Amazon, reads its product page first through the Amazon portal (amazon.product, in `uses`),
 // parsed with a schema of our own, never the Amazon contract. Read only: nothing is clipped,
-// subscribed or carted, and page text only fills fields. One call, one product, never a retry;
-// a refusal leaves the hunt to run on without it. Logs keep ids and counts.
+// subscribed or carted, and page text only fills fields. One call, one product, once a hunt, even
+// when the hunt is tried again; a refusal leaves the hunt to run on without it. Logs keep ids and
+// counts.
 import type { PluginContext } from '@silas/sdk'
 import { eq } from 'drizzle-orm'
 import { z } from 'zod'
@@ -10,7 +11,7 @@ import type { HuntChecks, Money } from '../contract.ts'
 import { noLinks } from './hunt.ts'
 import { storeKey } from './links.ts'
 import { deliveryFor, unitPrice } from './money.ts'
-import { items } from './schema.ts'
+import { hunts, items } from './schema.ts'
 import { stackOffer, type DiscountRead } from './stack.ts'
 import type { OfferDraft, ShoppingFacts } from './types.ts'
 
@@ -116,6 +117,40 @@ const sizeUrl = (url: string, asin: string): string | null => {
   } catch {
     return null
   }
+}
+
+/**
+ * The owner's own Amazon page for this hunt, read once (#1163): a retried hunt, or one held for
+ * the budget, takes what the first try's read answered, kept with the hunt, and never calls
+ * Amazon again. The first read is kept as soon as it answers, before the web's angles run.
+ */
+export async function readSignedInOnce(
+  hunt: {
+    id: string
+    askedVia: string
+    itemId: string | null
+    amazonRead: string
+    amazonOffers: OfferDraft[] | null
+  },
+  shopping: ShoppingFacts,
+  ctx: PluginContext,
+): Promise<SignedIn> {
+  if (hunt.amazonRead === 'read' || hunt.amazonRead === 'unread') {
+    const kept = hunt.amazonRead === 'read' && Array.isArray(hunt.amazonOffers)
+    return { drafts: kept ? (hunt.amazonOffers ?? []) : [], amazon: hunt.amazonRead }
+  }
+  const read = await readSignedIn(hunt, shopping, ctx)
+  if (read.amazon !== 'none') {
+    await ctx.db
+      .update(hunts)
+      .set({
+        amazonRead: read.amazon,
+        amazonOffers: read.drafts,
+        updatedAt: ctx.now().toISOString(),
+      })
+      .where(eq(hunts.id, hunt.id))
+  }
+  return read
 }
 
 /**

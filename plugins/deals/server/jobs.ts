@@ -13,7 +13,7 @@ import {
 } from './alerts.ts'
 import { tellAmazonDrops } from './amazon-now.ts'
 import { answerLines } from './answer.ts'
-import { readSignedIn } from './amazon-product.ts'
+import { readSignedInOnce } from './amazon-product.ts'
 import { syncAmazon } from './amazon.ts'
 import { actOf, cartMath } from './cart.ts'
 import { bestOffer, rankOffers, winnerOf } from './money.ts'
@@ -170,8 +170,9 @@ export async function runNextHunt(deps: HuntDeps, ctx: PluginContext): Promise<s
       // How often they buy it, so the stored answer has the yearly saving (#1162).
       cadenceOf(row.itemId, ctx),
     ])
-    // The owner's own Amazon page first (#1163), before the web's angles.
-    const signedIn = await readSignedIn(row, shopping, ctx)
+    // The owner's own Amazon page first (#1163), before the web's angles: once, so a retry takes
+    // what the first try's read answered.
+    const signedIn = await readSignedInOnce(row, shopping, ctx)
     const outcome = await deps.runHunt(
       {
         id: row.id,

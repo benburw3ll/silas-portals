@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { shopping } from '../contract.ts'
 import { dealsPlugin } from '../server/index.ts'
 import { searchPrompt, structurePrompt } from '../server/prompts.ts'
+import { notePurchase } from '../server/staples.ts'
 import type { HuntRequest } from '../server/types.ts'
 
 const NOW = new Date('2026-03-04T10:00:00.000Z')
@@ -96,5 +97,20 @@ describe('the shopping profile', () => {
     expect(structure).not.toContain('Example Town')
     // Logs keep counts: no store, wish or area.
     expect(JSON.stringify(logged)).not.toMatch(/Example (Town|Club|Pass)|Store B|coupons/)
+  })
+
+  it("fills in a big store's usual minimum only in the currency the home has used", async () => {
+    const { run, ctx } = setup()
+    const add = async (name: string) =>
+      shopping.output
+        .parse(await run('deals.shopping', { add: { stores: [name] } }))
+        .shopping.stores.find((s) => s.name === name)
+    // No currency yet: nothing guessed.
+    expect((await add('Walmart'))?.freeDeliveryMin).toBeNull()
+    await notePurchase(
+      { name: 'Example Oats', price: { minor: 499, currency: 'USD' }, source: 'manual' },
+      ctx,
+    )
+    expect((await add('Chewy'))?.freeDeliveryMin).toEqual({ minor: 4900, currency: 'USD' })
   })
 })

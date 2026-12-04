@@ -33,7 +33,8 @@ const PROFILE_ID = 'profile'
 /**
  * Big stores' usual free-delivery minimums, by store key and currency, in minor units: filled in
  * when the owner adds that store and their last currency is one of these, shown in the body's card
- * for them to correct. Data in code that goes stale (ADR-0089); a store not here gets none.
+ * for them to correct. Data in code that goes stale (ADR-0089); a store not here gets none, and
+ * neither does a home that has no currency yet.
  */
 const USUAL_FREE_DELIVERY: Readonly<Record<string, Readonly<Record<string, number>>>> = {
   amazon: { USD: 3500 },
@@ -218,7 +219,9 @@ export async function changeShopping(
   const touched = new Set<string>()
   const created = new Set<string>()
   const gone = new Set<string>()
-  const currency = (await lastCurrency(ctx)) ?? 'USD'
+  // A usual minimum only in the currency the home has used; USD only for an amount the owner types.
+  const last = await lastCurrency(ctx)
+  const currency = last ?? 'USD'
   const storeFor = (name: string, shops: boolean): StoreRow | null => {
     const key = storeKey(name)
     if (key === '') return null
@@ -227,7 +230,7 @@ export async function changeShopping(
       touched.add(key)
       return had
     }
-    const usual = USUAL_FREE_DELIVERY[key]?.[currency] ?? null
+    const usual = last === null ? null : (USUAL_FREE_DELIVERY[key]?.[last] ?? null)
     const fresh: StoreRow = {
       id: randomUUIDv7(),
       name: name.trim(),
@@ -236,7 +239,7 @@ export async function changeShopping(
       ordered: null,
       freeDeliveryMinMinor: usual,
       deliveryMinor: null,
-      currency: usual === null ? null : currency,
+      currency: usual === null ? null : last,
       pickup: false,
       rightCount: 0,
       wrongCount: 0,
@@ -247,9 +250,9 @@ export async function changeShopping(
     byKey.set(key, fresh)
     touched.add(key)
     created.add(key)
-    if (usual !== null) {
+    if (usual !== null && last !== null) {
       notes.push(
-        `${fresh.name}: free delivery from ${formatMoney({ minor: usual, currency })} filled in, its usual minimum; correct it if yours differs`,
+        `${fresh.name}: free delivery from ${formatMoney({ minor: usual, currency: last })} filled in, its usual minimum; correct it if yours differs`,
       )
     }
     return fresh
