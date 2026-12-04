@@ -342,7 +342,7 @@ export function strayInputs(spec: AutomationSpec, targets: Targets): string[] {
     }
   }
   spec.conditions.forEach((c, i) => {
-    if ('check' in c) stray(`conditions.${String(i)}`, c.check, c.input ?? {})
+    if ('check' in c) stray(`conditions.${String(i)}`, c.check, c.input)
   })
   spec.actions.forEach((a, i) => {
     if ('call' in a) stray(`actions.${String(i)}`, a.call, a.input)
