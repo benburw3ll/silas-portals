@@ -372,6 +372,21 @@ describe('the poll, on-for times and the alert', () => {
       message: "Couldn't turn off Room 77: resource, /groups/77, not available",
     })
   })
+
+  it('says the room went off once when the alert’s Turn off turns it off', async () => {
+    const s = setup()
+    await s.poll()
+    const later = new Date(T0.getTime() + 60_000)
+    const pressed = s.make({ now: later })
+    await s.alert.onButton({ key: '1', button: 'off' }, pressed.ctx)
+    const next = await s.poll(s.make({ now: new Date(T0.getTime() + 120_000) }))
+    const den = [...pressed.emitted, ...next.emitted].filter(
+      (e) => e.topic === 'hue.roomSwitched' && (e.payload as { roomId: string }).roomId === '1',
+    )
+    expect(den.map((e) => e.payload)).toEqual([
+      { roomId: '1', type: 'Room', on: false, at: later.toISOString() },
+    ])
+  })
 })
 
 describe('hue.dashboard', () => {

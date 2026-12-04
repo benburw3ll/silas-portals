@@ -527,7 +527,14 @@ export function huePlugin(opts: HueOptions = {}) {
         const error = await bridge.put(`/groups/${key}/action`, { on: false })
         if (error !== null)
           throw new ActionError('bridge_refused', `Couldn't turn off ${name}: ${error}`)
-        await ctx.db.delete(onSince).where(eq(onSince.room, key))
+        const gone = await ctx.db
+          .delete(onSince)
+          .where(eq(onSince.room, key))
+          .returning({ type: onSince.type })
+        // The poll finds no row once it's gone, so the off is said here, as the poll would.
+        const type = gone[0]?.type
+        if (type === 'Room' || type === 'Zone')
+          ctx.emit(roomSwitched, { roomId: key, type, on: false, at: ctx.now().toISOString() })
         return { text: `✅ ${name} turned off.`, resolve: true }
       }
       if (button === 'keep') {
