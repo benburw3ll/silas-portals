@@ -584,7 +584,7 @@ export const AUTOMATION_KINDS = {
       fields: {
         wait: field(
           '{ minutes: integer, until?: { event: name, payload?: { path, op, value }[] }, onEvent?: "continue" | "stop" }',
-          'Minutes 1 to 720; until (up to 5 payload matches, read like latest) and onEvent come together.',
+          'Minutes 1 to 720 (12 hours), never more: the longest it waits. until (up to 5 payload matches, read like latest) always has onEvent beside it: "continue" runs the next action when the event comes or the minutes end, "stop" ends the run at the event.',
         ),
       },
       example: { wait: { minutes: 10 } },

@@ -143,11 +143,19 @@ describe('a weekly task that holds a room red until it is done (ADR-0088)', () =
       'At 20:00 on fri, if a task today (Task) says due: lock lights in a colour (Room) until a task is marked done and chore id is the set task, at most 4 hours',
     )
     expect(due.draft.needs.map((n) => n.action)).toEqual(['hue.lock', 'hue.unlock'])
+    // A setting spelt as the lights don't take it would be dropped unread: named, so it is fixed.
+    const misspelt = holdSpec(task.choreId).replace('"colour"', '"color"')
+    const stray = await s.silas<{ draft: Draft }>({ action: 'draft', spec: misspelt })
+    expect(stray.draft.problems).toEqual([
+      expect.stringMatching(/^actions\.0\.input\.color: "hue\.lock" takes no "color" \(it takes /),
+    ])
 
     // Asked to save, it waits for the owner's press: nothing is saved by the asking.
     const { asked, said } = await s.save(task.choreId)
     expect(asked.pending).toBe(true)
     expect(asked.confirm.change).toContain('Only if: ')
+    // The lock and its unlock both ask first, and the card says the one step once.
+    expect(JSON.stringify(asked.confirm).split('Saved switched off until').length - 1).toBe(1)
     expect(said).toContain('Saved, switched off: Example task or the room goes red.')
     expect(await s.engine.get('core.chat1')).toMatchObject({ source: 'owner', on: true })
   })

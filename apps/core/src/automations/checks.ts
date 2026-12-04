@@ -314,6 +314,42 @@ export function specProblems(
   return problems
 }
 
+/**
+ * Input keys a call or a check names that its action doesn't take (#1417): the action would drop
+ * them unread, so a misspelt setting quietly does nothing. For whoever writes a new spec, each by
+ * its field with the names the action does take. Not one of `specProblems`: a saved automation
+ * with a spare key runs as it always did.
+ */
+export function strayInputs(spec: AutomationSpec, targets: Targets): string[] {
+  const out: string[] = []
+  const stray = (at: string, name: string, input: Readonly<Record<string, unknown>>) => {
+    const action = targets.action(name)
+    if (action === undefined) return
+    const shape: JsonSchema = z.toJSONSchema(action.contract.input, {
+      io: 'input',
+      reused: 'inline',
+    })
+    const known = shape.properties as Record<string, unknown> | undefined
+    // Only a plain object's names are a closed list: one that takes any key has no stray ones.
+    const open = shape.additionalProperties !== undefined && shape.additionalProperties !== false
+    if (known === undefined || open) return
+    for (const key of Object.keys(input)) {
+      if (Object.hasOwn(known, key)) continue
+      const takes = Object.keys(known).join(', ')
+      out.push(
+        `${at}.input.${key}: "${name}" takes no "${key}"${takes === '' ? '' : ` (it takes ${takes})`}`,
+      )
+    }
+  }
+  spec.conditions.forEach((c, i) => {
+    if ('check' in c) stray(`conditions.${String(i)}`, c.check, c.input ?? {})
+  })
+  spec.actions.forEach((a, i) => {
+    if ('call' in a) stray(`actions.${String(i)}`, a.call, a.input)
+  })
+  return out
+}
+
 /** Every `{ param }` a part of a spec names, at any depth. */
 function paramsNamed(v: unknown, out = new Set<string>()): Set<string> {
   if (typeof v !== 'object' || v === null) return out
