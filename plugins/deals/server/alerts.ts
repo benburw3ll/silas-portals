@@ -106,7 +106,7 @@ async function press({ key, button }: AlertPress, ctx: PluginContext): Promise<A
       ctx,
     )
     await linkItem(hunt.id, item.id, ctx)
-    await markHunted(item.id, hunt.best, ctx)
+    await markHunted(item.id, ctx)
     await emitUpdated(ctx)
     return keep('Watching it: I hunt for it again by myself and say when it is cheaper.')
   }

@@ -84,7 +84,7 @@ async function failTry(row: HuntRow, error: string, ctx: PluginContext): Promise
 /** What a finished hunt sets off: the item's record, the events and the message. */
 async function finished(hunt: Hunt, ctx: PluginContext): Promise<void> {
   const at = ctx.now().toISOString()
-  if (hunt.itemId !== null) await markHunted(hunt.itemId, hunt.best, ctx)
+  if (hunt.itemId !== null) await markHunted(hunt.itemId, ctx)
   ctx.emit(huntDone, {
     huntId: hunt.id,
     offers: hunt.offers.length,
