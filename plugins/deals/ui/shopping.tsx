@@ -227,7 +227,9 @@ function StoreRow({ store, busy, send }: { store: ShopStore; busy: boolean; send
   const [changing, setChanging] = useState(false)
   const facts = [
     store.shops ? null : 'you don’t shop here',
-    store.ordered ? 'ordered before' : 'never ordered',
+    // Only what the owner said: nothing when they didn't say.
+    store.ordered === true ? 'ordered before' : null,
+    store.ordered === false ? 'never ordered there' : null,
     store.freeDeliveryMin === null ? null : `free delivery from ${money(store.freeDeliveryMin)}`,
     store.delivery === null ? null : `${money(store.delivery)} delivery under it`,
     store.pickup ? 'free pickup' : null,
@@ -263,9 +265,11 @@ function StoreRow({ store, busy, send }: { store: ShopStore; busy: boolean; send
           />
         </span>
       </div>
-      <div style={muted}>
-        <LineText text={facts.join(' · ')} />
-      </div>
+      {facts.length > 0 && (
+        <div style={muted}>
+          <LineText text={facts.join(' · ')} />
+        </div>
+      )}
       {record.length > 0 && (
         <div data-record="" style={muted}>
           <LineText text={record.join(' · ')} />
@@ -275,6 +279,12 @@ function StoreRow({ store, busy, send }: { store: ShopStore; busy: boolean; send
     </li>
   )
 }
+
+/** The two things the owner can say about ordering at a store; saying neither is not said. */
+const ORDERED: readonly (readonly [boolean, string])[] = [
+  [true, 'Ordered there before'],
+  [false, 'Never ordered there'],
+]
 
 /** The main-unit text of an amount, for a field: "35" or "5.99". */
 const amountText = (m: ShopStore['delivery']): string => (m === null ? '' : String(mainUnit(m)))
@@ -303,6 +313,30 @@ function StoreForm({ store, busy, send }: { store: ShopStore; busy: boolean; sen
   )
   return (
     <div style={{ display: 'grid', gap: 6, margin: '4px 0 2px' }}>
+      {/* Not said is neither chosen: a first-order discount then doesn't count there. */}
+      <div
+        role="group"
+        aria-label={`Ordered at ${name}`}
+        style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}
+      >
+        {ORDERED.map(([value, words]) => {
+          const chosen = store.ordered === value
+          return (
+            <Button
+              key={words}
+              aria-pressed={chosen}
+              disabled={busy}
+              style={chosen ? { borderColor: 'var(--wb-tone-info)' } : undefined}
+              onClick={() => {
+                if (chosen) return
+                send(value ? { add: { ordered: [name] } } : { remove: { ordered: [name] } })
+              }}
+            >
+              {words}
+            </Button>
+          )
+        })}
+      </div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 12px' }}>
         <Switch
           label="I shop here"
@@ -310,14 +344,6 @@ function StoreForm({ store, busy, send }: { store: ShopStore; busy: boolean; sen
           disabled={busy}
           onChange={(v) => {
             send({ store: { name, shops: v } })
-          }}
-        />
-        <Switch
-          label="Ordered here before"
-          checked={store.ordered}
-          disabled={busy}
-          onChange={(v) => {
-            send(v ? { add: { ordered: [name] } } : { remove: { ordered: [name] } })
           }}
         />
         <Switch

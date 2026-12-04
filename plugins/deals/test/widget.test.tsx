@@ -432,10 +432,11 @@ describe("Deals's widget", () => {
     const core = mockCore([])
     core.handle(shopping, (input) => {
       for (const name of input.add?.stores ?? []) {
+        // Added with nothing said about ordering there.
         profile.stores.push({
           name,
           shops: true,
-          ordered: false,
+          ordered: null,
           freeDeliveryMin: null,
           delivery: null,
           pickup: false,
@@ -463,8 +464,11 @@ describe("Deals's widget", () => {
       target: { value: 'Store B' },
     })
     fireEvent.submit(within(card).getByRole('form', { name: 'Add a store you shop at' }))
-    await within(card).findByText('Store B')
+    const b = await within(card).findByText('Store B')
     expect(within(card).getByRole('status').textContent).toBe('Added Store B.')
+    // Not said: the card says nothing about ordering there.
+    expect(row.textContent).toContain('ordered before')
+    expect(b.closest('li')?.textContent).not.toMatch(/ordered before|never ordered there/)
     fireEvent.click(within(card).getByRole('button', { name: 'Remove Example Club' }))
     await waitFor(() => {
       expect(within(card).queryByText('Example Club')).toBeNull()
