@@ -31,6 +31,7 @@ import { timingFor } from './timing.ts'
 import {
   avoidLists,
   baselineOf,
+  cadenceOf,
   emitUpdated,
   getHunt,
   hasOpenHunt,
@@ -161,11 +162,13 @@ export async function runNextHunt(deps: HuntDeps, ctx: PluginContext): Promise<s
   await emitUpdated(ctx)
   const baseline = baselineOf(row)
   try {
-    const [{ avoid, wrong }, shopping, found] = await Promise.all([
+    const [{ avoid, wrong }, shopping, found, everyDays] = await Promise.all([
       avoidLists(ctx),
       shoppingFacts(ctx),
       // What the owner found themselves for this item (#1169): the hunt starts from it.
       row.itemId === null ? [] : ownFinds(row.itemId, ctx),
+      // How often they buy it, so the stored answer has the yearly saving (#1162).
+      cadenceOf(row.itemId, ctx),
     ])
     // The owner's own Amazon page first (#1163), before the web's angles.
     const signedIn = await readSignedIn(row, shopping, ctx)
@@ -190,6 +193,7 @@ export async function runNextHunt(deps: HuntDeps, ctx: PluginContext): Promise<s
       [...signedIn.drafts, ...outcome.offers],
       seenAt,
       randomUUIDv7,
+      everyDays,
     )
     // The cart math and the one button (#1170), worked out now: what is due depends on the day.
     const winner = winnerOf(offers, baseline)

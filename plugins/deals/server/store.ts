@@ -158,6 +158,11 @@ async function cadences(
   return new Map(rows.flatMap((r) => (r.everyDays === null ? [] : [[r.id, r.everyDays]])))
 }
 
+/** How often the owner buys this item, in days; null for no item or none learned (#1162). */
+export async function cadenceOf(itemId: string | null, ctx: PluginContext): Promise<number | null> {
+  return itemId === null ? null : ((await cadences([itemId], ctx)).get(itemId) ?? null)
+}
+
 /**
  * An offer row as the contract has it. One saved before #1187 has no discount rows: it reads
  * with its one coupon text, nothing stacked, and no later or next-order price.

@@ -85,7 +85,10 @@ function stackLine(w: Offer): AnswerLine | null {
   return { kind: 'stack', text: parts.join(', '), tone: applied.length > 0 ? 'good' : 'plain' }
 }
 
-/** Against what the owner pays, per like unit and per year; null without a price to compare. */
+/**
+ * Against what the owner pays, per like unit and per year, "before fees" when its fees are not
+ * known; null without a price to compare.
+ */
 function compareLine(w: Offer, baseline: AnswerFacts['baseline']): AnswerLine | null {
   const base = baseline.price
   if (base === null || w.savingsPct === null || w.savings === null) return null
@@ -93,6 +96,7 @@ function compareLine(w: Offer, baseline: AnswerFacts['baseline']): AnswerLine | 
   if (pct === 0) return null
   const pack = baseline.size === null ? 'a pack' : `for your ${baseline.size}`
   const less = pct > 0
+  const fees = w.landedKnown ? '' : ' before fees'
   const per = `${formatMoney({ ...w.savings, minor: Math.abs(w.savings.minor) })} ${less ? 'less' : 'more'} ${pack}`
   const year =
     w.yearly === null || w.yearly.minor === 0
@@ -100,25 +104,21 @@ function compareLine(w: Offer, baseline: AnswerFacts['baseline']): AnswerLine | 
       : `, about ${formatMoney({ ...w.yearly, minor: Math.abs(w.yearly.minor) })} a year`
   return {
     kind: 'compare',
-    text: `${String(Math.abs(pct))}% ${less ? 'less' : 'more'} than the ${formatMoney(base)} you pay: ${per}${year}`,
+    text: `${String(Math.abs(pct))}% ${less ? 'less' : 'more'}${fees} than the ${formatMoney(base)} you pay: ${per}${year}`,
     tone: less ? 'good' : 'warn',
   }
 }
 
-/** What the hunt checked: its prices on the stores' pages, the coupons, the owner's Amazon page. */
+/**
+ * What the hunt checked: the winner's price on its own page (only when it was), the coupons, the
+ * owner's Amazon page.
+ */
 function checkedLine(
   h: AnswerFacts,
   w: Offer | null,
   timeText: (iso: string) => string,
 ): AnswerLine | null {
-  const at =
-    w?.checkedAt ??
-    h.offers
-      .map((o) => o.checkedAt)
-      .filter((t) => t !== null)
-      .sort()
-      .at(-1) ??
-    null
+  const at = w?.checkedAt ?? null
   const parts = [
     at === null ? null : `prices checked ${timeText(at)}`,
     h.checks.coupons ? 'coupons searched' : null,

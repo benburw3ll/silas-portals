@@ -6,6 +6,7 @@ import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
 import { find, Hunt, results } from '../contract.ts'
 import { dealsPlugin } from '../server/index.ts'
+import { formatMoney } from '../server/money.ts'
 import { notePurchase } from '../server/staples.ts'
 import type { HuntOutcome } from '../server/types.ts'
 
@@ -95,5 +96,9 @@ describe('what the owner pays, for a hunt', () => {
     const done = results.output.parse(await action(results).run({ huntId: ours.id }, fake.ctx)).hunt
     // Per pound against the 5 lb bag, and a year of bags every 20 days.
     expect(done?.best).toMatchObject({ savings: usd(300), savingsPct: 12, yearly: usd(5475) })
+    // The stored answer has it too, worked out when the hunt was saved.
+    expect(done?.answer.find((l) => l.kind === 'compare')?.text).toContain(
+      `about ${formatMoney(usd(5475))} a year`,
+    )
   })
 })
