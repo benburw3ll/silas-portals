@@ -754,6 +754,52 @@ export const insights = defineAction({
 })
 
 // ---------------------------------------------------------------------------------------------
+// What an automation may ask about now (ADR-0088, #1416): reads from To-do's own table, no AI.
+
+/** The most open tasks todo.tasks offers as choices. */
+export const MAX_TASK_CHOICES = 200
+
+/** The open tasks as choices, for an automation's task setting. */
+export const taskChoices = defineAction({
+  name: 'todo.tasks',
+  label: 'List the tasks',
+  description:
+    "The owner's open tasks as choices, for an automation's task setting: one per task, by its chore id (the id every copy of a repeating chore keeps, so a weekly one stays the same choice), repeating chores first, then by the day each is planned for, the Backlog last.",
+  input: z.object({}),
+  output: z.object({
+    // An id in an automation's choice pattern: a chore id is a task's UUID.
+    choices: z.array(z.object({ id: EventId, label: z.string() })).max(MAX_TASK_CHOICES),
+  }),
+  tool: false,
+})
+
+/** One task, now: for a rule such as "hold the light until the weekly task is done". */
+export const taskDue = defineAction({
+  name: 'todo.taskDue',
+  label: 'Is a task due',
+  description:
+    "Whether one task (by its chore id, from todo.tasks) is due today, for an automation's check. known: the task is on the list (on a day, carried or in the Backlog) or a copy of it was done today. due: an open copy is planned for today or an earlier day (carried). doneToday: a copy was done today. A task it doesn't know answers all three false, never an error. What ends it: the event todo.taskDone whose choreId is the task's.",
+  input: z.object({
+    task: z.string().min(1).max(64).describe('The task, by its chore id from todo.tasks.'),
+  }),
+  output: z.object({ known: z.boolean(), due: z.boolean(), doneToday: z.boolean() }),
+  tool: false,
+  check: true,
+})
+
+/** Today's list in numbers, for an automation's check. */
+export const todayCounts = defineAction({
+  name: 'todo.today',
+  label: "Today's list in numbers",
+  description:
+    "How today's list stands, for an automation's check: open is the open tasks on today's list (planned for today or carried from an earlier day), carried the open ones planned for an earlier day, and done the tasks done today.",
+  input: z.object({}),
+  output: z.object({ open: z.int().min(0), done: z.int().min(0), carried: z.int().min(0) }),
+  tool: false,
+  check: true,
+})
+
+// ---------------------------------------------------------------------------------------------
 // Tasks
 
 export const add = defineAction({

@@ -83,10 +83,13 @@ import {
   suggestionAdd,
   suggestionEdit,
   takeBreak,
+  taskChoices,
   taskDone,
+  taskDue,
   timerEnded,
   timerStarted,
   timeUp,
+  todayCounts,
   update,
   updated,
 } from '../contract.ts'
@@ -95,6 +98,7 @@ import { manifest } from '../manifest.ts'
 import { nextUpAlert, timeUpAlert } from './alerts.ts'
 import { automations } from './automations.ts'
 import { loadBoard, loadDays, loadRooms, pickedRows, rotationState, stateView } from './board.ts'
+import { taskChoiceList, taskDueNow, todayNumbers } from './checks.ts'
 import { dailyLine } from './daily.ts'
 import {
   forgetWords,
@@ -223,6 +227,11 @@ export default definePlugin({
     implement(insights, async (_input, ctx) => await latestInsights(ctx)),
     implement(shopping, async (_input, ctx) => await shoppingList(ctx)),
     implement(shopPrices, async (_input, ctx) => await priceTheList(ctx)),
+
+    // What an automation may ask about now (#1416): the choices and the two checks
+    implement(taskChoices, async (_input, ctx) => await taskChoiceList(ctx)),
+    implement(taskDue, async ({ task }, ctx) => await taskDueNow(ctx, task)),
+    implement(todayCounts, async (_input, ctx) => await todayNumbers(ctx)),
 
     // Tasks
     // A title an open task already has adds nothing: that task comes back, marked (#1095).
