@@ -6,12 +6,7 @@
 // backups: a log line holds ids and counts only.
 import { and, desc, eq, gte, inArray, isNull, lt, notInArray, sql, type SQL } from 'drizzle-orm'
 import type { Db } from '../db/client.ts'
-import {
-  assistantMarks,
-  assistantTurns,
-  type TurnHeldRow,
-  type TurnRunRow,
-} from '../db/schema/core.ts'
+import { assistantMarks, assistantTurns } from '../db/schema/core.ts'
 
 /** The most characters a gist may come to. */
 export const GIST_CHARS = 80
@@ -56,7 +51,6 @@ export function inputGist(input: unknown): string {
 export type TurnRow = typeof assistantTurns.$inferSelect
 /** A turn as `keep` takes it: every column but the id. */
 export type NewTurn = Omit<typeof assistantTurns.$inferInsert, 'id'>
-export type { TurnHeldRow, TurnRunRow }
 
 export interface TurnQuery {
   /** The first owner day to list (YYYY-MM-DD). */
