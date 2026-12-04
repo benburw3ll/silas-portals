@@ -75,6 +75,19 @@ describe('a chore on weekdays', () => {
     })
   })
 
+  it('keeps a weekly chore on its one weekday, ticked late or a day early', async () => {
+    // Added on a Sunday for Tuesdays: it is planned for that Tuesday.
+    const sunday = on(-1)
+    const chore = await run(add, { title: 'Example weekly chore', repeatOn: ['tue'] }, sunday.ctx)
+    expect(chore.day).toBe('2026-03-03')
+    // Ticked on the Wednesday, a day late: the next copy is the next Tuesday.
+    const late = await run(done, { id: chore.id }, on(2).ctx)
+    expect(late.repeat).toMatchObject({ day: '2026-03-10', choreId: chore.id })
+    // That one ticked on the Monday, a day early: a week after its own day, not the next day.
+    const early = await run(done, { id: late.repeat?.id ?? '' }, on(7).ctx)
+    expect(early.repeat).toMatchObject({ day: '2026-03-17', choreId: chore.id })
+  })
+
   it('takes repeatDays or repeatOn, never both: a call with both is refused, and setting one clears the other', async () => {
     const { ctx } = on(0)
     await expect(
