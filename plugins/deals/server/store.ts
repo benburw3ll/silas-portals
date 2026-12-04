@@ -17,7 +17,8 @@ import {
   type Quality,
 } from '../contract.ts'
 import { hostOf } from './links.ts'
-import { bestOffer, landed, savings, unitPrice } from './money.ts'
+import { bestOffer, landed, plainExtras, savings, unitPrice } from './money.ts'
+import { anglesFor } from './plan.ts'
 import { hunts, offers, purchases } from './schema.ts'
 import { itemCounts } from './staples.ts'
 
@@ -95,6 +96,7 @@ function toOffer(row: OfferRow, baseline: Baseline): Offer {
     why: row.why,
     confidence: row.confidence,
     seenAt: row.seenAt,
+    ...plainExtras(price, shipping),
   }
 }
 
@@ -111,6 +113,16 @@ function toHunt(row: HuntRow, offerRows: readonly OfferRow[]): Hunt {
     askedVia: row.askedVia as AskedVia,
     baseline,
     summary: row.summary,
+    answer: [],
+    timing: null,
+    cart: null,
+    act: null,
+    checks: {
+      coupons: anglesFor(row.depth as Depth, row.generics).includes('coupons'),
+      pages: 0,
+      amazon: 'none',
+    },
+    beatenBy: null,
     offers: list,
     best: list.length === 0 ? null : bestOffer(list),
     searches: row.searches,

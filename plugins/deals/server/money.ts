@@ -177,6 +177,34 @@ export const landed = (d: OfferDraft): Money => {
   }
 }
 
+/** An offer's fields that the stack, the profile and the page check fill (#1165, #1187). */
+export type OfferExtras = Pick<
+  Offer,
+  | 'landedKnown'
+  | 'shortOfFree'
+  | 'after'
+  | 'repeat'
+  | 'discounts'
+  | 'yearly'
+  | 'checkedAt'
+  | 'signedIn'
+>
+
+/**
+ * Those fields with nothing worked out yet, as an old offer row reads: its landed price is a total
+ * only when its delivery is known and was added to it (landed() leaves out another currency's).
+ */
+export const plainExtras = (price: Money, shipping: Money | null): OfferExtras => ({
+  landedKnown: shipping !== null && shipping.currency === price.currency,
+  shortOfFree: null,
+  after: null,
+  repeat: null,
+  discounts: [],
+  yearly: null,
+  checkedAt: null,
+  signedIn: false,
+})
+
 const PER: Readonly<Record<Size['unit'], UnitPrice['per']>> = {
   g: '100g',
   ml: '100ml',
@@ -280,6 +308,7 @@ export const rankOffers = (
       why: d.why,
       confidence: Math.min(100, Math.max(0, Math.round(d.confidence))),
       seenAt,
+      ...plainExtras(d.price, d.shipping),
     }
   })
 

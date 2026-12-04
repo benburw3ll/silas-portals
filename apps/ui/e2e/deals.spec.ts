@@ -32,6 +32,14 @@ const offer = (id: string) => ({
   why: `Same pods in a bigger pouch; check ${BARE} still applies at checkout.`,
   confidence: 80,
   seenAt: AT,
+  landedKnown: false,
+  shortOfFree: null,
+  after: null,
+  repeat: null,
+  discounts: [],
+  yearly: null,
+  checkedAt: null,
+  signedIn: false,
 })
 
 const hunt = (id: string, query: string, status: string) => ({
@@ -51,6 +59,12 @@ const hunt = (id: string, query: string, status: string) => ({
   error: status === 'failed' ? `No price for ${BARE}` : null,
   createdAt: AT,
   finishedAt: AT,
+  answer: [],
+  timing: null,
+  cart: null,
+  act: null,
+  checks: { coupons: true, pages: 0, amazon: 'none' },
+  beatenBy: null,
 })
 
 const item = (id: string, name: string) => ({
@@ -84,7 +98,7 @@ const answers: Record<string, unknown> = {
     watching: 2,
     queued: 1,
     recent,
-    budget: { todayUsd: 0.04, leftUsd: 0.46, quickHuntsLeft: 9 },
+    budget: { todayUsd: 0.04, leftUsd: 0.46, quickHuntsLeft: 9, quickUsd: 0.05, deepUsd: 0.23 },
   },
   'deals.items': { items: [item('i1', LONG), item('i2', BARE)] },
   'deals.results': { hunt: recent[0] },

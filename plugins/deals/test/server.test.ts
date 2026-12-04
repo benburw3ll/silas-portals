@@ -5,8 +5,9 @@ import { describe, expect, it, vi } from 'vitest'
 import { Hunt } from '../contract.ts'
 import type { HuntOutcome, HuntRequest } from '../server/types.ts'
 
-// The money, budget and habits modules are other lanes' work: plain stand-ins here.
-vi.mock('../server/money.ts', () => {
+// The money, budget and habits modules are other lanes' work: plain stand-ins here. What money.ts
+// has beyond them (an offer's empty O36 fields) is the real thing.
+vi.mock('../server/money.ts', async (importOriginal) => {
   const landed = (d: {
     price: { minor: number; currency: string }
     shipping: { minor: number } | null
@@ -26,6 +27,7 @@ vi.mock('../server/money.ts', () => {
           pct: ((b.price.minor - l.minor) / b.price.minor) * 100,
         }
   return {
+    ...(await importOriginal<object>()),
     toMinor: (n: number) => Math.round(n * 100),
     formatMoney: (m: { minor: number }) => `$${(m.minor / 100).toFixed(2)}`,
     landed,
@@ -64,7 +66,13 @@ vi.mock('../server/budget.ts', () => ({
   huntCeilingUsd: () => 0.05,
   budgetOf: (u: AiUsageStatus) => {
     const left = Math.max(0, u.caps.dailyUsd - u.today)
-    return { todayUsd: u.today, leftUsd: left, quickHuntsLeft: Math.floor(left / 0.05) }
+    return {
+      todayUsd: u.today,
+      leftUsd: left,
+      quickHuntsLeft: Math.floor(left / 0.05),
+      quickUsd: 0.05,
+      deepUsd: 0.23,
+    }
   },
   fits: (u: AiUsageStatus, usd: number) =>
     u.today + usd <= u.caps.dailyUsd

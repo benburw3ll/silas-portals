@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Hunt, Offer } from '../contract.ts'
 import { resultsText } from '../server/alerts.ts'
+import { HUNT_EXTRAS, OFFER_EXTRAS } from './defaults.ts'
 
 const usd = (minor: number) => ({ minor, currency: 'USD' })
 
@@ -24,6 +25,7 @@ const offer = (over: Partial<Offer>): Offer => ({
   why: 'The same oats.',
   confidence: 90,
   seenAt: '2026-03-04T10:00:00.000Z',
+  ...OFFER_EXTRAS,
   ...over,
 })
 
@@ -44,6 +46,7 @@ const hunt = (offers: Offer[]): Hunt => ({
   error: null,
   createdAt: '2026-03-04T10:00:00.000Z',
   finishedAt: '2026-03-04T10:01:00.000Z',
+  ...HUNT_EXTRAS,
 })
 
 describe('the results of a hunt', () => {

@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { find, items, overview, type Hunt, type Offer } from '../contract.ts'
 import { money } from '../ui/format.ts'
 import Widget from '../ui/index.tsx'
+import { BUDGET_PLANS, HUNT_EXTRAS, OFFER_EXTRAS } from './defaults.ts'
 
 afterEach(() => {
   cleanup()
@@ -36,6 +37,7 @@ const offer: Offer = {
   why: 'The same ingredients as the brand you buy.',
   confidence: 80,
   seenAt: AT,
+  ...OFFER_EXTRAS,
 }
 
 function hunt(over: Partial<Hunt> = {}): Hunt {
@@ -56,6 +58,7 @@ function hunt(over: Partial<Hunt> = {}): Hunt {
     error: null,
     createdAt: AT,
     finishedAt: AT,
+    ...HUNT_EXTRAS,
     ...over,
   }
 }
@@ -73,7 +76,7 @@ function mockCore(recent: Hunt[]) {
     watching: 0,
     queued: 0,
     recent,
-    budget: { todayUsd: 0.04, leftUsd: 0.46, quickHuntsLeft: 9 },
+    budget: { todayUsd: 0.04, leftUsd: 0.46, quickHuntsLeft: 9, ...BUDGET_PLANS },
   }))
   core.handle(items, () => ({ items: [] }))
   return core

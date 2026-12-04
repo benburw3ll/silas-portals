@@ -11,6 +11,7 @@ import { huntCeilingUsd } from '../server/budget.ts'
 import { dealsPlugin } from '../server/index.ts'
 import { findItem, notePurchase } from '../server/staples.ts'
 import { queueHunt, saveHunt, startHunt } from '../server/store.ts'
+import { OFFER_EXTRAS } from './defaults.ts'
 
 const T0 = Date.parse('2026-03-02T09:00:00.000Z')
 const DAY = 86_400_000
@@ -69,6 +70,7 @@ function offer(huntId: string, store: string, minor: number, seenAt: string): Of
     why: 'The same product.',
     confidence: 90,
     seenAt,
+    ...OFFER_EXTRAS,
   }
 }
 

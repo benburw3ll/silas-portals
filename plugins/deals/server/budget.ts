@@ -77,10 +77,16 @@ const round6 = (usd: number): number => Math.round(usd * 1e6) / 1e6
 export const budgetOf = async (usage: AiUsageStatus, ai: Estimator): Promise<Budget> => {
   const r = room(usage)
   const leftUsd = round6(r[tightest(r)])
+  const [quickUsd, deepUsd] = await Promise.all([
+    huntCeilingUsd(ai, 'quick', true),
+    huntCeilingUsd(ai, 'deep', true),
+  ])
   return {
     todayUsd: round6(Math.max(0, usage.todayBySource[SOURCE] ?? 0)),
     leftUsd,
-    quickHuntsLeft: Math.floor(leftUsd / (await huntCeilingUsd(ai, 'quick', true))),
+    quickHuntsLeft: Math.floor(leftUsd / quickUsd),
+    quickUsd: round6(quickUsd),
+    deepUsd: round6(deepUsd),
   }
 }
 

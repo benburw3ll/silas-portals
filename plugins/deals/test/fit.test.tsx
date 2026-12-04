@@ -12,6 +12,7 @@ import { createElement } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { items, overview, results, type Hunt, type Item, type Offer } from '../contract.ts'
 import Widget from '../ui/index.tsx'
+import { BUDGET_PLANS, HUNT_EXTRAS, OFFER_EXTRAS } from './defaults.ts'
 
 afterEach(() => {
   cleanup()
@@ -46,6 +47,7 @@ const offer = (id: string, over: Partial<Offer> = {}): Offer => ({
   why: `Same pods in a bigger pouch; check ${BARE} still applies at checkout.`,
   confidence: 80,
   seenAt: AT,
+  ...OFFER_EXTRAS,
   ...over,
 })
 
@@ -66,6 +68,7 @@ const hunt = (id: string, query: string, over: Partial<Hunt> = {}): Hunt => ({
   error: null,
   createdAt: AT,
   finishedAt: AT,
+  ...HUNT_EXTRAS,
   ...over,
 })
 
@@ -102,7 +105,7 @@ function show(page: WidgetPage) {
     watching: 2,
     queued: 1,
     recent,
-    budget: { todayUsd: 0.04, leftUsd: 0.46, quickHuntsLeft: 9 },
+    budget: { todayUsd: 0.04, leftUsd: 0.46, quickHuntsLeft: 9, ...BUDGET_PLANS },
   }))
   core.handle(items, () => ({ items: [item('i1', LONG), item('i2', BARE, { amazonNow: null })] }))
   core.handle(results, () => ({ hunt: recent[0] ?? null }))

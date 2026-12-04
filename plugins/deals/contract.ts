@@ -19,7 +19,12 @@ export const Money = z.object({
 })
 export type Money = z.infer<typeof Money>
 
-/** How hard a hunt looks: quick is a few searches; deep runs every angle and opens pages. */
+/**
+ * How hard a hunt looks (#1167). quick, the default: other stores and coupons (and generics unless
+ * the owner wants the exact brand), then the top three finds' own pages opened to confirm them.
+ * deep: bigger packs too, and more searches in every angle. The names are public; server/plan.ts
+ * holds what each runs.
+ */
 export const DEPTHS = ['quick', 'deep'] as const
 export const Depth = z.enum(DEPTHS)
 export type Depth = z.infer<typeof Depth>
@@ -55,6 +60,72 @@ export const UnitPrice = z.object({
 })
 export type UnitPrice = z.infer<typeof UnitPrice>
 
+/**
+ * The layers of discount an offer can carry (#1187), in the order they come off its price:
+ * - sale: the store's own sale price or instant saving;
+ * - store_code: a promo code or a clip coupon of the store's;
+ * - subscription_first: a first subscription or autoship order;
+ * - subscription_repeat: every later subscription order (Subscribe & Save);
+ * - manufacturer: the maker's coupon;
+ * - rebate_app: a rebate app paid back after the purchase;
+ * - cashback_portal: cashback for buying through a portal;
+ * - card_or_membership: a store card or a membership price.
+ */
+export const DISCOUNT_LAYERS = [
+  'sale',
+  'store_code',
+  'subscription_first',
+  'subscription_repeat',
+  'manufacturer',
+  'rebate_app',
+  'cashback_portal',
+  'card_or_membership',
+] as const
+export const DiscountLayer = z.enum(DISCOUNT_LAYERS)
+export type DiscountLayer = z.infer<typeof DiscountLayer>
+
+export const DISCOUNT_CHANNELS = ['online', 'in_store', 'both'] as const
+/** checkout: off what is paid today; mailed: a coupon that arrives later; after_purchase: paid back later. */
+export const DISCOUNT_WHEN = ['checkout', 'mailed', 'after_purchase'] as const
+
+/**
+ * One discount on an offer: what the hunt read (page and search text, untrusted, only ever filling
+ * these fields) and what the stacking rules made of it for the owner's order (server/stack.ts, no
+ * AI): `applies`, `off`, `why` and `needs`.
+ */
+export const Discount = z.object({
+  layer: DiscountLayer,
+  label: z.string().describe('What it is, in a few words, such as "35% off a first autoship".'),
+  amount: Money.nullable().describe('What it takes off, when it is a fixed amount.'),
+  pct: z.number().min(0).max(100).nullable().describe('What it takes off, when it is a percent.'),
+  cap: Money.nullable().describe('The most it takes off.'),
+  minOrder: Money.nullable().describe('The smallest order it works on.'),
+  firstOrder: z.boolean().describe('Only on a first order, or a first subscription order, there.'),
+  newCustomer: z.boolean().describe('Only for a new customer of the store.'),
+  channel: z.enum(DISCOUNT_CHANNELS).describe('Where it works.'),
+  when: z
+    .enum(DISCOUNT_WHEN)
+    .describe(
+      'checkout: off the price paid today; mailed: a coupon that arrives later; after_purchase: a rebate or cashback paid back later.',
+    ),
+  expiresOn: z.iso.date().nullable().describe('The last day it works, when the hunt read one.'),
+  source: z.url().nullable().describe('Where the hunt read it: a checked link, or null.'),
+  applies: z
+    .boolean()
+    .describe("Whether it counts for the owner's order, by the store's rules and their profile."),
+  off: Money.nullable().describe('What it takes off this offer when it applies; else null.'),
+  why: z
+    .string()
+    .nullable()
+    .describe(
+      'Why it does not apply, such as "needs $17.00 more" or "you have ordered there before"; null when it applies.',
+    ),
+  needs: Money.nullable().describe(
+    'How much more the order needs to reach its minimum, when that is all it misses; else null.',
+  ),
+})
+export type Discount = z.infer<typeof Discount>
+
 /** One cheaper option a hunt found. */
 export const Offer = z.object({
   id: z.string(),
@@ -68,15 +139,48 @@ export const Offer = z.object({
   coupon: z
     .string()
     .nullable()
-    .describe('A code, or what to clip or join for the price, when it needs one.'),
+    .describe(
+      'Its discounts in a few words (a code, what to clip or join), when it has any. `discounts` has each one.',
+    ),
   size: z.string().nullable().describe('The pack size as listed, such as "24 oz" or "2 x 100".'),
-  landed: Money.describe('What it costs in the end: price plus shipping, less any coupon.'),
+  landed: Money.describe(
+    'What checkout charges today: the price plus the delivery and fees that are known, less the discounts that apply at checkout.',
+  ),
+  landedKnown: z
+    .boolean()
+    .describe(
+      'false when delivery or fees are unknown: `landed` then leaves them out and is no total. Say "fees unknown", never a total.',
+    ),
+  shortOfFree: Money.nullable().describe(
+    "How far the order is under the store's free-delivery minimum; null when it clears it or none is known.",
+  ),
+  after: Money.nullable().describe(
+    'What it costs once mailed coupons, rebates and cashback have come back; null when nothing comes back later.',
+  ),
+  repeat: Money.nullable().describe(
+    "What the next order costs when a first-order price differs from it; null when the price doesn't change.",
+  ),
+  discounts: z
+    .array(Discount)
+    .describe('Its discounts, layer by layer: the ones that apply, and the others with why not.'),
   unitPrice: UnitPrice.nullable().describe('The landed price per unit, when the size is known.'),
   savings: Money.nullable().describe('How much less than what the owner pays now, per like unit.'),
   savingsPct: z.number().nullable().describe('The savings as a percent, 0 to 100.'),
+  yearly: Money.nullable().describe(
+    'What switching to it saves in a year at how often the owner buys; null without a cadence or a per-unit comparison.',
+  ),
   quality: Quality,
   why: z.string().describe('Why it is as good, and what to check before buying.'),
   confidence: z.int().min(0).max(100).describe('How sure the hunt is of the price and match.'),
+  checkedAt: z.iso
+    .datetime()
+    .nullable()
+    .describe(
+      "When the store's own page confirmed the price, size and stock; null for a price from a search result.",
+    ),
+  signedIn: z
+    .boolean()
+    .describe("true for the owner's own signed-in Amazon price, read through their browser."),
   seenAt: z.iso.datetime().describe('When the hunt saw the price.'),
 })
 export type Offer = z.infer<typeof Offer>
@@ -106,6 +210,111 @@ export const Baseline = z.object({
 })
 export type Baseline = z.infer<typeof Baseline>
 
+/**
+ * Buy now or wait (#1168): arithmetic on the item's stored prices (what the owner paid, Amazon's
+ * daily price, earlier hunts' best finds), never a guess and never AI. With under three prices a
+ * hunt has no timing.
+ */
+export const TIMING_VERDICTS = ['buy_now', 'fine', 'wait'] as const
+export const Timing = z.object({
+  verdict: z
+    .enum(TIMING_VERDICTS)
+    .describe(
+      'buy_now: at or near its lowest in 90 days; fine: within its usual range; wait: well above it, or a sale the owner named is close.',
+    ),
+  fact: z
+    .string()
+    .describe(
+      'The one fact that decides it, such as "lowest in 60 days" or "12% over what you paid".',
+    ),
+})
+export type Timing = z.infer<typeof Timing>
+
+/**
+ * The lines of a hunt's answer (#1171), each built by code from the stored offers; only `why` is
+ * the model's one sentence. The message and the body's hunt card show the same lines, in order:
+ * - winner: the best find, its store, price and price per unit;
+ * - total: its real total, or that delivery and fees are unknown;
+ * - stack: its discounts in one line, with what comes back later (#1187);
+ * - compare: against what the owner pays, per unit and per year;
+ * - timing: buy now, fine or wait, with its fact (#1168);
+ * - cart: what else the owner buys there that would clear a free-delivery minimum (#1170);
+ * - checked: what the hunt checked ("prices checked 10:07 pm, coupons searched, your Amazon price read");
+ * - why: one sentence of why, to the owner as "you";
+ * - beaten: the owner's own later find that beat it (#1169).
+ * A line with nothing to say is left out, never written as "unknown".
+ */
+export const ANSWER_LINES = [
+  'winner',
+  'total',
+  'stack',
+  'compare',
+  'timing',
+  'cart',
+  'checked',
+  'why',
+  'beaten',
+] as const
+export const AnswerLine = z.object({
+  kind: z.enum(ANSWER_LINES),
+  text: z.string().describe('The line in plain words: no link and no markdown.'),
+  tone: z
+    .enum(['plain', 'good', 'warn'])
+    .describe('warn: an unknown fee or a reason to wait (amber); good: a saving; else plain.'),
+})
+export type AnswerLine = z.infer<typeof AnswerLine>
+
+/** The cart math under a free-delivery minimum (#1170): a suggestion in words, never added by itself. */
+export const CartMath = z.object({
+  store: z.string(),
+  short: Money.describe("How far the best find is under the store's free-delivery minimum."),
+  add: z
+    .array(
+      z.object({
+        name: z.string(),
+        price: Money.describe('What the owner last paid for one.'),
+        dueInDays: z.int().describe('In how many days they will likely buy it next.'),
+      }),
+    )
+    .describe('Things the owner buys at that store, due within 14 days, that would clear it.'),
+  total: Money.describe("The whole order's total with them, delivery free."),
+  saves: Money.nullable().describe('The delivery the one order spares, when it is known.'),
+})
+export type CartMath = z.infer<typeof CartMath>
+
+/**
+ * The one thing to do about a hunt's best find (#1170), only ever on the owner's press: put an
+ * Amazon find in their Amazon basket, or open the store's checked page.
+ */
+export const HuntAct = z.object({
+  kind: z.enum(['amazon_basket', 'open']),
+  label: z.string().describe('The button\'s words, such as "Add to Amazon basket".'),
+  offerId: z.string().describe('The offer it acts on.'),
+  url: z.url().nullable().describe("The store's checked page for `open`; null for the basket."),
+})
+export type HuntAct = z.infer<typeof HuntAct>
+
+/** The owner's own find or purchase that beat a hunt (#1169). */
+export const Beaten = z.object({
+  store: z.string().nullable(),
+  price: Money.nullable(),
+  coupon: z.string().nullable().describe('The coupon or code the owner used, as they said it.'),
+  at: z.iso.datetime(),
+})
+export type Beaten = z.infer<typeof Beaten>
+
+/** What a hunt checked beyond its searches (#1163, #1167). */
+export const HuntChecks = z.object({
+  coupons: z.boolean().describe('Whether it searched for coupons, codes, rebates and cashback.'),
+  pages: z.int().min(0).describe("How many finds' own pages it opened to confirm them."),
+  amazon: z
+    .enum(['read', 'unread', 'none'])
+    .describe(
+      "read: the owner's own signed-in Amazon page was read; unread: it could not be (Amazon is off, signed out or no browser is linked), so say Amazon wasn't read; none: nothing to read (not something they buy on Amazon, or a hunt they did not ask for).",
+    ),
+})
+export type HuntChecks = z.infer<typeof HuntChecks>
+
 /** One hunt: what was asked, how it went and what it found, best first. */
 export const Hunt = z.object({
   id: z.string(),
@@ -117,6 +326,18 @@ export const Hunt = z.object({
   askedVia: AskedVia,
   baseline: Baseline,
   summary: z.string().nullable().describe("The hunt's verdict in a few lines, once done."),
+  answer: z
+    .array(AnswerLine)
+    .describe(
+      "The hunt's answer, one fact a line, worked out by code: pass these on as they are. Empty until it is done.",
+    ),
+  timing: Timing.nullable().describe('Buy now or wait, when the item has enough price history.'),
+  cart: CartMath.nullable().describe(
+    'What would clear a free-delivery minimum the best find misses.',
+  ),
+  act: HuntAct.nullable().describe("The one button under the hunt's answer, when there is one."),
+  checks: HuntChecks,
+  beatenBy: Beaten.nullable().describe("The owner's own later find that beat this hunt, if any."),
   offers: z.array(Offer).describe('What it found, best first.'),
   best: Offer.nullable().describe('The best offer that beats the baseline, if any.'),
   searches: z.int().min(0).describe('How many web searches it ran.'),
@@ -177,6 +398,8 @@ export const Budget = z.object({
   todayUsd: z.number().min(0).describe("What Deals's AI calls cost today."),
   leftUsd: z.number().min(0).describe('What Deals may still spend today under the caps.'),
   quickHuntsLeft: z.int().min(0).describe('About how many quick hunts fit in what is left.'),
+  quickUsd: z.number().min(0).describe("The most one quick hunt can cost, at core's price."),
+  deepUsd: z.number().min(0).describe("The most one deep hunt can cost, at core's price."),
 })
 export type Budget = z.infer<typeof Budget>
 
@@ -226,7 +449,7 @@ export const find = defineAction({
   name: 'deals.find',
   label: 'Find it cheaper',
   description:
-    'Starts a hunt for a product for less: other stores, coupons, bigger packs and, unless told not to, generic versions that hold up. It only queues the hunt; the results come by message within a few minutes and in deals.results. Use it whenever the owner asks to find something cheaper, a better deal, a coupon or a generic version. Give what they pay now when they say it.',
+    "Starts a hunt for a product for less. quick, the default, searches other stores and coupons (codes, clip coupons, rebates, cashback, subscribe discounts) and, unless told not to, generic versions that hold up, then opens the top three finds' own pages to confirm price, size and stock. deep also searches bigger packs and runs more searches in every angle, which costs more. For something the owner buys on Amazon, a hunt they ask for also reads their own signed-in Amazon price, coupon and Subscribe & Save first. It already knows what the owner pays and how often for what they buy, the stores and memberships in their shopping profile, and their earlier finds: pass what they pay now only when they say it. It only queues the hunt; the answer comes by message within a few minutes and in deals.results. Use it whenever the owner asks where something is cheapest, to find it cheaper, for a better deal, a coupon or a generic version. Say only what the chosen depth runs.",
   outside: true,
   input: z.object({
     query: z
@@ -238,7 +461,7 @@ export const find = defineAction({
       ),
     ...paidFields,
     depth: Depth.default('quick').describe(
-      'quick for a fast look; deep when the owner asks to search hard, which costs more.',
+      'quick for every ordinary ask: stores, coupons and the top prices confirmed. deep only when the owner asks to search hard or deeper: bigger packs and more searches, which costs more.',
     ),
     generics: z
       .boolean()
@@ -333,13 +556,26 @@ export const bought = defineAction({
   name: 'deals.bought',
   label: 'Note a purchase',
   description:
-    'Notes that the owner bought something, what it cost and where, so the portal learns what they buy, how often and what they pay. Use it when the owner says they bought or ordered something.',
+    'Notes that the owner bought something, what it cost and where, so the portal learns what they buy, how often and what they pay, and so the next hunt for it starts from their own find. Use it when the owner says they bought or ordered something, and when they say they found it cheaper themselves ("found a coupon on Amazon and got it for $27", "got it at another store for less"): give the store, the price, the coupon or code they used and, when it follows a hunt, that hunt\'s id.',
   outside: true,
   input: z.object({
     name: z.string().min(2).max(200).describe('What they bought, with brand and size when said.'),
     ...paidFields,
     quantity: z.int().min(1).max(999).default(1).describe('How many packs.'),
     day: z.iso.date().optional().describe('The day they bought it; out for today.'),
+    coupon: z
+      .string()
+      .max(120)
+      .optional()
+      .describe(
+        'The coupon, code or discount they used, in their words, such as "a clip coupon on Amazon". Leave out when none.',
+      ),
+    huntId: z
+      .string()
+      .optional()
+      .describe(
+        "The hunt their own find beat, from deals.results or the hunt's message, when they bought after one. Leave out otherwise.",
+      ),
   }),
   output: z.object({ item: Item }),
   mutates: true,
@@ -369,6 +605,162 @@ export const rate = defineAction({
   }),
   output: z.object({ offer: Offer }),
   mutates: true,
+})
+
+// The owner's shopping profile (#1161, #1165, #1168, #1187): what every hunt knows about where
+// they shop. Only what the owner gives, kept in the home's database; the area leaves the home only
+// inside a hunt's search prompt, and logs keep counts only.
+
+/** One store in the profile, with its delivery rules and how its finds held up. */
+export const ShopStore = z.object({
+  name: z.string().describe('The store or site, such as Costco or chewy.com.'),
+  shops: z.boolean().describe('Whether the owner shops there. A store they do not is still kept.'),
+  ordered: z
+    .boolean()
+    .describe(
+      'Whether they have ordered there before: a first-order or new-customer discount counts only where they have not.',
+    ),
+  freeDeliveryMin: Money.nullable().describe(
+    'The order total from which delivery is free, as the owner or a store page gave it.',
+  ),
+  delivery: Money.nullable().describe('What delivery costs under that minimum, when known.'),
+  pickup: z.boolean().describe('Whether the store has free pickup the owner can use.'),
+  right: z.int().min(0).describe('Finds there the owner marked good.'),
+  wrong: z.int().min(0).describe('Finds there the owner marked wrong.'),
+  beaten: z.int().min(0).describe("Hunts whose best find there the owner's own find beat."),
+})
+export type ShopStore = z.infer<typeof ShopStore>
+
+/** A sale the owner named (#1168): a hunt may say to wait for it. No calendar of sales is guessed. */
+export const SaleWeek = z.object({
+  name: z.string().describe('The sale, as the owner calls it.'),
+  from: z.iso.date().describe('Its first day.'),
+  to: z.iso.date().describe('Its last day.'),
+})
+export type SaleWeek = z.infer<typeof SaleWeek>
+
+export const Shopping = z.object({
+  stores: z.array(ShopStore).describe('The stores the owner named, the ones they use first.'),
+  memberships: z
+    .array(z.string())
+    .describe('Memberships they hold, such as Prime, a club store card or a delivery pass.'),
+  pickup: z.boolean().describe('Whether picking an order up at a store is fine.'),
+  area: z
+    .string()
+    .nullable()
+    .describe('Their city or postal area for local stores, as they gave it; null when not given.'),
+  wishes: z
+    .array(z.string())
+    .describe('Standing wishes every hunt follows, such as "always check Amazon coupons".'),
+  cashback: z.array(z.string()).describe('Cashback portals and rebate apps they use.'),
+  cards: z.array(z.string()).describe('Store cards they hold.'),
+  saleWeeks: z.array(SaleWeek).describe('Sales they named, with their days.'),
+})
+export type Shopping = z.infer<typeof Shopping>
+
+/** The most entries a profile list takes, and the most wishes. */
+export const MAX_SHOP_LIST = 20
+export const MAX_WISHES = 12
+
+const shopNames = (what: string) =>
+  z.array(z.string().trim().min(1).max(80)).max(MAX_SHOP_LIST).optional().describe(what)
+
+/** The profile's lists, for adding to and taking from: a patch, so nothing here has a default. */
+const ShoppingLists = z.object({
+  stores: shopNames('Stores the owner shops at, such as "Costco" or "chewy.com".'),
+  ordered: shopNames(
+    'Stores the owner has ordered from before, so a first-order discount no longer counts there.',
+  ),
+  memberships: shopNames('Memberships, such as "Prime", "a club store card", "a delivery pass".'),
+  wishes: z
+    .array(z.string().trim().min(3).max(160))
+    .max(MAX_WISHES)
+    .optional()
+    .describe(
+      'Standing wishes for every hunt, each one short sentence, such as "always check Amazon coupons" or "never a marketplace seller".',
+    ),
+  cashback: shopNames('Cashback portals and rebate apps the owner uses.'),
+  cards: shopNames('Store cards the owner holds.'),
+})
+
+const mainUnit = (what: string) => z.number().min(0).max(100_000).optional().describe(what)
+
+export const shopping = defineAction({
+  name: 'deals.shopping',
+  label: 'Shopping profile',
+  description:
+    'Reads and changes the owner\'s shopping profile, which every hunt uses: the stores they shop at and the ones they have ordered from, their memberships, whether pickup is fine, their area for local stores, their cashback portals and store cards, a store\'s free-delivery minimum, sales they name, and their standing wishes for hunts. With no input it only reads. A standing wish about deals, prices, coupons or stores ("from now on check Amazon coupons for deals", "never show me marketplace sellers", "I have a club store card") goes here, never to Silas\'s own rules: only this profile reaches a hunt. Keep only what the owner said, in their words; never ask for what they did not give.',
+  input: z.object({
+    add: ShoppingLists.optional().describe('What to add to the profile.'),
+    remove: ShoppingLists.optional().describe(
+      'What to take out of it, by the same words as it shows.',
+    ),
+    pickup: z.boolean().optional().describe('Whether picking an order up at a store is fine.'),
+    area: z
+      .string()
+      .trim()
+      .max(80)
+      .optional()
+      .describe(
+        "The owner's city or postal area for local stores, as they give it. An empty string clears it.",
+      ),
+    store: z
+      .object({
+        name: z.string().trim().min(1).max(80).describe('The store, as in the profile.'),
+        shops: z.boolean().optional().describe('false when the owner does not shop there.'),
+        freeDeliveryMin: mainUnit(
+          "The order total from which delivery is free, in the currency's main unit, such as 35. 0 clears it.",
+        ),
+        delivery: mainUnit(
+          "What delivery costs under that minimum, in the currency's main unit. 0 clears it.",
+        ),
+        currency: z
+          .string()
+          .length(3)
+          .optional()
+          .describe('The ISO currency code of the amounts. Leave out for the one used last.'),
+        pickup: z.boolean().optional().describe('Whether the store has free pickup they can use.'),
+      })
+      .optional()
+      .describe("One store's delivery rules, as the owner gives them. Adds the store when new."),
+    saleWeek: z
+      .object({
+        name: z.string().trim().min(2).max(80).describe('The sale, as the owner calls it.'),
+        from: z.iso.date().describe('Its first day, YYYY-MM-DD.'),
+        to: z.iso.date().describe('Its last day, YYYY-MM-DD.'),
+      })
+      .optional()
+      .describe('A sale the owner names with its days; one of the same name is replaced.'),
+    endSaleWeek: z
+      .string()
+      .trim()
+      .max(80)
+      .optional()
+      .describe('The name of a sale to take out of the profile.'),
+  }),
+  output: z.object({
+    shopping: Shopping,
+    note: z.string().describe('What changed, to tell the owner; empty for a read.'),
+  }),
+  mutates: true,
+  // With no input it only reads, so a turn that holds every change still runs it.
+  reads: (input) => Object.values(input).every((v) => v === undefined),
+})
+
+export const basket = defineAction({
+  name: 'deals.basket',
+  label: 'Add a find to the Amazon basket',
+  description:
+    "Puts a hunt's Amazon find in the owner's Amazon basket, through the Amazon portal, on their own press of the hunt's button. Nothing is bought, and the basket still waits for their confirm. Only the widget calls it.",
+  outside: true,
+  input: z.object({ huntId: z.string().describe('The hunt whose best find is on Amazon.') }),
+  output: z.object({
+    added: z.boolean().describe('Whether the find went into the basket.'),
+    note: z.string().describe('What happened, in plain words.'),
+  }),
+  mutates: true,
+  tool: false,
+  automatable: false,
 })
 
 export const RECEIPT_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'] as const
