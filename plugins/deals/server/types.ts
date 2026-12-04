@@ -21,11 +21,11 @@ export interface HuntRequest {
 
 /**
  * What a hunt reads of the shopping profile: the stores the owner named, the ones they use first
- * (`ordered` false only where they said they never ordered), and `pickup` null until they said.
+ * (`ordered` as they said it: true, false, or null until said), and `pickup` null until said.
  */
 export interface ShoppingFacts {
   stores: readonly ShopStore[]
-  /** The stores the owner said they have ordered from (a store's `ordered` is true until said). */
+  /** The stores the owner said they have ordered from (a store's `ordered` is true). */
   orderedAt: readonly string[]
   memberships: readonly string[]
   pickup: boolean | null

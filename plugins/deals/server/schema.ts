@@ -193,8 +193,8 @@ export const stores = sqliteTable(
     key: text('key').notNull(),
     shops: integer('shops', { mode: 'boolean' }).notNull().default(true),
     /**
-     * Whether the owner has ordered there: null until they say, which counts as ordered, so a
-     * first-order discount comes off only where they said they never have.
+     * Whether the owner has ordered there, as they said it: null until they say, and a
+     * first-order discount comes off only where they said they never have (false).
      */
     ordered: integer('ordered', { mode: 'boolean' }),
     freeDeliveryMinMinor: integer('free_delivery_min_minor'),

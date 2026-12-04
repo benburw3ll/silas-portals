@@ -194,7 +194,7 @@ export async function readSignedIn(
   const at = ctx.now().toISOString()
   const key = storeKey(STORE)
   const profile = {
-    newHere: shopping.stores.some((s) => storeKey(s.name) === key && !s.ordered),
+    newHere: shopping.stores.some((s) => storeKey(s.name) === key && s.ordered === false),
     orderedHere: shopping.orderedAt.some((s) => storeKey(s) === key),
     day: ctx.dayOf(),
   }

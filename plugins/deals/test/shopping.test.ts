@@ -70,7 +70,8 @@ describe('the shopping profile', () => {
     const saved = shopping.output.parse(await run('deals.shopping', change))
     expect(saved.shopping).toMatchObject({
       stores: [
-        { name: 'Example Club', shops: true, ordered: true },
+        // Not said: neither ordered before nor never.
+        { name: 'Example Club', shops: true, ordered: null },
         { name: 'Store B', shops: false },
       ],
       memberships: ['Example Pass'],
@@ -80,6 +81,16 @@ describe('the shopping profile', () => {
     })
     expect(saved.note).toMatch(/^Added Example Club to your stores; /)
     expect(await run('deals.shopping', {})).toEqual({ shopping: saved.shopping, note: '' })
+    const said = shopping.output.parse(
+      await run('deals.shopping', {
+        add: { ordered: ['Store B'] },
+        remove: { ordered: ['Example Club'] },
+      }),
+    )
+    expect(said.shopping.stores.map((s) => [s.name, s.ordered])).toEqual([
+      ['Example Club', false],
+      ['Store B', true],
+    ])
 
     await run('deals.find', { query: 'Example Oats 24 oz' })
     await runJob()

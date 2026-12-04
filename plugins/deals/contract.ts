@@ -623,8 +623,9 @@ export const ShopStore = z.object({
   shops: z.boolean().describe('Whether the owner shops there. A store they do not is still kept.'),
   ordered: z
     .boolean()
+    .nullable()
     .describe(
-      'Whether they have ordered there before: a first-order or new-customer discount counts only where they have not.',
+      'true: they said they have ordered there before; false: they said they never have, so a first-order or new-customer discount counts there; null: not said, and such a discount does not count.',
     ),
   freeDeliveryMin: Money.nullable().describe(
     'The order total from which delivery is free, as the owner or a store page gave it.',

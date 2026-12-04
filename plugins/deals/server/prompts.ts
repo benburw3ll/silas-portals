@@ -234,7 +234,7 @@ For each find:
 - why: one or two short sentences: why it holds up, and what to check before buying (a doubtful seller, a code that ends soon, a membership).
 - confidence: 0 to 100, how sure the notes make the price and the match; under 50 when neither the price nor the link came from the store's own page.
 Merge a find reported twice. Leave out a find with no price, and one that costs more than the owner pays now per unit. List the best deals first, at most 12.
-summary: two or three plain sentences to the owner, as "you" and never "the owner": the best find and what it saves against what you pay now, or that nothing beat it. Never work out a price with a coupon the order can't use. Write why to them the same way. No markdown.
+summary: two or three plain sentences to the owner, as "you" and never "the owner". The first says why the best find holds up and what to check before buying (the seller, that it is the same product, a term such as a minimum order), or why nothing beat what you pay now, with no price, saving or percent in it: those are shown beside it. The rest may give the best find and what it saves against what you pay now. Never work out a price with a coupon the order can't use. Write why to them the same way. No markdown.
 product: the product's name, brand and size, when the notes make them clear; else null.`
 
 export const CHECK_SYSTEM = `You confirm a price hunt's top finds on the stores' own pages. Open each link you are given once, with web fetch. Never search and never open another page.

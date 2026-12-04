@@ -525,7 +525,9 @@ export async function runHunt(req: HuntRequest, ctx: PluginContext): Promise<Hun
     avoidHosts: avoided,
     avoidStores: new Set(req.avoid.map(storeKey).filter((k) => k !== '')),
     wrong: new Set(req.wrong.map(norm)),
-    newAt: new Set(req.shopping.stores.filter((s) => !s.ordered).map((s) => storeKey(s.name))),
+    newAt: new Set(
+      req.shopping.stores.filter((s) => s.ordered === false).map((s) => storeKey(s.name)),
+    ),
     orderedAt: new Set(req.shopping.orderedAt.map(storeKey)),
     day: ctx.dayOf(),
     stores: new Map(req.shopping.stores.map((s) => [storeKey(s.name), s])),

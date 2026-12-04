@@ -53,8 +53,8 @@ function toStore(row: StoreRow): ShopStore {
   return {
     name: row.name,
     shops: row.shops,
-    // Not said yet counts as ordered: a first-order discount comes off only where they said not.
-    ordered: row.ordered ?? true,
+    // As the owner said it, null until then: a first-order discount comes off only on false.
+    ordered: row.ordered,
     freeDeliveryMin: money(row.freeDeliveryMinMinor, row.currency),
     delivery: money(row.deliveryMinor, row.currency),
     pickup: row.pickup,
