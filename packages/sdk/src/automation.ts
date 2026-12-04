@@ -498,7 +498,7 @@ export const AUTOMATION_KINDS = {
     {
       kind: 'check',
       description:
-        "On a portal's answer about now: one of its checks, asked when the automation would run. Use it for how things are (\"if it isn't done\", \"only while away\"); false when the portal can't answer.",
+        'On a portal\'s answer about now: one of its checks, asked when the automation would run. Use it for how things are ("if it isn\'t done", "only while away"); false when the portal can\'t answer.',
       fields: {
         check: field('name', 'The check, "<portal>.<name>", from that portal\'s checks.'),
         input: field('json object', "The check's input, where { param } stands for a param.", true),
