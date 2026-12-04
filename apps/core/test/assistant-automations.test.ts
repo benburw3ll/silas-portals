@@ -380,6 +380,43 @@ describe('catalogRead (#293)', () => {
       actions: [{ name: 'p1.act0', input: { required: ['field0'] } }, {}, {}],
     })
   })
+
+  it("lists a portal's checks apart, with their answer's fields, and one kept back by its name alone (ADR-0088)", () => {
+    const check = (name: string) => ({
+      ...action(name),
+      label: 'The synthetic pet',
+      mutates: false,
+      may: 'auto' as const,
+      check: { hungry: 'boolean', 'meals?': 'number', mood: '"calm" | "wild"' },
+    })
+    const pets = {
+      ...portal('pets', true, 1),
+      actions: [action('pets.act0'), check('pets.hungry'), check('pets.asleep')],
+    }
+    const withChecks = { ...catalog, portals: [pets] } as unknown as Catalog
+    // With no portal: which portals have checks to ask.
+    expect(catalogRead(withChecks)).toMatchObject({
+      portals: { pets: { events: 1, actions: 1, checks: 2 } },
+    })
+    const kept = 'the owner keeps its kind of data from the AI'
+    const read = catalogRead(withChecks, 'pets', {
+      lists: {},
+      left: {},
+      keptChecks: { 'pets.asleep': kept },
+    }) as { actions: { name: string }[]; checks: unknown[] }
+    expect(read.actions.map((a) => a.name)).toEqual(['pets.act0'])
+    expect(read.checks).toEqual([
+      {
+        name: 'pets.hungry',
+        label: 'The synthetic pet',
+        may: 'auto',
+        description: expect.any(String) as unknown,
+        input: expect.objectContaining({ required: ['field0'] }) as unknown,
+        answer: { hungry: 'boolean', 'meals?': 'number', mood: '"calm" | "wild"' },
+      },
+      { name: 'pets.asleep', leftOut: kept },
+    ])
+  })
 })
 
 let ids = 0
