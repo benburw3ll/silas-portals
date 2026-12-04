@@ -104,7 +104,8 @@ export const Score = z.object({
   anyRuns: z.boolean(),
   /**
    * Now: whether a light is red, since when, whether a lock run is open, and the open runs'
-   * nudge names, so the widget can name each goal.
+   * nudge names, so the widget can name each goal. A light held with no run open (`open: false`,
+   * no nudges) is the owner's own rule holding it (#1418), never a goal overdue.
    */
   red: z
     .object({

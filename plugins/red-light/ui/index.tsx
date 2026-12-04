@@ -248,8 +248,9 @@ function goalsOf(names: readonly string[], nudges: readonly Nudge[] | null): str
 
 /**
  * The alarm (#701): while a light is red, what is overdue, since when, the time since in the
- * number face counting every second, and what ends it; a goal overdue with no light held, the same
- * without the clock and never called red; else the next deadline counting down; else all clear.
+ * number face counting every second, and what ends it, or with no goal's run open that a rule holds
+ * it (#1418); a goal overdue with no light held, the same without the clock and never called red;
+ * else the next deadline counting down; else all clear.
  */
 function Alarm({
   s,
@@ -281,19 +282,24 @@ function Alarm({
     color: 'var(--wb-text-muted)',
   }
   if (s.red !== null) {
+    // A light held with no goal's run open is the owner's own rule holding it (#1418): no goal
+    // is overdue, and the rule, not a goal done, lets it go.
+    const byRule = !s.red.open
     const goal = goalsOf(s.red.nudges, nudges)
     const since = Date.parse(s.red.since)
     return (
       <section aria-label="Alarm" data-alarm="red" style={card('bad')}>
         <p style={{ ...capStyle, color: 'var(--wb-tone-bad)' }}>Red since {clock.format(since)}</p>
         <h3 style={h}>
-          {goal} {isAre(s.red.nudges)} overdue
+          {byRule ? 'A rule holds a light red' : `${goal} ${isAre(s.red.nudges)} overdue`}
         </h3>
         <p style={big} data-time-since="">
           <span style={pre}>for</span>
           {hms(since, now)}
         </p>
-        <p style={{ ...muted, color: 'var(--wb-text-secondary)' }}>Ends when {goal} is done.</p>
+        <p style={{ ...muted, color: 'var(--wb-text-secondary)' }}>
+          {byRule ? 'Ends when its rule lets go.' : `Ends when ${goal} is done.`}
+        </p>
       </section>
     )
   }

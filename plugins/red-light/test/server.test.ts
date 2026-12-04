@@ -367,6 +367,31 @@ describe('red-light on the server', () => {
     expect((await t.scoreAt()).red).toBeNull()
   })
 
+  it('answers a rule’s lock with no run open as red with no goal, and counts it in none of the three (#1418)', async () => {
+    const t = setup()
+    await t.dodge(A, '2026-11-17')
+    await t.start(A, '2026-11-18', '09:00:00')
+    await t.end(A, '2026-11-18', 'acted', 300)
+    const counts = (s: Score) => ({
+      period: s.period,
+      last7: s.last7,
+      previous7: s.previous7,
+      days: s.days,
+      recent: s.recent,
+      allTime: s.allTime,
+    })
+    const before = await t.scoreAt()
+    expect(before.red).toBeNull()
+    // The owner's own rule holds a room red: no lock nudge started, so no run is open.
+    await t.send('hue.lockChanged', { roomId: '7', locked: true, at: '2026-11-19T11:30:00.000Z' })
+    const held = await t.scoreAt()
+    expect(held).toMatchObject({
+      red: { since: '2026-11-19T11:30:00.000Z', open: false, nudges: [] },
+      overdue: [],
+    })
+    expect(counts(held)).toEqual(counts(before))
+  })
+
   it('is red only while the lights portal holds a light; an open run alone is overdue (#673)', async () => {
     const bulb = { id: '11', label: 'Example Lamp', room: null, kind: 'color', reachable: true }
     let locked = false
