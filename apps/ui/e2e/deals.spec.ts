@@ -102,6 +102,19 @@ const answers: Record<string, unknown> = {
   },
   'deals.items': { items: [item('i1', LONG), item('i2', BARE)] },
   'deals.results': { hunt: recent[0] },
+  'deals.shopping': {
+    shopping: {
+      stores: [],
+      memberships: [],
+      pickup: false,
+      area: null,
+      wishes: [],
+      cashback: [],
+      cards: [],
+      saleWeeks: [],
+    },
+    note: '',
+  },
 }
 
 /** Deals's manifest: `sizes.compact.width` and `sizes.wide` (plugins/deals/manifest.ts). */
@@ -119,8 +132,11 @@ async function measure(page: Page, place: 'pane' | 'grown') {
   await page.goto(`/widget.html#/deals?view=focus&place=${place}`)
   await expect(page.getByTestId('offer').first()).toBeVisible()
   await expect(page.getByRole('list', { name: 'What I buy' })).toBeVisible()
-  await page.getByRole('button', { name: /^All offers/ }).click()
-  await expect(page.getByRole('list', { name: 'All offers' })).toBeVisible()
+  await page
+    .getByRole('button', { name: /^All finds/ })
+    .first()
+    .click()
+  await expect(page.getByRole('list', { name: 'All finds' })).toBeVisible()
   return page.locator(`[data-place="${place}"]`).evaluate((el) => {
     const box = el.firstElementChild
     const body = box?.firstElementChild

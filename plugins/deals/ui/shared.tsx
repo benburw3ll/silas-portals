@@ -76,6 +76,13 @@ export const primaryLink: CSSProperties = {
   fontWeight: 500,
   textDecoration: 'none',
 }
+/** A link that acts like a plain button: the default button's glass and hairline, no tint. */
+export const quietLink: CSSProperties = {
+  ...primaryLink,
+  border: '1px solid var(--wb-control-border)',
+  background: 'var(--wb-control-bg)',
+  color: 'var(--wb-text)',
+}
 /** A small label over a part of a card. */
 export const label: CSSProperties = { ...muted, margin: '8px 0 2px' }
 

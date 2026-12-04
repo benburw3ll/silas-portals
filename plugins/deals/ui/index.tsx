@@ -34,7 +34,7 @@ import {
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { dayKey, mainUnit, money, parsePaid, pct, shortDay, usd, usdUp } from './format.ts'
-import { HuntRow } from './hunt.tsx'
+import { HuntRow, leadHunt } from './hunt.tsx'
 import { ShoppingCard } from './shopping.tsx'
 import {
   between,
@@ -114,6 +114,8 @@ export default function DealsWidget() {
       {data !== undefined && <BudgetLine budget={data.budget} />}
     </Card>
   )
+  // One primary button on screen: the newest answered hunt's act (#1170).
+  const lead = leadHunt(recent)
   const huntsCard = (
     <Card title="Hunts">
       {ov.isError ? (
@@ -127,7 +129,7 @@ export default function DealsWidget() {
       ) : (
         <ul aria-label="Hunts" style={list}>
           {recent.map((h, i) => (
-            <HuntRow key={h.id} hunt={h} first={i === 0} />
+            <HuntRow key={h.id} hunt={h} first={i === 0} lead={h.id === lead} />
           ))}
         </ul>
       )}

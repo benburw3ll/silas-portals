@@ -36,6 +36,7 @@ import {
   muted,
   plain,
   primaryLink,
+  quietLink,
   saves,
   tone,
 } from './shared.tsx'
@@ -77,7 +78,7 @@ function stateLine(h: Hunt): { text: string; tone: Tone } | null {
   }
 }
 
-/** What the owner pays now, for watching what a hunt was for: the hunt's baseline. */
+/** What the owner pays now, for watching what a hunt was for: the hunt's baseline, and the hunt. */
 function watchInput(h: Hunt) {
   const { price, store, size } = h.baseline
   return {
@@ -86,10 +87,29 @@ function watchInput(h: Hunt) {
     ...(store === null ? {} : { store: store.slice(0, 80) }),
     ...(size === null ? {} : { size: size.slice(0, 60) }),
     watch: true,
+    huntId: h.id,
   }
 }
 
-export function HuntRow({ hunt, first }: { hunt: Hunt; first: boolean }) {
+/**
+ * The button a hunt shows to act on its best find (#1170), or null: only a done hunt's, only
+ * one with a page to open or a basket to fill, and none once the owner's own find beat it.
+ */
+export function shownAct(h: Hunt): HuntAct | null {
+  const act = h.status === 'done' && h.beatenBy === null ? h.act : null
+  return act?.kind === 'open' && act.url === null ? null : act
+}
+
+/**
+ * The hunt whose act is the screen's one primary action: the newest answered hunt with one (the
+ * list is newest first). Every older hunt's act is a quiet button.
+ */
+export function leadHunt(hunts: readonly Hunt[]): string | null {
+  return hunts.find((h) => h.answer.length > 0 && shownAct(h) !== null)?.id ?? null
+}
+
+export function HuntRow(props: { hunt: Hunt; first: boolean; lead: boolean }) {
+  const { hunt, first } = props
   const stop = useAction(cancel, { invalidates: [overview] })
   const watching = useAction(watchItem, { invalidates: [items, overview] })
   const basketing = useAction(basket)
@@ -97,9 +117,7 @@ export function HuntRow({ hunt, first }: { hunt: Hunt; first: boolean }) {
   const done = hunt.status === 'done'
   const answered = done && hunt.answer.length > 0
   const lines = done ? linesOf(hunt) : []
-  // The one primary action under the answer (#1170): only ever on the owner's press, and none
-  // once the owner's own find beat the hunt.
-  const act = done && hunt.beatenBy === null ? hunt.act : null
+  const act = shownAct(hunt)
   const state = stateLine(hunt)
   // A hunt from before the answer shows its summary and best find as it did.
   const found = done && !answered && hunt.best !== null
@@ -137,6 +155,7 @@ export function HuntRow({ hunt, first }: { hunt: Hunt; first: boolean }) {
         {act !== null && (
           <Act
             act={act}
+            primary={props.lead}
             busy={basketing.isPending}
             onBasket={() => {
               basketing.mutate({ huntId: hunt.id })
@@ -198,20 +217,33 @@ export function HuntRow({ hunt, first }: { hunt: Hunt; first: boolean }) {
 }
 
 /**
- * The hunt's one primary button (#1170): "Open <store>", the find's checked page, or "Add to
- * Amazon basket", which puts the Amazon find in the owner's basket on this press and buys nothing.
+ * The hunt's button (#1170): "Open <store>", the find's checked page, or "Add to Amazon basket",
+ * which puts the Amazon find in the owner's basket on this press and buys nothing. Primary only on
+ * the newest answered hunt; quiet on the rest.
  */
-function Act({ act, busy, onBasket }: { act: HuntAct; busy: boolean; onBasket: () => void }) {
+function Act(props: { act: HuntAct; primary: boolean; busy: boolean; onBasket: () => void }) {
+  const { act, primary } = props
   if (act.kind === 'open') {
     if (act.url === null) return null
     return (
-      <a href={act.url} target="_blank" rel="noopener noreferrer" style={primaryLink}>
+      <a
+        href={act.url}
+        target="_blank"
+        rel="noopener noreferrer"
+        data-primary={primary}
+        style={primary ? primaryLink : quietLink}
+      >
         {act.label}
       </a>
     )
   }
   return (
-    <Button variant="primary" disabled={busy} onClick={onBasket}>
+    <Button
+      variant={primary ? 'primary' : 'default'}
+      data-primary={primary}
+      disabled={props.busy}
+      onClick={props.onBasket}
+    >
       {act.label}
     </Button>
   )
@@ -297,7 +329,11 @@ function Answer({ lines, best }: { lines: readonly AnswerLine[]; best: Offer | n
   )
 }
 
-/** The winner's line with its store as the link to the find's checked page. */
+/**
+ * The winner's line with its store as the link to the find's checked page: the store's first
+ * occurrence, found as plain text (never a pattern, so a name with brackets or a plus is just
+ * text); a line that doesn't hold it is plain.
+ */
 function StoreLinked({ text, store }: { text: string; store: { name: string; url: string } }) {
   const at = store.name === '' ? -1 : text.indexOf(store.name)
   if (at < 0) return <LineText text={text} />
