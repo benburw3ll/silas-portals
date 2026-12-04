@@ -24,6 +24,12 @@ import { anywhere, grow, input, list, muted, numbers, useKept } from './shared.t
 /** Orders per page. */
 export const PAGE = 20
 
+/** Where the next page starts: the last order shown, by its time and id. */
+interface Cursor {
+  at: string
+  id: string
+}
+
 type Filter = (typeof ORDER_FILTERS)[number]
 const FILTER_WORDS: Record<Filter, string> = {
   all: 'All',
@@ -56,9 +62,9 @@ export function OrdersCard() {
   const [filter, setFilter] = useState<Filter>('all')
   const [text, setText] = useState('')
   const [query, setQuery] = useState('')
-  // One cursor per page shown: the first page has none, the next the last order's time.
-  const [pages, setPages] = useState<(string | undefined)[]>([undefined])
-  const [next, setNext] = useState<string | null>(null)
+  // One cursor per page shown: the first page has none, the next the last order's time and id.
+  const [pages, setPages] = useState<(Cursor | undefined)[]>([undefined])
+  const [next, setNext] = useState<Cursor | null>(null)
   const [open, setOpen] = useState<string | null>(null)
   const restart = () => {
     setPages([undefined])
@@ -113,7 +119,7 @@ export function OrdersCard() {
       <ul style={list} aria-label="Orders">
         {pages.map((before, i) => (
           <OrdersPage
-            key={`${filter}:${query}:${before ?? 'first'}`}
+            key={`${filter}:${query}:${before === undefined ? 'first' : `${before.at}:${before.id}`}`}
             filter={filter}
             query={query}
             before={before}
@@ -152,11 +158,11 @@ function OrdersPage({
 }: {
   filter: Filter
   query: string
-  before: string | undefined
+  before: Cursor | undefined
   last: boolean
   open: string | null
   onOpen: (id: string) => void
-  onNext: (cursor: string | null) => void
+  onNext: (cursor: Cursor | null) => void
 }) {
   const result = useQuery(
     orderList,
@@ -164,16 +170,18 @@ function OrdersPage({
       status: filter,
       limit: PAGE,
       ...(query === '' ? {} : { query }),
-      ...(before === undefined ? {} : { before }),
+      ...(before === undefined ? {} : { before: before.at, beforeId: before.id }),
     },
     { refreshOn: [updated] },
   )
   const data = useKept(result.data)
   const timeZone = useOwner()?.timeZone
-  const cursor = data?.more === true ? (data.orders.at(-1)?.orderedAt ?? null) : null
+  const tail = data?.more === true ? data.orders.at(-1) : undefined
+  const at = tail?.orderedAt
+  const id = tail?.orderId
   useEffect(() => {
-    if (last && data !== undefined) onNext(cursor)
-  }, [last, data, cursor, onNext])
+    if (last && data !== undefined) onNext(at === undefined || id === undefined ? null : { at, id })
+  }, [last, data, at, id, onNext])
   if (result.error !== null) {
     return (
       <li role="alert" style={muted}>

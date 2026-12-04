@@ -14,7 +14,7 @@ import type { z } from 'zod'
 import { arriving, importOrders, orderList, overview } from '../contract.ts'
 import { amazonPlugin, DRAWN_STEP, SET_UP_STEP } from '../server/index.ts'
 import { pageGood, readPage } from '../server/reading.ts'
-import { basket, lines, orders, state } from '../server/schema.ts'
+import { basket, lines, orders, state, unread } from '../server/schema.ts'
 import { statusChip } from '../ui/format.ts'
 import { fixture } from './fixtures.ts'
 
@@ -376,5 +376,37 @@ describe('amazon.orderList', () => {
       'www.amazon.com',
       'www.amazon.com',
     ])
+  })
+
+  it('pages past orders placed at the same time as the last one shown', async () => {
+    // A read of Amazon's pages gives every order of a day one time: two read, one not read.
+    const fake = home()
+    await fake.ctx.db
+      .insert(orders)
+      .values([
+        browserOrder('113-0000005-0000005', 'delivered', null),
+        browserOrder('113-0000007-0000007', 'delivered', null),
+      ])
+    await fake.ctx.db.insert(unread).values({
+      orderId: '113-0000006-0000006',
+      orderedAt: T,
+      day: '2026-03-01',
+      store: null,
+      reason: 'no-items',
+      seenAt: T,
+      createdAt: T,
+      updatedAt: T,
+    })
+    const first = await run(orderList, { limit: 2 }, fake.ctx)
+    expect(ids(first)).toEqual(['113-0000005-0000005', '113-0000006-0000006'])
+    expect(first.more).toBe(true)
+    const last = first.orders.at(-1)
+    const second = await run(
+      orderList,
+      { limit: 2, before: last?.orderedAt, beforeId: last?.orderId },
+      fake.ctx,
+    )
+    expect(ids(second)).toEqual(['113-0000007-0000007'])
+    expect(second.more).toBe(false)
   })
 })

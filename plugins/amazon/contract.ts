@@ -612,6 +612,13 @@ export const orderList = defineAction({
       .datetime()
       .optional()
       .describe('Only orders placed before this time: the last one shown, for the next page.'),
+    beforeId: z
+      .string()
+      .max(40)
+      .optional()
+      .describe(
+        'With before: the id of the last order shown, so orders placed at the same time are not skipped.',
+      ),
     limit: z.int().min(1).max(50).default(20).describe('The most orders to return.'),
   }),
   output: z.object({
