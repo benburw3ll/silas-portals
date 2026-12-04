@@ -123,8 +123,8 @@ export class DailySummary {
     this.#now = deps.now ?? (() => new Date())
     this.#timeoutMs = deps.timeoutMs ?? DAILY_LINE_TIMEOUT_MS
     this.#consent = deps.consent
-    // Only that portal's line is asked again, so a chatty one (usage sends one a minute) never
-    // makes a turn wait for the others.
+    // Only that portal's line is asked again, so a chatty one (one that says it changed every
+    // minute) never makes a turn wait for the others.
     for (const { id } of this.#makers()) {
       deps.bus?.subscribe([`${id}.updated`], () => {
         this.#live.delete(id)
