@@ -200,9 +200,6 @@ export interface CartLine {
   store: FillStore
 }
 
-/** A confirmed line of a local-market store. */
-export type LocalLine = CartLine & { store: { brand: string; name: string } }
-
 /** One store's lines and the units planned for them, within the fill's limit. */
 export interface StorePlan {
   store: FillStore
@@ -249,22 +246,6 @@ export function planStore(
     for (let i = 0; i < n; i += 1) plan.units.push(l.asin)
   }
   return left
-}
-
-/**
- * The fill's units, store by store (the local-market stores in the order first seen, then the
- * main store), each line's ASIN once per item: the first LOCAL_UNIT_LIMIT of them across every
- * store, and how many of each product that holds. As a fill plans them when no cart was read.
- */
-export function planUnits(
-  lines: readonly CartLine[],
-  limit = LOCAL_UNIT_LIMIT,
-): { stores: StorePlan[]; planned: Map<string, number> } {
-  const stores = storePlans(lines)
-  const planned = new Map<string, number>()
-  let left = limit
-  for (const plan of stores) left = planStore(plan, new Map(), planned, left)
-  return { stores, planned }
 }
 
 /** How far the acts got. */

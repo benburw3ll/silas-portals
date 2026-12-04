@@ -42,10 +42,6 @@ export function dateText(
 export const dayOf = (iso: string, timeZone: string | undefined) =>
   dateText(iso, timeZone, { month: 'short', day: 'numeric', year: 'numeric' })
 
-/** "Nov 2026". */
-export const monthOf = (iso: string, timeZone: string | undefined) =>
-  dateText(iso, timeZone, { month: 'short', year: 'numeric' })
-
 /** "1 order", "5 orders". */
 export const counted = (n: number, one: string, many: string) =>
   `${String(n)} ${n === 1 ? one : many}`
