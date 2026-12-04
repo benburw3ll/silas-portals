@@ -1,5 +1,5 @@
 // The shapes the server's modules hand each other. The public shapes are in ../contract.ts.
-import type { Depth, Money, OfferKind, Quality, ShopStore } from '../contract.ts'
+import type { Depth, Discount, Money, OfferKind, Quality, ShopStore } from '../contract.ts'
 
 /** What hunt.ts is asked to find. */
 export interface HuntRequest {
@@ -23,6 +23,8 @@ export interface HuntRequest {
  */
 export interface ShoppingFacts {
   stores: readonly ShopStore[]
+  /** The stores the owner said they have ordered from (a store's `ordered` is true until said). */
+  orderedAt: readonly string[]
   memberships: readonly string[]
   pickup: boolean | null
   area: string | null
@@ -34,6 +36,7 @@ export interface ShoppingFacts {
 /** A profile that says nothing: an empty home, and tests about something else. */
 export const NO_SHOPPING: ShoppingFacts = {
   stores: [],
+  orderedAt: [],
   memberships: [],
   pickup: null,
   area: null,
@@ -61,6 +64,11 @@ export interface OfferDraft {
   checkedAt?: string | null
   /** How far the order is under the store's free-delivery minimum (#1165); else null or out. */
   shortOfFree?: Money | null
+  /** Its discounts as the stack decided them (#1187); out for none. */
+  discounts?: Discount[]
+  /** What it costs once money comes back later, and on the next order (#1187); null or out. */
+  after?: Money | null
+  repeat?: Money | null
 }
 
 /** What hunt.ts answers. */

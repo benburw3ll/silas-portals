@@ -183,6 +183,13 @@ export const offers = sqliteTable(
      * (#1165), in the offer's currency; null when it cleared it or none was known.
      */
     shortOfFreeMinor: integer('short_of_free_minor'),
+    /**
+     * What it costs once mailed coupons, rebates and cashback come back, and what the next order
+     * costs when a first-order discount makes it differ (#1187), as the stack worked them out;
+     * null when nothing comes back, or the next order costs the same.
+     */
+    afterMinor: integer('after_minor'),
+    repeatMinor: integer('repeat_minor'),
     coupon: text('coupon'),
     /** What it costs in the end, as money.ts worked it out when the hunt saved it (the coupon's
      * amount is not kept, so it can't be worked out again from the columns above). */
@@ -203,4 +210,42 @@ export const offers = sqliteTable(
     updatedAt: text('updated_at').notNull(),
   },
   (t) => [index('deals_offers_hunt').on(t.huntId)],
+)
+
+/**
+ * One discount on an offer (#1187): what the hunt read (page and search text, untrusted, only
+ * ever filling these fields) and what the stacking rules made of it when the hunt saved it
+ * (`applies`, `off`, `why`, `needs`), so an old hunt reads the same later. Money in minor units
+ * of `currency`, the offer's; `position` keeps the layer order. An offer saved before #1187 has
+ * none and reads with its one coupon text.
+ */
+export const offerDiscounts = sqliteTable(
+  'deals_offer_discounts',
+  {
+    id: text('id').primaryKey(),
+    offerId: text('offer_id').notNull(),
+    position: integer('position').notNull(),
+    layer: text('layer').notNull(),
+    label: text('label').notNull(),
+    amountMinor: integer('amount_minor'),
+    pct: real('pct'),
+    capMinor: integer('cap_minor'),
+    minOrderMinor: integer('min_order_minor'),
+    firstOrder: integer('first_order', { mode: 'boolean' }).notNull().default(false),
+    newCustomer: integer('new_customer', { mode: 'boolean' }).notNull().default(false),
+    /** online, in_store or both. */
+    channel: text('channel').notNull(),
+    /** checkout, mailed or after_purchase. */
+    when: text('when').notNull(),
+    expiresOn: text('expires_on'),
+    source: text('source'),
+    applies: integer('applies', { mode: 'boolean' }).notNull(),
+    offMinor: integer('off_minor'),
+    why: text('why'),
+    needsMinor: integer('needs_minor'),
+    currency: text('currency').notNull(),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (t) => [index('deals_offer_discounts_offer').on(t.offerId)],
 )

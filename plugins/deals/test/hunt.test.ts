@@ -45,16 +45,29 @@ const found = (over: Record<string, unknown> = {}) => ({
   freeShipMin: null,
   freeShipWith: null,
   coupon: null,
-  couponOff: null,
-  couponPct: null,
-  couponMin: null,
-  couponCap: null,
-  couponFirstOrder: false,
+  discounts: [],
   priceIncludesCoupon: false,
   size: '24 oz',
   quality: 'same',
   why: 'The same oats for less.',
   confidence: 90,
+  ...over,
+})
+
+/** One discount as the structuring call writes it (#1187). */
+const disc = (over: Record<string, unknown> = {}) => ({
+  layer: 'store_code',
+  label: 'SAVE',
+  amount: null,
+  pct: null,
+  cap: null,
+  minOrder: null,
+  firstOrder: false,
+  newCustomer: false,
+  channel: 'online',
+  when: 'checkout',
+  expiresOn: null,
+  source: null,
   ...over,
 })
 
@@ -166,16 +179,27 @@ describe('runHunt', () => {
   })
 
   it.each([
-    ['an order under its minimum', { price: 32.28, couponOff: 20, couponMin: 49 }, 3228],
+    [
+      'an order under its minimum',
+      { price: 32.28, discounts: [disc({ amount: 20, minOrder: 49 })] },
+      3228,
+    ],
     [
       'a price that has it off already',
-      { price: 29.05, couponPct: 18, priceIncludesCoupon: true },
+      {
+        price: 29.05,
+        discounts: [disc({ layer: 'subscription_repeat', pct: 18 })],
+        priceIncludesCoupon: true,
+      },
       2905,
     ],
-    ['a percent, up to its cap', { price: 70, couponPct: 35, couponCap: 20 }, 5000],
+    ['a percent, up to its cap', { price: 70, discounts: [disc({ pct: 35, cap: 20 })] }, 5000],
     [
       'a first order only',
-      { price: 70, couponPct: 35, couponCap: 20, couponFirstOrder: true },
+      {
+        price: 70,
+        discounts: [disc({ layer: 'subscription_first', pct: 35, cap: 20, firstOrder: true })],
+      },
       7000,
     ],
   ])(
@@ -266,9 +290,15 @@ describe('runHunt', () => {
           found({
             coupon: 'FIRST35',
             price: 70,
-            couponPct: 35,
-            couponCap: 20,
-            couponFirstOrder: true,
+            discounts: [
+              disc({
+                layer: 'subscription_first',
+                label: 'FIRST35',
+                pct: 35,
+                cap: 20,
+                firstOrder: true,
+              }),
+            ],
           }),
         ]),
       })

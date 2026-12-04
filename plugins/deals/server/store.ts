@@ -9,20 +9,100 @@ import {
   type AskedVia,
   type Baseline,
   type Depth,
+  type Discount,
+  type DiscountLayer,
   type Hunt,
   type HuntStatus,
   type Item,
+  type Money,
   type Offer,
   type OfferKind,
   type Quality,
 } from '../contract.ts'
 import { hostOf } from './links.ts'
 import { bestOffer, landed, plainExtras, savings, unitPrice, yearlyOf } from './money.ts'
-import { hunts, items, offers, purchases } from './schema.ts'
+import { hunts, items, offerDiscounts, offers, purchases } from './schema.ts'
 import { itemCounts } from './staples.ts'
 
 export type HuntRow = typeof hunts.$inferSelect
 type OfferRow = typeof offers.$inferSelect
+type DiscountRow = typeof offerDiscounts.$inferSelect
+
+const moneyOf = (minor: number | null, currency: string): Money | null =>
+  minor === null ? null : { minor, currency }
+
+/** A discount row as the offer carries it (#1187). */
+const toDiscount = (r: DiscountRow): Discount => ({
+  layer: r.layer as DiscountLayer,
+  label: r.label,
+  amount: moneyOf(r.amountMinor, r.currency),
+  pct: r.pct,
+  cap: moneyOf(r.capMinor, r.currency),
+  minOrder: moneyOf(r.minOrderMinor, r.currency),
+  firstOrder: r.firstOrder,
+  newCustomer: r.newCustomer,
+  channel: r.channel as Discount['channel'],
+  when: r.when as Discount['when'],
+  expiresOn: r.expiresOn,
+  source: r.source,
+  applies: r.applies,
+  off: moneyOf(r.offMinor, r.currency),
+  why: r.why,
+  needs: moneyOf(r.needsMinor, r.currency),
+})
+
+/** The discounts of these offers, by offer id, in their saved order. */
+async function discountsOf(
+  offerIds: readonly string[],
+  ctx: PluginContext,
+): Promise<Map<string, Discount[]>> {
+  const out = new Map<string, Discount[]>()
+  if (offerIds.length === 0) return out
+  const rows = await ctx.db
+    .select()
+    .from(offerDiscounts)
+    .where(inArray(offerDiscounts.offerId, [...offerIds]))
+    .orderBy(asc(offerDiscounts.offerId), asc(offerDiscounts.position))
+  for (const r of rows) out.set(r.offerId, [...(out.get(r.offerId) ?? []), toDiscount(r)])
+  return out
+}
+
+/** One discount as a row: its money in one currency, the first it names, else the offer's. */
+function discountRow(
+  d: Discount,
+  offerId: string,
+  position: number,
+  offerCurrency: string,
+  at: string,
+): typeof offerDiscounts.$inferInsert {
+  const currency =
+    [d.amount, d.cap, d.minOrder, d.off, d.needs].find((m) => m !== null)?.currency ?? offerCurrency
+  const minor = (m: Money | null): number | null => (m?.currency === currency ? m.minor : null)
+  return {
+    id: randomUUIDv7(),
+    offerId,
+    position,
+    layer: d.layer,
+    label: d.label,
+    amountMinor: minor(d.amount),
+    pct: d.pct,
+    capMinor: minor(d.cap),
+    minOrderMinor: minor(d.minOrder),
+    firstOrder: d.firstOrder,
+    newCustomer: d.newCustomer,
+    channel: d.channel,
+    when: d.when,
+    expiresOn: d.expiresOn,
+    source: d.source,
+    applies: d.applies,
+    offMinor: minor(d.off),
+    why: d.why,
+    needsMinor: minor(d.needs),
+    currency,
+    createdAt: at,
+    updatedAt: at,
+  }
+}
 
 /** A hunt that fails this many times stays failed. */
 export const MAX_TRIES = 2
@@ -68,7 +148,16 @@ async function cadences(
   return new Map(rows.flatMap((r) => (r.everyDays === null ? [] : [[r.id, r.everyDays]])))
 }
 
-function toOffer(row: OfferRow, baseline: Baseline, everyDays: number | null): Offer {
+/**
+ * An offer row as the contract has it. One saved before #1187 has no discount rows: it reads
+ * with its one coupon text, nothing stacked, and no later or next-order price.
+ */
+function toOffer(
+  row: OfferRow,
+  discounts: readonly Discount[],
+  baseline: Baseline,
+  everyDays: number | null,
+): Offer {
   const price = { minor: row.priceMinor, currency: row.currency }
   const shipping =
     row.shippingMinor === null ? null : { minor: row.shippingMinor, currency: row.currency }
@@ -114,16 +203,24 @@ function toOffer(row: OfferRow, baseline: Baseline, everyDays: number | null): O
       row.shortOfFreeMinor === null
         ? null
         : { minor: row.shortOfFreeMinor, currency: row.currency },
+    after: moneyOf(row.afterMinor, row.currency),
+    repeat: moneyOf(row.repeatMinor, row.currency),
+    discounts: [...discounts],
     yearly: yearlyOf(baseline, end, row.size, everyDays),
     checkedAt: row.checkedAt,
   }
 }
 
-function toHunt(row: HuntRow, offerRows: readonly OfferRow[], everyDays: number | null): Hunt {
+function toHunt(
+  row: HuntRow,
+  offerRows: readonly OfferRow[],
+  discounts: ReadonlyMap<string, Discount[]>,
+  everyDays: number | null,
+): Hunt {
   const baseline = baselineOf(row)
   const list = [...offerRows]
     .sort((a, b) => a.rank - b.rank)
-    .map((o) => toOffer(o, baseline, everyDays))
+    .map((o) => toOffer(o, discounts.get(o.id) ?? [], baseline, everyDays))
   return {
     id: row.id,
     query: row.query,
@@ -169,10 +266,15 @@ async function withOffers(rows: readonly HuntRow[], ctx: PluginContext): Promise
       ctx,
     ),
   ])
+  const discounts = await discountsOf(
+    found.map((o) => o.id),
+    ctx,
+  )
   return rows.map((r) =>
     toHunt(
       r,
       found.filter((o) => o.huntId === r.id),
+      discounts,
       r.itemId === null ? null : (every.get(r.itemId) ?? null),
     ),
   )
@@ -200,7 +302,7 @@ export async function queueHunt(input: QueueInput, ctx: PluginContext): Promise<
     })
     .returning()
   if (row === undefined) throw new Error('the hunt insert returned no row')
-  return toHunt(row, [], null)
+  return toHunt(row, [], new Map(), null)
 }
 
 /** One hunt row, or the latest when id is undefined. */
@@ -247,9 +349,13 @@ export async function getOffer(id: string, ctx: PluginContext): Promise<Offer | 
   if (row === undefined) return null
   const hunt = await huntRow(row.huntId, ctx)
   if (hunt === null) return null
-  const every = await cadences([hunt.itemId], ctx)
+  const [every, discounts] = await Promise.all([
+    cadences([hunt.itemId], ctx),
+    discountsOf([row.id], ctx),
+  ])
   return toOffer(
     row,
+    discounts.get(row.id) ?? [],
     baselineOf(hunt),
     hunt.itemId === null ? null : (every.get(hunt.itemId) ?? null),
   )
@@ -322,6 +428,8 @@ export async function saveHunt(
       currency: o.price.currency,
       shippingMinor: o.shipping?.minor ?? null,
       shortOfFreeMinor: o.shortOfFree?.minor ?? null,
+      afterMinor: o.after?.currency === o.price.currency ? o.after.minor : null,
+      repeatMinor: o.repeat?.currency === o.price.currency ? o.repeat.minor : null,
       coupon: o.coupon,
       landedMinor: o.landed.minor,
       size: o.size,
@@ -335,9 +443,22 @@ export async function saveHunt(
       updatedAt: at,
     }),
   )
+  const discountRows = found.offers.flatMap((o) =>
+    o.discounts.map((d, position) => discountRow(d, o.id, position, o.price.currency, at)),
+  )
   await ctx.db.batch([
+    // A hunt saved again replaces its offers, and their discounts with them.
+    ctx.db
+      .delete(offerDiscounts)
+      .where(
+        inArray(
+          offerDiscounts.offerId,
+          ctx.db.select({ id: offers.id }).from(offers).where(eq(offers.huntId, id)),
+        ),
+      ),
     ctx.db.delete(offers).where(eq(offers.huntId, id)),
     ...inserts,
+    ...(discountRows.length === 0 ? [] : [ctx.db.insert(offerDiscounts).values(discountRows)]),
     ctx.db
       .update(hunts)
       .set({

@@ -393,6 +393,9 @@ export const rankOffers = (
       seenAt,
       ...plainExtras(d.price, d.shipping),
       shortOfFree: d.shortOfFree ?? null,
+      after: d.after ?? null,
+      repeat: d.repeat ?? null,
+      discounts: d.discounts ?? [],
       yearly: yearlyOf(baseline, end, d.size, everyDays),
       checkedAt: d.checkedAt ?? null,
     }

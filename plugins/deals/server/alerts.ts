@@ -12,6 +12,7 @@ import {
 import { z } from 'zod'
 import type { Hunt, Offer } from '../contract.ts'
 import { formatMoney } from './money.ts'
+import { NEW_HERE_HINT } from './stack.ts'
 import { setWatch, getItem, markHunted } from './staples.ts'
 import { emitUpdated, getHunt, linkItem, queueHunt } from './store.ts'
 
@@ -27,12 +28,15 @@ const storeLink = ({ store, url }: Offer): string =>
 
 /**
  * One offer as a plain line: the store as a link, its total (or "fees unknown" beside the price
- * when delivery or fees are unknown, never as a total: #1165), how far it is under a free-delivery
- * minimum, savings, the coupon.
+ * when delivery or fees are unknown, never as a total: #1165), what it costs once money comes
+ * back and on the next order (#1187), how far it is under a free-delivery minimum, savings, the
+ * coupon, and a discount it just misses.
  */
 export function offerLine(o: Offer): string {
   const parts = [storeLink(o), formatMoney(o.landed)]
   if (!o.landedKnown) parts.push('fees unknown')
+  if (o.after !== null) parts.push(`${formatMoney(o.after)} after money back`)
+  if (o.repeat !== null) parts.push(`${formatMoney(o.repeat)} on the next order`)
   if (o.shortOfFree !== null) {
     parts.push(`${formatMoney(o.shortOfFree)} under the free-delivery minimum`)
   }
@@ -44,6 +48,9 @@ export function offerLine(o: Offer): string {
     const used = o.landed.minor < o.price.minor + (o.shipping?.minor ?? 0)
     parts.push(used ? `with ${o.coupon}` : `coupon: ${o.coupon}`)
   }
+  // One that a little more, or a word from the owner, would make count.
+  const near = o.discounts.find((d) => d.needs !== null || d.why === NEW_HERE_HINT)
+  if (near !== undefined && near.why !== null) parts.push(`${near.label} (${near.why})`)
   return `- ${parts.join(', ')}`
 }
 

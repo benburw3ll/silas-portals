@@ -106,7 +106,8 @@ export async function readShopping(ctx: PluginContext): Promise<Shopping> {
 export async function shoppingFacts(ctx: PluginContext): Promise<ShoppingFacts> {
   const { row, list } = await load(ctx)
   const p = toShopping(row, list)
-  return { ...p, pickup: row?.pickup ?? null }
+  const orderedAt = list.filter((s) => s.ordered === true).map((s) => s.name)
+  return { ...p, orderedAt, pickup: row?.pickup ?? null }
 }
 
 /** "35" in the owner's words to minor units; 0 clears. */

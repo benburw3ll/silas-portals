@@ -3,6 +3,7 @@ import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it, vi } from 'vitest'
 import { Hunt } from '../contract.ts'
+import type * as Money from '../server/money.ts'
 import type { HuntOutcome, HuntRequest } from '../server/types.ts'
 
 // The money, budget and habits modules are other lanes' work: plain stand-ins here. What money.ts
@@ -26,8 +27,9 @@ vi.mock('../server/money.ts', async (importOriginal) => {
           savings: { minor: b.price.minor - l.minor, currency: l.currency },
           pct: ((b.price.minor - l.minor) / b.price.minor) * 100,
         }
+  const real = await importOriginal<typeof Money>()
   return {
-    ...(await importOriginal<object>()),
+    ...real,
     toMinor: (n: number) => Math.round(n * 100),
     formatMoney: (m: { minor: number }) => `$${(m.minor / 100).toFixed(2)}`,
     landed,
@@ -45,6 +47,7 @@ vi.mock('../server/money.ts', async (importOriginal) => {
           const end = landed(d)
           const s = savings(baseline, end)
           return {
+            ...real.plainExtras(d.price, null),
             ...d,
             couponMinor: undefined,
             id: newId(),

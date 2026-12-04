@@ -73,4 +73,37 @@ describe('the results of a hunt', () => {
     expect(unknown).toMatch(/30[.,]00, fees unknown, \S*19[.,]00 under the free-delivery minimum/)
     expect(unknown).toMatch(/12% less before fees/)
   })
+
+  it('gives the stack in the line: after money back, the next order, and a code it just misses (#1187)', () => {
+    const line = offerLine(
+      offer({
+        landed: usd(5000),
+        landedKnown: true,
+        after: usd(4400),
+        repeat: usd(7000),
+        discounts: [
+          {
+            layer: 'store_code',
+            label: '$20 off $49',
+            amount: usd(2000),
+            pct: null,
+            cap: null,
+            minOrder: usd(4900),
+            firstOrder: false,
+            newCustomer: false,
+            channel: 'online',
+            when: 'checkout',
+            expiresOn: null,
+            source: null,
+            applies: false,
+            off: null,
+            why: 'needs $17.00 more',
+            needs: usd(1700),
+          },
+        ],
+      }),
+    )
+    expect(line).toMatch(/50[.,]00, \S*44[.,]00 after money back, \S*70[.,]00 on the next order/)
+    expect(line).toMatch(/\$20 off \$49 \(needs \$17\.00 more\)$/)
+  })
 })

@@ -4,9 +4,18 @@
 // must be one the search really returned, and code reads only numbers and set words from a check.
 import { ActionError, type AiReply, type PluginContext } from '@silas/sdk'
 import { z } from 'zod'
-import { OfferKind, Quality, type Money, type ShopStore } from '../contract.ts'
+import {
+  DISCOUNT_CHANNELS,
+  DISCOUNT_WHEN,
+  DiscountLayer,
+  OfferKind,
+  Quality,
+  type Money,
+  type ShopStore,
+} from '../contract.ts'
 import { cleanUrl, hostOf, isHost, storeKey } from './links.ts'
 import { deliveryFor, rankOffers, toMinor } from './money.ts'
+import { stackOffer, type DiscountRead } from './stack.ts'
 import { anglesFor, PLANS, type Angle } from './plan.ts'
 import {
   CHECK_SYSTEM,
@@ -36,6 +45,22 @@ const CUT_OFF: ReadonlySet<string> = new Set(['max_tokens', 'pause_turn'])
 
 // What the structuring call writes. Loose on purpose (structured outputs only describe limits):
 // the code below checks and clamps every value.
+const FoundDiscount = z.object({
+  layer: DiscountLayer,
+  label: z.string().describe('What it is, in a few words, such as "35% off a first autoship".'),
+  amount: z.number().nullable().describe('What it takes off, in the main unit, when an amount.'),
+  pct: z.number().nullable().describe('What it takes off, as a percent, when a percent.'),
+  cap: z.number().nullable().describe('The most it takes off, in the main unit.'),
+  minOrder: z.number().nullable().describe('The smallest order it works on, in the main unit.'),
+  firstOrder: z.boolean().describe('Only on a first order, or a first subscription order, there.'),
+  newCustomer: z.boolean().describe('Only for a new customer of the store.'),
+  channel: z.enum(DISCOUNT_CHANNELS),
+  when: z.enum(DISCOUNT_WHEN),
+  expiresOn: z.string().nullable().describe('The last day it works, YYYY-MM-DD, or null.'),
+  source: z.string().nullable().describe('The page it is on, from the sources, or null.'),
+})
+type FoundDiscount = z.infer<typeof FoundDiscount>
+
 const Found = z.object({
   kind: OfferKind,
   title: z.string(),
@@ -52,13 +77,11 @@ const Found = z.object({
     .string()
     .nullable()
     .describe('A membership that makes delivery free there, when the notes say; else null.'),
-  coupon: z.string().nullable(),
-  couponOff: z.number().nullable().describe('What the coupon takes off, in the main unit.'),
-  couponPct: z.number().nullable().describe('What the coupon takes off, as a percent.'),
-  couponMin: z.number().nullable().describe('The smallest order it works on, in the main unit.'),
-  couponCap: z.number().nullable().describe('The most it takes off, in the main unit.'),
-  couponFirstOrder: z.boolean().describe('It is for a first order or a new customer only.'),
-  priceIncludesCoupon: z.boolean().describe('The price above already has it taken off.'),
+  coupon: z.string().nullable().describe('Its discounts in a few words, or null.'),
+  discounts: z.array(FoundDiscount).describe('Each discount the notes give for it.'),
+  priceIncludesCoupon: z
+    .boolean()
+    .describe('The price above already has its checkout discounts taken off.'),
   size: z.string().nullable().describe('The pack size as listed, such as "24 oz".'),
   quality: Quality,
   why: z.string(),
@@ -132,21 +155,49 @@ const avoidHosts = (avoid: readonly string[]): string[] => [
 /** Whether `host` is `site` or one of its subdomains. */
 const within = (host: string, site: string): boolean => host === site || host.endsWith(`.${site}`)
 
+/** The most discounts one find keeps. */
+const MAX_DISCOUNTS = 8
+/** The longest label a discount keeps. */
+const MAX_LABEL_CHARS = 80
+/** Money back later is never taken at checkout, whatever the notes said. */
+const LATER_LAYERS: ReadonlySet<string> = new Set(['rebate_app', 'cashback_portal'])
+
 /**
- * What a find's coupon takes off its price, in minor units (#1186), or null when it takes nothing
- * off: the price has it off already, the order is under its minimum, or it is for a first order
- * and the shopping profile doesn't say the owner never ordered there (#1161). The offer still
- * shows the coupon.
+ * A find's discounts, each value checked and clamped (#1187): amounts in the find's currency and
+ * above 0, a percent between 0 and 100, a real day, and a source only on a site the searches
+ * returned. Page text only ever fills these fields.
  */
-const couponMinor = (f: Found, price: Money, newHere: boolean): number | null => {
-  if (f.priceIncludesCoupon || (f.couponFirstOrder && !newHere)) return null
-  const minor = (n: number | null): number | null =>
-    n === null || n <= 0 ? null : toMinor(n, price.currency)
-  if ((minor(f.couponMin) ?? 0) > price.minor) return null
-  const pct = f.couponPct !== null && f.couponPct > 0 && f.couponPct < 100 ? f.couponPct : null
-  const off = minor(f.couponOff) ?? (pct === null ? null : Math.round((price.minor * pct) / 100))
-  return off === null ? null : Math.min(off, minor(f.couponCap) ?? off, price.minor)
-}
+const readDiscounts = (
+  ds: readonly FoundDiscount[],
+  currency: string,
+  seen: readonly string[],
+): DiscountRead[] =>
+  ds.slice(0, MAX_DISCOUNTS).flatMap((d) => {
+    const label = noLinks(d.label).slice(0, MAX_LABEL_CHARS)
+    if (label === '') return []
+    const money = (n: number | null): Money | null =>
+      n === null || !Number.isFinite(n) || n <= 0 ? null : { minor: toMinor(n, currency), currency }
+    const pct = d.pct !== null && Number.isFinite(d.pct) && d.pct > 0 && d.pct < 100 ? d.pct : null
+    const day = d.expiresOn !== null && /^\d{4}-\d{2}-\d{2}$/.test(d.expiresOn) ? d.expiresOn : null
+    const source = d.source === null ? null : cleanUrl(d.source)
+    const host = source === null ? null : hostOf(source)
+    return [
+      {
+        layer: d.layer,
+        label,
+        amount: money(d.amount),
+        pct,
+        cap: money(d.cap),
+        minOrder: money(d.minOrder),
+        firstOrder: d.firstOrder,
+        newCustomer: d.newCustomer,
+        channel: d.channel,
+        when: LATER_LAYERS.has(d.layer) && d.when === 'checkout' ? 'after_purchase' : d.when,
+        expiresOn: day !== null && !Number.isNaN(Date.parse(day)) ? day : null,
+        source: host !== null && seen.some((s) => within(host, s)) ? source : null,
+      },
+    ]
+  })
 
 interface Rules {
   generics: boolean
@@ -157,6 +208,10 @@ interface Rules {
   wrong: ReadonlySet<string>
   /** The stores the profile says the owner never ordered from, as store keys. */
   newAt: ReadonlySet<string>
+  /** The stores the owner said they have ordered from, as store keys. */
+  orderedAt: ReadonlySet<string>
+  /** Today, the owner's day, so an ended discount doesn't count. */
+  day: string
   /** The profile's stores by store key, for their delivery rules (#1165). */
   stores: ReadonlyMap<string, ShopStore>
   /** The memberships the owner holds, lowercased. */
@@ -192,24 +247,37 @@ const toDraft = (f: Found, rules: Rules): OfferDraft | null => {
   const price: Money = { minor: toMinor(f.price, currency), currency }
   const amount = (n: number | null): Money | null =>
     n === null || !Number.isFinite(n) || n < 0 ? null : { minor: toMinor(n, currency), currency }
-  const off = couponMinor(f, price, rules.newAt.has(storeKey(store)))
+  // The stack (#1187), by the store's rules and the profile: first for what the items cost at
+  // checkout, which the free-delivery minimum counts against, then with the delivery that gives.
+  const key = storeKey(store)
+  const profile = {
+    newHere: rules.newAt.has(key),
+    orderedHere: rules.orderedAt.has(key),
+    day: rules.day,
+  }
+  const offer = {
+    store,
+    price,
+    shipping: null,
+    priceIncludes: f.priceIncludesCoupon,
+    discounts: readDiscounts(f.discounts, currency, rules.seen),
+  }
+  const items = stackOffer(offer, profile, price.minor)
   // Delivery by the store's rules (#1165): the profile's minimum and fee, else a minimum the
-  // notes gave; nothing guessed. The minimum counts against what the items cost at checkout.
-  const known = rules.stores.get(storeKey(store))
+  // notes gave; nothing guessed.
+  const known = rules.stores.get(key)
   const profileMin = known?.freeDeliveryMin?.currency === currency ? known.freeDeliveryMin : null
   const notesMin = amount(f.freeShipMin)
-  const { shipping, shortOfFree } = deliveryFor(
-    { minor: price.minor - (off ?? 0), currency },
-    amount(f.shipping),
-    {
-      min: profileMin ?? (notesMin !== null && notesMin.minor > 0 ? notesMin : null),
-      fee: known?.delivery ?? null,
-      memberFree: holds(rules.memberships, f.freeShipWith),
-    },
-  )
+  const { shipping, shortOfFree } = deliveryFor(items.today, amount(f.shipping), {
+    min: profileMin ?? (notesMin !== null && notesMin.minor > 0 ? notesMin : null),
+    fee: known?.delivery ?? null,
+    memberFree: holds(rules.memberships, f.freeShipWith),
+  })
+  const stack = stackOffer({ ...offer, shipping }, profile, price.minor)
   const coupon = text(f.coupon === null ? null : noLinks(f.coupon))
   const sure = Number.isFinite(f.confidence) ? Math.round(f.confidence) : 0
   const confidence = Math.min(Math.max(sure, 0), linked ? 100 : UNLINKED_CONFIDENCE)
+  const off = price.minor - items.today.minor
   return {
     kind: f.kind,
     title,
@@ -220,7 +288,10 @@ const toDraft = (f: Found, rules: Rules): OfferDraft | null => {
     shortOfFree,
     // Said, so nobody takes it off again.
     coupon: coupon !== null && f.priceIncludesCoupon ? `${coupon} (already in the price)` : coupon,
-    couponMinor: off,
+    couponMinor: off > 0 ? off : null,
+    discounts: stack.discounts,
+    after: stack.after,
+    repeat: stack.repeat,
     size: text(f.size),
     quality: f.quality,
     why: toYou(noLinks(f.why)),
@@ -415,6 +486,8 @@ export async function runHunt(req: HuntRequest, ctx: PluginContext): Promise<Hun
     avoidStores: new Set(req.avoid.map(storeKey).filter((k) => k !== '')),
     wrong: new Set(req.wrong.map(norm)),
     newAt: new Set(req.shopping.stores.filter((s) => !s.ordered).map((s) => storeKey(s.name))),
+    orderedAt: new Set(req.shopping.orderedAt.map(storeKey)),
+    day: ctx.dayOf(),
     stores: new Map(req.shopping.stores.map((s) => [storeKey(s.name), s])),
     memberships: req.shopping.memberships.map(norm),
   }

@@ -89,6 +89,24 @@ export const manifest = defineManifest({
           ],
         },
         {
+          name: 'deals_offer_discounts',
+          kind: 'table',
+          about:
+            "Each offer's discounts by layer: terms as read, and whether each applies and why not",
+          granularity: 'moment',
+          class: 'finance',
+          readBy: [
+            'deals.overview',
+            'deals.compare',
+            'deals.results',
+            'deals.hunts',
+            'deals.items',
+            'deals.watch',
+            'deals.bought',
+            'deals.rate',
+          ],
+        },
+        {
           name: 'deals_items',
           kind: 'table',
           about:
