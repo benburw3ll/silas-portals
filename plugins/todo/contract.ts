@@ -776,7 +776,7 @@ export const taskChoices = defineAction({
 /** One task, now: for a rule such as "hold the light until the weekly task is done". */
 export const taskDue = defineAction({
   name: 'todo.taskDue',
-  label: 'Is a task due',
+  label: 'A task today',
   description:
     "Whether one task (by its chore id, from todo.tasks) is due today, for an automation's check. known: the task is on the list (on a day, carried or in the Backlog) or a copy of it was done today. due: an open copy is planned for today or an earlier day (carried). doneToday: a copy was done today. A task it doesn't know answers all three false, never an error. What ends it: the event todo.taskDone whose choreId is the task's.",
   input: z.object({
@@ -790,7 +790,7 @@ export const taskDue = defineAction({
 /** Today's list in numbers, for an automation's check. */
 export const todayCounts = defineAction({
   name: 'todo.today',
-  label: "Today's list in numbers",
+  label: "Today's list",
   description:
     "How today's list stands, for an automation's check: open is the open tasks on today's list (planned for today or carried from an earlier day), carried the open ones planned for an earlier day, and done the tasks done today.",
   input: z.object({}),
