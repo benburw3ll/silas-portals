@@ -86,10 +86,10 @@ interface Answered {
 }
 
 /** The "assistant answered" lines core logged since `from` bytes into its log file. */
-function answeredSince(file: string, from: number): Answered[] {
+export function answeredSince(file: string, from: number): Answered[] {
   let text: string
   try {
-    text = readFileSync(file, 'utf8').slice(from)
+    text = readFileSync(file).subarray(from).toString('utf8')
   } catch {
     return []
   }
