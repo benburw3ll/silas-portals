@@ -1,4 +1,4 @@
-import type { z } from 'zod'
+import { z } from 'zod'
 import type { ActionContext } from './context.ts'
 import { assertQualifiedName } from './names.ts'
 
@@ -62,6 +62,13 @@ export interface ActionContract<I extends z.ZodType = z.ZodType, O extends z.Zod
    */
   readonly everyday?: boolean
   /**
+   * A question an automation may ask about now (ADR-0088): a read that answers a flat object of
+   * booleans, numbers and enums, never a name or free text, from the portal's own tables or
+   * memory, with no AI and no outside call. A `check` condition may name only such an action.
+   * It never `mutates`, is never `internal` and stays automatable. False unless set.
+   */
+  readonly check?: boolean
+  /**
    * For an action that `mutates` and also reads through the same input (a list beside its
    * writes): whether this input only reads. A turn that holds every change runs such a call and
    * holds the rest (`onlyReads`). It gets input that passed the schema, and must be pure. Absent:
@@ -122,6 +129,45 @@ export function namesDeletion(name: string): boolean {
   return ACTION_RISK_WORDS.some((w) => words.includes(w) || short.toLowerCase().startsWith(w))
 }
 
+/**
+ * Why an action can't be a check (ADR-0088), or null: it changes something, is core-only or not
+ * automatable, or its answer is not a flat object of booleans, numbers and enums (any of them
+ * nullable). `defineAction()` throws on it, and `pnpm check` asks the same of every plugin.
+ */
+export function checkProblem(def: {
+  output: z.ZodType
+  mutates?: boolean | undefined
+  internal?: boolean | undefined
+  automatable?: boolean | undefined
+}): string | null {
+  if (def.mutates === true) return 'it must not change anything'
+  if (def.internal === true) return "it can't be internal"
+  if (def.automatable === false) return 'it must stay automatable'
+  let schema: Record<string, unknown>
+  try {
+    schema = z.toJSONSchema(def.output, { io: 'output', reused: 'inline' })
+  } catch {
+    return 'its output has no JSON Schema'
+  }
+  const props = schema.properties
+  if (schema.type !== 'object' || typeof props !== 'object' || props === null) {
+    return 'its output must be an object'
+  }
+  const fields = Object.entries(props as Record<string, Record<string, unknown>>)
+  if (fields.length === 0) return 'its output needs at least one field'
+  const flat = (f: Record<string, unknown>): boolean =>
+    f.type === 'boolean' ||
+    f.type === 'number' ||
+    f.type === 'integer' ||
+    f.type === 'null' ||
+    (f.type === 'string' && (Array.isArray(f.enum) || f.const !== undefined))
+  for (const [name, f] of fields) {
+    const kinds = Array.isArray(f.anyOf) ? (f.anyOf as Record<string, unknown>[]) : [f]
+    if (!kinds.every(flat)) return `its output's "${name}" must be a boolean, a number or an enum`
+  }
+  return null
+}
+
 export function defineAction<I extends z.ZodType, O extends z.ZodType>(def: {
   name: string
   description: string
@@ -137,6 +183,7 @@ export function defineAction<I extends z.ZodType, O extends z.ZodType>(def: {
   risk?: ActionRisk
   outside?: boolean
   everyday?: boolean
+  check?: boolean
   reads?: (input: z.output<I>) => boolean
 }): ActionContract<I, O> {
   assertQualifiedName('Action', def.name)
@@ -144,6 +191,10 @@ export function defineAction<I extends z.ZodType, O extends z.ZodType>(def: {
   const internal = def.internal ?? false
   if (internal && (def.tool === true || def.automatable === true)) {
     throw new Error(`Action "${def.name}" is internal: it can't be a tool or automatable.`)
+  }
+  if (def.check === true) {
+    const problem = checkProblem({ ...def, internal })
+    if (problem !== null) throw new Error(`Action "${def.name}" is a check: ${problem}.`)
   }
   return {
     ...def,
