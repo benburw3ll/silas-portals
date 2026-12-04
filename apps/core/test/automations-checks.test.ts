@@ -96,7 +96,22 @@ const zorbulon: PluginDef = definePlugin({
     version: '0.0.0',
     description: 'A synthetic portal.',
     apiVersion: SDK_API_VERSION,
-    master: defineMaster({ may: { 'zorbulon.hungry': 'auto' } }),
+    master: defineMaster({
+      may: { 'zorbulon.hungry': 'auto' },
+      // What the check reads is health data, so the owner's consent can keep it from the AI.
+      knows: {
+        data: [
+          {
+            name: 'zorbulon_meals',
+            kind: 'table',
+            about: 'Invented meals of a synthetic pet',
+            granularity: 'moment',
+            class: 'health',
+            readBy: ['zorbulon.hungry'],
+          },
+        ],
+      },
+    }),
   }),
   events: [rang, fed],
   actions: [
@@ -314,6 +329,42 @@ describe('a check condition (ADR-0088)', () => {
     expect(parked()).toEqual([])
   })
 
+  it('carries a parked run on when the event it waits for is also the one that asks its check', async () => {
+    const t = await app()
+    pet.hungry = true
+    const made = await create(t, {
+      slug: 'again',
+      title: 'Again',
+      on: true,
+      params: { pet: 'p1' },
+      spec: {
+        trigger: { event: 'zorbulon.fed' },
+        conditions: [{ ...isHungry, op: 'eq', value: true }],
+        actions: [
+          lamp('red'),
+          { wait: { minutes: 60, until: { event: 'zorbulon.fed' }, onEvent: 'continue' } },
+          lamp('back'),
+        ],
+        params: petParam,
+        cooldownSeconds: 0,
+      },
+    })
+    expect(made.status).toBe(201)
+    const feed = async () => {
+      t.bus.publish('zorbulon.fed', { pet: 'p1' }, { retain: false })
+      await settle(t)
+    }
+    await feed()
+    expect(glows).toEqual(['red'])
+    // Fed for good: the same event asks the check (false now) and ends the wait, with no tick.
+    pet.hungry = false
+    later(1)
+    await feed()
+    expect(glows).toEqual(['red', 'back'])
+    expect(t.db.sqlite.prepare('SELECT step FROM automation_waits').all()).toEqual([])
+    expect((await t.engine.runs('core.again')).map((r) => r.outcome)).toEqual(['done'])
+  })
+
   it('skips the trigger past its asks of a minute without calling the portal', async () => {
     const t = await app()
     const made = await create(t, {
@@ -362,5 +413,43 @@ describe('a check condition (ADR-0088)', () => {
       verdict: { fires: true, checks: 'unasked' },
     })
     expect(quiet.conditions[0]).not.toHaveProperty('value')
+  })
+
+  it("keeps a rule's runs and skips from Silas when the owner keeps what its check reads from the AI", async () => {
+    const t = await app()
+    pet.hungry = true
+    const made = await create(t, {
+      slug: 'bowl',
+      title: 'Bowl',
+      on: true,
+      params: { pet: 'p1' },
+      spec: onRing([{ ...isHungry, op: 'eq', value: true }], { params: petParam }),
+    })
+    expect(made.status).toBe(201)
+    await ring(t)
+    expect(glows).toEqual(['bowl'])
+    const silas = async (action: 'list' | 'show') => {
+      const res = await t.host.call('assistant.automations', { action, n: 1 })
+      return res.ok ? (res.output as Record<string, unknown>) : null
+    }
+    // While its class may reach the AI, Silas reads when it ran, as for any rule.
+    expect(await silas('show')).toMatchObject({
+      automation: { lastRun: { outcome: 'done' }, runs: [{ outcome: 'done' }] },
+    })
+
+    const off = await t.call('PATCH', '/v1/consent', {
+      token: t.admin,
+      body: { class: 'health', destination: 'ai', allowed: false },
+    })
+    expect(off.status).toBe(200)
+    // When it ran says when the pet was hungry: the rule itself stays readable, its runs do not.
+    const shown = (await silas('show'))?.automation as Record<string, unknown>
+    expect(shown).toMatchObject({ title: 'Bowl', on: true, lastRun: null, values: { pet: 'p1' } })
+    expect(shown.leftOut).toBe('its runs and skips: the owner keeps its kind of data from the AI')
+    expect(shown).not.toHaveProperty('runs')
+    expect(shown).not.toHaveProperty('skips')
+    expect(await silas('list')).toMatchObject({
+      automations: [{ lastRun: null, leftOut: shown.leftOut }],
+    })
   })
 })

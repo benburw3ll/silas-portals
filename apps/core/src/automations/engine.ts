@@ -1027,14 +1027,21 @@ export class AutomationEngine {
       this.#running.delete(id)
     })
     if (this.#stop.signal.aborted) return
-    if (!holds) {
+    if (holds) {
+      // Switched off, removed or changed while its portal answered: the answer was for another rule.
+      const current = this.#live.get(id)
+      if (current !== undefined && shapeOf(current.row) === shapeOf(live.row)) {
+        this.#begin(current, now, cause, at)
+      }
+    } else {
       this.#skip(id, 'condition', now)
-      return
     }
-    // Switched off, removed or changed while its portal answered: the answer was for another rule.
-    const current = this.#live.get(id)
-    if (current === undefined || shapeOf(current.row) !== shapeOf(live.row)) return
-    this.#begin(current, now, cause, at)
+    // A parked run whose turn came while the portal answered (the event it waits for can be the
+    // one that asked) carries on now, unless the new run replaced it.
+    const waiting = this.#parked.get(id)
+    if (waiting !== undefined && waiting.resumeAt <= now.getTime()) {
+      this.#resume(waiting, waiting.came, now)
+    }
   }
 
   /** Whether every check holds, asked in the spec's order; the first false one ends the asking. */
@@ -1093,8 +1100,13 @@ export class AutomationEngine {
       this.#track(this.#finish(p, 'ended', now, true), p.id)
       return
     }
-    // A run of it is going (it can't be, while one is parked): the next tick tries again.
-    if (this.#running.has(p.id)) return
+    // A new trigger of it is asking its checks (ADR-0088), the one time a run counts as going
+    // while one is parked: its turn is kept, and comes when the asking ends or at the next tick.
+    if (this.#running.has(p.id)) {
+      p.came = how
+      p.resumeAt = Math.min(p.resumeAt, now.getTime())
+      return
+    }
     const n = stretch(live.spec, p.step + 1)
     const calls = this.#calls.filter((ms) => ms > now.getTime() - MINUTE_MS).length
     if (calls + n > MAX_CALLS_PER_MINUTE) {
