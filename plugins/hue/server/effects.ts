@@ -784,5 +784,3 @@ export function createEffects(deps: {
       }),
   }
 }
-
-export type Effects = ReturnType<typeof createEffects>
