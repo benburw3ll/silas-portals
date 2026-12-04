@@ -338,6 +338,26 @@ describe("Deals's widget", () => {
     }
   })
 
+  it("marks a hunt the owner's own find beat, with no button to act on it (#1169)", async () => {
+    show(
+      mockCore([
+        hunt({
+          answer: [{ kind: 'winner', text: 'Example Grocer for less', tone: 'plain' }],
+          act: { kind: 'open', label: 'Open Example Grocer', offerId: 'o1', url: offer.url },
+          beatenBy: { store: 'Store A', price: usd(899), coupon: 'a clip coupon', at: AT },
+        }),
+      ]),
+    )
+    const answer = await screen.findByRole('list', { name: 'Answer' })
+    const beaten = within(answer)
+      .getAllByRole('listitem')
+      .filter((l) => l.getAttribute('data-kind') === 'beaten')
+    expect(beaten.map((l) => l.textContent)).toEqual([
+      `Beaten by your find: ${money(usd(899))} at Store A with a clip coupon`,
+    ])
+    expect(screen.queryByRole('link', { name: 'Open Example Grocer' })).toBeNull()
+  })
+
   it('takes the full width and sets its cards side by side on the page', async () => {
     const { container } = show(mockCore([hunt()]), { page: true, popIn: () => undefined })
     await screen.findByTestId('offer')

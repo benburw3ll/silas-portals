@@ -1,6 +1,8 @@
 // One hunt in the Hunts card. A hunt answered by code (#1171) leads with its answer, one fact a
-// line, as the message gives it; everything it found folds under "All finds". A hunt from before
-// the answer shows its summary and best find, as it did. Watch it lives here, not in the message.
+// line, as the message gives it, with the verdict once (#1168) and the owner's own find that beat
+// it (#1169); then its one primary button (#1170), and everything it found folds under "All
+// finds". A hunt from before the answer shows its summary and best find, as it did. Watch it
+// lives here, not in the message.
 import { useAction, useQuery } from '@silas/sdk/react'
 import { Button, Chip, LineText, type Tone } from '@silas/ui'
 import { useState, type CSSProperties, type ReactNode } from 'react'
@@ -14,13 +16,14 @@ import {
   updated,
   watch as watchItem,
   type AnswerLine,
+  type Beaten,
   type Hunt,
   type HuntAct,
   type HuntStatus,
   type Offer,
   type Timing,
 } from '../contract.ts'
-import { ago, mainUnit } from './format.ts'
+import { ago, mainUnit, money } from './format.ts'
 import { OfferCard } from './offer.tsx'
 import {
   actions,
@@ -94,8 +97,9 @@ export function HuntRow({ hunt, first }: { hunt: Hunt; first: boolean }) {
   const done = hunt.status === 'done'
   const answered = done && hunt.answer.length > 0
   const lines = done ? linesOf(hunt) : []
-  // The one primary action under the answer (#1170): only ever on the owner's press.
-  const act = done ? hunt.act : null
+  // The one primary action under the answer (#1170): only ever on the owner's press, and none
+  // once the owner's own find beat the hunt.
+  const act = done && hunt.beatenBy === null ? hunt.act : null
   const state = stateLine(hunt)
   // A hunt from before the answer shows its summary and best find as it did.
   const found = done && !answered && hunt.best !== null
@@ -240,19 +244,35 @@ const PRICE_LINES: readonly AnswerLine['kind'][] = ['winner', 'total', 'stack', 
 /**
  * The lines the card shows: the answer's, with the verdict once. An answer worked out with its
  * timing carries it as a line; a hunt that has a verdict and no such line (one from before the
- * answer) gets it from `timing`, after the lines about the price.
+ * answer) gets it from `timing`, after the lines about the price. The owner's own find that beat
+ * the hunt (#1169) comes later than the answer, so its line is the card's, last.
  */
 function linesOf(hunt: Hunt): AnswerLine[] {
-  const lines = hunt.answer
-  if (hunt.timing === null || lines.some((l) => l.kind === 'timing')) return lines
-  const { word, tone: verdictTone } = VERDICT[hunt.timing.verdict]
-  const verdict: AnswerLine = {
-    kind: 'timing',
-    text: `${word}: ${hunt.timing.fact}`,
-    tone: verdictTone,
+  const { timing, beatenBy } = hunt
+  let lines = beatenBy === null ? hunt.answer : hunt.answer.filter((l) => l.kind !== 'beaten')
+  if (timing !== null && !lines.some((l) => l.kind === 'timing')) {
+    const { word, tone: verdictTone } = VERDICT[timing.verdict]
+    const verdict: AnswerLine = {
+      kind: 'timing',
+      text: `${word}: ${timing.fact}`,
+      tone: verdictTone,
+    }
+    const at = lines.findLastIndex((l) => PRICE_LINES.includes(l.kind)) + 1
+    lines = [...lines.slice(0, at), verdict, ...lines.slice(at)]
   }
-  const at = lines.findLastIndex((l) => PRICE_LINES.includes(l.kind)) + 1
-  return [...lines.slice(0, at), verdict, ...lines.slice(at)]
+  if (beatenBy !== null)
+    lines = [...lines, { kind: 'beaten', text: beatenText(beatenBy), tone: 'plain' }]
+  return lines
+}
+
+/** "Beaten by your find: $27.00 at Store A with a clip coupon". */
+function beatenText(b: Beaten): string {
+  const said = [
+    b.price === null ? null : money(b.price),
+    b.store === null ? null : `at ${b.store}`,
+    b.coupon === null ? null : `with ${b.coupon}`,
+  ].filter((s) => s !== null)
+  return said.length === 0 ? 'Beaten by your find' : `Beaten by your find: ${said.join(' ')}`
 }
 
 /** The answer's lines, in order, as code worked them out: the same the message gives. */
