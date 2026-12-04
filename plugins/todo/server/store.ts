@@ -18,12 +18,13 @@ import {
   type Session,
   type Settings,
   type Task,
+  type Weekday,
 } from '../contract.ts'
 import { areaKey } from '../quick.ts'
 import { blockMinutesFor } from './rotation.ts'
 import { areas, days, rooms, sessions, tasks } from './schema.ts'
 import { getSettings } from './settings.ts'
-import { addDays } from './time.ts'
+import { addDays, nextWeekday, weekdaysOf, weekdaysToText } from './time.ts'
 
 export type AreaRow = typeof areas.$inferSelect
 export type TaskRow = typeof tasks.$inferSelect
@@ -74,6 +75,28 @@ export async function taskView(ctx: PluginContext): Promise<TaskView> {
   return viewOf(ctx.dayOf(), await allAreas(ctx), await getSettings(ctx))
 }
 
+/** The id a chore keeps across its copies; a row from before it was kept reads as its own id. */
+export const choreOf = (row: Pick<TaskRow, 'id' | 'choreId'>): string => row.choreId ?? row.id
+
+/** A chore that comes back once done: every few days, or on weekdays. */
+export const repeats = (row: Pick<TaskRow, 'repeatDays' | 'repeatOn'>): boolean =>
+  row.repeatDays !== null || row.repeatOn !== null
+
+/** A call that gives both kinds of repeat: a task comes back by days or on weekdays, not both. */
+const bothRepeats = () =>
+  new ActionError(
+    'repeat_both',
+    'A task repeats every few days (repeatDays) or on weekdays (repeatOn), not both. Give one.',
+  )
+
+/** Refuses a call that sets both kinds of repeat to a value; a null beside one only clears. */
+function oneRepeat(t: {
+  repeatDays?: number | null | undefined
+  repeatOn?: readonly Weekday[] | null | undefined
+}): void {
+  if (t.repeatDays != null && t.repeatOn != null) throw bothRepeats()
+}
+
 export function toTask(row: TaskRow, view: TaskView): Task {
   const status = row.status === 'done' ? 'done' : row.status === 'dropped' ? 'dropped' : 'open'
   return {
@@ -84,6 +107,8 @@ export function toTask(row: TaskRow, view: TaskView): Task {
     minutes: row.minutes,
     note: row.note,
     repeatDays: row.repeatDays,
+    repeatOn: weekdaysOf(row.repeatOn),
+    choreId: choreOf(row),
     day: row.day,
     carried: status === 'open' && row.day !== null && row.day < view.today,
     blockMinutes: blockMinutesFor(
@@ -394,7 +419,12 @@ export interface NewTask {
   minutes?: number | null | undefined
   note?: string | undefined
   repeatDays?: number | null | undefined
-  /** The day it is planned for; null is the Backlog; not given is today. */
+  /** The weekdays it comes back on; never with a `repeatDays` number. */
+  repeatOn?: readonly Weekday[] | null | undefined
+  /**
+   * The day it is planned for; null is the Backlog; not given is today, or for a chore on
+   * weekdays the first of them from today.
+   */
   day?: string | null | undefined
   /** Its room, by name or id; null or not given is no room. A name not a room is refused. */
   room?: string | null | undefined
@@ -402,6 +432,10 @@ export interface NewTask {
 
 /** A new task with its room found and its day settled (null is the Backlog). */
 type Placed = NewTask & { roomId: string | null; day: string | null }
+
+/** A new task's day when none is given: today, or a chore on weekdays the first of them from today. */
+const firstDay = (t: Pick<NewTask, 'repeatOn'>, today: string): string =>
+  t.repeatOn == null || t.repeatOn.length === 0 ? today : nextWeekday(t.repeatOn, today, true)
 
 /** A day the owner plans a task for: today or later, or null for the Backlog. */
 export function planDay(day: string | null, today: string): string | null {
@@ -484,14 +518,15 @@ export async function addTasks(
   list: readonly NewTask[],
   source: TaskSource,
 ): Promise<Added> {
-  // A room that is not one, or a day gone by, is refused before anything is added or answered
-  // as already on the list, the copies included.
+  // A room that is not one, a day gone by, or both kinds of repeat, is refused before anything is
+  // added or answered as already on the list, the copies included.
   const today = ctx.dayOf()
+  for (const t of list) oneRepeat(t)
   const roomList = list.some((t) => t.room != null) ? await allRooms(ctx) : []
   const placed: Placed[] = list.map((t) => ({
     ...t,
     roomId: roomIdIn(roomList, t.room ?? null),
-    day: t.day === undefined ? today : planDay(t.day, today),
+    day: t.day === undefined ? firstDay(t, today) : planDay(t.day, today),
   }))
   const open = new Map((await openTasks(ctx)).map((t) => [titleKey(t.title), t]))
   const fresh: Placed[] = []
@@ -541,14 +576,17 @@ async function insertTasks(
   const rows: TaskRow[] = []
   for (const [i, t] of list.entries()) {
     const at = new Date(now + i).toISOString()
+    const id = randomUUIDv7()
     rows.push({
-      id: randomUUIDv7(),
+      id,
       title: cleanTitle(t.title),
       areaId: hasArea(t.area) ? (named.get(t.area) ?? null) : other,
       roomId: t.roomId,
       minutes: t.minutes ?? null,
       note: t.note?.trim() ?? '',
       repeatDays: t.repeatDays ?? null,
+      repeatOn: t.repeatOn == null ? null : weekdaysToText(t.repeatOn),
+      choreId: id,
       day: t.day,
       status: 'open',
       notNowOn: null,
@@ -588,6 +626,7 @@ export async function changeTask(
   await mustTask(ctx, id)
   // A new category name is saved at once, so everything that can refuse comes first: a refused
   // change writes nothing.
+  oneRepeat(patch)
   const title = patch.title === undefined ? undefined : cleanTitle(patch.title)
   if (title !== undefined) await refuseOpenCopy(ctx, id, title)
   const day = patch.day === undefined ? undefined : planDay(patch.day, ctx.dayOf())
@@ -598,15 +637,41 @@ export async function changeTask(
     ...(areaId === undefined ? {} : { areaId }),
     ...(patch.minutes === undefined ? {} : { minutes: patch.minutes }),
     ...(patch.note === undefined ? {} : { note: patch.note.trim() }),
-    ...(patch.repeatDays === undefined ? {} : { repeatDays: patch.repeatDays }),
+    ...repeatPatch(patch),
     ...(day === undefined ? {} : { day }),
     ...(roomId === undefined ? {} : { roomId }),
   })
 }
 
 /**
- * Marks a task done. A repeating chore comes back as a new open task planned for the day its
- * interval brings. Done twice is done once: the second answers the task with no repeat.
+ * The repeat columns a change writes: setting one kind clears the other, and a null clears only
+ * its own. Nothing when the change names neither.
+ */
+function repeatPatch(patch: Pick<NewTask, 'repeatDays' | 'repeatOn'>): Partial<TaskRow> {
+  const { repeatDays, repeatOn } = patch
+  if (repeatOn != null) return { repeatOn: weekdaysToText(repeatOn), repeatDays: null }
+  if (repeatDays != null) return { repeatDays, repeatOn: null }
+  return {
+    ...(repeatDays === undefined ? {} : { repeatDays }),
+    ...(repeatOn === undefined ? {} : { repeatOn }),
+  }
+}
+
+/**
+ * The day a repeating chore's next copy is planned for: its interval after today, or the first of
+ * its weekdays after the later of its own day and today (one done early still skips its own day).
+ */
+function nextCopyDay(row: TaskRow, today: string): string {
+  const on = weekdaysOf(row.repeatOn)
+  if (on !== null)
+    return nextWeekday(on, row.day !== null && row.day > today ? row.day : today, false)
+  return addDays(today, row.repeatDays ?? 1)
+}
+
+/**
+ * Marks a task done. A repeating chore comes back as a new open task, with the same chore id,
+ * planned for the day its interval or its next weekday brings. Done twice is done once: the
+ * second answers the task with no repeat.
  */
 export async function completeTask(
   ctx: PluginContext,
@@ -616,19 +681,19 @@ export async function completeTask(
   if (row.status === 'done') return { task: row, repeat: null }
   if (row.status === 'dropped') throw notOpen()
   const at = ctx.now().toISOString()
-  const repeat: TaskRow | null =
-    row.repeatDays === null
-      ? null
-      : {
-          ...row,
-          id: randomUUIDv7(),
-          status: 'open',
-          day: addDays(ctx.dayOf(), row.repeatDays),
-          notNowOn: null,
-          createdAt: at,
-          updatedAt: at,
-          doneAt: null,
-        }
+  const repeat: TaskRow | null = !repeats(row)
+    ? null
+    : {
+        ...row,
+        id: randomUUIDv7(),
+        choreId: choreOf(row),
+        status: 'open',
+        day: nextCopyDay(row, ctx.dayOf()),
+        notNowOn: null,
+        createdAt: at,
+        updatedAt: at,
+        doneAt: null,
+      }
   const done = ctx.db
     .update(tasks)
     .set({ status: 'done', doneAt: at, updatedAt: at })
@@ -644,7 +709,13 @@ export async function completeTask(
     if (repeat !== null) await ctx.db.delete(tasks).where(eq(tasks.id, repeat.id))
     return { task: await mustTask(ctx, id), repeat: null }
   }
-  ctx.emit(taskDone, { taskId: saved.id, areaId: saved.areaId, roomId: saved.roomId, at })
+  ctx.emit(taskDone, {
+    taskId: saved.id,
+    areaId: saved.areaId,
+    roomId: saved.roomId,
+    choreId: choreOf(saved),
+    at,
+  })
   if (repeat !== null) ctx.emit(added, { taskId: repeat.id, areaId: repeat.areaId, at })
   ctx.log.info({ task: saved.id, repeat: repeat !== null }, 'task done')
   changed(ctx)
@@ -656,13 +727,10 @@ export async function reopenTask(ctx: PluginContext, id: string): Promise<TaskRo
   // A repeat chore's done made its next copy at the same moment: take it back, or two open
   // copies of the chore would sit on the list.
   const repeatCopy = (t: TaskRow) =>
-    row.repeatDays !== null &&
-    row.doneAt !== null &&
-    t.createdAt === row.doneAt &&
-    t.title === row.title
+    repeats(row) && row.doneAt !== null && t.createdAt === row.doneAt && t.title === row.title
   // Any other open task with its title refuses the put-back, before anything is written.
   if (row.status !== 'open') await refuseOpenCopy(ctx, id, row.title, repeatCopy)
-  if (row.repeatDays !== null && row.doneAt !== null) {
+  if (repeats(row) && row.doneAt !== null) {
     await ctx.db
       .delete(tasks)
       .where(

@@ -42,6 +42,7 @@ import {
   setBenefits,
   settleDose,
   startCheckIn,
+  todayCheck,
   undo,
   updated,
   updateHabit,
@@ -50,7 +51,7 @@ import {
 import { manifest } from '../manifest.ts'
 import { automations } from './automations.ts'
 import { checkInPrompt, startButtonCheckIn } from './prompt.ts'
-import { active as usedOn, dailyLine } from './daily.ts'
+import { active as usedOn, dailyLine, todayOf } from './daily.ts'
 import { cleanBenefits, draftRequest, DraftReply, FRESH_TIMEOUT_MS, freshTakeFor } from './ai.ts'
 import { CUE_DAYS, cueCounts, cueKey, dueHours, usualHours, type HourCounts } from './cues.ts'
 import { addDays, daysBetween, minuteOfDay } from './days.ts'
@@ -229,6 +230,9 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
       implement(habitChoices, async (_input, ctx) => ({
         choices: (await active(ctx)).map((h) => ({ id: h.id, label: h.name })),
       })),
+
+      // A rule's check (#1419): one habit's entries today, by id; an unknown one isn't an error.
+      implement(todayCheck, async ({ habit }, ctx) => await todayOf(habit, ctx)),
 
       implement(
         log,

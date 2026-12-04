@@ -513,6 +513,12 @@ export async function testApp(
               },
               log,
             }),
+          // A rule's runs, kept with its check's answers (ADR-0088), as core wires them.
+          keptCheck: (check: string): string | null => {
+            const name = registry.resolveAction(check)
+            const refusal = consent.forList(name, ownerOf(name), consent.model())
+            return refusal === null ? null : listKept(refusal.to)
+          },
           changes: { confirms, deps: automationChanges },
         },
       }),

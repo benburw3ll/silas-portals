@@ -16,9 +16,10 @@
 // portal is core's record of the door (`callerOf(ctx)`), never an input.
 //
 // A rule is on only when it can run and every call's `may` is `auto` (condition 5); nothing here
-// writes a `may`. The check answers no payload value, `latest` reading or age, and nothing
-// about now for a rule that reads another portal's event or an alert's answer, so it is no
-// oracle on another portal's data (condition 6).
+// writes a `may`. The check answers no payload value, `latest` reading or age, asks no portal's
+// check (ADR-0088), and says nothing about now for a rule that reads another portal (its event,
+// a check of its own) or an alert's answer, so it is no oracle on another portal's data
+// (condition 6).
 // Logs hold automation ids, counts and outcomes: never a title, a spec or an alert's text.
 import {
   ActionError,
@@ -68,11 +69,12 @@ export const MAX_LIGHT_RULES = 200
 export const MAX_LIGHT_TITLE_CHARS = 100
 
 /**
- * The check's verdict for a rule that reads another portal's event, a `latest` of one or an
- * alert's answer: whether it would run now would tell that portal's data (condition 6).
+ * The check's verdict for a rule that reads another portal: its event, a `latest` of one, a check
+ * it asks (ADR-0088), or an alert's answer. Whether it would run now would tell that portal's data
+ * (condition 6).
  */
 export const READS_ELSEWHERE =
-  "It reads another portal's event, so whether it would run now isn't shown here."
+  "It reads another portal, so whether it would run now isn't shown here."
 
 /**
  * The actions a light rule never calls (condition 3): the lock, unlock and unlock-all actions the
@@ -227,7 +229,9 @@ type Passed = Checked & { spec: Spec; summary: string }
 function verdictLine(dry: DryRun): string {
   const timed = dry.trigger.next !== undefined && dry.trigger.next !== null
   const { fires, reason } = dry.verdict
-  if (fires) return timed ? 'it would run at its next time' : 'it would run now'
+  // No portal is asked here (ADR-0088), so a rule with a check runs only if its check holds then.
+  const asks = dry.verdict.checks === 'unasked' ? ', if what it asks holds then' : ''
+  if (fires) return `${timed ? 'it would run at its next time' : 'it would run now'}${asks}`
   const why = reason ?? 'unknown'
   return timed ? `at its next time it would not run: ${why}` : `it would not run now: ${why}`
 }
@@ -578,15 +582,19 @@ export class AutomationOwnActions implements ActionSource {
   }
 
   /**
-   * Whether a spec reads an event outside `portals` (core's too), aliases resolved: its trigger's
-   * or a `latest` condition's, or an alert's answer. Its dry run's verdict would tell that data.
+   * Whether a spec reads outside `portals` (core's too), aliases resolved: its trigger's event or
+   * a `latest` condition's, a check it asks (ADR-0088), or an alert's answer. Its dry run's
+   * verdict would tell that data.
    */
   #readsElsewhere(spec: Spec, portals: ReadonlySet<string>): boolean {
     const { registry } = this.#deps
     const outside = (topic: string) => !portals.has(ownerOf(registry.resolveTopic(topic)))
+    const asksOutside = (check: string) => !portals.has(ownerOf(registry.resolveAction(check)))
     const t = spec.trigger
     if ('answer' in t || ('event' in t && outside(t.event))) return true
-    return spec.conditions.some((c) => 'latest' in c && outside(c.latest))
+    return spec.conditions.some(
+      (c) => ('latest' in c && outside(c.latest)) || ('check' in c && asksOutside(c.check)),
+    )
   }
 
   /** The check, refused with every problem named when there is one. */

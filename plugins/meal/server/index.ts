@@ -50,6 +50,7 @@ import {
   split as splitAction,
   tick as tickAction,
   today,
+  todayCheck,
   toggle,
   TRAIN_MAX_DAYS,
   train,
@@ -105,7 +106,7 @@ import {
   utcOfLocal,
   type ExtraRow,
 } from './extras.ts'
-import { met, nudgeText } from './remind.ts'
+import { allTicked, met, nudgeText } from './remind.ts'
 import { checks, extras, failDays, history, perfect, state, training } from './schema.ts'
 import { recentFrom, recentOf, weighInsOf, whoopDaysOf } from './recent.ts'
 import { historyStats, MAX_STATS_CHARS } from './stats.ts'
@@ -1419,6 +1420,13 @@ export function mealPlugin() {
     status: () => READY,
     actions: [
       implement(today, async (_input, ctx) => ({ ok: true, ...(await mealDay(ctx)) })),
+
+      // A rule's check (#1419), read as the daily summary and the reminder read the day, without
+      // catching the week up; no food is named.
+      implement(todayCheck, async (_input, ctx) => {
+        const day = ctx.dayOf()
+        return { logged: await active(day, ctx), allTicked: await allTicked(ctx, day) }
+      }),
 
       implement(planAction, async (_input, ctx) => {
         const plan = await readPlan(ctx)

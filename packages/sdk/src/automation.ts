@@ -34,6 +34,8 @@ export const MAX_SUN_OFFSET_MINUTES = 180
 export const MAX_WAIT_MINUTES = 720
 /** The most payload matches a wait's `until` may hold. */
 const MAX_WAIT_MATCHES = 5
+/** The most `check` conditions one automation may hold (ADR-0088): each is a call into a portal. */
+export const MAX_AUTOMATION_CHECKS = 3
 
 /**
  * An automation's own rate limits (#158): the least time between two runs, and the most runs in
@@ -94,8 +96,29 @@ const compares = (c: { op: ConditionOp; value: unknown }, ctx: z.RefinementCtx) 
   }
 }
 
+const Input = z
+  .record(z.string(), z.json())
+  .refine(
+    (input) => JSON.stringify(input).length <= MAX_AUTOMATION_INPUT_CHARS,
+    `must be at most ${String(MAX_AUTOMATION_INPUT_CHARS)} characters as JSON`,
+  )
+
 /** All must hold for the actions to run. */
 export const AutomationCondition = z.union([
+  /**
+   * On a portal's answer about now (ADR-0088): a read-only action marked `check`, asked when the
+   * automation would otherwise run, with `{ param }` allowed in its input. False when the portal
+   * refuses, fails, is late or answers nothing at `path`.
+   */
+  z
+    .strictObject({
+      check: Name,
+      input: Input.default({}),
+      path: Path,
+      op: z.enum(CONDITION_OPS),
+      value: Value,
+    })
+    .superRefine(compares),
   /** On the trigger event's payload. */
   z.strictObject({ payload: Path, op: z.enum(CONDITION_OPS), value: Value }).superRefine(compares),
   /** On the latest payload of a topic: false with none since core started, or one too old. */
@@ -120,13 +143,6 @@ export const AutomationCondition = z.union([
   z.strictObject({ sun: z.enum(['up', 'down']) }),
 ])
 export type AutomationCondition = z.output<typeof AutomationCondition>
-
-const Input = z
-  .record(z.string(), z.json())
-  .refine(
-    (input) => JSON.stringify(input).length <= MAX_AUTOMATION_INPUT_CHARS,
-    `must be at most ${String(MAX_AUTOMATION_INPUT_CHARS)} characters as JSON`,
-  )
 
 /** A nudge action's own key: 1 to MAX_NUDGE_KEY_CHARS characters, never a bare day. */
 const NudgeKey = z
@@ -302,6 +318,16 @@ export const AutomationSpec = z
         message: "a wait can't be the last action",
       })
     }
+    // Each check is a call into a portal, so a spec holds only a few (ADR-0088).
+    const checks = spec.conditions.flatMap((c, i) => ('check' in c ? [i] : []))
+    const over = checks[MAX_AUTOMATION_CHECKS]
+    if (over !== undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['conditions', over, 'check'],
+        message: `at most ${String(MAX_AUTOMATION_CHECKS)} checks`,
+      })
+    }
     // Each `{ param }` names one of its params, of a type that fits where it stands.
     const fits: Record<string, string> = { at: 'time', between: 'time', offsetMinutes: 'number' }
     for (const { param, at } of refsIn(
@@ -375,6 +401,7 @@ export function specNames(spec: AutomationSpec): {
   if ('answer' in t) alerts.push({ name: t.answer.alert, at: 'trigger.answer.alert' })
   spec.conditions.forEach((c, i) => {
     if ('latest' in c) topics.push({ name: c.latest, at: `conditions.${String(i)}.latest` })
+    if ('check' in c) actions.push({ name: c.check, at: `conditions.${String(i)}.check` })
   })
   spec.actions.forEach((a, i) => {
     if ('call' in a) actions.push({ name: a.call, at: `actions.${String(i)}.call` })
@@ -469,6 +496,19 @@ export const AUTOMATION_KINDS = {
   ],
   conditions: [
     {
+      kind: 'check',
+      description:
+        'On a portal\'s answer about now: one of its checks, asked when the automation would run. Use it for how things are ("if it isn\'t done", "only while away"); false when the portal can\'t answer.',
+      fields: {
+        check: field('name', 'The check, "<portal>.<name>", from that portal\'s checks.'),
+        input: field('json object', "The check's input, where { param } stands for a param.", true),
+        path: field('path', 'A field of its answer, such as "due".'),
+        op: OP,
+        value: COMPARED,
+      },
+      example: { check: 'example.isDue', path: 'due', op: 'eq', value: true },
+    },
+    {
       kind: 'payload',
       description: "On the trigger event's payload.",
       fields: {
@@ -544,7 +584,7 @@ export const AUTOMATION_KINDS = {
       fields: {
         wait: field(
           '{ minutes: integer, until?: { event: name, payload?: { path, op, value }[] }, onEvent?: "continue" | "stop" }',
-          'Minutes 1 to 720; until (up to 5 payload matches, read like latest) and onEvent come together.',
+          'Minutes 1 to 720 (12 hours), never more: the longest it waits. until (up to 5 payload matches, read like latest) always has onEvent beside it: "continue" runs the next action when the event comes or the minutes end, "stop" ends the run at the event.',
         ),
       },
       example: { wait: { minutes: 10 } },

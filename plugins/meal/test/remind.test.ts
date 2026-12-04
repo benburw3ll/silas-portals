@@ -5,7 +5,7 @@ import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { and, eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { PINS } from '../contract.ts'
+import { PINS, todayCheck } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { mealPlugin } from '../server/index.ts'
 import { fromLegacy } from '../server/plan.ts'
@@ -153,6 +153,46 @@ describe('nudgeText', () => {
     expect(await plugin.knows?.nudgeText?.({ nudge: 'meal.other', key: WED, day: WED }, ctx)).toBe(
       null,
     )
+  })
+})
+
+describe('meal.today_check (#1419)', () => {
+  it('is logged once anything is logged today, and allTicked once every item that isn’t optional is', async () => {
+    const plugin = mealPlugin()
+    const db = testDb(plugin.migrations)
+    const plan = await seed(db)
+    const check = plugin.actions.find((a) => a.contract.name === 'meal.today_check')
+    if (check === undefined) throw new Error('no meal.today_check')
+    expect(check.contract).toMatchObject({ check: true, tool: false, mutates: false })
+    const ask = async (now = '2026-03-04T20:00:00.000Z') =>
+      todayCheck.output.parse(
+        await check.run(
+          {},
+          fakeContext({ db, now: new Date(now), owner: { timeZone: 'UTC' } }).ctx,
+        ),
+      )
+    const idOf = (name: string) =>
+      plan.foods.find((f) => f.text === name)?.id ?? plan.pins.find((p) => p.name === name)?.id
+    const tick = (name: string) =>
+      db.insert(checks).values({
+        day: 'Wed',
+        item: idOf(name) ?? '',
+        done: true,
+        checkedAt: '2026-03-04T08:00:00',
+      })
+    // Wednesday, the meal day in progress, with nothing on it yet.
+    await db.delete(checks).where(eq(checks.day, 'Wed'))
+    expect(await ask()).toEqual({ logged: false, allTicked: false })
+    await tick('Oats (1 cup)')
+    expect(await ask()).toEqual({ logged: true, allTicked: false })
+    for (const name of ['Eggs (3)', 'Chicken (6 oz)', 'Rice (1 cup)']) await tick(name)
+    // The pin due on Wednesday counts too.
+    expect((await ask()).allTicked).toBe(false)
+    await tick('Vitamin D (1 cap)')
+    // Greens (optional) alone unticked: every item that isn't optional is.
+    expect(await ask()).toEqual({ logged: true, allTicked: true })
+    // An ended day stands by its record, not by having ended: Monday's had everything ticked.
+    expect(await ask('2026-03-02T20:00:00.000Z')).toEqual({ logged: true, allTicked: true })
   })
 })
 

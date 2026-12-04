@@ -3,12 +3,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { z } from 'zod'
 import { PORTAL_LOADED_TOOLS } from '../../apps/core/src/assistant/budget.ts'
 import todoPlugin from '../../plugins/todo/server/index.ts'
 import {
   browserActHostsCheck,
   browserDrawnHostsCheck,
   browserHostsCheck,
+  checkActionProblems,
   checkDefinition,
   checkFiles,
   coreTablesNamed,
@@ -275,6 +277,38 @@ describe('labelProblems (#1117)', () => {
         ],
       }),
     ).toEqual([])
+  })
+})
+
+describe('checkActionProblems (ADR-0088)', () => {
+  const check = (more: object) => ({
+    actions: [
+      {
+        contract: {
+          name: 'zorbulon.isLit',
+          description: 'An invented check.',
+          tool: false,
+          check: true,
+          label: 'The lamp',
+          output: z.object({ lit: z.boolean(), level: z.number().nullable() }),
+          ...more,
+        },
+      },
+    ],
+  })
+  it('refuses a check that changes something, answers a string or has no label', () => {
+    expect(checkActionProblems(check({}))).toEqual([])
+    expect(checkActionProblems(check({ mutates: true }))).toEqual([
+      'action "zorbulon.isLit" is a check: it must not change anything (ADR-0088)',
+    ])
+    expect(checkActionProblems(check({ output: z.object({ note: z.string() }) }))).toEqual([
+      'action "zorbulon.isLit" is a check: its output\'s "note" must be a boolean, a number or an enum (ADR-0088)',
+    ])
+    expect(checkActionProblems(check({ label: undefined }))).toHaveLength(1)
+    // An action that is no check is never looked at.
+    expect(checkActionProblems(check({ check: false, mutates: true, label: undefined }))).toEqual(
+      [],
+    )
   })
 })
 

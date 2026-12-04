@@ -111,6 +111,9 @@ export const manifest = defineManifest({
             'todo.remove',
             'todo.suggestionAdd',
             'todo.start',
+            'todo.tasks',
+            'todo.taskDue',
+            'todo.today',
           ],
         },
         {

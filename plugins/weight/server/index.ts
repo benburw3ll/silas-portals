@@ -5,7 +5,7 @@
 // weight.setGoal keeps the goal weight, which the widget and the `goal` card measure the 7-day
 // average against. Logs carry counts and states only, never weights.
 import { defineJob, definePlugin, implement, READY } from '@silas/sdk'
-import { dashboard, history, log, logged, setGoal, updated } from '../contract.ts'
+import { dashboard, history, log, logged, setGoal, todayCheck, updated } from '../contract.ts'
 import { WEIGHT_TREND_VIEW, weightTrend } from '../glance.ts'
 import { manifest } from '../manifest.ts'
 import { active, dailyLine, met } from './daily.ts'
@@ -58,6 +58,9 @@ export function weightPlugin() {
       }),
 
       implement(dashboard, async (_input, ctx) => await dashboardOf(ctx)),
+
+      // A rule's check (#1419): the owner's today has a weigh-in, as the daily summary counts it.
+      implement(todayCheck, async (_input, ctx) => ({ logged: await active(ctx.dayOf(), ctx) })),
     ],
     commands: [weightCommand()],
     // Every weigh-in's day on the shared timeline (#105): its weight in kg and its `logged` moment.

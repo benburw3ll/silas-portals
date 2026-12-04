@@ -1213,6 +1213,30 @@ export const habitChoices = defineAction({
   tool: false,
 })
 
+/**
+ * A check (#1414, #1419): one habit's entries on the owner's today, as one flat answer a rule can
+ * ask about now. Any id is taken: one that isn't an active habit answers `known: false`, never an
+ * error, so a rule whose habit was archived reads as not known.
+ */
+export const todayCheck = defineAction({
+  name: 'quit-that.today',
+  label: 'A habit today',
+  description:
+    "Whether one habit (by id) has an entry on the owner's today, a use had or an urge waited out, and how many. A check an automation asks about now; never a name.",
+  input: z.object({
+    habit: z.string().max(64).describe('The habit, by id (quit-that.habitChoices).'),
+  }),
+  output: z.object({
+    /** The id is an active habit's, as quit-that.habitChoices lists them. */
+    known: z.boolean(),
+    logged: z.boolean(),
+    /** Uses had and urges waited out today; 0 for a habit not known. */
+    entries: z.int().min(0),
+  }),
+  tool: false,
+  check: true,
+})
+
 export const updated = defineEvent({
   topic: 'quit-that.updated',
   description: 'Sent when a habit or its entries change. Carries no names.',

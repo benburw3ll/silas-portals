@@ -7,10 +7,17 @@ import { randomUUIDv7 } from 'node:crypto'
 import { ActionError, clamp, type AiRequest, type PluginContext } from '@silas/sdk'
 import { asc, desc, eq, gte, or } from 'drizzle-orm'
 import { z } from 'zod'
-import { MAX_TITLE_CHARS, type Insights, type Patterns, type Task } from '../contract.ts'
+import {
+  MAX_TITLE_CHARS,
+  repeatWords,
+  type Insights,
+  type Patterns,
+  type Task,
+} from '../contract.ts'
 import { findPatterns } from './patterns.ts'
 import { areas, insights, tasks } from './schema.ts'
 import { cleanLines, cutLine, shiftDay, SMARTS_MODEL } from './smarts-util.ts'
+import { weekdaysOf } from './time.ts'
 
 /** The window the insights read. */
 export const INSIGHT_DAYS = 28
@@ -68,7 +75,13 @@ export function insightLines(
   p: Patterns,
   areaNames: ReadonlyMap<string, string>,
   done: readonly { title: string; areaId: string | null }[],
-  open: readonly { title: string; areaId: string | null; repeatDays: number | null }[],
+  open: readonly {
+    title: string
+    areaId: string | null
+    repeatDays: number | null
+    /** The weekdays it repeats on, as stored. */
+    repeatOn?: string | null
+  }[],
 ): string[] {
   const areaOf = (id: string | null) =>
     id === null ? 'no area' : quote(areaNames.get(id) ?? 'an old area', 60)
@@ -106,8 +119,13 @@ export function insightLines(
   if (tally.size === 0) lines.push('- nothing yet')
   lines.push('', 'Open now:')
   for (const t of open.slice(0, MAX_TITLES)) {
-    const every = t.repeatDays === null ? '' : `, repeats every ${String(t.repeatDays)} days`
-    lines.push(`- ${quote(t.title)} (${areaOf(t.areaId)})${every}`)
+    const every = repeatWords({
+      repeatDays: t.repeatDays,
+      repeatOn: weekdaysOf(t.repeatOn ?? null),
+    })
+    lines.push(
+      `- ${quote(t.title)} (${areaOf(t.areaId)})${every === null ? '' : `, repeats ${every}`}`,
+    )
   }
   if (open.length === 0) lines.push('- nothing')
   return lines
@@ -134,6 +152,7 @@ export async function askForInsights(ctx: PluginContext): Promise<Insights> {
         title: tasks.title,
         areaId: tasks.areaId,
         repeatDays: tasks.repeatDays,
+        repeatOn: tasks.repeatOn,
         status: tasks.status,
         doneAt: tasks.doneAt,
       })

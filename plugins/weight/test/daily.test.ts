@@ -4,6 +4,7 @@ import { masterProblems, windowOf, type MasterNudge } from '@silas/sdk'
 import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
+import { todayCheck } from '../contract.ts'
 import { weightPlugin } from '../server/index.ts'
 import { entries } from '../server/schema.ts'
 
@@ -41,6 +42,29 @@ describe('the weight master', () => {
       expect(await plugin.knows?.met?.({ name: 'weighInBy', value: null }, DAY, ctx)).toBe(false)
       expect(await plugin.knows?.met?.({ name: 'other', value: '07:30' }, DAY, ctx)).toBe(false)
     }
+  })
+
+  it('answers weight.today logged only on a day with a weigh-in, by the owner’s day (#1419)', async () => {
+    const plugin = weightPlugin()
+    const db = testDb(plugin.migrations)
+    const check = plugin.actions.find((a) => a.contract.name === 'weight.today')
+    if (check === undefined) throw new Error('no weight.today')
+    expect(check.contract).toMatchObject({ check: true, tool: false, mutates: false })
+    // 23:30 UTC on the 4th is already the 5th one hour east: the owner's day decides.
+    const ask = async (now: string) =>
+      todayCheck.output.parse(
+        await check.run(
+          {},
+          fakeContext({ db, now: new Date(now), owner: { timeZone: 'Etc/GMT-1' } }).ctx,
+        ),
+      )
+    expect(await ask('2026-03-04T23:30:00.000Z')).toEqual({ logged: false })
+    await db.insert(entries).values({ day: '2026-03-04', lbs: 150, loggedAtText: 'x' })
+    expect(await ask('2026-03-04T23:30:00.000Z')).toEqual({ logged: false })
+    await db.insert(entries).values({ day: DAY, lbs: 151, loggedAtText: 'x' })
+    expect(await ask('2026-03-04T23:30:00.000Z')).toEqual({ logged: true })
+    // The next day has none yet.
+    expect(await ask('2026-03-05T23:30:00.000Z')).toEqual({ logged: false })
   })
 
   it('ships the weigh-in nudge off, with the lock ladder, and passes the master checks', () => {

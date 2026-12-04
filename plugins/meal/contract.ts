@@ -132,6 +132,26 @@ export const today = defineAction({
   }),
 })
 
+/**
+ * A check (#1414, #1419): one flat answer a rule can ask about now. Named `meal.today_check`
+ * because `meal.today` is the checklist tool, a public name that stays as it is.
+ */
+export const todayCheck = defineAction({
+  name: 'meal.today_check',
+  label: "Today's meal list",
+  description:
+    "Whether anything is logged on the owner's today (a tick or an extra food), and whether every item of the meal day in progress that isn't optional is ticked. A check an automation asks about now; no food is named.",
+  input: z.object({}),
+  output: z.object({
+    /** A tick or an extra food on the owner's today, or the day ended with something ticked. */
+    logged: z.boolean(),
+    /** Every food and pin due that isn't optional is ticked; false with nothing due. */
+    allTicked: z.boolean(),
+  }),
+  tool: false,
+  check: true,
+})
+
 /** How a day stands for the day view: in progress, ended with a record, or never logged. */
 export const DAY_VIEW_STATES = ['today', 'ended', 'untracked'] as const
 

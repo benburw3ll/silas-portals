@@ -40,6 +40,7 @@ import {
   left,
   MAX_NAMED_DEVICES,
   MAX_RECENT,
+  nowCheck,
   playSound,
   searchKeep,
   searchStart,
@@ -454,6 +455,13 @@ export function presencePlugin(options: PresenceOptions = {}) {
     },
     actions: [
       implement(status, (_input, ctx) => view(ctx)),
+      // A rule's check (#1419): the stored state as presence.status answers it, as switches only.
+      // Known once a first arrival is stored; it asks nothing of the network or the secret.
+      implement(nowCheck, async (_input, ctx) => {
+        const now = await currentState(ctx)
+        const known = now.since !== null
+        return { known, home: known && now.home, paused: await isPaused(ctx) }
+      }),
       implement(kept, (_input, ctx) => keptOf(ctx)),
       implement(forget, (_input, ctx) =>
         serial(async () => {

@@ -1,11 +1,41 @@
 // Days and clock times for To-do: owner days are "YYYY-MM-DD" strings (ctx.dayOf()), so day maths
 // is date maths in UTC, which no clock change can skew. Clock times are shown in the owner's zone.
+import { WEEKDAYS, type Weekday } from '../contract.ts'
 
 const DAY_MS = 86_400_000
 
 /** The owner day `n` days after `day` (before it, for a negative `n`). */
 export function addDays(day: string, n: number): string {
   return new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10)
+}
+
+/** The weekday of an owner day, Monday first: day maths in UTC, so no zone can shift it. */
+export function weekdayOf(day: string): Weekday {
+  return WEEKDAYS[(new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7] ?? 'mon'
+}
+
+/**
+ * The first owner day on one of `on`'s weekdays from `from`: `from` itself when `inclusive`, else
+ * strictly after it. `on` is never empty, so a week always holds one.
+ */
+export function nextWeekday(on: readonly Weekday[], from: string, inclusive: boolean): string {
+  for (let n = inclusive ? 0 : 1; n <= 7; n++) {
+    const day = addDays(from, n)
+    if (on.includes(weekdayOf(day))) return day
+  }
+  return addDays(from, inclusive ? 0 : 7)
+}
+
+/** Weekdays as stored: each once, in week order, comma-joined ("tue,fri"). */
+export function weekdaysToText(on: readonly Weekday[]): string {
+  return WEEKDAYS.filter((d) => on.includes(d)).join(',')
+}
+
+/** Weekdays from their stored text; null for none (or nothing it can read). */
+export function weekdaysOf(text: string | null): Weekday[] | null {
+  if (text === null) return null
+  const on = WEEKDAYS.filter((d) => text.split(',').includes(d))
+  return on.length === 0 ? null : on
 }
 
 /** An ISO time `minutes` after `at`. */

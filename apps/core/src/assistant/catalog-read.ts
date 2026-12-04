@@ -3,9 +3,10 @@
 // With no portal: the trigger, condition and action kinds with their fields, and which running
 // portals have events or actions to name. With a portal, in one read: the kinds again, its event
 // topics and their payload's fields, the alerts an `answer` trigger may name, the actions an
-// automation may call, each with the owner's `may` and its input, and its lists: the choices a
-// choice param may name, each with its id (read as the hub's Automations page reads them). A
-// portal that is off is left out; no AI.
+// automation may call, each with the owner's `may` and its input, its checks (ADR-0088: what a
+// `check` condition may ask, each with its input and its answer's fields), and its lists: the
+// choices a choice param may name, each with its id (read as the hub's Automations page reads
+// them). A portal that is off is left out; no AI.
 //
 // The lists are the one part that is portal data, and only labels the portal's own reads already
 // give Silas (a room's name, a light's). ADR-0036 binds them: a list goes only from a running
@@ -16,8 +17,11 @@ import type { Catalog, CatalogAction, CatalogEvent, PortalEntry } from '../catal
 import type { Logger } from '../log.ts'
 import type { JsonSchema } from '../plugins/tools.ts'
 
-/** The most a catalog read with no portal answers; a longer one is cut in steps, and says so. */
-export const CATALOG_RESULT_CHARS = 7000
+/**
+ * The most a catalog read with no portal answers; a longer one is cut in steps, and says so. The
+ * kinds are never cut, and take most of it: it grew with the `check` kind (ADR-0088).
+ */
+export const CATALOG_RESULT_CHARS = 8000
 
 /**
  * The most a catalog read with a portal answers (#1352): the kinds, which are never cut, and the
@@ -59,6 +63,23 @@ const actionOf = (a: CatalogAction, detail: Detail) => ({
   ...(detail === 'fields' ? { fields: fields(a.input) } : {}),
 })
 
+/**
+ * A check as Silas reads it (ADR-0088): what a `check` condition names, asks with and compares.
+ * Never less than its input's fields and its answer's: a check by its name alone can't be
+ * written. One the owner's consent keeps back is its name and why, and nothing else.
+ */
+const checkOf = (a: CatalogAction, detail: Detail, kept: string | undefined) =>
+  kept !== undefined
+    ? { name: a.name, leftOut: kept }
+    : {
+        name: a.name,
+        ...(a.label === null ? {} : { label: a.label }),
+        may: a.may,
+        description: a.description,
+        ...(detail === 'schema' ? { input: a.input } : { fields: fields(a.input) }),
+        answer: a.check ?? {},
+      }
+
 const CUT: Record<Exclude<Detail, 'schema'>, string> = {
   fields:
     'Cut to fit: each action shows its input’s field names, not its schema. An input the engine refuses comes back from save with the field named.',
@@ -76,6 +97,8 @@ export interface ListOut {
 export interface PortalLists {
   lists: Record<string, ListOut>
   left: Record<string, string>
+  /** The portal's checks (ADR-0088) the owner's consent keeps from Silas, each with why. */
+  keptChecks?: Record<string, string>
 }
 
 /** What reading a portal's lists needs: which actions are lists, a read, and consent. */
@@ -111,6 +134,15 @@ export async function portalLists(
   const out: PortalLists = { lists: {}, left: {} }
   const entry = catalog.portals.find((p) => p.id === portal && running(p))
   if (entry === undefined) return out
+  // A check tells what its portal knows, so the same consent decides whether Silas may see what
+  // it asks and answers (ADR-0088): one kept back is listed by its name alone.
+  const keptChecks: Record<string, string> = {}
+  for (const a of entry.actions) {
+    if (a.check === undefined) continue
+    const kept = reads.kept(a.name, entry.id)
+    if (kept !== null) keptChecks[a.name] = kept
+  }
+  if (Object.keys(keptChecks).length > 0) out.keptChecks = keptChecks
   const names = entry.actions
     .filter((a) => a.automatable && reads.isList(a.name))
     .map((a) => a.name)
@@ -148,15 +180,18 @@ export function catalogRead(catalog: Catalog, portal?: string, lists?: PortalLis
     const portals = Object.fromEntries(
       live
         .map((p) => {
-          const actions = p.actions.filter((a) => a.automatable).length
-          return [p.id, { name: p.name, events: p.events.length, actions }] as const
+          const may = p.actions.filter((a) => a.automatable)
+          const checks = may.filter((a) => a.check !== undefined).length
+          const actions = may.length - checks
+          const counts = { name: p.name, events: p.events.length, actions }
+          return [p.id, checks === 0 ? counts : { ...counts, checks }] as const
         })
-        .filter(([, p]) => p.events > 0 || p.actions > 0),
+        .filter(([, p]) => p.events > 0 || p.actions > 0 || 'checks' in p),
     )
     const answer = {
       kinds: catalog.automation,
       portals,
-      note: `Pass portal for one portal's event topics, alerts, actions and lists, with the kinds again; "${CORE}" for core's own events.`,
+      note: `Pass portal for one portal's event topics, alerts, actions, checks and lists, with the kinds again; "${CORE}" for core's own events. A portal with checks can answer a check condition.`,
     }
     if (size(answer) <= CATALOG_RESULT_CHARS) return answer
     // The kinds are never cut (a spec can't be written without them): the portals go to their
@@ -183,7 +218,10 @@ export function catalogRead(catalog: Catalog, portal?: string, lists?: PortalLis
       404,
     )
   }
-  const may = entry.actions.filter((a) => a.automatable)
+  // A check is listed apart (ADR-0088): a condition asks it, an action never needs to call it.
+  const automatable = entry.actions.filter((a) => a.automatable)
+  const may = automatable.filter((a) => a.check === undefined)
+  const checks = automatable.filter((a) => a.check !== undefined)
   const left = { ...lists?.left }
   const build = (detail: Detail, actions: number, kept: Record<string, ListOut>) => ({
     // Never cut: a spec can't be written without them.
@@ -193,6 +231,7 @@ export function catalogRead(catalog: Catalog, portal?: string, lists?: PortalLis
     events: entry.events.map(eventOf),
     alerts: entry.alerts,
     actions: may.slice(0, actions).map((a) => actionOf(a, detail)),
+    checks: checks.map((a) => checkOf(a, detail, lists?.keptChecks?.[a.name])),
     lists: kept,
     ...(Object.keys(left).length === 0 ? {} : { listsLeftOut: left }),
     ...(detail === 'schema'

@@ -42,6 +42,39 @@ export interface CatalogAction {
   reason?: string
   /** The owner's effective `may`; null for an off portal or an action that has none. */
   may: May | null
+  /**
+   * For a check (ADR-0088), a read a `check` condition may ask: its answer's fields with their
+   * types ("boolean", "number", `"a" | "b"`), an optional one with a "?". Absent for any other.
+   */
+  check?: Record<string, string>
+}
+
+/** A check's answer as the catalog shows it: the output's fields and each one's type, in words. */
+export function answerFields(output: JsonSchema): Record<string, string> {
+  interface Field {
+    type?: unknown
+    enum?: unknown
+    const?: unknown
+    anyOf?: unknown
+  }
+  const s = output as { properties?: Record<string, Field>; required?: unknown }
+  const required = new Set(Array.isArray(s.required) ? (s.required as unknown[]) : [])
+  const kind = (f: Field): string => {
+    if (Array.isArray(f.anyOf)) return (f.anyOf as Field[]).map(kind).join(' | ')
+    if (Array.isArray(f.enum)) return f.enum.map((v) => JSON.stringify(v)).join(' | ')
+    if (f.const !== undefined) return JSON.stringify(f.const)
+    // A nullable field's type is a list: `["number", "null"]` reads "number | null".
+    const types = (Array.isArray(f.type) ? (f.type as unknown[]) : [f.type]).map((t) =>
+      t === 'integer' ? 'number' : typeof t === 'string' ? t : 'unknown',
+    )
+    return types.join(' | ')
+  }
+  return Object.fromEntries(
+    Object.entries(s.properties ?? {}).map(([name, f]) => [
+      required.has(name) ? name : `${name}?`,
+      kind(f),
+    ]),
+  )
 }
 
 export interface CatalogParam {
@@ -141,6 +174,9 @@ export class CatalogService {
           automatable: ok.ok,
           ...(ok.ok ? {} : { reason: ok.reason }),
           may,
+          ...(contract.check === true && ok.ok
+            ? { check: answerFields(toJsonSchema(contract.output, 'output')) }
+            : {}),
         }
       }),
     )

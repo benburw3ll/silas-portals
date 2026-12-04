@@ -5,7 +5,7 @@
 // functions take the day's due entries and its ticks, so tests need no clock. No AI. Logs hold
 // counts only, never a food.
 import { MAX_NUDGE_TEXT_CHARS, type PluginContext, type PortalKnows } from '@silas/sdk'
-import { eq } from 'drizzle-orm'
+import { desc, eq } from 'drizzle-orm'
 import { PINS, type Day } from '../contract.ts'
 import { readPlan } from './plan.ts'
 import { checks, history, state } from './schema.ts'
@@ -15,6 +15,7 @@ import {
   mealDayAt,
   mondayOf,
   optionalForPerfect,
+  recordWithFail,
   weekdayOf,
   type Entry,
 } from './week.ts'
@@ -85,7 +86,7 @@ export function reminderText(u: Unticked): string {
   return render(0)
 }
 
-type DayState = { ended: true } | { ended: false; due: Entry[]; done: Set<string> }
+type DayState = { ended: true; record: unknown } | { ended: false; due: Entry[]; done: Set<string> }
 
 /**
  * The meal day a run's day means. The engine keys a run by the owner's calendar day, and the meal
@@ -105,12 +106,14 @@ export function mealDayOf(ctx: PluginContext, day: string): string {
  */
 async function dayState(ctx: PluginContext, runDay: string): Promise<DayState | null> {
   const day = mealDayOf(ctx, runDay)
+  // A day ended twice (End day pressed again after a week rolled back) stands as it ended last.
   const [ended] = await ctx.db
-    .select({ id: history.id })
+    .select({ record: history.record })
     .from(history)
     .where(eq(history.date, day))
+    .orderBy(desc(history.id))
     .limit(1)
-  if (ended !== undefined) return { ended: true }
+  if (ended !== undefined) return { ended: true, record: ended.record }
   const [s] = await ctx.db.select().from(state).where(eq(state.id, 1))
   const today = ctx.dayOf()
   const week = s?.week ?? mondayOf(today)
@@ -133,6 +136,21 @@ export const met: NonNullable<PortalKnows['met']> = async (want, day, ctx) => {
   if (want.name !== REMIND_AT || typeof want.value !== 'string') return false
   const d = await dayState(ctx, day)
   return d !== null && (d.ended || untickedOf(d.due, d.done, false).left === 0)
+}
+
+/**
+ * Whether every non-optional entry due on `day` (the meal day it means, as `met` reads it) is
+ * ticked, for the check `meal.today_check` (#1419). Unlike `met`, an ended day isn't done for
+ * being ended: its record says whether everything it needed was ticked. False with nothing due,
+ * and for a day the portal isn't on.
+ */
+export async function allTicked(ctx: PluginContext, day: string): Promise<boolean> {
+  const d = await dayState(ctx, day)
+  if (d === null) return false
+  // A record's own "perfect" with its fail day left out: everything it needed was ticked.
+  if (d.ended) return recordWithFail(d.record, false).perfect === true
+  const u = untickedOf(d.due, d.done, false)
+  return u.of > 0 && u.left === 0
 }
 
 /**

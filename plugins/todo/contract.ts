@@ -119,6 +119,39 @@ export const RoomPhoto = z.object({
 })
 export type RoomPhoto = z.infer<typeof RoomPhoto>
 
+/** The weekdays a chore can repeat on, in week order: Monday first, as the week view has it. */
+export const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const
+export const Weekday = z.enum(WEEKDAYS)
+export type Weekday = z.infer<typeof Weekday>
+/** The weekdays a chore comes back on: one to all seven, each once. */
+export const RepeatOn = z.array(Weekday).min(1).max(WEEKDAYS.length)
+
+const WEEKDAY_WORDS: Record<Weekday, string> = {
+  mon: 'Mon',
+  tue: 'Tue',
+  wed: 'Wed',
+  thu: 'Thu',
+  fri: 'Fri',
+  sat: 'Sat',
+  sun: 'Sun',
+}
+
+/**
+ * How a task repeats, in a few words: "every Tue", "every Mon, Thu", "every 3 days", or null for a
+ * one-off. One wording for every place a repeat is put into words.
+ */
+export function repeatWords(t: {
+  repeatDays: number | null
+  repeatOn: readonly Weekday[] | null
+}): string | null {
+  if (t.repeatOn !== null) {
+    if (t.repeatOn.length === WEEKDAYS.length) return 'every day'
+    return `every ${t.repeatOn.map((d) => WEEKDAY_WORDS[d]).join(', ')}`
+  }
+  if (t.repeatDays === null) return null
+  return t.repeatDays === 1 ? 'every day' : `every ${String(t.repeatDays)} days`
+}
+
 export const TASK_SOURCES = ['widget', 'silas', 'telegram', 'photo'] as const
 /** `dropped`: taken off the list without doing it. It is kept, so the history shows what was let go. */
 export const TASK_STATUSES = ['open', 'done', 'dropped'] as const
@@ -134,6 +167,16 @@ export const Task = z.object({
   note: z.string(),
   /** A chore that comes back this many days after it is done; null for a one-off. */
   repeatDays: z.int().min(1).max(365).nullable(),
+  /**
+   * A chore that comes back on these weekdays, in week order; null unless it does. A task has
+   * `repeatDays` or `repeatOn`, never both.
+   */
+  repeatOn: RepeatOn.nullable(),
+  /**
+   * The id a chore keeps across its copies: the next one made on done has the same. A one-off's is
+   * its own id. todo.tasks lists tasks by it, and todo.taskDone carries it.
+   */
+  choreId: z.string(),
   /**
    * The owner day it is planned for; null is the Backlog. Every open task is in exactly one of
    * the two (ADR-0055). A done or dropped task keeps the day it had.
@@ -711,6 +754,52 @@ export const insights = defineAction({
 })
 
 // ---------------------------------------------------------------------------------------------
+// What an automation may ask about now (ADR-0088, #1416): reads from To-do's own table, no AI.
+
+/** The most open tasks todo.tasks offers as choices. */
+export const MAX_TASK_CHOICES = 200
+
+/** The open tasks as choices, for an automation's task setting. */
+export const taskChoices = defineAction({
+  name: 'todo.tasks',
+  label: 'List the tasks',
+  description:
+    "The owner's open tasks as choices, for an automation's task setting: one per task, by its chore id (the id every copy of a repeating chore keeps, so a weekly one stays the same choice), repeating chores first, then by the day each is planned for, the Backlog last.",
+  input: z.object({}),
+  output: z.object({
+    // An id in an automation's choice pattern: a chore id is a task's UUID.
+    choices: z.array(z.object({ id: EventId, label: z.string() })).max(MAX_TASK_CHOICES),
+  }),
+  tool: false,
+})
+
+/** One task, now: for a rule such as "hold the light until the weekly task is done". */
+export const taskDue = defineAction({
+  name: 'todo.taskDue',
+  label: 'A task today',
+  description:
+    "Whether one task (by its chore id, from todo.tasks) is due today, for an automation's check. known: the task is on the list (on a day, carried or in the Backlog) or a copy of it was done today. due: an open copy is planned for today or an earlier day (carried). doneToday: a copy was done today. A task it doesn't know answers all three false, never an error. What ends it: the event todo.taskDone whose choreId is the task's.",
+  input: z.object({
+    task: z.string().min(1).max(64).describe('The task, by its chore id from todo.tasks.'),
+  }),
+  output: z.object({ known: z.boolean(), due: z.boolean(), doneToday: z.boolean() }),
+  tool: false,
+  check: true,
+})
+
+/** Today's list in numbers, for an automation's check. */
+export const todayCounts = defineAction({
+  name: 'todo.today',
+  label: "Today's list",
+  description:
+    "How today's list stands, for an automation's check: open is the open tasks on today's list (planned for today or carried from an earlier day), carried the open ones planned for an earlier day, and done the tasks done today.",
+  input: z.object({}),
+  output: z.object({ open: z.int().min(0), done: z.int().min(0), carried: z.int().min(0) }),
+  tool: false,
+  check: true,
+})
+
+// ---------------------------------------------------------------------------------------------
 // Tasks
 
 export const add = defineAction({
@@ -718,7 +807,7 @@ export const add = defineAction({
   everyday: true,
   label: 'Add a task',
   description:
-    'Adds one task to the to-do list, in an area (the owner calls it a category), with an optional timer length, note, repeat and day. It goes on today unless a day is given; day null puts it in the Backlog. Returns the task. When an open task already has that title, nothing is added: that task comes back with already true, so tell the owner it is already on the list. Use it when the owner says to add or remember to do something. Pass the area the owner names. When they name none, read todo_areas and pass the one the task plainly belongs in ("water the tomatoes" is Garden); only when none plainly fits, leave it out and the task goes in "Other". Never ask which. When the owner says they are starting on something now, call todo_start instead.',
+    'Adds one task to the to-do list, in an area (the owner calls it a category), with an optional timer length, note, repeat and day. It goes on today unless a day is given; day null puts it in the Backlog; a chore that repeats on weekdays (repeatOn, "every Tuesday") goes on the first of them from today, today included. Returns the task. When an open task already has that title, nothing is added: that task comes back with already true, so tell the owner it is already on the list. Use it when the owner says to add or remember to do something. Pass the area the owner names. When they name none, read todo_areas and pass the one the task plainly belongs in ("water the tomatoes" is Garden); only when none plainly fits, leave it out and the task goes in "Other". Never ask which. When the owner says they are starting on something now, call todo_start instead.',
   input: z.object({
     title: z.string().min(1).max(MAX_TITLE_CHARS).describe('What to do, in a few words.'),
     area: areaRef.optional(),
@@ -734,7 +823,12 @@ export const add = defineAction({
       .min(1)
       .max(365)
       .optional()
-      .describe('For a chore that comes back: every how many days, such as 7 for weekly.'),
+      .describe(
+        'For a chore that comes back a number of days after it is done, such as 3. Not with repeatOn.',
+      ),
+    repeatOn: RepeatOn.optional().describe(
+      'For a chore that comes back on set weekdays, such as ["tue"] for every Tuesday or ["mon", "thu"]. Not with repeatDays.',
+    ),
     day: planDay.optional(),
   }),
   output: Task.extend({
@@ -802,7 +896,14 @@ export const update = defineAction({
       .max(365)
       .nullable()
       .optional()
-      .describe('Every how many days it comes back; null makes it a one-off.'),
+      .describe(
+        'Every how many days it comes back; null makes it a one-off. Setting it clears repeatOn.',
+      ),
+    repeatOn: RepeatOn.nullable()
+      .optional()
+      .describe(
+        'The weekdays it comes back on, such as ["tue"]; null stops the weekday repeat. Setting it clears repeatDays; not with a repeatDays number.',
+      ),
     day: planDay.optional(),
     room: taskRoom.optional(),
   }),
@@ -815,7 +916,7 @@ export const done = defineAction({
   everyday: true,
   label: 'Mark done',
   description:
-    'Marks a task done, by id or by its title (and ends its timer if one runs). A repeating chore comes back after its interval. Returns the task and, for a repeat, its next one.',
+    'Marks a task done, by id or by its title (and ends its timer if one runs). A repeating chore comes back after its interval, or on the next of its weekdays. Returns the task and, for a repeat, its next one.',
   input: z.object({
     id: taskId.optional(),
     title: z
@@ -1576,12 +1677,15 @@ export const added = defineEvent({
 
 export const taskDone = defineEvent({
   topic: 'todo.taskDone',
-  description: 'Sent when a task is marked done, with its room when it has one.',
+  description:
+    'Sent when a task is marked done, with its room when it has one and the chore id its copies share.',
   payload: z.object({
     taskId: EventId,
     areaId: EventId.nullable(),
     /** The task's room: the neglected-room cue of that room ends on it. */
     roomId: EventId.nullable(),
+    /** The id a repeating chore keeps across its copies (a one-off's own id), as todo.tasks lists it. */
+    choreId: EventId,
     at: z.iso.datetime(),
   }),
   retain: false,

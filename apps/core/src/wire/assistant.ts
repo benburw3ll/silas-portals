@@ -3,7 +3,7 @@
 // handed to the host, and the assistant is built on the host, so wireAssistant() returns the
 // second half as a later step for core.ts to call once the host and the engines exist. A new
 // kind of question, a new proposal kind or a new tool of Silas's own is wired here.
-import type { PluginMemory } from '@silas/sdk'
+import { ownerOf, type PluginMemory } from '@silas/sdk'
 import type { AiService } from '../ai/service.ts'
 import { AssistantActions, DESKTOP_CHAT } from '../assistant/actions.ts'
 import { Assistant, type Channel } from '../assistant/assistant.ts'
@@ -269,6 +269,15 @@ export function wireAssistant(
           },
           log,
         }),
+      // A rule's runs say when its checks held (ADR-0088): the consent that keeps a check's
+      // answers from Silas keeps those runs from him too.
+      keptCheck: (check) => {
+        const name = registry.resolveAction(check)
+        const refusal = consent.forList(name, ownerOf(name), consent.model())
+        if (refusal === null) return null
+        consent.refused(refusal, { action: name }, "a rule's runs were kept back from the AI")
+        return listKept(refusal.to)
+      },
       changes: { confirms, deps: automationChanges },
     },
     // Reads only (#671): the tools file a proposal and never reach the masters' writes.

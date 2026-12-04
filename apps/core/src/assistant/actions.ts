@@ -296,6 +296,8 @@ const AutomationLine = z.object({
   available: z.boolean(),
   reason: z.string().nullable(),
   lastRun: z.object({ at: z.string(), outcome: z.string() }).nullable(),
+  /** Its runs and skips, left out with why: they say when a check it asks held (ADR-0088). */
+  leftOut: z.string().optional(),
 })
 
 /** What `draft` answers of an unsaved spec (#293): the engine's words, nothing saved. */
@@ -388,6 +390,12 @@ export interface AutomationTools {
   catalog?: () => Promise<Catalog>
   /** A running portal's lists for `catalog` with that portal (#1352); none without it. */
   lists?: (catalog: Catalog, portal: string) => Promise<PortalLists>
+  /**
+   * Why a check's answers may not reach the AI and this turn's door, or null when they may
+   * (ADR-0088). When a rule ran says when its checks held, so a rule asking a kept one is read
+   * with no runs.
+   */
+  keptCheck?: (check: string) => string | null
   /** Core's questions and what a change needs (#293); with them, Silas has `save` and `remove`. */
   changes?: { confirms: ConfirmService; deps: AutomationChanges }
 }
@@ -395,16 +403,27 @@ export interface AutomationTools {
 function automationsTool(deps: AutomationTools): ActionImpl {
   const cannot = (what: string) =>
     new ActionError('unavailable', `Automations can't be ${what} from a chat in this core.`, 503)
-  const line = (v: AutomationView): z.output<typeof AutomationLine> => ({
-    n: v.n,
-    id: v.id,
-    title: v.title,
-    summary: v.summary,
-    on: v.on,
-    available: v.available,
-    reason: v.reason,
-    lastRun: v.lastRun,
-  })
+  /** Why this rule's runs and skips stay with the owner: the first check it asks that is kept. */
+  const keptOf = (v: AutomationView): string | null => {
+    for (const c of v.spec?.conditions ?? []) {
+      const why = 'check' in c ? (deps.keptCheck?.(c.check) ?? null) : null
+      if (why !== null) return why
+    }
+    return null
+  }
+  const line = (v: AutomationView, kept = keptOf(v)): z.output<typeof AutomationLine> => {
+    return {
+      n: v.n,
+      id: v.id,
+      title: v.title,
+      summary: v.summary,
+      on: v.on,
+      available: v.available,
+      reason: v.reason,
+      lastRun: kept === null ? v.lastRun : null,
+      ...(kept === null ? {} : { leftOut: `its runs and skips: ${kept}` }),
+    }
+  }
   return implement(automationsAction, async (input) => {
     const { action, n } = input
     const engine = deps.engine()
@@ -443,16 +462,20 @@ function automationsTool(deps: AutomationTools): ActionImpl {
       return { pending: true as const, ...question }
     }
     const all = await engine.list()
-    if (action === 'list') return { automations: all.filter((v) => !v.gone).map(line) }
+    if (action === 'list') {
+      return { automations: all.filter((v) => !v.gone).map((v) => line(v)) }
+    }
     const view = all.find((v) => v.n === n)
     if (view === undefined) {
       throw new ActionError('not_found', 'No automation has that number: list them first.', 404)
     }
     if (action === 'show') {
+      const kept = keptOf(view)
+      if (kept !== null) return { automation: { ...line(view, kept), values: view.values } }
       const runs = await engine.runs(view.id, 5)
       return {
         automation: {
-          ...line(view),
+          ...line(view, kept),
           values: view.values,
           skips: { ...view.skips },
           runs: runs.map((r) => ({ at: r.at, trigger: r.trigger, outcome: r.outcome })),

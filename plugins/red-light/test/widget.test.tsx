@@ -143,6 +143,19 @@ describe('the Red Light widget', () => {
     ])
   })
 
+  it('says a rule holds the light while it is red with no goal’s run open (#1418)', async () => {
+    const byRule = { since: '2026-11-19T11:48:00.000Z', open: false, nudges: [] }
+    const { view } = show(() => base({ red: byRule }), TWO)
+    await screen.findByText('A rule holds a light red')
+    const alarm = view.container.querySelector('[data-alarm]')
+    expect(alarm?.getAttribute('data-alarm')).toBe('red')
+    expect(alarm?.textContent).toMatch(/^Red since /)
+    expect(view.container.querySelector('[data-time-since]')?.textContent).toBe('for00:12:00')
+    expect(alarm?.textContent).toContain('Ends when its rule lets go.')
+    // No goal is named or called overdue.
+    expect(alarm?.textContent).not.toMatch(/overdue|goal|is done/i)
+  })
+
   it('shows a goal overdue with no light held as quieter than red, never as a red light (#673)', async () => {
     const { view } = show(() => base({ overdue: ['example-portal.goalA'] }), TWO)
     await screen.findByText('Zorb the widget is overdue')

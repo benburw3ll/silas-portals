@@ -89,7 +89,7 @@ export function changeAutomation(
 /**
  * The dry run (#158) over the data home: what would happen if its trigger came now. It calls,
  * sends and stores nothing. With no running core here, an event trigger has no latest value, so
- * give a sample payload.
+ * give a sample payload, and a check (ADR-0088) has no portal to ask, so it reads false.
  */
 export function dryRunAutomation(
   config: Config,
@@ -101,7 +101,7 @@ export function dryRunAutomation(
     try {
       return await (
         await engine(db, config, plugins)
-      ).dryRun({ id, ...(payload === undefined ? {} : { payload }) })
+      ).dryRun({ ask: true, id, ...(payload === undefined ? {} : { payload }) })
     } catch (err) {
       return told(err)
     }

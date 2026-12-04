@@ -403,7 +403,7 @@ export const lock = defineAction({
   name: 'hue.lock',
   label: 'Lock lights in a colour',
   description:
-    "Locks a room or zone, or single lights, in a colour, for the nudge engine: the lights turn to the colour one by one over fadeMinutes, and each poll sets back any that are changed or switched off (after backAfter's minutes for a light it names), until hue.unlock puts every light back as it was. A light that shows only whites is dimmed instead. A lock given lights is a set of its own (with the room's lights when a room is given too) and puts back only its own lights; where another lock holds one of them, the older lock keeps it and it goes back when both have ended. Locking again with the same key changes nothing; a room sharing a light with another locked room or zone is refused.",
+    "Locks a room or zone, or single lights, in a colour, for the nudge engine: the lights turn to the colour one by one over fadeMinutes, and each poll sets back any that are changed or switched off (after backAfter's minutes for a light it names), until hue.unlock puts every light back as it was. A light that shows only whites is dimmed instead. A lock given lights is a set of its own (with the room's lights when a room is given too) and puts back only its own lights; where another lock holds one of them, the older lock keeps it and it goes back when both have ended. Locking again with the same key changes nothing; a room sharing a light with another locked room or zone is refused. An automation holds lights until something is done in three actions: this with a key of its own, a wait until the event that ends it (with the longest time to hold), then hue.unlock with the same key.",
   input: z
     .object({
       room: RoomId.optional().describe(
@@ -456,7 +456,7 @@ export const unlock = defineAction({
   name: 'hue.unlock',
   label: 'End a lock',
   description:
-    "Ends one lock by its key. When it was the room's last lock, every light is put back as it was before the lock; the poll retries any that didn't take. An unknown key changes nothing.",
+    "Ends one lock by its key. When it was the room's last lock, every light is put back as it was before the lock; the poll retries any that didn't take. An unknown key changes nothing. An automation that locked with a key of its own ends its hold with that key.",
   input: z.object({ key: LockKey.describe('The key hue.lock was given') }),
   output: z.object({
     /** False when no lock had that key (or it had ended already). */

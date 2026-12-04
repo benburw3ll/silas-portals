@@ -121,7 +121,22 @@ const timer: PluginDef = definePlugin({
       payload: z.object({ minutes: z.number() }),
     }),
   ],
-  actions: [write('zorbtimer.start', z.object({})), read('zorbtimer.list')],
+  actions: [
+    write('zorbtimer.start', z.object({})),
+    read('zorbtimer.list'),
+    // A check (ADR-0088): what the timer knows now, which a light rule may ask but never be told.
+    implement(
+      defineAction({
+        name: 'zorbtimer.left',
+        label: 'The synthetic timer',
+        description: 'A synthetic check: the minutes the timer has left.',
+        input: z.object({}),
+        output: z.object({ minutes: z.number() }),
+        check: true,
+      }),
+      () => ({ minutes: 4321 }),
+    ),
+  ],
 })
 
 const door = ownersDoorCaller('hue')
@@ -427,12 +442,21 @@ describe('the Lights body’s light rules (ADR-0068 decision 4)', () => {
     expect(JSON.stringify(dry)).toContain('4321')
     expect(dry.verdict.fires).toBe(false)
     expect((await t.engine.dryRun({ spec: reading(1) })).verdict.fires).toBe(true)
+    // A check on another portal (ADR-0088) is the same: the admin's dry run asks it and reads it.
+    const asking = (value: number) => ({
+      ...at,
+      conditions: [{ check: 'zorbtimer.left', path: 'minutes', op: 'gt', value }],
+    })
+    expect((await t.engine.dryRun({ spec: asking(5000), ask: true })).verdict.fires).toBe(false)
+    expect((await t.engine.dryRun({ spec: asking(1), ask: true })).verdict.fires).toBe(true)
     // The body's check answers both alike, and so for another portal's trigger or an answer.
     const closed = { fires: null, verdict: READS_ELSEWHERE }
     const checks: unknown[] = []
     for (const spec of [
       reading(5000),
       reading(1),
+      asking(5000),
+      asking(1),
       { ...onRang(glow), conditions: [{ payload: 'minutes', op: 'gt', value: 1 }] },
       { trigger: { answer: { alert: 'core.automation' } }, actions: [glow] },
     ]) {

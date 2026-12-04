@@ -19,6 +19,7 @@ import {
   keptParams,
   loopWarnings,
   refusedAction,
+  strayInputs,
   type Targets,
 } from '../automations/checks.ts'
 import {
@@ -159,7 +160,9 @@ function dryNotes(dry: DryRun, clock: (at: Date) => string, loops: readonly stri
   if (trigger.next === null) out.push(`Next run: none, ${why ?? 'it has no next time'}`)
   else if (trigger.next !== undefined) {
     const when = clock(new Date(trigger.next))
-    out.push(`Next run: ${when}${why === null ? '' : `; it would not run then: ${why}`}`)
+    // No portal is asked for the card (ADR-0088): it runs then only if its check holds then.
+    const asks = verdict.checks === 'unasked' && why === null ? ', if what it asks holds then' : ''
+    out.push(`Next run: ${when}${asks}${why === null ? '' : `; it would not run then: ${why}`}`)
   }
   for (const w of verdict.warnings) {
     if (!loops.includes(w)) out.push(`Note: ${w}${/[.!?]$/.test(w) ? '' : '.'}`)
@@ -259,14 +262,16 @@ const engineOf = (deps: AutomationChanges): ChangeEngine => {
 function dryLine(dry: DryRun, clock: (at: Date) => string): string {
   const { trigger, verdict } = dry
   const notes = verdict.warnings.length === 0 ? '' : ` Note: ${verdict.warnings.join('; ')}.`
+  // No portal is asked for Silas (ADR-0088): what a check would answer never reaches the model.
+  const asks = verdict.checks === 'unasked' ? ', if what it asks holds then' : ''
   if (trigger.next !== undefined && trigger.next !== null) {
     const when = clock(new Date(trigger.next))
     return verdict.fires
-      ? `it would next run at ${when}.${notes}`
+      ? `it would next run at ${when}${asks}.${notes}`
       : `at its next time (${when}) it would not run: ${verdict.reason ?? 'unknown'}.${notes}`
   }
   return verdict.fires
-    ? `it would run now.${notes}`
+    ? `it would run now${asks}.${notes}`
     : `it would not run now: ${verdict.reason ?? 'unknown'}.${notes}`
 }
 
@@ -308,32 +313,37 @@ export async function previewOf(
   }
   // The dry run read it, so it parses.
   const parsed = AutomationSpec.parse(spec)
+  const { targets } = engine
+  // A key its action would drop unread is a problem for whoever writes the spec (#1417).
+  const problems = [...dry.problems, ...strayInputs(parsed, targets)]
   const needs: Need[] = []
-  if (dry.problems.length === 0) {
+  if (problems.length === 0) {
     for (const a of parsed.actions) {
       if (!('call' in a) || needs.some((n) => n.action === a.call)) continue
       const may = await deps.mayFor(a.call)
       if (may !== 'auto') needs.push({ action: a.call, may, step: needStep(a.call, may) })
     }
   }
-  const { targets } = engine
   // The values a Save would run with: a new one's defaults, a change's kept values over them.
   const { values } = effectiveParams(parsed, kept)
   const choices = await choiceLabels(deps, targets, parsed, values)
   const portalName = deps.portalName ?? ((id: string) => id)
-  const needLines = needs.map((n) => needLine(n, targets, opts.replaces === undefined))
+  // One line for the one step, however many of its calls ask first (a lock and its unlock).
+  const needLines = [
+    ...new Set(needs.map((n) => needLine(n, targets, opts.replaces === undefined))),
+  ]
   return {
     summary: summarize(parsed, targets),
     dryRun: dryLine(dry, deps.clock),
     needs,
-    problems: [...dry.problems],
+    problems,
     parts: partLines(parsed, targets, { values, choices }),
     notes: [
       ...dryNotes(dry, deps.clock, loopWarnings(parsed)),
       ...loopNotes(parsed, portalName),
       ...needLines,
     ],
-    okBox: okBoxOf(needs, needLines, targets, dry.problems.length > 0),
+    okBox: okBoxOf(needs, needLines, targets, problems.length > 0),
   }
 }
 

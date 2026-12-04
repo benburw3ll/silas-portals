@@ -17,7 +17,7 @@ import {
   sizesProblems,
 } from '../../packages/sdk/src/manifest.ts'
 import { sceneProblems } from '../../packages/sdk/src/glance.ts'
-import { ACTION_RISKS, namesDeletion } from '../../packages/sdk/src/action.ts'
+import { ACTION_RISKS, checkProblem, namesDeletion } from '../../packages/sdk/src/action.ts'
 import { FILE_KEEPERS, PHOTO_KEEPERS } from '../../packages/sdk/src/plugin.ts'
 import { mayRunService } from '../../packages/sdk/src/service.ts'
 import { sharedHelperProblems } from './check-shared-helpers.ts'
@@ -391,6 +391,10 @@ export interface LoadedPlugin {
       label?: unknown
       mutates?: unknown
       everyday?: unknown
+      check?: unknown
+      output?: unknown
+      internal?: unknown
+      automatable?: unknown
     }
   }[]
 }
@@ -716,6 +720,29 @@ export function labelProblems(def: LoadedPlugin): string[] {
 }
 
 /**
+ * A `check` action (ADR-0088) is a read a rule may ask about now. It changes nothing, stays
+ * automatable and answers a flat object of booleans, numbers and enums: never free text, which
+ * could carry the owner's words into a rule. It has a `label` too, the words a rule's summary
+ * reads it by. defineAction() refuses the shape itself; this names it for a contract built any
+ * other way, and asks for the label.
+ */
+export function checkActionProblems(def: LoadedPlugin): string[] {
+  return (def.actions ?? []).flatMap(({ contract }) => {
+    if (contract?.check !== true) return []
+    const problems: string[] = []
+    const shape = checkProblem(contract as Parameters<typeof checkProblem>[0])
+    if (shape !== null) problems.push(`action "${contract.name}" is a check: ${shape} (ADR-0088)`)
+    const label = typeof contract.label === 'string' ? contract.label.trim() : ''
+    if (label === '' || label === contract.name) {
+      problems.push(
+        `action "${contract.name}" is a check: it needs a label, the few words a rule's summary reads it by ("Today's weigh-in"), never its name (ADR-0088)`,
+      )
+    }
+    return problems
+  })
+}
+
+/**
  * An event's `label` (#1351) is a short clause that reads after "When" on an automation waiting
  * for Save: at most EVENT_LABEL_CHARS characters, not empty, and no full stop at its end.
  */
@@ -946,6 +973,7 @@ export async function checkDefinition(dir: string, id: string): Promise<string[]
   problems.push(...keepFileProblems(def))
   problems.push(...riskProblems(def))
   problems.push(...labelProblems(def))
+  problems.push(...checkActionProblems(def))
   // Core's limit, read where core keeps it (ADR-0085).
   const { PORTAL_LOADED_TOOLS } = await import('../../apps/core/src/assistant/budget.ts')
   problems.push(...everydayProblems(def, PORTAL_LOADED_TOOLS))
