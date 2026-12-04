@@ -400,6 +400,7 @@ describe('install', () => {
       },
     })
     expect(await install({ ...opts, force: true }, forced.sys)).toBe(0)
+    expect(forced.said).toContain("Silas Portals doesn't answer.")
     expect(buildId(opts.install)).toBe(NEW)
   })
 

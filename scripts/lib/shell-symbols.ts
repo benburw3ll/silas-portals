@@ -4,7 +4,7 @@
 // other exe matches, so the folder is named after the exe's hash and the installed exe finds it.
 import { createHash } from 'node:crypto'
 import { copyFile, mkdir, readdir, readFile, rm, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
 /** The name the linker wrote into the exe: a debugger looks for this file. */
 const PDB = 'silas_portals.pdb'
@@ -15,11 +15,15 @@ const KEEP = 20
 export const symbolsId = (exe: Buffer): string =>
   createHash('sha256').update(exe).digest('hex').slice(0, 16)
 
-/** Copies the .pdb beside `exe` to `<symbols>\<exe's hash>`, drops the oldest, and says where. */
+/**
+ * Copies the .pdb beside `exe` to `<symbols>\<exe's hash>`, drops the oldest, and says where. The
+ * installed exe's stay however old they are: installs that change only core keep that exe for long.
+ */
 export async function keepSymbols(
   release: string,
   exe: string,
   symbols: string,
+  installed?: string,
   keep = KEEP,
 ): Promise<string> {
   const dir = join(symbols, symbolsId(await readFile(join(release, exe))))
@@ -34,6 +38,10 @@ export async function keepSymbols(
     }),
   )
   kept.sort((a, b) => b.at - a.at)
-  for (const old of kept.slice(keep)) await rm(old.path, { recursive: true, force: true })
+  const inUse =
+    installed === undefined ? null : await readFile(installed).then(symbolsId, () => null)
+  for (const old of kept.slice(keep)) {
+    if (basename(old.path) !== inUse) await rm(old.path, { recursive: true, force: true })
+  }
   return dir
 }

@@ -116,6 +116,16 @@ switch (command) {
     await rm(out, { recursive: true, force: true })
     await mkdir(out, { recursive: true })
     await copyFile(join(targetDir, 'release', 'silas-portals.exe'), join(out, 'SilasPortals.exe'))
+    // At once: another worktree's build writes to the same release folder.
+    const symbols = await keepSymbols(
+      join(targetDir, 'release'),
+      'silas-portals.exe',
+      join(targetDir, 'symbols'),
+      localAppData === undefined
+        ? undefined
+        : join(localAppData, 'Programs', 'SilasPortals', 'SilasPortals.exe'),
+    )
+    console.log(`Kept the shell's symbols in ${symbols}.`)
     await cp(join(repo, 'apps', 'core', 'dist'), join(out, 'core'), { recursive: true })
     await copyFile(process.execPath, join(out, 'node.exe'))
     // The Find My helper beside core\, which finds it beside node.exe. Staging fails unless the
@@ -133,12 +143,6 @@ switch (command) {
       rustc: rustc.status === 0 ? rustc.stdout : 'unknown',
     })
     await writeFile(join(out, SHELL_FILE), JSON.stringify(shell, null, 2) + '\n')
-    const symbols = await keepSymbols(
-      join(targetDir, 'release'),
-      'silas-portals.exe',
-      join(targetDir, 'symbols'),
-    )
-    console.log(`Kept the shell's symbols in ${symbols}.`)
     // Written last, so a stage that has its launcher has everything else.
     await writeFile(join(out, 'install.cmd'), INSTALL_CMD)
     console.log(

@@ -562,6 +562,7 @@ async function waitForQuit(
   const started = sys.now()
   const remindMs = answered || force ? opts.quitMs : 0
   let nudgedAt: number | null = null
+  if (force && !answered && (await sys.running(dir))) sys.say("Silas Portals doesn't answer.")
   while (await sys.running(dir)) {
     const waited = sys.now() - started
     if (waited >= opts.giveUpMs) return false
