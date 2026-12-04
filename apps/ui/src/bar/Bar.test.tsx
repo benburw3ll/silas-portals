@@ -1173,6 +1173,22 @@ describe('the weekly brief in the chat (#147)', () => {
     expect(t.calls).toHaveLength(1)
   })
 
+  it('opens a brief that came since the last minute’s ask when the window gets the keyboard', async () => {
+    const mock: Mock = {
+      chat: { turns: [turn], plan: null },
+      brief: { unread: false, at: null, text: null },
+    }
+    show(mock)
+    await screen.findByRole('button', { name: 'Chat' })
+    // The brief comes between two of the row's asks; the strip's control gives the keyboard.
+    mock.brief = { unread: true, at: '2030-01-06T18:00:00.000Z', text: BRIEF }
+    focusWindow()
+    await screen.findByRole('log')
+    await waitFor(() => {
+      expect(articles()).toEqual([turn.text, BRIEF])
+    })
+  })
+
   it('shows a brief core already remembered once, and opens it from the row', async () => {
     const brief = { unread: true, at: '2030-01-06T18:00:00.000Z', text: BRIEF }
     const silas = { who: 'silas', at: brief.at, text: BRIEF }
