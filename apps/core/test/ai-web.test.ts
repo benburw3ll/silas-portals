@@ -102,6 +102,16 @@ describe('AiService with the web tools', () => {
     expect(fake.requests[1]?.tools).toEqual([
       { type: 'web_search_20250305', name: 'web_search', max_uses: 1 },
     ])
+    // A call that only opens the pages it was given gets no search tool, and pays no search fee.
+    await ai.ask('deals', hunt({ maxSearches: 0, maxFetches: 3 }, 'claude-haiku-5-5'), signal())
+    expect(fake.requests[2]?.tools).toEqual([
+      {
+        type: 'web_fetch_20250910',
+        name: 'web_fetch',
+        max_uses: 3,
+        max_content_tokens: WEB_FETCH_MAX_TOKENS,
+      },
+    ])
   })
 
   it('refuses before calling when the caps can’t cover the web worst case', async () => {
@@ -121,6 +131,7 @@ describe('AiService with the web tools', () => {
     // Limits out of range, both domain lists, and askJson with the web: refused, nothing sent.
     for (const web of [
       { maxSearches: 21 },
+      { maxSearches: 0 },
       { maxSearches: 1, maxFetches: 11 },
       { maxSearches: 1, allowedDomains: ['example.com'], blockedDomains: ['example.org'] },
       { maxSearches: 1, allowedDomains: ['https://example.com'] },

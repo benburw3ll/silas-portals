@@ -66,7 +66,10 @@ export interface AiRequest {
 
 /** The web tools of one call, and their limits. */
 export interface AiWebTools {
-  /** The most web searches Claude may run in the call, 1 to 20. Each one has a fee. */
+  /**
+   * The most web searches Claude may run in the call, 0 to 20. Each one has a fee. 0 only with
+   * maxFetches: a call that opens pages it was given and searches nothing.
+   */
   maxSearches: number
   /** The most pages Claude may open in the call (web fetch), 0 to 10; out for none. */
   maxFetches?: number

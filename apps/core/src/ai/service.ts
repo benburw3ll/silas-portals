@@ -97,11 +97,13 @@ const Domain = z
 
 const Web = z
   .object({
-    maxSearches: z.int().min(1).max(MAX_WEB_SEARCHES),
+    maxSearches: z.int().min(0).max(MAX_WEB_SEARCHES),
     maxFetches: z.int().min(0).max(MAX_WEB_FETCHES).optional(),
     allowedDomains: z.array(Domain).min(1).optional(),
     blockedDomains: z.array(Domain).min(1).optional(),
   })
+  // No searches only with pages to open: a call that only confirms pages it was given.
+  .refine((w) => w.maxSearches + (w.maxFetches ?? 0) > 0, 'a search or a page to open')
   .refine(
     (w) => w.allowedDomains === undefined || w.blockedDomains === undefined,
     'allowedDomains and blockedDomains can’t be used together',
@@ -646,7 +648,9 @@ export class AiService {
         searches: limits.searches - sum(calls, (c) => c.searches),
         fetches: limits.fetches - sum(calls, (c) => c.fetches),
       }
-      if (left.searches < 1 || (limits.fetches > 0 && left.fetches < 1)) break
+      if ((limits.searches > 0 && left.searches < 1) || (limits.fetches > 0 && left.fetches < 1)) {
+        break
+      }
       params = {
         ...params,
         messages: [...params.messages, { role: 'assistant', content: called.message.content }],
@@ -948,8 +952,8 @@ const sum = <T>(items: readonly T[], of: (item: T) => number): number =>
   items.reduce((total, item) => total + of(item), 0)
 
 /**
- * Anthropic's web search, and web fetch when pages are allowed, within `left`. Each page's text
- * is cut at WEB_FETCH_MAX_TOKENS, the size the reservation counts on.
+ * Anthropic's web search when searches are allowed, and web fetch when pages are, within `left`.
+ * Each page's text is cut at WEB_FETCH_MAX_TOKENS, the size the reservation counts on.
  */
 function webTools(left: WebLimits, web: Web): Anthropic.ToolUnion[] {
   const domains = {
@@ -959,8 +963,11 @@ function webTools(left: WebLimits, web: Web): Anthropic.ToolUnion[] {
   // Only the basic tools, for every model: the newer filtering ones (`_20260209`) run code
   // between searches, and each code step re-reads the whole prompt, which the worst case above
   // doesn't bound. Bring them back only with that step count in the reservation.
-  const search = { name: 'web_search', max_uses: left.searches, ...domains } as const
-  const tools: Anthropic.ToolUnion[] = [{ type: 'web_search_20250305', ...search }]
+  const tools: Anthropic.ToolUnion[] = []
+  if (left.searches > 0) {
+    const search = { name: 'web_search', max_uses: left.searches, ...domains } as const
+    tools.push({ type: 'web_search_20250305', ...search })
+  }
   if (left.fetches > 0) {
     const fetch = {
       name: 'web_fetch',
