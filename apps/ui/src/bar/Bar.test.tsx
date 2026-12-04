@@ -60,6 +60,8 @@ const json = (body: unknown, status = 200) =>
 
 function mockCore(mock: Mock = {}) {
   const calls: { path: string; body: unknown }[] = []
+  /** How often the brief was asked for: a test waits on an ask before it says nothing opened. */
+  let briefAsks = 0
   const fetch: typeof globalThis.fetch = (input, init) => {
     if (mock.down === true) return Promise.reject(new TypeError('fetch failed'))
     const path = new URL(input instanceof Request ? input.url : String(input)).pathname
@@ -73,6 +75,7 @@ function mockCore(mock: Mock = {}) {
       return Promise.resolve(json(mock.chat ?? { turns: [], plan: null }))
     }
     if (path === '/v1/commands/brief') {
+      briefAsks += 1
       return Promise.resolve(json(mock.brief ?? { unread: false, at: null, text: null }))
     }
     calls.push({ path, body })
@@ -105,7 +108,11 @@ function mockCore(mock: Mock = {}) {
       mock.plan?.() ?? json({ text: 'Purple, mostly.', usd: 0.0021, plan: null }),
     )
   }
-  return { client: new CoreClient({ baseUrl: 'http://core.test', token: 't', fetch }), calls }
+  return {
+    client: new CoreClient({ baseUrl: 'http://core.test', token: 't', fetch }),
+    calls,
+    briefAsks: () => briefAsks,
+  }
 }
 
 function show(mock: Mock = {}) {
@@ -1165,10 +1172,16 @@ describe('the weekly brief in the chat (#147)', () => {
     await waitFor(() => {
       expect(t.calls).toEqual([{ path: '/v1/commands/brief/read', body: {} }])
     })
-    // Read: the row says Chat again, and the keyboard alone opens nothing.
+    // Read: the row says Chat again, and the keyboard alone opens nothing, also once the ask
+    // it starts has come back.
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     await screen.findByRole('button', { name: 'Chat' })
+    const asked = t.briefAsks()
     focusWindow()
+    await waitFor(() => {
+      expect(t.briefAsks()).toBeGreaterThan(asked)
+    })
+    await new Promise((settled) => setTimeout(settled, 50))
     expect(screen.queryByRole('log')).toBeNull()
     expect(t.calls).toHaveLength(1)
   })
