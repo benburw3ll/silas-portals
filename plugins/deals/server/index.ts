@@ -64,6 +64,7 @@ import {
   emitUpdated,
   getHunt,
   getOffer,
+  huntBefore,
   huntsDoneOn,
   lastCurrency,
   linkItem,
@@ -274,9 +275,17 @@ export function dealsPlugin(deps: DealsDeps = {}): PluginDef {
         const coupon = text(input.coupon)
         const boughtAt =
           input.day === undefined ? ctx.now().toISOString() : instantOn(input.day, ctx)
-        // A hunt id Silas passes must be a hunt: one that isn't is left out, not stored. A hunt
-        // tied to an item puts the purchase on that item, whatever words the owner used.
-        const hunt = input.huntId === undefined ? null : await getHunt(input.huntId, ctx)
+        // A hunt id Silas passes must be a hunt: one that isn't is left out, not stored. With none,
+        // the hunt is found here (#1169): the newest one finished in the 30 days before, for the
+        // item these words name in any size, so the owner's words save at once with no read
+        // first. A hunt tied to an item puts the purchase on that item, whatever words they used.
+        const same = input.huntId === undefined ? await sameProductItem(input.name, ctx) : null
+        const hunt =
+          input.huntId !== undefined
+            ? await getHunt(input.huntId, ctx)
+            : same === null
+              ? null
+              : await huntBefore(same.id, boughtAt, ctx)
         const tied = hunt?.itemId == null ? null : await getItem(hunt.itemId, ctx)
         const item = await notePurchase(
           {

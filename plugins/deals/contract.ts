@@ -562,7 +562,7 @@ export const bought = defineAction({
   name: 'deals.bought',
   label: 'Note a purchase',
   description:
-    'Notes that the owner bought something, what it cost and where, so the portal learns what they buy, how often and what they pay, and so the next hunt for it starts from their own find. Use it when the owner says they bought or ordered something, and when they say they found it cheaper themselves ("found a coupon on Amazon and got it for $27", "got it at another store for less"): give the store, the price, the coupon or code they used and, when it follows a hunt, that hunt\'s id.',
+    'Notes that the owner bought something, what it cost and where, so the portal learns what they buy, how often and what they pay, and so the next hunt for it starts from their own find. Use it when the owner says they bought or ordered something, and when they say they found it cheaper themselves ("found a coupon on Amazon and got it for $27", "got it at another store for less"). Call it straight away from their own words, with the store, the price and the coupon or code they used: never read the hunt or their orders first, and never ask for a size or anything else they did not say. Deals knows the item\'s size and finds the hunt their find beat.',
   outside: true,
   input: z.object({
     name: z.string().min(2).max(200).describe('What they bought, with brand and size when said.'),
@@ -580,7 +580,7 @@ export const bought = defineAction({
       .string()
       .optional()
       .describe(
-        "The hunt their own find beat, from deals.results or the hunt's message, when they bought after one. Leave out otherwise.",
+        "The hunt their own find beat, only when its id is already in this conversation (a hunt's message or an earlier answer); never look it up. Leave out otherwise: Deals finds the hunt itself.",
       ),
   }),
   output: z.object({ item: Item }),

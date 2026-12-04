@@ -706,6 +706,35 @@ export async function rateOffer(
   return getOffer(id, ctx)
 }
 
+/** How far back a purchase with no hunt named looks for the hunt it followed (#1169). */
+export const OWN_FIND_DAYS = 30
+
+/**
+ * The hunt a purchase followed when Silas named none (#1169): the newest one for this item that
+ * finished in the 30 days up to the purchase, and before it; null when there is none.
+ */
+export async function huntBefore(
+  itemId: string,
+  boughtAt: string,
+  ctx: PluginContext,
+): Promise<Hunt | null> {
+  const from = new Date(Date.parse(boughtAt) - OWN_FIND_DAYS * 86_400_000).toISOString()
+  const [row] = await ctx.db
+    .select({ id: hunts.id })
+    .from(hunts)
+    .where(
+      and(
+        eq(hunts.itemId, itemId),
+        eq(hunts.status, 'done'),
+        gte(hunts.finishedAt, from),
+        lte(hunts.finishedAt, boughtAt),
+      ),
+    )
+    .orderBy(desc(hunts.finishedAt))
+    .limit(1)
+  return row === undefined ? null : getHunt(row.id, ctx)
+}
+
 /**
  * The owner's own find after a hunt (#1169). The hunt is tied to the item when it was not, and
  * is marked beaten when their price is under its best find (per like unit when both sizes read,

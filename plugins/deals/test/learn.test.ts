@@ -37,29 +37,32 @@ const web: HuntOutcome = {
   checks: { coupons: true, pages: 1 },
 }
 
+function setup() {
+  const asked: HuntRequest[] = []
+  const plugin = dealsPlugin({
+    runHunt: (req) => {
+      asked.push(req)
+      return Promise.resolve(web)
+    },
+    fitsHunt: () => Promise.resolve({ ok: true }),
+  })
+  const fake = fakeContext({ now: NOW, db: testDb(plugin.migrations) })
+  const run = async (contract: unknown, input: unknown): Promise<Record<string, unknown>> => {
+    const a = plugin.actions.find((x) => x.contract === contract)
+    if (a === undefined) throw new Error('no such action')
+    return (await a.run(input, fake.ctx)) as Record<string, unknown>
+  }
+  const hunted = async (query = 'Example Kibble') => {
+    const queued = Hunt.parse((await run(find, find.input.parse({ query }))).hunt)
+    await plugin.jobs.find((j) => j.name === 'deals.runHunts')?.run(fake.job)
+    return results.output.parse(await run(results, { huntId: queued.id })).hunt
+  }
+  return { asked, fake, run, hunted }
+}
+
 describe("learning from the owner's own finds", () => {
   it('marks the hunt beaten, counts it against the store, and names the find in the next prompt', async () => {
-    const asked: HuntRequest[] = []
-    const plugin = dealsPlugin({
-      runHunt: (req) => {
-        asked.push(req)
-        return Promise.resolve(web)
-      },
-      fitsHunt: () => Promise.resolve({ ok: true }),
-    })
-    const fake = fakeContext({ now: NOW, db: testDb(plugin.migrations) })
-    const run = async (contract: unknown, input: unknown): Promise<Record<string, unknown>> => {
-      const a = plugin.actions.find((x) => x.contract === contract)
-      if (a === undefined) throw new Error('no such action')
-      return (await a.run(input, fake.ctx)) as Record<string, unknown>
-    }
-    const hunted = async () => {
-      const queued = Hunt.parse(
-        (await run(find, find.input.parse({ query: 'Example Kibble' }))).hunt,
-      )
-      await plugin.jobs.find((j) => j.name === 'deals.runHunts')?.run(fake.job)
-      return results.output.parse(await run(results, { huntId: queued.id })).hunt
-    }
+    const { asked, fake, run, hunted } = setup()
     await notePurchase(
       {
         name: 'Example Kibble 5 lb Bag',
@@ -104,5 +107,40 @@ describe("learning from the owner's own finds", () => {
     expect(prompt).toContain(
       'Stores whose finds were wrong for the owner before; check them twice: Store B.',
     )
+  })
+
+  it("finds the hunt a purchase beat by itself when Silas names none, and leaves another item's alone", async () => {
+    const { fake, run, hunted } = setup()
+    for (const name of ['Example Kibble 5 lb Bag', 'Zorbo Dog Chews 5 lb Bag']) {
+      await notePurchase(
+        {
+          name,
+          size: '5 lb',
+          store: 'Store A',
+          price: usd(3199),
+          boughtAt: '2026-02-20T10:00:00.000Z',
+          source: 'receipt',
+        },
+        fake.ctx,
+      )
+    }
+    const kibble = await hunted('Example Kibble')
+    const chews = await hunted('Zorbo Dog Chews')
+
+    // The owner's own words only: no hunt id, no size.
+    await run(
+      bought,
+      bought.input.parse({
+        name: 'Example Kibble',
+        paid: 27,
+        currency: 'USD',
+        store: 'Amazon',
+        coupon: 'a clip coupon',
+      }),
+    )
+    const hunt = async (id: string | undefined) =>
+      results.output.parse(await run(results, { huntId: id })).hunt
+    expect((await hunt(kibble?.id))?.beatenBy).toMatchObject({ store: 'Amazon', price: usd(2700) })
+    expect((await hunt(chews?.id))?.beatenBy).toBeNull()
   })
 })
