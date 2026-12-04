@@ -50,6 +50,7 @@ export const manifest = defineManifest({
         'What the owner buys again and again, from receipts, Amazon and what they said',
         'How often they buy each item, the last price and when they will likely buy it next',
         'What each thing on a list costs where, from hunts, receipts and Amazon',
+        "The owner's shopping profile: stores, memberships, pickup, area and standing wishes for hunts",
       ],
       // The data catalog (#106). Every table is finance, the class its README and schema record
       // (what the owner buys and pays).
@@ -121,6 +122,24 @@ export const manifest = defineManifest({
           class: 'finance',
           readBy: [],
         },
+        {
+          name: 'deals_stores',
+          kind: 'table',
+          about:
+            'Stores the owner named: whether they shop and ordered there, delivery rules, how finds held up',
+          granularity: 'latest',
+          class: 'finance',
+          readBy: ['deals.shopping'],
+        },
+        {
+          name: 'deals_shopping',
+          kind: 'table',
+          about:
+            'The shopping profile: memberships, pickup, area, cashback, store cards, sales and standing wishes',
+          granularity: 'latest',
+          class: 'finance',
+          readBy: ['deals.shopping'],
+        },
       ],
     },
     may: {
@@ -131,6 +150,7 @@ export const manifest = defineManifest({
       'deals.bought': 'ask',
       'deals.forget': 'ask',
       'deals.rate': 'ask',
+      'deals.shopping': 'ask',
     },
   }),
 })

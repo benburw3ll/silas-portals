@@ -3,7 +3,7 @@
 // whole minor units with a currency column beside it.
 // After a change, run `pnpm --filter @silas/plugin-deals db:generate --name <what-changed>` and
 // commit the new folder under migrations/. Never edit a migration that has been merged.
-import { index, integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { index, integer, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 
 /** Something the owner buys: learned or added. */
 export const items = sqliteTable(
@@ -109,6 +109,55 @@ export const hunts = sqliteTable(
   },
   (t) => [index('deals_hunts_status').on(t.status), index('deals_hunts_item').on(t.itemId)],
 )
+
+/**
+ * A store in the owner's shopping profile (#1161): only a store the owner named. `key` matches a
+ * find's store to it ("Walmart", "walmart.com" and "www.walmart.com" are one key). Its delivery
+ * rules are in the currency beside them. The counts are how its finds held up for the owner.
+ */
+export const stores = sqliteTable(
+  'deals_stores',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    key: text('key').notNull(),
+    shops: integer('shops', { mode: 'boolean' }).notNull().default(true),
+    /**
+     * Whether the owner has ordered there: null until they say, which counts as ordered, so a
+     * first-order discount comes off only where they said they never have.
+     */
+    ordered: integer('ordered', { mode: 'boolean' }),
+    freeDeliveryMinMinor: integer('free_delivery_min_minor'),
+    deliveryMinor: integer('delivery_minor'),
+    currency: text('currency'),
+    pickup: integer('pickup', { mode: 'boolean' }).notNull().default(false),
+    rightCount: integer('right_count').notNull().default(0),
+    wrongCount: integer('wrong_count').notNull().default(0),
+    beatenCount: integer('beaten_count').notNull().default(0),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (t) => [uniqueIndex('deals_stores_key').on(t.key)],
+)
+
+/**
+ * The rest of the shopping profile, one row (id 'profile'). The lists are small and always read
+ * whole, so each is a JSON column (ADR-0020 rule 7). `pickup` is null until the owner says.
+ */
+export const shopping = sqliteTable('deals_shopping', {
+  id: text('id').primaryKey(),
+  pickup: integer('pickup', { mode: 'boolean' }),
+  area: text('area'),
+  memberships: text('memberships', { mode: 'json' }).$type<string[]>().notNull(),
+  wishes: text('wishes', { mode: 'json' }).$type<string[]>().notNull(),
+  cashback: text('cashback', { mode: 'json' }).$type<string[]>().notNull(),
+  cards: text('cards', { mode: 'json' }).$type<string[]>().notNull(),
+  saleWeeks: text('sale_weeks', { mode: 'json' })
+    .$type<{ name: string; from: string; to: string }[]>()
+    .notNull(),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+})
 
 /** One offer a hunt found. */
 export const offers = sqliteTable(

@@ -26,6 +26,7 @@ import {
   rate,
   readReceipt,
   results,
+  shopping,
   updated,
   watch,
   type Budget,
@@ -44,6 +45,7 @@ import { huntJobs, type HuntDeps } from './jobs.ts'
 import { findMany as findList, noteListPurchase, priceList } from './list.ts'
 import { toMinor } from './money.ts'
 import { readAndNote } from './receipts.ts'
+import { changeShopping, describeShopping, readShopping } from './shopping.ts'
 import { forgetItem, getItem, listItems, notePurchase, setWatch } from './staples.ts'
 import {
   cancelHunt,
@@ -279,6 +281,19 @@ export function dealsPlugin(deps: DealsDeps = {}): PluginDef {
             return because === null ? line : `${line}: ${because}`
           },
         },
+      ),
+      implement(
+        shopping,
+        async (input, ctx) => {
+          if (shopping.reads?.(input) === true) {
+            return { shopping: await readShopping(ctx), note: '' }
+          }
+          const out = await changeShopping(input, ctx)
+          await emitUpdated(ctx)
+          return out
+        },
+        // Held writes in words (#1117), and what changed after the owner's Run.
+        { describe: describeShopping, told: ({ note }) => (note === '' ? null : note) },
       ),
       implement(readReceipt, async ({ data, mediaType }, ctx) => {
         const bytes = new Uint8Array(Buffer.from(data, 'base64'))

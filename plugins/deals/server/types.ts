@@ -1,5 +1,5 @@
 // The shapes the server's modules hand each other. The public shapes are in ../contract.ts.
-import type { Depth, Money, OfferKind, Quality } from '../contract.ts'
+import type { Depth, Money, OfferKind, Quality, ShopStore } from '../contract.ts'
 
 /** What hunt.ts is asked to find. */
 export interface HuntRequest {
@@ -13,6 +13,33 @@ export interface HuntRequest {
   avoid: readonly string[]
   /** Offers the owner marked wrong before, as "store: title", so the hunt skips the same mistake. */
   wrong: readonly string[]
+  /** Where the owner shops, as their shopping profile says (#1161). */
+  shopping: ShoppingFacts
+}
+
+/**
+ * What a hunt reads of the shopping profile: the stores the owner named, the ones they use first
+ * (`ordered` false only where they said they never ordered), and `pickup` null until they said.
+ */
+export interface ShoppingFacts {
+  stores: readonly ShopStore[]
+  memberships: readonly string[]
+  pickup: boolean | null
+  area: string | null
+  wishes: readonly string[]
+  cashback: readonly string[]
+  cards: readonly string[]
+}
+
+/** A profile that says nothing: an empty home, and tests about something else. */
+export const NO_SHOPPING: ShoppingFacts = {
+  stores: [],
+  memberships: [],
+  pickup: null,
+  area: null,
+  wishes: [],
+  cashback: [],
+  cards: [],
 }
 
 /** One offer as the hunt found it, before money.ts ranks it. */

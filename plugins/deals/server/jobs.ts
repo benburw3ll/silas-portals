@@ -14,6 +14,7 @@ import {
 import { tellAmazonDrops } from './amazon-now.ts'
 import { syncAmazon } from './amazon.ts'
 import { bestOffer, rankOffers } from './money.ts'
+import { shoppingFacts } from './shopping.ts'
 import { dueForHunt, markHunted, relearn } from './staples.ts'
 import {
   avoidLists,
@@ -140,7 +141,7 @@ export async function runNextHunt(deps: HuntDeps, ctx: PluginContext): Promise<s
   await emitUpdated(ctx)
   const baseline = baselineOf(row)
   try {
-    const { avoid, wrong } = await avoidLists(ctx)
+    const [{ avoid, wrong }, shopping] = await Promise.all([avoidLists(ctx), shoppingFacts(ctx)])
     const outcome = await deps.runHunt(
       {
         id: row.id,
@@ -150,6 +151,7 @@ export async function runNextHunt(deps: HuntDeps, ctx: PluginContext): Promise<s
         baseline,
         avoid,
         wrong,
+        shopping,
       },
       ctx,
     )

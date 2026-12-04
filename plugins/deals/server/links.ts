@@ -142,6 +142,20 @@ const pointsElsewhere = (value: string, host: string): boolean => {
   return target === null || hostOf(target.href) !== host
 }
 
+/** Whether a store as written is a site name, such as "walmart.com". */
+export const isHost = (s: string): boolean => /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(s)
+
+/** "Walmart", "walmart.com" and "www.walmart.com" all to "walmart", for matching stores. */
+export const storeKey = (s: string): string => {
+  const t = s
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .replace(/^https?:\/\//, '')
+    .replace(/^www\./, '')
+  return (isHost(t) ? (t.split('.')[0] ?? '') : t).replace(/[^a-z0-9]/g, '')
+}
+
 /** "walmart.com" for a link, or null. */
 export const hostOf = (url: string): string | null => {
   const host = parse(url)?.hostname.toLowerCase() ?? ''

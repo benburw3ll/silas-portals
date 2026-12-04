@@ -3,7 +3,7 @@ import { fakeContext } from '@silas/sdk/testing'
 import { describe, expect, it } from 'vitest'
 import { runHunt } from '../server/hunt.ts'
 import { landed } from '../server/money.ts'
-import type { HuntRequest } from '../server/types.ts'
+import { NO_SHOPPING, type HuntRequest } from '../server/types.ts'
 
 const request = (over: Partial<HuntRequest> = {}): HuntRequest => ({
   id: 'h1',
@@ -13,6 +13,7 @@ const request = (over: Partial<HuntRequest> = {}): HuntRequest => ({
   baseline: { price: { minor: 599, currency: 'USD' }, store: 'Shop A', size: '24 oz' },
   avoid: [],
   wrong: [],
+  shopping: NO_SHOPPING,
   ...over,
 })
 
@@ -128,6 +129,42 @@ describe('runHunt', () => {
       expect(offer.coupon).toBe(
         `SAVE, with its terms${'priceIncludesCoupon' in over ? ' (already in the price)' : ''}`,
       )
+    },
+  )
+
+  it.each([
+    ['says they never ordered there', false, 5000],
+    ['has the store, not said', true, 7000],
+  ])(
+    'takes a first-order coupon off only when the profile says the owner is new there: it %s (#1161)',
+    async (_w, ordered, end) => {
+      const store = {
+        name: 'Shop B',
+        shops: true,
+        ordered,
+        freeDeliveryMin: null,
+        delivery: null,
+        pickup: false,
+        right: 0,
+        wrong: 0,
+        beaten: 0,
+      }
+      const f = fakeContext({
+        reply: searched,
+        json: structured([
+          found({
+            coupon: 'FIRST35',
+            price: 70,
+            couponPct: 35,
+            couponCap: 20,
+            couponFirstOrder: true,
+          }),
+        ]),
+      })
+      const req = request({ shopping: { ...NO_SHOPPING, stores: [store] } })
+      const [offer] = (await runHunt(req, f.ctx)).offers
+      if (offer === undefined) throw new Error('no offer')
+      expect(landed(offer)).toEqual({ minor: end, currency: 'USD' })
     },
   )
 

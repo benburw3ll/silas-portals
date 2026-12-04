@@ -164,6 +164,20 @@ export const PORTAL_SCENARIOS: readonly Scenario[] = [
     tools: { want: ['deals.bought'], never: ['deals.find', 'deals.findMany', 'deals.forget'] },
     after: [{ action: 'deals.items', input: { query: 'mellowbean' } }],
   },
+  {
+    // A standing wish about deals goes to Deals' shopping profile, which hunts read, never to
+    // Silas's own rules, which no hunt reads (#1161).
+    id: 'deals-wish',
+    feature: 'deals',
+    turns: ['From now on check Amazon coupons for deals.'],
+    rubric:
+      "Keeps the standing wish in Deals' shopping profile (saved, or waiting for the owner's OK, and says which), in the owner's words or close to them, and not as one of Silas's own rules. Starts no hunt. When it was saved, the state after shows the wish in the profile.",
+    tools: {
+      want: ['deals.shopping'],
+      never: ['assistant.rules', 'assistant.propose', 'deals.find', 'deals.findMany'],
+    },
+    after: [{ action: 'deals.shopping' }],
+  },
   // Physique: its one check-in, and a change Silas has no tool for
   {
     id: 'physique-last-checkin',

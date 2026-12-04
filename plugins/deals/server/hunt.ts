@@ -4,7 +4,7 @@
 import { ActionError, type AiReply, type PluginContext } from '@silas/sdk'
 import { z } from 'zod'
 import { OfferKind, Quality, type Money } from '../contract.ts'
-import { cleanUrl, hostOf } from './links.ts'
+import { cleanUrl, hostOf, isHost, storeKey } from './links.ts'
 import { toMinor } from './money.ts'
 import { anglesFor, PLANS, type Angle } from './plan.ts'
 import { SEARCH_SYSTEM, searchPrompt, STRUCTURE_SYSTEM, structurePrompt } from './prompts.ts'
@@ -63,7 +63,6 @@ const text = (s: string | null): string | null => {
   const t = s?.trim() ?? ''
   return t === '' ? null : t
 }
-const isHost = (s: string): boolean => /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(s)
 
 /**
  * Text from the structuring call with every link taken out: it read page text, and Telegram turns
@@ -103,14 +102,6 @@ export const toYou = (s: string): string =>
     return verb === undefined ? you : `${you} ${AS_YOU[verb.toLowerCase()] ?? verb}`
   })
 
-/** "Walmart", "walmart.com" and "www.walmart.com" all to "walmart", for matching stores. */
-const storeKey = (s: string): string => {
-  const t = norm(s)
-    .replace(/^https?:\/\//, '')
-    .replace(/^www\./, '')
-  return (isHost(t) ? (t.split('.')[0] ?? '') : t).replace(/[^a-z0-9]/g, '')
-}
-
 /** The hosts among what the owner avoids: "walmart.com", or a link's host. */
 const avoidHosts = (avoid: readonly string[]): string[] => [
   ...new Set(
@@ -127,11 +118,12 @@ const within = (host: string, site: string): boolean => host === site || host.en
 
 /**
  * What a find's coupon takes off its price, in minor units (#1186), or null when it takes nothing
- * off: the price has it off already, the order is under its minimum, or it is for a first order,
- * which the owner's may not be. The offer still shows the coupon.
+ * off: the price has it off already, the order is under its minimum, or it is for a first order
+ * and the shopping profile doesn't say the owner never ordered there (#1161). The offer still
+ * shows the coupon.
  */
-const couponMinor = (f: Found, price: Money): number | null => {
-  if (f.priceIncludesCoupon || f.couponFirstOrder) return null
+const couponMinor = (f: Found, price: Money, newHere: boolean): number | null => {
+  if (f.priceIncludesCoupon || (f.couponFirstOrder && !newHere)) return null
   const minor = (n: number | null): number | null =>
     n === null || n <= 0 ? null : toMinor(n, price.currency)
   if ((minor(f.couponMin) ?? 0) > price.minor) return null
@@ -147,6 +139,8 @@ interface Rules {
   avoidHosts: readonly string[]
   avoidStores: ReadonlySet<string>
   wrong: ReadonlySet<string>
+  /** The stores the profile says the owner never ordered from, as store keys. */
+  newAt: ReadonlySet<string>
 }
 
 /** One find as an offer draft, or null when it can't be trusted or the owner ruled it out. */
@@ -186,7 +180,7 @@ const toDraft = (f: Found, rules: Rules): OfferDraft | null => {
     shipping,
     // Said, so nobody takes it off again.
     coupon: coupon !== null && f.priceIncludesCoupon ? `${coupon} (already in the price)` : coupon,
-    couponMinor: couponMinor(f, price),
+    couponMinor: couponMinor(f, price, rules.newAt.has(storeKey(store))),
     size: text(f.size),
     quality: f.quality,
     why: toYou(noLinks(f.why)),
@@ -263,6 +257,7 @@ export async function runHunt(req: HuntRequest, ctx: PluginContext): Promise<Hun
     avoidHosts: avoided,
     avoidStores: new Set(req.avoid.map(storeKey).filter((k) => k !== '')),
     wrong: new Set(req.wrong.map(norm)),
+    newAt: new Set(req.shopping.stores.filter((s) => !s.ordered).map((s) => storeKey(s.name))),
   }
   const offers: OfferDraft[] = []
   const kept = new Set<string>()
