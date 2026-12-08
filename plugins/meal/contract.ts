@@ -443,6 +443,8 @@ export const undoEndDay = defineAction({
   input: z.object({}),
   output: Result,
   mutates: true,
+  // It deletes the ended day's log entry (#515): Silas never runs it without asking.
+  risk: 'delete',
 })
 
 /** The fail days' window the widget, the tile and meal.fail_day count: today and the 6 before. */
