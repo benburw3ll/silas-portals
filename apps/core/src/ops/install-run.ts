@@ -176,7 +176,9 @@ const PIDS_IN_DIR =
  * The browser link's hosts from an older build (#1124): a Node whose command line names
  * browser-host.mjs and that started before the installed core\ folder was made (each install and
  * each core swap makes it anew). Windows still names a renamed folder's program by its old path,
- * so its path can't tell an old host from the installed build's; its start time can.
+ * so its path can't tell an old host from the installed build's; its start time can. ADR-0091
+ * retired the link and no build after it ships the host, but a build from before it may still
+ * run one, held open by the browser until it closes, so an install over it still names it.
  */
 const OLD_HOSTS =
   "$core = Join-Path $env:SILAS_INSTALL_DIR 'core'; " +

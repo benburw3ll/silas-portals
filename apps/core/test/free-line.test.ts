@@ -4,7 +4,7 @@
 // Photos, Hue and Ring did, until each declared a line view of its own). This names every widget
 // portal still on the free line, so the next one is a choice someone makes here, not a surprise.
 // To leave the list, declare a `line` view and answer it from where the portal stands, the day's
-// line first: `plugins/amazon/server/glance.ts` is the pattern.
+// line first: `plugins/deals/server/glance.ts` is the pattern.
 import { FREE_LINE_VIEW, type PluginDef } from '@silas/sdk'
 import { describe, expect, it } from 'vitest'
 import { PLUGINS, WIDGET_IDS } from '../src/plugins/plugins.gen.ts'

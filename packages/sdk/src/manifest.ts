@@ -1,8 +1,3 @@
-import {
-  browserActHostsProblems,
-  browserDrawnHostsProblems,
-  browserHostProblem,
-} from './browser.ts'
 import { isNamedEvent } from './event.ts'
 import { sceneProblems, type SceneDeclaration } from './glance.ts'
 import type { PortalMaster } from './master.ts'
@@ -36,26 +31,6 @@ export interface PluginManifest {
    * WHOOP's registered redirect URI. Each port belongs to one plugin.
    */
   callbackPorts?: readonly number[]
-  /**
-   * The exact https hosts whose signed-in pages the portal reads through the owner's own browser
-   * (`ctx.browser`, ADR-0051), such as "shop.example.com": lower-case, no wildcard, path or
-   * port. Nothing is read until the owner linked a browser and allowed the host there.
-   */
-  browserHosts?: readonly string[]
-  /**
-   * Which of `browserHosts` the portal reads after the owner's browser drew the page
-   * (`ctx.browser.getDrawn`, ADR-0052), for sites whose pages fill in with their own scripts:
-   * exact hosts, each one also in `browserHosts`. Nothing is drawn until the owner turns drawn
-   * reading on for the site in the extension; it ships off.
-   */
-  browserDrawnHosts?: readonly string[]
-  /**
-   * Which of `browserDrawnHosts` the portal clicks and types on in the owner's browser
-   * (`ctx.browser.act`, ADR-0054): exact hosts, each one also in `browserDrawnHosts`. Nothing is
-   * clicked or typed until the owner turns "Let Silas click and type on this site" on for the
-   * site in the extension; it ships off. An act runs only in a chain the owner started.
-   */
-  browserActHosts?: readonly string[]
   /**
    * Set when the plugin depends on something unofficial that can break without notice (Ring's
    * private API): one sentence on why, shown wherever plugins are listed.
@@ -242,24 +217,6 @@ export function listensProblems(id: string, listens: readonly string[]): string[
   return problems
 }
 
-/** Problems with a manifest's `browserHosts`: each an exact lower-case host name, once. */
-export function browserHostsProblems(hosts: readonly string[]): string[] {
-  const problems: string[] = []
-  const seen = new Set<string>()
-  for (const host of hosts) {
-    const why = browserHostProblem(host)
-    if (why !== null) {
-      problems.push(
-        `"${host}" in browserHosts has ${why}; give an exact host like "shop.example.com"`,
-      )
-    } else if (seen.has(host)) {
-      problems.push(`"${host}" is in browserHosts twice`)
-    }
-    seen.add(host)
-  }
-  return problems
-}
-
 /**
  * Problems with a manifest's `tabOf` on its own: another portal's id. Whether that portal exists
  * and is not a tab itself is checked across every plugin (`pnpm check`).
@@ -285,9 +242,6 @@ export function defineManifest(manifest: PluginManifest): PluginManifest {
     ...keptProblems(manifest.kept),
     ...sizesProblems(manifest.sizes),
     ...tabOfProblems(manifest.id, manifest.tabOf),
-    ...browserHostsProblems(manifest.browserHosts ?? []),
-    ...browserDrawnHostsProblems(manifest.browserDrawnHosts ?? [], manifest.browserHosts ?? []),
-    ...browserActHostsProblems(manifest.browserActHosts ?? [], manifest.browserDrawnHosts ?? []),
   ]
   if (problems.length > 0) throw new Error(`Plugin "${manifest.id}": ${problems.join('; ')}`)
   return manifest

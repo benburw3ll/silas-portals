@@ -7,9 +7,6 @@ import { z } from 'zod'
 import { PORTAL_LOADED_TOOLS } from '../../apps/core/src/assistant/budget.ts'
 import todoPlugin from '../../plugins/todo/server/index.ts'
 import {
-  browserActHostsCheck,
-  browserDrawnHostsCheck,
-  browserHostsCheck,
   checkActionProblems,
   checkDefinition,
   checkFiles,
@@ -586,44 +583,6 @@ describe('experimentalProblems', () => {
     )
     expect(experimentalProblems('')).toHaveLength(1)
     expect(experimentalProblems(`${'x'.repeat(300)}.`)).toHaveLength(1)
-  })
-})
-
-describe('browserHosts (ADR-0051)', () => {
-  it('takes exact lower-case hosts and refuses a wildcard, a path, a port or capitals', () => {
-    expect(browserHostsCheck(undefined)).toEqual([])
-    expect(browserHostsCheck(['shop.example.com', 'www.example.co.uk'])).toEqual([])
-    for (const bad of [
-      '*.example.com',
-      'shop.example.com/orders',
-      'shop.example.com:443',
-      'Shop.Example.com',
-      'https://shop.example.com',
-      'localhost',
-    ]) {
-      expect(browserHostsCheck([bad]), bad).toHaveLength(1)
-    }
-    expect(browserHostsCheck(['shop.example.com', 'shop.example.com'])).toHaveLength(1)
-  })
-
-  it('takes a drawn host only when it is one of browserHosts (ADR-0052)', () => {
-    const hosts = ['shop.example.com', 'www.example.co.uk']
-    expect(browserDrawnHostsCheck(undefined, hosts)).toEqual([])
-    expect(browserDrawnHostsCheck(['shop.example.com'], hosts)).toEqual([])
-    expect(browserDrawnHostsCheck(['other.example.com'], hosts)).toHaveLength(1)
-    expect(browserDrawnHostsCheck(['shop.example.com'], undefined)).toHaveLength(1)
-    expect(browserDrawnHostsCheck(['shop.example.com', 'shop.example.com'], hosts)).toHaveLength(1)
-    expect(browserDrawnHostsCheck('shop.example.com', hosts)).toHaveLength(1)
-  })
-
-  it('takes an act host only when it is one of browserDrawnHosts (ADR-0054)', () => {
-    const drawn = ['shop.example.com']
-    expect(browserActHostsCheck(undefined, drawn)).toEqual([])
-    expect(browserActHostsCheck(['shop.example.com'], drawn)).toEqual([])
-    // A host fetched but not drawn can't be acted on.
-    expect(browserActHostsCheck(['www.example.co.uk'], drawn)).toHaveLength(1)
-    expect(browserActHostsCheck(['shop.example.com'], undefined)).toHaveLength(1)
-    expect(browserActHostsCheck('shop.example.com', drawn)).toHaveLength(1)
   })
 })
 

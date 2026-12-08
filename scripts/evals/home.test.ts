@@ -15,7 +15,6 @@ import { PortalSwitches } from '../../apps/core/src/plugins/switches.ts'
 import { correlate } from '../../apps/core/src/stats/correlate.ts'
 import { Timeline } from '../../apps/core/src/timeline/timeline.ts'
 import {
-  AMAZON_ORDERS,
   DAYS,
   DEALS,
   EVERYDAY_PORTALS,
@@ -52,8 +51,6 @@ describe('the eval home', () => {
         shopping: count('todo_shopping'),
         people: count('people_people'),
         notes: count('people_notes'),
-        orders: count('amazon_orders'),
-        lines: count('amazon_lines'),
         offers: count('deals_offers'),
         checkins: count('physique_checkins'),
         runs: count('red_light_runs'),
@@ -62,8 +59,6 @@ describe('the eval home', () => {
         shopping: TODO_SHOPPING.length,
         people: PEOPLE.length,
         notes: PEOPLE.reduce((n, p) => n + p.notes.length, 0),
-        orders: AMAZON_ORDERS.length,
-        lines: AMAZON_ORDERS.reduce((n, o) => n + o.lines.length, 0),
         offers: DEALS.offers.length,
         checkins: 1,
         runs: ended,

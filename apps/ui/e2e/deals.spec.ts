@@ -39,7 +39,6 @@ const offer = (id: string) => ({
   discounts: [],
   yearly: null,
   checkedAt: null,
-  signedIn: false,
   condition: 'refurbished',
 })
 
@@ -64,7 +63,7 @@ const hunt = (id: string, query: string, status: string) => ({
   timing: null,
   cart: null,
   act: null,
-  checks: { coupons: true, pages: 0, leftOut: 0, amazon: 'none' },
+  checks: { coupons: true, pages: 0, leftOut: 0 },
   beatenBy: null,
 })
 
@@ -84,7 +83,6 @@ const item = (id: string, name: string) => ({
   source: 'receipt',
   lastHuntAt: AT,
   best: offer('o1'),
-  amazonNow: { price: usd(3499), seenAt: AT, pct: 6 },
 })
 
 const recent = [

@@ -8,7 +8,6 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { createElement } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  basket,
   find,
   items,
   overview,
@@ -281,7 +280,6 @@ describe("Deals's widget", () => {
         source: 'hunt' as const,
         lastHuntAt: null,
         best: null,
-        amazonNow: null,
       },
     }))
     show(core)
@@ -335,25 +333,24 @@ describe("Deals's widget", () => {
     expect(second.textContent).toBe('Another store for less')
   })
 
-  it('acts only on a press: the Amazon basket, or the checked link elsewhere (#1170)', async () => {
-    const onAmazon: Offer = {
+  it("opens a find's page only on a press, the newest hunt's link the primary one (#1170)", async () => {
+    const atB: Offer = {
       ...offer,
       id: 'o2',
       huntId: 'h2',
-      store: 'Amazon',
-      url: 'https://shop.example/amazon-find',
+      store: 'Store B',
+      url: 'https://shop.example/store-b-find',
       checkedAt: AT,
-      signedIn: true,
     }
     const said = (text: string): Hunt['answer'] => [{ kind: 'winner', text, tone: 'plain' }]
     const core = mockCore([
       // The newest answered hunt: its act is the one primary button on screen.
       hunt({
         id: 'h2',
-        best: onAmazon,
-        offers: [onAmazon],
-        answer: said('Amazon for less'),
-        act: { kind: 'amazon_basket', label: 'Add to Amazon basket', offerId: 'o2', url: null },
+        best: atB,
+        offers: [atB],
+        answer: said('Store B for less'),
+        act: { kind: 'open', label: 'Open Store B', offerId: 'o2', url: atB.url ?? '' },
       }),
       // An older one: its act is a quiet link.
       hunt({
@@ -366,22 +363,17 @@ describe("Deals's widget", () => {
         },
       }),
     ])
-    core.handle(basket, () => ({ added: true, note: 'In your Amazon basket; nothing is bought.' }))
     show(core)
     const open = await screen.findByRole('link', { name: 'Open Example Grocer' })
     expect(open.getAttribute('href')).toBe('https://shop.example/oat-drink')
     expect(open.getAttribute('target')).toBe('_blank')
-    const add = screen.getByRole('button', { name: 'Add to Amazon basket' })
-    expect(add.getAttribute('data-primary')).toBe('true')
+    const lead = screen.getByRole('link', { name: 'Open Store B' })
+    expect(lead.getAttribute('data-primary')).toBe('true')
     expect(open.getAttribute('data-primary')).toBe('false')
     expect(open.style.background).toBe('var(--wb-control-bg)')
     expect(document.querySelectorAll('[data-primary="true"]')).toHaveLength(1)
-    expect(core.calls.some((c) => c.action === 'deals.basket')).toBe(false)
-    fireEvent.click(add)
-    await screen.findByText('In your Amazon basket; nothing is bought.')
-    expect(core.calls.filter((c) => c.action === 'deals.basket').map((c) => c.input)).toEqual([
-      { huntId: 'h2' },
-    ])
+    // No basket: it went with Amazon (ADR-0091).
+    expect(screen.queryByRole('button', { name: /basket/i })).toBeNull()
   })
 
   it("shows a hunt's verdict line once, from its timing (#1168)", async () => {
@@ -417,7 +409,7 @@ describe("Deals's widget", () => {
       mockCore([
         hunt({
           answer: [{ kind: 'winner', text: 'Example Grocer for less', tone: 'plain' }],
-          act: { kind: 'open', label: 'Open Example Grocer', offerId: 'o1', url: offer.url },
+          act: { kind: 'open', label: 'Open Example Grocer', offerId: 'o1', url: offer.url ?? '' },
           beatenBy: { store: 'Store A', price: usd(899), coupon: 'a clip coupon', at: AT },
         }),
       ]),

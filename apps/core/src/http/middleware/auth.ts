@@ -1,5 +1,5 @@
 import type { MiddlewareHandler } from 'hono'
-import { hasScope } from '../../auth/scopes.ts'
+import { hasScope, RETIRED_SCOPES } from '../../auth/scopes.ts'
 import type { TokenInfo, TokenRegistry } from '../../auth/tokens.ts'
 
 /** Hono context variables set by requireToken. */
@@ -22,13 +22,18 @@ export function bearerToken(header: (name: string) => string | undefined): strin
     ?.slice(BEARER_PROTOCOL_PREFIX.length)
 }
 
-/** 401 unless the request carries a known token (see bearerToken). */
+/**
+ * 401 unless the request carries a known token (see bearerToken), and 403 for a token that names
+ * a retired scope (RETIRED_SCOPES), which reaches no route at all.
+ */
 export function requireToken(
   registry: TokenRegistry,
 ): MiddlewareHandler<{ Variables: AuthVariables }> {
   return async (c, next) => {
     const info = registry.verify(bearerToken((name) => c.req.header(name)))
     if (info === null) return c.json({ error: 'unauthorized' }, 401)
+    const retired = info.scopes.find((s) => RETIRED_SCOPES.includes(s))
+    if (retired !== undefined) return c.json({ error: 'forbidden', scope: retired }, 403)
     c.set('auth', info)
     await next()
     return undefined

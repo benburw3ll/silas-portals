@@ -9,7 +9,7 @@ import { requireScope, type AuthVariables } from '../middleware/auth.ts'
  * wants, `may` per action, nudge switches and the memory switch. PATCH /<id> changes some of
  * them; only the owner does that, never a plugin or Silas. It applies at the next message.
  * A portal's own window (exactly `plugin:<id>`) may PATCH that portal's wants and nothing else:
- * the owner's choice in its body, such as the Amazon store in its Set-up (ADR-0053); it gets
+ * the owner's choice in its body, such as a setting its Set-up asks for; it gets
  * the wants back, not the rest of the master.
  */
 export function masterRoutes(deps: {

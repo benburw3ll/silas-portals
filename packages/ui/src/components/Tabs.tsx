@@ -32,7 +32,7 @@ export interface TabsProps<Id extends string> {
   items: readonly TabItem<Id>[]
   tab: Id
   onTab: (tab: Id) => void
-  /** The list's name for a screen reader, such as "Amazon". */
+  /** The list's name for a screen reader, such as "Deals". */
   label: string
   /** The prefix of the tabs' and panels' element ids: one `useId()` per list. */
   ids: string

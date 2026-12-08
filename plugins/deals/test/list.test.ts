@@ -1,6 +1,7 @@
-// A list of things priced and looked up (#982): deals.compare from hunts, receipts and a fake
-// amazon.usual; deals.findMany within today's budget, with no message per hunt; and a
-// todo.itemBought event noted as a purchase. Fake clock, fake AI and synthetic items only.
+// A list of things priced and looked up (#982): deals.compare from hunts and receipts, never the
+// purchases Amazon's orders noted (ADR-0091); deals.findMany within today's budget, with no
+// message per hunt; and a todo.itemBought event noted as a purchase. Fake clock, fake AI and
+// synthetic items only.
 import type { ListenerEvent, PluginDb } from '@silas/sdk'
 import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
@@ -9,7 +10,8 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { compare, findMany, type Offer } from '../contract.ts'
 import { huntCeilingUsd } from '../server/budget.ts'
 import { dealsPlugin } from '../server/index.ts'
-import { findItem, notePurchase } from '../server/staples.ts'
+import { items, purchases } from '../server/schema.ts'
+import { findItem, itemKey, notePurchase } from '../server/staples.ts'
 import { queueHunt, saveHunt, startHunt } from '../server/store.ts'
 import { OFFER_EXTRAS } from './defaults.ts'
 
@@ -31,22 +33,6 @@ const plugin = dealsPlugin({
 
 let db: PluginDb
 const usd = (minor: number) => ({ minor, currency: 'USD' })
-const AMAZON_ZORBULON = {
-  asin: 'B000000001',
-  name: 'Zorbulon Oat Drink, 1 L',
-  times: 3,
-  units: 3,
-  lastAt: iso(T0 - DAY),
-  lastPrice: usd(279),
-  url: 'https://example.test/amazon/zorbulon',
-}
-const withAmazon = {
-  'amazon.usual': (input: unknown) => ({
-    products: (input as { query: string }).query.toLowerCase().includes('zorbulon')
-      ? [AMAZON_ZORBULON]
-      : [],
-  }),
-}
 const at = (ms: number, calls?: Record<string, (input: unknown) => unknown>) =>
   fakeContext({ now: new Date(ms), db, ...(calls === undefined ? {} : { calls }) })
 
@@ -81,7 +67,43 @@ function offer(huntId: string, store: string, minor: number, seenAt: string): Of
   }
 }
 
-/** A receipt price, a finished hunt's find and (with withAmazon) an Amazon price for one thing. */
+/**
+ * An order line the retired Amazon portal noted, cheaper and newer than the rest, kept unread
+ * (ADR-0091); with no itemId, on an item only Amazon's orders taught.
+ */
+async function amazonLine(name: string, minor: number, itemId?: string) {
+  const id = itemId ?? randomUUID()
+  const when = iso(T0 + 60_000)
+  if (itemId === undefined) {
+    await db.insert(items).values({
+      id,
+      name,
+      key: itemKey(name),
+      store: 'Amazon',
+      lastPriceMinor: minor,
+      currency: 'USD',
+      bought: 1,
+      lastBoughtAt: when,
+      source: 'amazon',
+      createdAt: when,
+      updatedAt: when,
+    })
+  }
+  await db.insert(purchases).values({
+    id: randomUUID(),
+    itemId: id,
+    store: 'Amazon',
+    priceMinor: minor,
+    currency: 'USD',
+    boughtAt: when,
+    day: when.slice(0, 10),
+    source: 'amazon',
+    createdAt: when,
+    updatedAt: when,
+  })
+}
+
+/** A receipt price and a finished hunt's find for one thing, a receipt price for another. */
 async function seed() {
   const { ctx } = at(T0)
   const item = await notePurchase(
@@ -124,10 +146,11 @@ async function seed() {
       searches: 1,
       costUsd: 0,
       offers: [found],
-      checks: { coupons: true, pages: 0, leftOut: 0, amazon: 'none' },
+      checks: { coupons: true, pages: 0, leftOut: 0 },
     },
     ctx,
   )
+  return item.id
 }
 
 beforeEach(() => {
@@ -143,34 +166,30 @@ const LIST = {
 }
 
 describe('deals.compare', () => {
-  it('answers the lowest of the hunt, receipt and Amazon prices, and totals by store', async () => {
-    await seed()
-    const out = priced(await action(compare).run(LIST, at(T0, withAmazon).ctx))
+  it("answers the lowest of the hunt and receipt prices, never an Amazon order's, and totals by store", async () => {
+    const zorbulon = await seed()
+    await amazonLine('Zorbulon oat drink', 279, zorbulon)
+    await amazonLine('Plimbo crackers', 150)
+    const { ctx, called } = at(T0)
+    const out = priced(await action(compare).run(LIST, ctx))
     expect(out.items[0]).toMatchObject({
-      cheapest: { store: 'Amazon', source: 'amazon', landed: usd(279) },
+      cheapest: { store: 'Store B', source: 'hunt', landed: usd(299) },
       fresh: true,
       hunt: null,
     })
-    expect(out.items[0]?.others.map((p) => p.source)).toEqual(['hunt', 'purchase'])
+    expect(out.items[0]?.others).toMatchObject([
+      { store: 'Store A', source: 'purchase', landed: usd(349) },
+    ])
+    // A thing only Amazon's orders taught has no price, and no item.
     expect(out.items[1]).toMatchObject({ itemId: null, cheapest: null, fresh: false })
     expect(out.stores).toEqual([
       { store: 'Store A', names: ['Quibble soap'], totals: [usd(199)] },
-      { store: 'Amazon', names: ['Zorbulon oat drink'], totals: [usd(558)] },
+      { store: 'Store B', names: ['Zorbulon oat drink'], totals: [usd(598)] },
     ])
+    expect(called).toEqual([])
     // Eight days on, no price is fresh.
-    const later = priced(await action(compare).run(LIST, at(T0 + 8 * DAY, withAmazon).ctx))
+    const later = priced(await action(compare).run(LIST, at(T0 + 8 * DAY).ctx))
     expect(later.items.map((i) => i.fresh)).toEqual([false, false, false])
-  })
-
-  it('answers from hunts and receipts with no error when the Amazon portal is off', async () => {
-    await seed()
-    const off = {
-      'amazon.usual': () => {
-        throw Object.assign(new Error('The Amazon portal is off.'), { code: 'portal_off' })
-      },
-    }
-    const out = priced(await action(compare).run(LIST, at(T0, off).ctx))
-    expect(out.items[0]?.cheapest).toMatchObject({ store: 'Store B', source: 'hunt' })
   })
 })
 

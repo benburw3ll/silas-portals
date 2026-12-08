@@ -192,9 +192,6 @@ export const Offer = z.object({
     .describe(
       "When the store's own page confirmed the price, size and stock; null for a price from a search result.",
     ),
-  signedIn: z
-    .boolean()
-    .describe("true for the owner's own signed-in Amazon price, read through their browser."),
   seenAt: z.iso.datetime().describe('When the hunt saw the price.'),
 })
 export type Offer = z.infer<typeof Offer>
@@ -225,9 +222,8 @@ export const Baseline = z.object({
 export type Baseline = z.infer<typeof Baseline>
 
 /**
- * Buy now or wait (#1168): arithmetic on the item's stored prices (what the owner paid, Amazon's
- * daily price, earlier hunts' best finds), never a guess and never AI. With under three prices a
- * hunt has no timing.
+ * Buy now or wait (#1168): arithmetic on the item's stored prices (what the owner paid, earlier
+ * hunts' best finds), never a guess and never AI. With under three prices a hunt has no timing.
  */
 export const TIMING_VERDICTS = ['buy_now', 'fine', 'wait'] as const
 export const Timing = z.object({
@@ -254,7 +250,7 @@ export type Timing = z.infer<typeof Timing>
  * - bestNew: the best new price, when the winner is second-hand (#1431);
  * - timing: buy now, fine or wait, with its fact (#1168);
  * - cart: what else the owner buys there that would clear a free-delivery minimum (#1170);
- * - checked: what the hunt checked ("prices checked 10:07 pm, coupons searched, your Amazon price read");
+ * - checked: what the hunt checked ("prices checked 10:07 pm, coupons searched");
  * - why: the winner's own why, to the owner as "you" (the summary's first sentence when nothing won);
  * - beaten: the owner's own later find that beat it (#1169).
  * A line with nothing to say is left out, never written as "unknown".
@@ -299,14 +295,15 @@ export const CartMath = z.object({
 export type CartMath = z.infer<typeof CartMath>
 
 /**
- * The one thing to do about a hunt's best find (#1170), only ever on the owner's press: put an
- * Amazon find in their Amazon basket, or open the store's checked page.
+ * The one thing to do about a hunt's best find (#1170), only ever on the owner's press: open the
+ * store's page. Its "Add to Amazon basket" kind went with Amazon (ADR-0091): an old hunt that
+ * stored one reads with no act.
  */
 export const HuntAct = z.object({
-  kind: z.enum(['amazon_basket', 'open']),
-  label: z.string().describe('The button\'s words, such as "Add to Amazon basket".'),
+  kind: z.enum(['open']),
+  label: z.string().describe('The button\'s words, such as "Open Example Store".'),
   offerId: z.string().describe('The offer it acts on.'),
-  url: z.url().nullable().describe("The store's checked page for `open`; null for the basket."),
+  url: z.url().describe("The store's page for the find."),
 })
 export type HuntAct = z.infer<typeof HuntAct>
 
@@ -319,7 +316,7 @@ export const Beaten = z.object({
 })
 export type Beaten = z.infer<typeof Beaten>
 
-/** What a hunt checked beyond its searches (#1163, #1167). */
+/** What a hunt checked beyond its searches (#1167). */
 export const HuntChecks = z.object({
   coupons: z.boolean().describe('Whether it searched for coupons, codes, rebates and cashback.'),
   pages: z.int().min(0).describe("How many finds' own pages it opened to confirm them."),
@@ -328,11 +325,6 @@ export const HuntChecks = z.object({
     .min(0)
     .describe(
       'How many finds it left out as too good to be true: priced far below the rest and not confirmed on their own page.',
-    ),
-  amazon: z
-    .enum(['read', 'unread', 'none'])
-    .describe(
-      "read: the owner's own signed-in Amazon page was read; unread: it could not be (Amazon is off, signed out or no browser is linked), so say Amazon wasn't read; none: nothing to read (not something they buy on Amazon, or a hunt they did not ask for).",
     ),
 })
 export type HuntChecks = z.infer<typeof HuntChecks>
@@ -370,7 +362,10 @@ export const Hunt = z.object({
 })
 export type Hunt = z.infer<typeof Hunt>
 
-/** list: ticked bought on the To-do portal's shopping list (todo.itemBought). */
+/**
+ * list: ticked bought on the To-do portal's shopping list (todo.itemBought). amazon: first learned
+ * from Amazon's orders, before Amazon was decommissioned (ADR-0091); nothing adds one now.
+ */
 export const ITEM_SOURCES = [
   'manual',
   'chat',
@@ -383,7 +378,7 @@ export const ITEM_SOURCES = [
 export const ItemSource = z.enum(ITEM_SOURCES)
 export type ItemSource = z.infer<typeof ItemSource>
 
-/** Something the owner buys: learned from receipts, Amazon and what they say, or added. */
+/** Something the owner buys: learned from receipts, the shopping list and what they say, or added. */
 export const Item = z.object({
   id: z.string(),
   name: z.string(),
@@ -400,18 +395,6 @@ export const Item = z.object({
   source: ItemSource,
   lastHuntAt: z.iso.datetime().nullable(),
   best: Offer.nullable().describe('The best offer its last hunt found, if any.'),
-  amazonNow: z
-    .object({
-      price: Money.describe("Amazon's price for one now, from the owner's Buy Again page."),
-      seenAt: z.iso.datetime(),
-      pct: z
-        .int()
-        .describe(
-          'How far it is from what the owner last paid on Amazon, in percent: negative is less.',
-        ),
-    })
-    .nullable()
-    .describe("Amazon's price now, once the Amazon portal said it moved; else null."),
 })
 export type Item = z.infer<typeof Item>
 
@@ -443,7 +426,7 @@ const paidFields = {
     .string()
     .max(80)
     .optional()
-    .describe('Where the owner buys it now, such as Amazon or Costco.'),
+    .describe('Where the owner buys it now, such as Costco or a website.'),
   size: z
     .string()
     .max(60)
@@ -471,7 +454,7 @@ export const find = defineAction({
   name: 'deals.find',
   label: 'Find it cheaper',
   description:
-    "Starts a hunt for a product for less. quick, the default, searches other stores and coupons (codes, clip coupons, rebates, cashback, subscribe discounts) and, unless told not to, generic versions that hold up, then opens the top three finds' own pages to confirm price, size and stock. deep searches everywhere, takes a few minutes and costs more: bigger packs, used listings on marketplaces, refurbished and open-box stock, outlets, liquidation and small shops, four searches in every angle, and the top six finds' own pages opened; a second-hand find leads only when it clearly beats new. Use deep when the owner asks to search hard, deeper or everywhere, or for used, refurbished, open-box or outlet finds. For something the owner buys on Amazon, a hunt they ask for also reads their own signed-in Amazon price, coupon and Subscribe & Save first. It already knows what the owner pays and how often for what they buy, the stores and memberships in their shopping profile, and their earlier finds: pass what they pay now only when they say it. It only queues the hunt; the answer comes by message within a few minutes and in deals.results. Use it whenever the owner asks where something is cheapest, to find it cheaper, for a better deal, a coupon or a generic version. Say only what the chosen depth runs.",
+    "Starts a hunt for a product for less. quick, the default, searches other stores and coupons (codes, clip coupons, rebates, cashback, subscribe discounts) and, unless told not to, generic versions that hold up, then opens the top three finds' own pages to confirm price, size and stock. deep searches everywhere, takes a few minutes and costs more: bigger packs, used listings on marketplaces, refurbished and open-box stock, outlets, liquidation and small shops, four searches in every angle, and the top six finds' own pages opened; a second-hand find leads only when it clearly beats new. Use deep when the owner asks to search hard, deeper or everywhere, or for used, refurbished, open-box or outlet finds. It already knows what the owner pays and how often for what they buy, the stores and memberships in their shopping profile, and their earlier finds: pass what they pay now only when they say it. It only queues the hunt; the answer comes by message within a few minutes and in deals.results. Use it whenever the owner asks where something is cheapest, to find it cheaper, for a better deal, a coupon or a generic version. Say only what the chosen depth runs.",
   outside: true,
   input: z.object({
     query: z
@@ -545,7 +528,7 @@ export const items = defineAction({
   name: 'deals.items',
   label: 'List what I buy',
   description:
-    'Lists the things the owner buys again and again, as the portal learned them from receipts, Amazon and what they said: last price, how often, when next, whether watched, and the best deal found. Call it when the owner asks what they buy regularly or what is watched.',
+    'Lists the things the owner buys again and again, as the portal learned them from receipts, the shopping list and what they said: last price, how often, when next, whether watched, and the best deal found. Call it when the owner asks what they buy regularly or what is watched.',
   outside: true,
   input: z.object({
     query: z.string().max(200).optional().describe('Words in the item name. Leave out for all.'),
@@ -776,22 +759,6 @@ export const shopping = defineAction({
   reads: (input) => Object.values(input).every((v) => v === undefined),
 })
 
-export const basket = defineAction({
-  name: 'deals.basket',
-  label: 'Add a find to the Amazon basket',
-  description:
-    "Puts a hunt's Amazon find in the owner's Amazon basket, through the Amazon portal, on their own press of the hunt's button. Nothing is bought, and the basket still waits for their confirm. Only the widget calls it.",
-  outside: true,
-  input: z.object({ huntId: z.string().describe('The hunt whose best find is on Amazon.') }),
-  output: z.object({
-    added: z.boolean().describe('Whether the find went into the basket.'),
-    note: z.string().describe('What happened, in plain words.'),
-  }),
-  mutates: true,
-  tool: false,
-  automatable: false,
-})
-
 export const RECEIPT_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'] as const
 
 export const readReceipt = defineAction({
@@ -819,8 +786,11 @@ export const readReceipt = defineAction({
 // A list of things (the To-do portal's shopping list, #982): what each costs where, from what the
 // portal knows, and a capped look-up for the rest.
 
-/** Where a list price comes from: a hunt's find, what the owner last paid, or the last Amazon price. */
-export const PRICE_SOURCES = ['hunt', 'purchase', 'amazon', 'amazon-now'] as const
+/**
+ * Where a list price comes from: a hunt's find, or what the owner last paid. Amazon's own prices
+ * went with Amazon (ADR-0091).
+ */
+export const PRICE_SOURCES = ['hunt', 'purchase'] as const
 /** A list price counts as fresh when it was seen within this many days. */
 export const FRESH_DAYS = 7
 /** The most quantity a list line takes. */
@@ -828,15 +798,13 @@ export const MAX_LIST_QUANTITY = 99
 
 /** One thing's price at one store. */
 export const ListPrice = z.object({
-  store: z.string().describe('The store or site, such as Amazon or costco.com.'),
+  store: z.string().describe('The store or site, such as Costco or example.com.'),
   landed: Money.describe('What one pack costs in the end.'),
   unitPrice: UnitPrice.nullable().describe('The price per unit, when the size is known.'),
   url: z.url().nullable().describe("The product's page, when known: a link the owner opens."),
   source: z
     .enum(PRICE_SOURCES)
-    .describe(
-      "hunt: a hunt found it; purchase: what the owner last paid there; amazon: the last price paid on Amazon; amazon-now: Amazon's price today, from the owner's Buy Again page in the last 7 days.",
-    ),
+    .describe('hunt: a hunt found it; purchase: what the owner last paid there.'),
   seenAt: z.iso.datetime().describe('When the price was seen or paid.'),
 })
 export type ListPrice = z.infer<typeof ListPrice>
@@ -870,7 +838,7 @@ export const compare = defineAction({
   name: 'deals.compare',
   label: 'Price a list',
   description:
-    "Prices a list of things, such as a shopping list, from what the portal already knows, with no web search and no AI: for each, its cheapest store and price among the last hunt's find, what the owner last paid and where, and the last Amazon price; whether that price is fresh (seen in the last 7 days); and a look-up under way. Also the stores that are cheapest for something, with their totals, cheapest first, and the AI budget left. Call it when the owner asks where their list is cheapest or what the things on it cost.",
+    "Prices a list of things, such as a shopping list, from what the portal already knows, with no web search and no AI: for each, its cheapest store and price among the last hunt's find and what the owner last paid and where; whether that price is fresh (seen in the last 7 days); and a look-up under way. Also the stores that are cheapest for something, with their totals, cheapest first, and the AI budget left. Call it when the owner asks where their list is cheapest or what the things on it cost.",
   outside: true,
   input: z.object({
     items: z

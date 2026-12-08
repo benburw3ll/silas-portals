@@ -18,6 +18,7 @@ export const items = sqliteTable(
     size: text('size'),
     store: text('store'),
     url: text('url'),
+    /** The Amazon product id from Amazon's orders: kept unread since ADR-0091. */
     asin: text('asin'),
     lastPriceMinor: integer('last_price_minor'),
     currency: text('currency'),
@@ -29,15 +30,13 @@ export const items = sqliteTable(
     source: text('source').notNull(),
     lastHuntAt: text('last_hunt_at'),
     /**
-     * Amazon's price now (#1020), from the Amazon portal's amazon.priceMoved: the price in minor
-     * units with its currency, when it was seen, and how far it was from the last price paid there
-     * (percent, negative when lower). Null until a move was heard.
+     * Amazon's price now (#1020) and when its drop was told: kept unread and unwritten since
+     * ADR-0091, so no migration drops the owner's data.
      */
     amazonNowMinor: integer('amazon_now_minor'),
     amazonNowCurrency: text('amazon_now_currency'),
     amazonNowAt: text('amazon_now_at'),
     amazonNowPct: integer('amazon_now_pct'),
-    /** When the day's Amazon drops message told this item's drop, at most one message a day. */
     amazonToldAt: text('amazon_told_at'),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
@@ -45,7 +44,10 @@ export const items = sqliteTable(
   (t) => [index('deals_items_key').on(t.key)],
 )
 
-/** One purchase of one item: from a receipt, Amazon, the owner's words. */
+/**
+ * One purchase of one item: from a receipt, the shopping list, the owner's words. Those noted from
+ * Amazon's orders (source `amazon`) stay, unread since ADR-0091: see `READ_PURCHASE` in staples.ts.
+ */
 export const purchases = sqliteTable(
   'deals_purchases',
   {
@@ -59,7 +61,7 @@ export const purchases = sqliteTable(
     boughtAt: text('bought_at').notNull(),
     day: text('day').notNull(),
     source: text('source').notNull(),
-    /** An outside id that makes a re-import idempotent, such as an Amazon order id and ASIN. */
+    /** An outside id that makes a re-import idempotent, such as a shopping list line's. */
     ref: text('ref'),
     receiptId: text('receipt_id'),
     /**
@@ -75,9 +77,9 @@ export const purchases = sqliteTable(
 )
 
 /**
- * Amazon's price for an item, one row a day (#1168): the last amazon.priceMoved of that day (the
- * owner's day), so a hunt can say whether today's price is good. Kept from when this table came;
- * nothing earlier is guessed.
+ * Amazon's price for an item, one row a day (#1168), from the retired Amazon portal: kept unread
+ * and unwritten since ADR-0091, so no migration drops the owner's data. Forgetting an item still
+ * takes its rows with it.
  */
 export const amazonPrices = sqliteTable(
   'deals_amazon_prices',
@@ -141,14 +143,10 @@ export const hunts = sqliteTable(
      */
     leftOut: integer('left_out').notNull().default(0),
     /**
-     * The owner's own Amazon page (#1163): read, unread (Amazon refused: off, signed out, no
-     * browser) or none (nothing to read, or a hunt they did not ask for).
+     * Whether the owner's own Amazon page was read (#1163), and the offers it gave: kept unread
+     * since ADR-0091; a new hunt leaves them at their defaults ('none' and null).
      */
     amazonRead: text('amazon_read').notNull().default('none'),
-    /**
-     * The offers the owner's own Amazon page gave (#1163), kept as the first try read them, so a
-     * retried hunt reads Amazon once: OfferDraft[] as server/types.ts has it; null before a read.
-     */
     amazonOffers: text('amazon_offers', { mode: 'json' }).$type<OfferDraft[]>(),
     /**
      * Buy now or wait (#1168), worked out from the item's stored prices when the hunt was saved,
@@ -273,7 +271,7 @@ export const offers = sqliteTable(
     rank: integer('rank').notNull(),
     /** When the store's own page confirmed its price, size and stock (#1167); null when not. */
     checkedAt: text('checked_at'),
-    /** The owner's own signed-in Amazon price, read from its page (#1163). */
+    /** The owner's own signed-in Amazon price (#1163): kept unread since ADR-0091; new offers false. */
     signedIn: integer('signed_in', { mode: 'boolean' }).notNull().default(false),
     /** The owner's verdict: good, wrong or null. */
     verdict: text('verdict'),

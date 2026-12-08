@@ -4,7 +4,6 @@ import type { z } from 'zod'
 import type { PluginAi } from './ai.ts'
 import type { PluginAlerts } from './alert.ts'
 import type { PluginBlobs } from './blobs.ts'
-import type { PluginBrowser } from './browser.ts'
 import type { EventContract } from './event.ts'
 import type { PluginExports } from './exports.ts'
 import type { PluginLoopback } from './loopback.ts'
@@ -97,12 +96,11 @@ export interface PluginContext {
   call(name: string, input: object): Promise<unknown>
   call<O extends z.ZodType>(name: string, input: object, opts: { output: O }): Promise<z.output<O>>
   /**
-   * Hands core work that runs after this code has answered (ADR-0079): a cart fill that
-   * outlasts a Telegram turn. Only from an action's context, a Telegram command's or an alert
+   * Hands core work that runs after this code has answered (ADR-0079): work that outlasts a
+   * Telegram turn. Only from an action's context, a Telegram command's or an alert
    * button's, and only once that code answers without throwing (work handed over by a call
    * that then fails never starts). `run` gets a
-   * context of its own: the same portal and the same chain one call deeper, so it may act in the
-   * owner's browser exactly when the call could, and may never place (it is no press); a fresh
+   * context of its own: the same portal and the same chain one call deeper; a fresh
    * `signal` that ends after `timeoutMs` (the action's own `timeoutMs` when not given, at most
    * MAX_AFTER_MS) or when core stops, never with the caller's turn. Core logs how it ended and
    * keeps it out of every turn; what it tells the owner is the portal's own alert. Throws when
@@ -127,11 +125,6 @@ export interface PluginContext {
   readonly blobs: PluginBlobs
   /** A one-time OAuth callback on a port the manifest declares in `callbackPorts` (ADR-0016). */
   readonly loopback: PluginLoopback
-  /**
-   * Signed-in pages on the hosts the manifest declares in `browserHosts`, fetched by the owner's
-   * own browser once they linked it (ADR-0051). The HTML is the caller's alone: never store it.
-   */
-  readonly browser: PluginBrowser
   /** The plugin's own alerts, sent to the owner over Telegram (ADR-0015). */
   readonly alerts: PluginAlerts
   /** Suggestions for the owner's inbox (#148): nothing applies until the owner approves. */
@@ -150,9 +143,9 @@ export interface PluginContext {
    */
   readonly timeline: PluginTimeline
   /**
-   * Core's data home, for files a plugin writes outside its tables, like the Amazon portal's
-   * skeleton files under logs\; null only in tests that don't give one. Keep the plugin's own
-   * data in its tables, ctx.blobs and ctx.secrets.
+   * Core's data home, for files a plugin writes outside its tables, such as a page's skeleton
+   * under logs\ (no portal writes one today); null only in tests that don't give one. Keep the
+   * plugin's own data in its tables, ctx.blobs and ctx.secrets.
    */
   readonly dataHome: string | null
   /**

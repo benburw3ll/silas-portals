@@ -18,7 +18,7 @@ import {
   type Discount,
   type DiscountLayer,
   type Hunt,
-  HuntChecks,
+  type HuntChecks,
   type HuntStatus,
   type Item,
   type Money,
@@ -36,6 +36,32 @@ export type HuntRow = typeof hunts.$inferSelect
 
 /** A stored answer as the contract has it; one that doesn't read is none. */
 const ANSWER = z.array(AnswerLine).catch([])
+
+/** What a hunt saved before ADR-0091 said in its checked line about the owner's Amazon page. */
+const AMAZON_CLAUSES = [
+  "your Amazon price wasn't read (the Amazon portal is off, signed out or has no browser linked)",
+  'your Amazon price read',
+]
+
+/**
+ * A stored answer without what it said about the owner's Amazon page (#1163), which went with
+ * Amazon (ADR-0091). The clause was the checked line's last: it leaves the line, with the amber it
+ * gave, and a checked line that said nothing else goes.
+ */
+export function withoutAmazonRead(lines: readonly AnswerLine[]): AnswerLine[] {
+  return lines.flatMap((l) => {
+    if (l.kind !== 'checked') return [l]
+    const text = l.text.toLowerCase()
+    for (const clause of AMAZON_CLAUSES.map((c) => c.toLowerCase())) {
+      if (text === clause) return []
+      if (text.endsWith(`, ${clause}`)) {
+        return [{ ...l, text: l.text.slice(0, -(clause.length + 2)), tone: 'plain' as const }]
+      }
+    }
+    return [l]
+  })
+}
+
 type OfferRow = typeof offers.$inferSelect
 type DiscountRow = typeof offerDiscounts.$inferSelect
 
@@ -224,7 +250,6 @@ function toOffer(
     discounts: [...discounts],
     yearly: yearlyOf(baseline, end, row.size, everyDays),
     checkedAt: row.checkedAt,
-    signedIn: row.signedIn,
     condition: Condition.catch('new').parse(row.condition),
   }
 }
@@ -249,7 +274,7 @@ function toHunt(
     askedVia: row.askedVia as AskedVia,
     baseline,
     summary: row.summary,
-    answer: ANSWER.parse(row.answer ?? []),
+    answer: withoutAmazonRead(ANSWER.parse(row.answer ?? [])),
     timing: Timing.nullable().catch(null).parse(row.timing),
     cart: CartMath.nullable().catch(null).parse(row.cart),
     act: HuntAct.nullable().catch(null).parse(row.act),
@@ -258,7 +283,6 @@ function toHunt(
       coupons: row.couponsSearched,
       pages: row.pagesChecked,
       leftOut: row.leftOut,
-      amazon: HuntChecks.shape.amazon.catch('none').parse(row.amazonRead),
     },
     beatenBy: Beaten.nullable().catch(null).parse(row.beatenBy),
     offers: list,
@@ -469,7 +493,6 @@ export async function saveHunt(
       confidence: o.confidence,
       rank,
       checkedAt: o.checkedAt,
-      signedIn: o.signedIn,
       seenAt: o.seenAt,
       createdAt: at,
       updatedAt: at,
@@ -501,7 +524,6 @@ export async function saveHunt(
         couponsSearched: found.checks.coupons,
         pagesChecked: Math.max(0, Math.round(found.checks.pages)),
         leftOut: Math.max(0, Math.round(found.checks.leftOut)),
-        amazonRead: found.checks.amazon,
         timing: found.timing ?? null,
         cart: found.cart ?? null,
         act: found.act ?? null,

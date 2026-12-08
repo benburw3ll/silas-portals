@@ -1,5 +1,4 @@
 import { Hono } from 'hono'
-import { healthProof } from '../core-file.ts'
 import type { AlertService } from '../alerts/service.ts'
 import type { Assistant } from '../assistant/assistant.ts'
 import type { Budget } from '../ai/budget.ts'
@@ -20,10 +19,6 @@ import { API_VERSION, APP_VERSION, BUILD, type BuildInfo } from '../version.ts'
 import { requireToken, type AuthVariables } from './middleware/auth.ts'
 import { hostOriginGuard } from './middleware/host-origin.ts'
 import { actionRoutes } from './routes/actions.ts'
-import { browserLinkRoutes, browserOnly, browserSocketRoutes } from './routes/browser.ts'
-import type { BrowserLinkView, BrowserService, BrowserSource } from '../plugins/browser.ts'
-import type { BrowserLinkOps } from '../ops/browser-link.ts'
-import { NO_LAUNCHER, type BrowserLauncher } from '../ops/browser-launcher.ts'
 import { aiRoutes } from './routes/ai.ts'
 import { alertRoutes } from './routes/alerts.ts'
 import { masterRoutes } from './routes/masters.ts'
@@ -124,29 +119,7 @@ export interface AppDeps {
   uiDir?: string
   /** The shell's bootstrap token, which signs the UI's answers for it (ui.ts); null without one. */
   uiKey?: string | null
-  /**
-   * The browser link (ADR-0051): the extension's socket, ctx.browser's source, the link, and what
-   * opens core's guide page (ADR-0053; none: nothing is installed).
-   */
-  browser?: {
-    service: BrowserService | null
-    source: BrowserSource
-    link: BrowserLinkOps
-    launcher?: BrowserLauncher
-  }
-  /** This start's key in core.json: /v1/health?challenge= answers its HMAC (core-file.ts). */
-  proofKey?: string
 }
-
-/** What /v1/health says of the browser link: null until one is linked; no host, no page. */
-const browserHealth = (view: BrowserLinkView | null) =>
-  view?.linked === true ? { connected: view.connected, lastSeenAt: view.lastSeenAt } : null
-
-/** The HMAC of a well-formed challenge under this start's key, or nothing. */
-const proofOf = (key: string | undefined, challenge: string | undefined) =>
-  key === undefined || challenge === undefined || !/^[0-9a-f]{32,128}$/.test(challenge)
-    ? {}
-    : { proof: healthProof(key, challenge) }
 
 export function createApp(deps: AppDeps): Hono {
   const app = new Hono()
@@ -182,29 +155,12 @@ export function createApp(deps: AppDeps): Hono {
       telegramReason: deps.telegram.status().reason,
       telegramSince: deps.telegram.status().stateSince,
       uptimeMs: Date.now() - deps.startedAt,
-      // The browser link (ADR-0051) for `cli doctor`: connected or not and when last heard from.
-      browser: browserHealth(deps.browser?.source.view() ?? null),
-      // Proves to the browser link's host that this is the core of its core.json (ADR-0051).
-      ...proofOf(deps.proofKey, c.req.query('challenge')),
     }),
   )
 
   const v1 = new Hono<{ Variables: AuthVariables }>()
+  // Every /v1 route needs a known token; one that names a retired scope reaches none (ADR-0091).
   v1.use(requireToken(deps.tokens))
-  // A browser link's token reaches its socket and nothing else (ADR-0051).
-  v1.use(browserOnly())
-  v1.route('/browser', browserSocketRoutes(deps.browser?.service ?? null, deps.log))
-  if (deps.browser !== undefined) {
-    v1.route(
-      '/browser-link',
-      browserLinkRoutes({
-        link: deps.browser.link,
-        source: deps.browser.source,
-        launcher: deps.browser.launcher ?? NO_LAUNCHER,
-        plugins: deps.host.registry.plugins,
-      }),
-    )
-  }
   v1.route('/auth', authRoutes(deps.tokens))
   v1.route(
     '/plugins',

@@ -1,5 +1,4 @@
 // core.json tells the shell and dev tools where the running core listens.
-import { createHmac } from 'node:crypto'
 import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { z } from 'zod'
 
@@ -9,18 +8,8 @@ export const CoreFileSchema = z.object({
   apiVersion: z.number().int().positive(),
   version: z.string(),
   startedAt: z.iso.datetime(),
-  /**
-   * A random key made at each start, readable only by the owner here: /v1/health?challenge=
-   * answers its HMAC, so the browser link's host program proves it reached this core before it
-   * sends the link's token, not a stranger on a port left over from a crash (ADR-0051).
-   */
-  proofKey: z.string().min(32).optional(),
 })
 export type CoreFile = z.infer<typeof CoreFileSchema>
-
-/** What /v1/health answers to a challenge: its HMAC-SHA256 under the start's proof key, hex. */
-export const healthProof = (key: string, challenge: string): string =>
-  createHmac('sha256', key).update(challenge).digest('hex')
 
 /** Writes atomically (temp file + rename), so a reader never sees half a file. */
 export async function writeCoreFile(path: string, info: CoreFile): Promise<void> {

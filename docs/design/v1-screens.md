@@ -23,7 +23,7 @@ Superseded by ADR-0039 (2026-11-19): the dock, the pin and the fold are gone, an
 
 The mockup shows the nine widgets in three clusters, each with a heading: **Home** (Lights, Ring), **Body** (Meals, Weight, WHOOP, Physique, Quit That), **Mind & tools** (Gratitude, Usage). On the desktop each widget is its own window (ADR-0010), so the clusters are an order, not a frame:
 
-- **Cluster is a layout setting per widget** (`home`, `body` or `mind`), kept in the layout store beside places and locks, with core's default table (hue, ring, echo, presence and red-light → home; meal, weight, whoop, physique and quit-that → body; amazon, deals, github, people, photos and todo → mind, whose heading reads "Mind & tools"; a portal the table lacks → body, so a new portal adds its line). The hub's Widgets page shows the three clusters with their headings and lets the owner move a widget between them. This is an addition to #294's layout setting, and the only place the cluster lives: no manifest field.
+- **Cluster is a layout setting per widget** (`home`, `body` or `mind`), kept in the layout store beside places and locks, with core's default table (hue, ring, echo, presence and red-light → home; meal, weight, whoop, physique and quit-that → body; deals, github, people, photos and todo → mind, whose heading reads "Mind & tools"; a portal the table lacks → body, so a new portal adds its line). The hub's Widgets page shows the three clusters with their headings and lets the owner move a widget between them. This is an addition to #294's layout setting, and the only place the cluster lives: no manifest field.
 - **The dock (#294) stacks in cluster order, then by name:** Home at the top of the column, then Body, then Mind & tools. The second column, when the first overflows, continues the same order. No heading windows.
 - **Full widget anatomy** stays `WidgetFrame`: the title, the status line under it (today's subtitle), on the right a streak chip where the portal has one (Meals' plan day, Gratitude's and Quit That's day counts) and the pin. The bodies in the mockup are the target for each portal: Lights as room rows with a toggle and a brightness bar each; Ring with the live still, the three latest events and Live view / Snapshot / History; Meals as a check row per meal with its kilocalories and the day's bar; Weight as four `Stat`s (current, 7-day, 30-day, since start) over a sparkline; WHOOP as three `Dial`s (recovery, strain, sleep) over the 7-day bars; Physique as the three latest photos as thumbnails, the score and the four part scores as chips; Quit That as a row per habit with its 14-day bar, today's amount and its change; Gratitude as the three prompts with their answers and the primary Reflect button; Usage as a block per account with its two bars. Each portal brings its body in step in its own PR (N6: Lights #356, Ring #357, Meals #358, Weight #359, WHOOP #360, Physique #361, Quit That #362, Gratitude #363, Usage #364); none of this blocks #295. The mockup is the direction, not a pixel target (the owner, 2026-11-07): the words, the anatomy and the tones hold, the rest is the builder's. Meals has no kilocalories in its data, so #358 counts items done of due until the plan carries them. Since [ADR-0043](../adr/0043-the-meal-plan-is-a-list-of-foods.md) (O24) the Meals body is one list of foods with folders drawn in place, and "N of M" counts foods, not meals. The owner edits that list in place, with no AI: a food added, a folder made, renamed or removed, a food dragged into a folder or out of it (#786).
 
@@ -41,7 +41,6 @@ One line, 40 px tall, the full widget's width: a tone dot for the portal's state
 | Physique  | the latest score, as "7.8"                    | "Check-in #14" and its day                        |
 | Quit That | the longest streak, as "28 days"              | the first habit's amount today                    |
 | Usage     | the 5-hour window left, as "34%"              | "Resets 10:15 PM"                                 |
-| Amazon    | the state alone ([amazon.md](amazon.md))      | attention, arriving today, the cart, last order   |
 
 Every value comes from what the widget already fetches: no new endpoints. When a value has no data, the slot shows "--" (the `Stat` convention).
 
@@ -266,8 +265,8 @@ The owner's picks of 2026-11-26. The GitHub body gets a second view, **Board**, 
  │ O22                  │   │ ▰▰▰▰▰▰▰▰▰▰▰▰▱▱▱▱▱▱▱▱ │
  │ The desktop as a     │   └──────────────────────┘
  │ console              │   ┌──────────────────────┐
- │                70/75 │   │ O31       Due 18 Nov │
- │ ▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▱ │   │ An Amazon portal     │
+ │                70/75 │   │ O36       Due 18 Nov │
+ │ ▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▱ │   │ Deals beats a web    │
  └──────────────────────┘   │                25/27 │
                             │ ▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▱ │
                             └──────────────────────┘

@@ -23,23 +23,6 @@ import {
   type BlobType,
   type PluginBlobs,
 } from '../blobs.ts'
-import {
-  actListsProblem,
-  actNeedsUnattended,
-  actPaceProblem,
-  actStepsProblem,
-  BrowserError,
-  drawnSelectorProblem,
-  type BrowserErrorCode,
-  type BrowserPage,
-  type BrowserState,
-  type ActOptions,
-  type ActResult,
-  type ActStep,
-  type PlaceOptions,
-  type PlaceResult,
-  type PluginBrowser,
-} from '../browser.ts'
 import type { JobContext, PluginContext, PluginDb, PluginLogger, StartedBy } from '../context.ts'
 import { checkPayload, PayloadError } from '../event.ts'
 import { exportPathSegments, type PluginExports } from '../exports.ts'
@@ -131,49 +114,6 @@ export interface FakeContextOptions {
    * text holds any of the words, ignoring case.
    */
   memory?: readonly PortalFact[]
-  /**
-   * Plays the owner's browser for ctx.browser (ADR-0051): `state` is what `state()` answers
-   * (not linked by default), and `page` answers each URL `get()` and `getDrawn()` ask for, with a
-   * page, a BrowserError code to reject with, or null for `timeout`. Its second argument says
-   * which: `drawn` is false for `get` and true for `getDrawn` (ADR-0052), with the selectors
-   * the portal passed, so a test can answer a fetch with the empty cards and a drawn read with
-   * the full ones. A drawn read reaches `page` only for a host in `state.drawn` (else
-   * `drawn-not-granted`) and not with `state.extensionOld`. Unset, both reject `not-linked`.
-   */
-  browser?: {
-    state?: Partial<BrowserState>
-    page?: (url: string, how: FakeBrowserAsk) => Partial<BrowserPage> | BrowserErrorCode | null
-    /**
-     * Plays an act (ADR-0054): answers its steps with a result (filled in: every step ran, the tab
-     * closed) or a BrowserError code to reject with. It is reached only as core lets an act go:
-     * in the owner's chain (`owners`), with steps of the right shape, on a host in `state.acting`
-     * and not with `state.actOld`. Unset, an act rejects `not-linked`.
-     */
-    act?: (steps: readonly ActStep[], opts: ActOptions) => Partial<ActResult> | BrowserErrorCode
-    /** Plays the owner's Buy now: reached only for the owner's press (`pressed`). */
-    place?: (ticket: string, opts: PlaceOptions) => Partial<PlaceResult> | BrowserErrorCode
-    /** Plays Edit and Cancel: whether the hold was there (true unless it says). */
-    release?: (ticket: string, how: 'hand-over' | 'close') => boolean | BrowserErrorCode
-    /** The code runs in a chain the owner started (an act may go): true unless set. */
-    owners?: boolean
-    /** The code runs for the owner's press (a place may go): true unless set. */
-    pressed?: boolean
-    /**
-     * Plays `wake` for a browser whose state says `away` (ADR-0079): the state the hello brings
-     * (merged in, with `away` false), or null when no hello came. Unset, an away browser stays
-     * away. Every call is counted in `wakes`.
-     */
-    wake?: () => Partial<BrowserState> | null
-    /** The connected extension is from before ADR-0079's steps: an act that needs them is refused. */
-    stepsOld?: boolean
-  }
-}
-
-/** How the fake browser was asked for a page. */
-export interface FakeBrowserAsk {
-  drawn: boolean
-  ready: string | null
-  gone: string | null
 }
 
 export interface FakeRaise {
@@ -209,20 +149,6 @@ export interface FakeContext {
   proposed: ProposalInput[]
   /** Every ctx.nudges.start with a key in range, in order, with what it answered. */
   nudgesStarted: { nudge: string; key: string; answer: NudgeStartAnswer }[]
-  /** Every URL ctx.browser.get asked for, in order. */
-  fetched: string[]
-  /** Every URL ctx.browser.getDrawn asked for, in order (not in `fetched`). */
-  drawnReads: string[]
-  /** Every act that reached the fake browser, in order (ADR-0054). */
-  acts: { steps: readonly ActStep[]; opts: ActOptions }[]
-  /** Every place (the owner's Buy now) that reached it, in order. */
-  places: { ticket: string; opts: PlaceOptions }[]
-  /** Every release (Edit, Cancel) that reached it, in order. */
-  releases: { ticket: string; how: 'hand-over' | 'close' }[]
-  /** Every host ctx.browser.open asked the extension's switch page for, in order (ADR-0079). */
-  switchOpens: string[]
-  /** How many times ctx.browser.wake tried to start an away browser. */
-  wakes: { count: number }
   /** The work ctx.after handed over and `runAfter` hasn't run yet, with its time limit. */
   handed: { timeoutMs: number | null }[]
   /**
@@ -232,7 +158,7 @@ export interface FakeContext {
   timeline: FakeTimeline
   /**
    * Runs the work ctx.after handed over, in order, as core does once the action answered: each
-   * with a context of its own whose browser may act and may never place. Call it after the
+   * with a context of its own. Call it after the
    * action's promise resolved. That context's own `after` throws, as core's does.
    */
   runAfter(): Promise<void>
@@ -365,152 +291,6 @@ function fakeBlobs(blobs: Map<string, Uint8Array>): PluginBlobs {
   }
 }
 
-const hostOf = (url: string): string => {
-  try {
-    return new URL(url).hostname
-  } catch {
-    return ''
-  }
-}
-
-/**
- * ctx.browser with the test playing the browser: no pace, no host checks beyond https, and a
- * drawn read refused as core refuses it: `bad-selector`, `extension-too-old` when the state says
- * `extensionOld`, and `drawn-not-granted` for a host not in the state's `drawn`.
- */
-function fakeBrowser(
-  play: FakeContextOptions['browser'],
-  fetched: string[],
-  drawnReads: string[],
-  done: Pick<FakeContext, 'acts' | 'places' | 'releases' | 'switchOpens' | 'wakes'>,
-  // One state for the action's browser and its handed-over work's: a wake changes both.
-  shared: { state: BrowserState | null },
-  pressedHere = true,
-): PluginBrowser {
-  shared.state ??= {
-    linked: false,
-    away: false,
-    allowed: [],
-    drawn: [],
-    extensionOld: false,
-    acting: [],
-    actOld: false,
-    paused: false,
-    lastSeenAt: null,
-    ...play?.state,
-  }
-  const state = shared.state
-  const owners = play?.owners ?? true
-  const pressed = pressedHere && (play?.pressed ?? true)
-  const refuse = (code: BrowserErrorCode, why: string) =>
-    Promise.reject(new BrowserError(code, `fakeContext: ${why}`))
-  const answer = (url: string, how: FakeBrowserAsk): Promise<BrowserPage> =>
-    new Promise((resolve, reject) => {
-      if (play?.page === undefined) {
-        reject(new BrowserError('not-linked', 'fakeContext: no browser (pass browser.page)'))
-        return
-      }
-      if (!url.startsWith('https://')) {
-        reject(new BrowserError('host-not-declared', 'Only https pages can be read.'))
-        return
-      }
-      for (const selector of [how.ready, how.gone]) {
-        if (selector !== null && drawnSelectorProblem(selector) !== null) {
-          reject(new BrowserError('bad-selector', 'fakeContext: a selector core would refuse'))
-          return
-        }
-      }
-      // As core does: a drawn read needs an extension that can draw and the owner's grant.
-      if (how.drawn && state.extensionOld) {
-        reject(new BrowserError('extension-too-old', 'fakeContext: the extension is too old'))
-        return
-      }
-      if (how.drawn && !state.drawn.includes(hostOf(url))) {
-        reject(new BrowserError('drawn-not-granted', 'fakeContext: drawn reading is off there'))
-        return
-      }
-      const page = play.page(url, how)
-      if (page === null) {
-        reject(new BrowserError('timeout', 'The browser gave no answer in time.'))
-      } else if (typeof page === 'string') {
-        reject(new BrowserError(page, `fakeContext: ${page}`))
-      } else {
-        resolve({ status: 200, url, html: '', ...page })
-      }
-    })
-  return {
-    state: () => Promise.resolve({ ...state }),
-    get: (url) => {
-      fetched.push(url)
-      return answer(url, { drawn: false, ready: null, gone: null })
-    },
-    getDrawn: (url, opts) => {
-      drawnReads.push(url)
-      return answer(url, { drawn: true, ready: opts?.ready ?? null, gone: opts?.gone ?? null })
-    },
-    act: (steps, opts = {}) => {
-      // As core does: the owner's chain, the steps' shape, the owner's switch, the extension.
-      if (!owners) return refuse('not-owners', 'an act outside the owner chain')
-      const shape = actStepsProblem(steps, state.acting)
-      if ('problem' in shape) {
-        return shape.code === 'act-not-declared'
-          ? refuse('act-not-granted', 'acting is off there (state.acting)')
-          : refuse('bad-step', shape.problem)
-      }
-      if (actListsProblem(opts.never, undefined) !== null) return refuse('bad-step', 'never list')
-      if (actPaceProblem(opts.pace) !== null) return refuse('bad-step', 'pace')
-      if (state.actOld) return refuse('extension-too-old', 'the extension is too old')
-      if (play?.stepsOld === true && actNeedsUnattended(steps, opts)) {
-        return refuse('extension-too-old', 'the extension is from before ADR-0079 steps')
-      }
-      if (play?.act === undefined) return refuse('not-linked', 'no browser (pass browser.act)')
-      done.acts.push({ steps, opts })
-      const out = play.act(steps, opts)
-      if (typeof out === 'string') return refuse(out, out)
-      return Promise.resolve({
-        ran: steps.length,
-        end: 'closed',
-        ticket: null,
-        page: null,
-        stop: null,
-        ...out,
-      })
-    },
-    place: (ticket, opts) => {
-      if (!pressed || !owners) return refuse('not-pressed', 'a place outside the owner press')
-      if (actListsProblem(undefined, opts.expect) !== null) return refuse('bad-step', 'expect')
-      if (play?.place === undefined) return refuse('not-held', 'no browser (pass browser.place)')
-      done.places.push({ ticket, opts })
-      const out = play.place(ticket, opts)
-      if (typeof out === 'string') return refuse(out, out)
-      return Promise.resolve({ page: null, ...out })
-    },
-    release: (ticket, how) => {
-      if (!owners) return refuse('not-owners', 'a release outside the owner chain')
-      done.releases.push({ ticket, how })
-      const out = play?.release?.(ticket, how) ?? true
-      if (typeof out === 'string') return refuse(out, out)
-      return Promise.resolve(out)
-    },
-    open: (host) => {
-      // As core does: the owner's chain, and a host the portal acts on (here: any https host name).
-      if (!owners) return refuse('not-owners', 'an open outside the owner chain')
-      done.switchOpens.push(host)
-      return Promise.resolve(state.linked && !state.away ? 'sent' : 'waiting')
-    },
-    wake: () => {
-      if (!owners) return refuse('not-owners', 'a wake outside the owner chain')
-      if (!state.linked) return Promise.resolve(false)
-      if (!state.away) return Promise.resolve(true)
-      done.wakes.count += 1
-      const hello = play?.wake?.() ?? null
-      if (hello === null) return Promise.resolve(false)
-      Object.assign(state, hello, { away: false })
-      return Promise.resolve(true)
-    },
-  }
-}
-
 /** ctx.loopback with the test playing the provider. */
 function fakeLoopback(provider: FakeContextOptions['loopback'], opened: string[]): PluginLoopback {
   return {
@@ -590,11 +370,6 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
   const secrets = opts.secrets ?? new Map<string, string>()
   const blobs = opts.blobs ?? new Map<string, Uint8Array>()
   const opened: string[] = []
-  const fetched: string[] = []
-  const drawnReads: string[] = []
-  const acts: FakeContext['acts'] = []
-  const places: FakeContext['places'] = []
-  const releases: FakeContext['releases'] = []
   const owner: OwnerInfo = {
     name: 'Sam',
     timeZone: 'UTC',
@@ -648,11 +423,7 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
       }),
     estimateUsd: (estimate) => Promise.resolve((opts.estimate ?? fakeEstimate)(estimate)),
   }
-  const switchOpens: string[] = []
-  const wakes = { count: 0 }
   const handed: { run: (ctx: PluginContext) => Promise<void>; timeoutMs: number | null }[] = []
-  const browserState: { state: BrowserState | null } = { state: null }
-  const browserDone = { acts, places, releases, switchOpens, wakes }
   const dayOf = (at = now) =>
     new Intl.DateTimeFormat('en-CA', { timeZone: owner.timeZone }).format(at)
   const timeline = fakeTimeline({
@@ -698,7 +469,6 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
     secrets: fakeSecrets(secrets),
     blobs: fakeBlobs(blobs),
     loopback: fakeLoopback(opts.loopback, opened),
-    browser: fakeBrowser(opts.browser, fetched, drawnReads, browserDone, browserState),
     alerts: fakeAlerts(opts, raised, resolved),
     proposals: {
       propose: (input) => {
@@ -754,22 +524,14 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
     resolved,
     proposed,
     nudgesStarted,
-    fetched,
-    drawnReads,
-    acts,
-    places,
-    releases,
-    switchOpens,
-    wakes,
     handed,
     timeline: timeline.rows,
     runAfter: async () => {
-      // As core runs it: a context of its own that may act and may never place, a fresh signal.
+      // As core runs it: a context of its own, a fresh signal.
       const later: PluginContext = {
         ...ctx,
         startedBy: 'other',
         signal: new AbortController().signal,
-        browser: fakeBrowser(opts.browser, fetched, drawnReads, browserDone, browserState, false),
         after: () => {
           throw new Error('fakeContext: work that was handed over can hand none over itself')
         },

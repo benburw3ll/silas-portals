@@ -4,8 +4,8 @@ import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
 import { find, Hunt, results } from '../contract.ts'
-import { notePriceMoved } from '../server/amazon-now.ts'
 import { dealsPlugin } from '../server/index.ts'
+import { purchases } from '../server/schema.ts'
 import { notePurchase } from '../server/staples.ts'
 import { timingOf, type PricePoint } from '../server/timing.ts'
 import type { HuntOutcome } from '../server/types.ts'
@@ -40,45 +40,46 @@ const web = (minor: number): HuntOutcome => ({
 })
 
 describe('buy now or wait', () => {
-  it("says buy now when today's price is its lowest in 90 days", async () => {
+  it("says buy now when today's price is its lowest in 90 days, never from Amazon's orders", async () => {
     const plugin = dealsPlugin({
       runHunt: () => Promise.resolve(web(2499)),
       fitsHunt: () => Promise.resolve({ ok: true }),
     })
     const fake = fakeContext({ now: NOW, db: testDb(plugin.migrations) })
+    let itemId = ''
     for (const [ago, minor] of [
       [60, 2999],
       [30, 2899],
     ] as const) {
-      await notePurchase(
+      const item = await notePurchase(
         {
           name: NAME,
-          asin: 'B0EXAMPLE1',
           size: '5 lb',
-          store: 'Amazon',
+          store: 'Store A',
           price: usd(minor),
           boughtAt: daysAgo(ago),
-          source: 'amazon',
+          source: 'receipt',
         },
         fake.ctx,
       )
+      itemId = item.id
     }
-    await notePriceMoved(
-      {
-        topic: 'amazon.priceMoved',
-        payload: {
-          asin: 'B0EXAMPLE1',
-          nowMinor: 2799,
-          currency: 'USD',
-          pct: -7,
-          direction: 'down',
-          at: daysAgo(10),
-        },
-        at: daysAgo(10),
-        seq: 1,
-      },
-      fake.ctx,
-    )
+    // An order line the retired Amazon portal noted, below today's price: kept, never read
+    // (ADR-0091), so it changes nothing.
+    await fake.ctx.db.insert(purchases).values({
+      id: 'amazon-line',
+      itemId,
+      store: 'Amazon',
+      priceMinor: 1999,
+      currency: 'USD',
+      quantity: 1,
+      size: '5 lb',
+      boughtAt: daysAgo(10),
+      day: daysAgo(10).slice(0, 10),
+      source: 'amazon',
+      createdAt: daysAgo(10),
+      updatedAt: daysAgo(10),
+    })
     const run = async (contract: unknown, input: unknown) => {
       const a = plugin.actions.find((x) => x.contract === contract)
       if (a === undefined) throw new Error('no such action')

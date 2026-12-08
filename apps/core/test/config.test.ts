@@ -37,9 +37,6 @@ describe('loadConfig', () => {
       telegramKey: 'live',
       switchSettleMs: 3_000,
       syntheticPortals: 0,
-      browserClient: 'extension',
-      browserPages: null,
-      browserStepMs: 0,
     })
   })
 
