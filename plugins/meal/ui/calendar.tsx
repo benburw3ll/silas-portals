@@ -1,10 +1,12 @@
 // Meal's calendar (the owner's asks, 2026-11-26 and 2026-11-29): the last four weeks from
 // meal.recent as days to press, Monday first. Each day shows its body figure (what was trained
-// lit, a sleeper on a rest day, the heavy figure on a fail day) over a thin bar for the food;
-// under the grid, the training over the four weeks, the stats and the items missed most. A press
-// on a day opens it on the body's Day tab (#1348), which is where a day is read and put right;
-// this file also holds what that tab borrows: the training chips, a day's facts on one line, its
-// figure, and the dates' maths. Inline styles and the family's tokens only (#358).
+// lit, a sleeper on a rest day) over a thin bar for the food. A fail day is about the food, so it
+// keeps its training's figure (the owner's ask, 2026-12-07): its bar is red and a small heavy
+// figure sits in the day's corner. Under the grid, the training over the four weeks, the stats
+// and the items missed most. A press on a day opens it on the body's Day tab (#1348), which is
+// where a day is read and put right; this file also holds what that tab borrows: the training
+// chips, a day's facts on one line, its figure, and the dates' maths. Inline styles and the
+// family's tokens only (#358).
 import { useQuery } from '@silas/sdk/react'
 import { Num } from '@silas/ui'
 import { useState, type CSSProperties, type ReactNode } from 'react'
@@ -90,9 +92,8 @@ function whoopWords(d: RecentDay): string[] {
   return parts
 }
 
-/** What a day's figure is. */
-type Look =
-  { kind: 'fail' } | { kind: 'rest' } | { kind: 'body'; lit: ReadonlySet<Muscle>; dim: boolean }
+/** What a day's figure is: its training, whatever the food did. */
+type Look = { kind: 'rest' } | { kind: 'body'; lit: ReadonlySet<Muscle>; dim: boolean }
 
 const ALL: ReadonlySet<Muscle> = new Set(MUSCLES)
 const NONE: Look = { kind: 'body', lit: new Set(), dim: true }
@@ -115,12 +116,12 @@ function trainedLook(trained: readonly string[]): Look | null {
 
 /**
  * A day's figure on the grid: none for a day to come, nor for one not tracked unless its training
- * was put right afterwards.
+ * was put right afterwards. A fail day's is its training like any other day's: the fail is the
+ * food's, said by the day's bar and the mark in its corner.
  */
 function lookOf(d: RecentDay): Look | null {
   if (d.state === 'future') return null
   if (d.state === 'untracked') return trainedLook(d.trained)
-  if (d.state === 'failed') return { kind: 'fail' }
   return trainedLook(d.trained) ?? NONE
 }
 
@@ -185,17 +186,17 @@ export function TrainingChips(props: {
 }
 
 function Figure({ look, height, rest }: { look: Look; height: number; rest: number }) {
-  if (look.kind === 'fail') return <SoftFigure height={height} />
   if (look.kind === 'rest') return <RestFigure width={rest} />
   return <BodyPair lit={look.lit} height={height} dim={look.dim} />
 }
 
 /**
- * A day's figure beside its training chips on the Day tab: the heavy figure on a fail day, a
- * sleeper on a rest day, else the body with what was trained lit (unlit with nothing logged).
+ * A day's figure beside its training chips on the Day tab: a sleeper on a rest day, else the body
+ * with what was trained lit (unlit with nothing logged). The same on a fail day, which the
+ * header's chip and the Fail day switch say.
  */
-export function DayFigure(props: { trained: readonly string[]; failed: boolean; height: number }) {
-  const look: Look = props.failed ? { kind: 'fail' } : (trainedLook(props.trained) ?? NONE)
+export function DayFigure(props: { trained: readonly string[]; height: number }) {
+  const look = trainedLook(props.trained) ?? NONE
   return <Figure look={look} height={props.height} rest={Math.round(props.height * 1.3)} />
 }
 
@@ -259,11 +260,12 @@ export function barOf(d: RecentDay): { share: number; color: string; opacity: nu
 
 /**
  * The sizes the grid's days and figures take on the page and in the pane. The sleeper is as wide
- * as its day's cell lets it be, up to `rest`: drawn flat, it needs the width to read.
+ * as its day's cell lets it be, up to `rest`: drawn flat, it needs the width to read. `fail` is
+ * the heavy figure in a fail day's corner, short enough to end above the day's figure.
  */
 const SIZE = {
-  page: { cell: 84, figure: 46, rest: 84 },
-  pane: { cell: 72, figure: 40, rest: 76 },
+  page: { cell: 84, figure: 46, rest: 84, fail: 17 },
+  pane: { cell: 72, figure: 40, rest: 76, fail: 15 },
 }
 
 /** One day on the grid: a button that opens it. */
@@ -337,6 +339,11 @@ function DayCell(props: {
       >
         {partsOf(d.date).dom}
       </span>
+      {d.state === 'failed' && (
+        <span aria-hidden="true" style={{ position: 'absolute', top: 3, right: 5 }}>
+          <SoftFigure height={size.fail} />
+        </span>
+      )}
       {look !== null && <Figure look={look} height={size.figure} rest={size.rest} />}
       {bar !== null && (
         <span

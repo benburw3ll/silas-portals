@@ -1,6 +1,6 @@
 // The body figure on Meal's calendar (the owner's ask, 2026-11-26): a small anatomy chart, front
 // and back, whose muscle plates light for what a day trained; a sleeper under a crescent for a
-// rest day; a heavy figure for a fail day. Drawn as plates over one fused silhouette, so the
+// rest day; a heavy figure, small in the day's corner, for a fail day. Drawn as plates over one fused silhouette, so the
 // seams between the plates are the silhouette showing through. Plates are drawn for the right
 // half and mirrored. Decorative: the day's button or caption says the same in words. Colours are
 // the family's tokens only (#358).
@@ -263,7 +263,10 @@ export function RestFigure({ width }: { width: number }) {
   )
 }
 
-/** A fail day: the figure front on with a round middle, in the bad tone. `height` px tall. */
+/**
+ * A fail day's mark: the figure front on with a round middle, in the bad tone, `height` px tall.
+ * It sits beside the day's training figure, never in its place.
+ */
 export function SoftFigure({ height }: { height: number }) {
   const torso =
     'M60,49 C70,48.4 80,49 87,52 C92,60 95,74 96.6,90 C98,104 95,118 88,127 C80,134 68,136.4 60,136.4 C52,136.4 40,134 32,127 C25,118 22,104 23.4,90 C25,74 28,60 33,52 C40,49 50,48.4 60,49 Z'
