@@ -145,6 +145,29 @@ describe("Deals's widget", () => {
     expect(open.getAttribute('rel')).toBe('noopener noreferrer')
   })
 
+  it('shows a second-hand find’s condition as a chip after its saving, and none for a new one (#1431)', async () => {
+    const used: Offer = {
+      ...offer,
+      id: 'o2',
+      huntId: 'h2',
+      store: 'Example Outlet',
+      condition: 'used',
+    }
+    show(mockCore([hunt({ id: 'h2', offers: [used], best: used }), hunt()]))
+    const [second, plain] = await screen.findAllByTestId('offer')
+    if (second === undefined || plain === undefined) throw new Error('no finds')
+    // The chip's words sit in its own span inside the chip, in the row of chips.
+    const row = within(second).getByText('Used').parentElement?.parentElement
+    const chips = Array.from(row?.children ?? [])
+    expect(chips.map((c) => c.textContent)).toEqual([
+      `Saves ${money(offer.savings)} (24%)`,
+      'Used',
+      'Generic',
+      'Same ingredients',
+    ])
+    expect(within(plain).queryByText(/^(Used|Refurbished|Open box)$/)).toBeNull()
+  })
+
   it('asks for a hunt with what was typed and shows its note', async () => {
     const core = mockCore([])
     core.handle(find, (input) => ({
@@ -156,7 +179,10 @@ describe("Deals's widget", () => {
       target: { value: 'Oat drink 6 x 1 L' },
     })
     fireEvent.change(screen.getByRole('textbox', { name: 'I pay' }), { target: { value: '12.99' } })
+    // What Search hard runs shows only while it is on (#1431).
+    expect(screen.queryByTestId('search-hard')).toBeNull()
     fireEvent.click(screen.getByRole('switch', { name: 'Search hard' }))
+    expect(screen.getByTestId('search-hard').textContent).toMatch(/used.*few minutes/)
     fireEvent.click(screen.getByRole('button', { name: 'Find' }))
     await screen.findByText('Hunting now; the finds come by message in a few minutes.')
     const call = core.calls.find((c) => c.action === 'deals.find')

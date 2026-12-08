@@ -12,6 +12,7 @@ import {
   type Baseline,
   Beaten,
   CartMath,
+  Condition,
   HuntAct,
   type Depth,
   type Discount,
@@ -224,6 +225,7 @@ function toOffer(
     yearly: yearlyOf(baseline, end, row.size, everyDays),
     checkedAt: row.checkedAt,
     signedIn: row.signedIn,
+    condition: Condition.catch('new').parse(row.condition),
   }
 }
 
@@ -255,6 +257,7 @@ function toHunt(
     checks: {
       coupons: row.couponsSearched,
       pages: row.pagesChecked,
+      leftOut: row.leftOut,
       amazon: HuntChecks.shape.amazon.catch('none').parse(row.amazonRead),
     },
     beatenBy: Beaten.nullable().catch(null).parse(row.beatenBy),
@@ -461,6 +464,7 @@ export async function saveHunt(
       landedMinor: o.landed.minor,
       size: o.size,
       quality: o.quality,
+      condition: o.condition,
       why: o.why,
       confidence: o.confidence,
       rank,
@@ -496,6 +500,7 @@ export async function saveHunt(
         costUsd: Math.max(0, found.costUsd),
         couponsSearched: found.checks.coupons,
         pagesChecked: Math.max(0, Math.round(found.checks.pages)),
+        leftOut: Math.max(0, Math.round(found.checks.leftOut)),
         amazonRead: found.checks.amazon,
         timing: found.timing ?? null,
         cart: found.cart ?? null,

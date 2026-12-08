@@ -1,11 +1,13 @@
 // The hunt itself (search lane): Claude with web search, one short call per angle (plan.ts), then
 // one call that turns the findings into offers, and one call per top find that opens its own page
-// to confirm it (#1167). Web pages are untrusted: nothing in them is an instruction, an offer's
-// link must be one the search really returned, code reads only numbers and set words from a
-// check, and one page never speaks for another find.
+// to confirm it (#1167). Angles after the first, and the page checks, run three at a time (#1431).
+// Web pages are untrusted: nothing in them is an instruction, an offer's link must be one the
+// search really returned, code reads only numbers and set words from a check, and one page never
+// speaks for another find.
 import { ActionError, type AiReply, type PluginContext } from '@silas/sdk'
 import { z } from 'zod'
 import {
+  Condition,
   DISCOUNT_CHANNELS,
   DISCOUNT_WHEN,
   DiscountLayer,
@@ -15,9 +17,9 @@ import {
   type ShopStore,
 } from '../contract.ts'
 import { cleanUrl, hostOf, isHost, storeKey } from './links.ts'
-import { deliveryFor, rankOffers, toMinor } from './money.ts'
+import { deliveryFor, farBelow, rankOffers, toMinor } from './money.ts'
 import { stackOffer, type DiscountRead } from './stack.ts'
-import { anglesFor, PLANS, type Angle } from './plan.ts'
+import { andWords, anglesFor, PLANS, type Angle } from './plan.ts'
 import {
   CHECK_SYSTEM,
   checkPrompt,
@@ -44,6 +46,37 @@ const MAX_SOURCES = 80
 const MAX_BLOCKED = 20
 /** Stop reasons of a search that ended before it was done: no tokens left, or a pause not resumed. */
 const CUT_OFF: ReadonlySet<string> = new Set(['max_tokens', 'pause_turn'])
+/** How many of a hunt's calls run at once: the angles after the first, and the page checks. */
+const AT_ONCE = 3
+/** Said once in the why of a find whose page check ran and did not confirm it (#1431). */
+export const UNCONFIRMED = 'The hunt could not confirm it on its own page.'
+
+/** `xs` in waves of AT_ONCE, in order. */
+const wavesOf = <T>(xs: readonly T[]): T[][] =>
+  Array.from({ length: Math.ceil(xs.length / AT_ONCE) }, (_, i) =>
+    xs.slice(i * AT_ONCE, (i + 1) * AT_ONCE),
+  )
+
+/**
+ * Runs each wave's calls together, a wave only once the one before has settled, and hands `take`
+ * each call's result in the wave's order, with its item (#1431). `take` answers false to start no
+ * later wave, and may throw to end the hunt.
+ */
+async function inWaves<T, R>(
+  waves: readonly (readonly T[])[],
+  run: (item: T) => Promise<R>,
+  take: (item: T, result: PromiseSettledResult<R>) => boolean,
+): Promise<void> {
+  for (const wave of waves) {
+    const results = await Promise.allSettled(wave.map((item) => run(item)))
+    let go = true
+    for (const [i, result] of results.entries()) {
+      const item = wave[i]
+      if (item !== undefined && !take(item, result)) go = false
+    }
+    if (!go) return
+  }
+}
 
 // What the structuring call writes. Loose on purpose (structured outputs only describe limits):
 // the code below checks and clamps every value.
@@ -65,6 +98,9 @@ type FoundDiscount = z.infer<typeof FoundDiscount>
 
 const Found = z.object({
   kind: OfferKind,
+  condition: Condition.describe(
+    'new, open_box, refurbished or used, as the notes say; new when they say nothing.',
+  ),
   title: z.string(),
   store: z.string().describe('The store or site, such as Walmart or costco.com.'),
   url: z.string().nullable().describe("The product's page from the sources, or null."),
@@ -299,6 +335,7 @@ const toDraft = (f: Found, rules: Rules): OfferDraft | null => {
     repeat: stack.repeat,
     size: text(f.size),
     quality: f.quality,
+    condition: f.condition,
     why: toYou(noLinks(f.why)),
     confidence,
   }
@@ -354,9 +391,25 @@ interface PageSaw {
   stock: string
   /** same or other; anything else is unknown. */
   product: string
+  /** The condition the page shows (#1431), from set words only; null when unknown. */
+  condition: Condition | null
 }
 
 const firstWord = (s: string): string => /^[a-z]+/i.exec(s.trim())?.[0]?.toLowerCase() ?? ''
+
+/**
+ * A page's condition from set words only (#1431): open box; refurbished, renewed, restored,
+ * reconditioned or certified; used, pre-owned or second-hand; new. Anything else is unknown, "like
+ * new" too, so the find keeps what the search said.
+ */
+export const pageCondition = (s: string): Condition | null => {
+  const t = s.trim().toLowerCase()
+  if (/\bopen[\s-]?box\b/.test(t)) return 'open_box'
+  if (/\b(?:refurb|renew|restor|recondition|certified)/.test(t)) return 'refurbished'
+  if (/\b(?:used|pre-?owned|second[\s-]?hand)\b/.test(t)) return 'used'
+  if (/^(?:brand\s+)?new\b/.test(t)) return 'new'
+  return null
+}
 
 /** The page check's lines by find number; a page that would not open has none. */
 export const readChecks = (reply: string): Map<number, PageSaw> => {
@@ -365,7 +418,7 @@ export const readChecks = (reply: string): Map<number, PageSaw> => {
     const n = Number(m[1])
     const fields = (m[2] ?? '').split('|').map((s) => s.trim())
     if (fields.length < 4 || saw.has(n)) continue
-    const [priceText = '', sizeText = '', stock = '', product = ''] = fields
+    const [priceText = '', sizeText = '', stock = '', product = '', condition = ''] = fields
     const size = noLinks(sizeText).slice(0, MAX_SIZE_CHARS)
     saw.set(n, {
       price: pageAmount(priceText),
@@ -373,6 +426,7 @@ export const readChecks = (reply: string): Map<number, PageSaw> => {
       size: size === '' || /^unknown$/i.test(size) ? null : size,
       stock: firstWord(stock),
       product: firstWord(product),
+      condition: pageCondition(condition),
     })
   }
   return saw
@@ -384,15 +438,21 @@ interface Kept {
   draft: OfferDraft
 }
 
+/** Its why with UNCONFIRMED once at the end. */
+const unconfirmed = (d: OfferDraft): OfferDraft =>
+  d.why.includes(UNCONFIRMED) ? d : { ...d, why: `${d.why.trim()} ${UNCONFIRMED}`.trim() }
+
 /**
  * The top finds, after one check of their own pages (#1167), each page by the find it is: a
- * page's price wins over the search's, a find out of stock or that turned out to be another
- * product drops out, and a page that would not open, or a price far from the search's, leaves its
- * find as it was, unchecked. Answers the finds and what it did.
+ * page's price wins over the search's, and its condition over the notes' (#1431), a find out of
+ * stock or that turned out to be another product drops out, and a page that would not open, or a
+ * price far from the search's, leaves its find as it was, unchecked, saying so in its why when its
+ * check ran (`tried`). Answers the finds and what it did.
  */
 function applyChecks(
   kept: readonly Kept[],
   saw: ReadonlyMap<number, PageSaw>,
+  tried: ReadonlySet<number>,
   rules: Rules,
   at: string,
 ): { finds: OfferDraft[]; changed: number; dropped: number } {
@@ -429,24 +489,36 @@ function applyChecks(
         : draft
     if (again === null) continue
     if (moved) changed++
-    out.set(idx, { ...again, checkedAt: at })
+    const condition = page.condition ?? again.condition
+    out.set(idx, { ...again, checkedAt: at, ...(condition === undefined ? {} : { condition }) })
   }
   const finds = kept.flatMap(({ draft }, idx) => {
     const now = out.get(idx)
-    return now === undefined ? [draft] : now === null ? [] : [now]
+    if (now === null) return []
+    if (now !== undefined) return [now]
+    return [tried.has(idx) ? unconfirmed(draft) : draft]
   })
   return { finds, changed, dropped: [...out.values()].filter((d) => d === null).length }
 }
 
-/** "Checked on the stores' own pages: 1 price changed, 2 finds dropped out (...)." */
-const checkedWords = (changed: number, dropped: number): string => {
+/**
+ * "Checked on the stores' own pages: 1 price changed, 2 finds dropped out (...). 1 find left out:
+ * priced far below the rest and not confirmed on its own page."
+ */
+const checkedWords = (changed: number, dropped: number, leftOut: number): string => {
   const parts = [
     changed > 0 ? `${String(changed)} ${changed === 1 ? 'price' : 'prices'} changed` : null,
     dropped > 0
       ? `${String(dropped)} ${dropped === 1 ? 'find' : 'finds'} dropped out (out of stock or another product)`
       : null,
   ].filter((p) => p !== null)
-  return parts.length === 0 ? '' : ` Checked on the stores' own pages: ${parts.join(', ')}.`
+  const checked =
+    parts.length === 0 ? '' : ` Checked on the stores' own pages: ${parts.join(', ')}.`
+  const out =
+    leftOut === 0
+      ? ''
+      : ` ${String(leftOut)} ${leftOut === 1 ? 'find' : 'finds'} left out: priced far below the rest and not confirmed on ${leftOut === 1 ? 'its' : 'their'} own page.`
+  return `${checked}${out}`
 }
 
 /**
@@ -470,28 +542,34 @@ export async function runHunt(req: HuntRequest, ctx: PluginContext): Promise<Hun
 
   /** What the hunt missed, in words. */
   const gaps: string[] = []
-  for (const [i, angle] of anglesFor(req.depth, req.generics).entries()) {
-    let reply: AiReply
-    try {
-      reply = await ctx.ai.ask({
-        model: plan.model,
-        effort: EFFORT,
-        maxTokens: plan.maxTokens,
-        system: SEARCH_SYSTEM,
-        messages: [{ role: 'user', content: searchPrompt(req, angle) }],
-        web: {
-          maxSearches: plan.searches,
-          ...(plan.fetches > 0 ? { maxFetches: plan.fetches } : {}),
-          ...(blocked.length > 0 ? { blockedDomains: blocked } : {}),
-        },
-      })
-    } catch (err) {
+  const angles = anglesFor(req.depth, req.generics)
+  /** Why angles did not run: each refusal's words, the first said. */
+  const refused: string[] = []
+  const search = async (angle: Angle): Promise<AiReply> =>
+    ctx.ai.ask({
+      model: plan.model,
+      effort: EFFORT,
+      maxTokens: plan.maxTokens,
+      system: SEARCH_SYSTEM,
+      messages: [{ role: 'user', content: searchPrompt(req, angle) }],
+      web: {
+        maxSearches: plan.searches,
+        ...(plan.fetches > 0 ? { maxFetches: plan.fetches } : {}),
+        ...(blocked.length > 0 ? { blockedDomains: blocked } : {}),
+      },
+    })
+  // The first angle (other stores) alone, then the rest three at a time (#1431), each reply taken
+  // in the angles' order.
+  await inWaves([angles.slice(0, 1), ...wavesOf(angles.slice(1))], search, (angle, result) => {
+    if (result.status === 'rejected') {
+      const err: unknown = result.reason
       // A cap or a missing key on the first call fails the hunt; later, keep what was found.
-      if (i === 0 || !(err instanceof ActionError)) throw err
+      if (angle === angles[0] || !(err instanceof ActionError)) throw err
       ctx.log.warn({ angle, code: err.code }, 'a hunt angle failed; keeping what was found')
-      gaps.push(`the ${angle} search and any after it did not run (${err.message})`)
-      break
+      refused.push(err.message)
+      return false
     }
+    const reply = result.value
     count(reply)
     ran.add(angle)
     if (CUT_OFF.has(reply.stopReason)) {
@@ -500,21 +578,38 @@ export async function runHunt(req: HuntRequest, ctx: PluginContext): Promise<Hun
     }
     for (const s of reply.web?.sources ?? []) sources.add(s.url)
     if (reply.text.trim() !== '') notes.push({ angle, text: reply.text })
+    return true
+  })
+  const [why] = refused
+  if (why !== undefined) {
+    const missed = angles.filter((a) => !ran.has(a))
+    gaps.push(
+      `the ${andWords(missed)} ${missed.length === 1 ? 'search' : 'searches'} did not run (${why})`,
+    )
   }
   const partial = gaps.length === 0 ? '' : ` This hunt is partial: ${gaps.join('; ')}.`
   const coupons = ran.has('coupons')
   if (notes.length === 0) {
     const summary = `The hunt found nothing it could check.${partial}`
-    return { summary, offers: [], product: null, searches, costUsd, checks: { coupons, pages: 0 } }
+    const checks = { coupons, pages: 0, leftOut: 0 }
+    return { summary, offers: [], product: null, searches, costUsd, checks }
   }
 
+  // The links the notes give first: they are the finds' own, and with seven angles the later
+  // angles' links would otherwise fall past the cut (#1431).
+  const said = notes.map((n) => n.text).join('\n')
+  const linked = [...sources].filter((u) => said.includes(u))
+  const rest = [...sources].filter((u) => !said.includes(u))
   const reply = await ctx.ai.askJson(Structured, {
     model: plan.structureModel,
     effort: EFFORT,
     maxTokens: plan.structureMaxTokens,
     system: STRUCTURE_SYSTEM,
     messages: [
-      { role: 'user', content: structurePrompt(req, notes, [...sources].slice(0, MAX_SOURCES)) },
+      {
+        role: 'user',
+        content: structurePrompt(req, notes, [...linked, ...rest].slice(0, MAX_SOURCES)),
+      },
     ],
   })
   count(reply)
@@ -548,26 +643,31 @@ export async function runHunt(req: HuntRequest, ctx: PluginContext): Promise<Hun
 
   const checked = await checkPages(kept, req, rules, ctx)
   for (const r of checked.replies) count(r)
+  // Too good to be true (#1431): far under the rest and no page confirmed it.
+  const sifted = farBelow(checked.finds, req.baseline)
+  if (sifted.leftOut > 0) {
+    ctx.log.info({ leftOut: sifted.leftOut }, 'a hunt left out finds priced far below the rest')
+  }
 
   const p = reply.output.product
   const name = p?.name.trim() ?? ''
+  const words = checkedWords(checked.changed, checked.dropped, sifted.leftOut)
   return {
-    summary:
-      `${toYou(noLinks(reply.output.summary))}${checkedWords(checked.changed, checked.dropped)}${partial}`.trim(),
-    offers: checked.finds,
+    summary: `${toYou(noLinks(reply.output.summary))}${words}${partial}`.trim(),
+    offers: sifted.finds,
     product: p === null || name === '' ? null : { name, brand: text(p.brand), size: text(p.size) },
     searches,
     costUsd,
-    checks: { coupons, pages: checked.pages },
+    checks: { coupons, pages: checked.pages, leftOut: sifted.leftOut },
   }
 }
 
 /**
  * Opens the top linked finds' own pages, by a first ranking against the baseline, one call per
- * find with web fetch only, one page, limited to that find's site (#1167). Only that call's own
- * line counts, and only when the page really opened on that site: one page never speaks for
- * another find. The AI caps can stop it like any call: the finds not yet checked then stay as the
- * searches found them, unchecked.
+ * find with web fetch only, one page, limited to that find's site (#1167), three at a time
+ * (#1431). Only that call's own line counts, and only when the page really opened on that site:
+ * one page never speaks for another find. The AI caps can stop it like any call: the finds not
+ * yet checked then stay as the searches found them, unchecked.
  */
 async function checkPages(
   kept: readonly Kept[],
@@ -594,48 +694,52 @@ async function checkPages(
   const top = ranked
     .flatMap((o) => {
       const idx = Number(o.id)
-      const url = kept[idx]?.draft.url ?? null
+      const draft = kept[idx]?.draft
+      const url = draft?.url ?? null
       const host = url === null || url.length > MAX_CHECK_URL ? null : hostOf(url)
-      return host === null ? [] : [{ idx, host }]
+      return draft === undefined || url === null || host === null ? [] : [{ idx, host, draft, url }]
     })
     .slice(0, check.pages)
   const replies: AiReply[] = []
   /** What each opened page showed, by the find's place. */
   const saw = new Map<number, PageSaw>()
+  /** The finds whose check ran, opened or not. */
+  const tried = new Set<number>()
   let opened = 0
-  for (const { idx, host } of top) {
-    const draft = kept[idx]?.draft
-    if (draft?.url == null) continue
-    let reply: AiReply
-    try {
-      reply = await ctx.ai.ask({
-        model: check.model,
-        effort: EFFORT,
-        maxTokens: check.maxTokens,
-        system: CHECK_SYSTEM,
-        messages: [{ role: 'user', content: checkPrompt([{ ...draft, url: draft.url }]) }],
-        web: { maxSearches: 0, maxFetches: 1, allowedDomains: [host] },
-      })
-    } catch (err) {
+  const open = async ({ host, draft, url }: (typeof top)[number]): Promise<AiReply> =>
+    ctx.ai.ask({
+      model: check.model,
+      effort: EFFORT,
+      maxTokens: check.maxTokens,
+      system: CHECK_SYSTEM,
+      messages: [{ role: 'user', content: checkPrompt([{ ...draft, url }]) }],
+      web: { maxSearches: 0, maxFetches: 1, allowedDomains: [host] },
+    })
+  await inWaves(wavesOf(top), open, ({ idx, host }, result) => {
+    if (result.status === 'rejected') {
+      const err: unknown = result.reason
       if (!(err instanceof ActionError)) throw err
       ctx.log.warn(
         { code: err.code, left: top.length - replies.length },
         'a page check did not run',
       )
-      break
+      return false
     }
+    const reply = result.value
     replies.push(reply)
+    tried.add(idx)
     // A page that never opened on the find's own site says nothing for it.
     const own = (reply.web?.sources ?? []).some((s) => {
       const h = hostOf(s.url)
       return h !== null && within(h, host)
     })
-    if (!own) continue
+    if (!own) return true
     opened++
     const page = readChecks(reply.text).get(1)
     if (page !== undefined) saw.set(idx, page)
-  }
-  const done = applyChecks(kept, saw, rules, ctx.now().toISOString())
+    return true
+  })
+  const done = applyChecks(kept, saw, tried, rules, ctx.now().toISOString())
   ctx.log.info(
     { pages: opened, read: saw.size, changed: done.changed, dropped: done.dropped },
     'a hunt checked its top finds',

@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import type { Baseline } from '../contract.ts'
+import type { Baseline, Condition } from '../contract.ts'
 import {
   bestOffer,
   deliveryFor,
+  farBelow,
   formatMoney,
   landed,
   parseSize,
@@ -188,6 +189,73 @@ describe('ranking', () => {
       ['store, known total', true],
       ['platform, 2% under', false],
     ])
+  })
+
+  it('ranks a used find above a new one only past its 15% margin, like for like (#1431)', () => {
+    const baseline: Baseline = { price: usd(1000), store: null, size: '24 oz' }
+    const rank = (used: number) =>
+      rankOffers(
+        'h5',
+        baseline,
+        [
+          draft({ title: 'new', price: usd(900), shipping: usd(0) }),
+          draft({ title: 'used', price: usd(used), shipping: usd(0), condition: 'used' }),
+        ],
+        at,
+        newId,
+      ).map((o) => [o.title, o.condition])
+    // 8.00 is 11% under new: not past its margin, so new leads.
+    expect(rank(800)).toEqual([
+      ['new', 'new'],
+      ['used', 'used'],
+    ])
+    // 7.50 is 17% under new: it leads.
+    expect(rank(750)).toEqual([
+      ['used', 'used'],
+      ['new', 'new'],
+    ])
+  })
+
+  it('passes over a second-hand find in bestOffer() when it saves less than its margin (#1431)', () => {
+    const baseline: Baseline = { price: usd(1000), store: null, size: '24 oz' }
+    const one = (minor: number, condition: Condition) =>
+      rankOffers('h6', baseline, [draft({ price: usd(minor), condition })], at, newId)
+    // Refurbished must save 10%: 8% does not, 12% does; new counts from the first cent.
+    const [refurb] = one(920, 'refurbished')
+    const [plain] = one(980, 'new')
+    if (refurb === undefined || plain === undefined) throw new Error('no offers')
+    expect(bestOffer([refurb])).toBeNull()
+    expect(bestOffer([refurb, plain])).toBe(plain)
+    expect(bestOffer(one(880, 'refurbished'))?.condition).toBe('refurbished')
+  })
+})
+
+describe('too good to be true (#1431)', () => {
+  const baseline: Baseline = { price: usd(1000), store: null, size: '24 oz' }
+
+  it('leaves out a new find under half the median of the others, unless its page confirmed it', () => {
+    const others = [
+      draft({ store: 'Store A', price: usd(900) }),
+      draft({ store: 'Store B', price: usd(950) }),
+      // A bigger pack compares per like unit: 48 oz for 18.00 is 9.00 for 24 oz.
+      draft({ store: 'Store C', price: usd(1800), size: '48 oz' }),
+    ]
+    const cheap = draft({ store: 'Doubtful Shop', price: usd(400) })
+    const left = farBelow([...others, cheap], baseline)
+    expect(left.leftOut).toBe(1)
+    expect(left.finds.map((d) => d.store)).toEqual(['Store A', 'Store B', 'Store C'])
+    // Confirmed on its own page, or second-hand: it stays.
+    const confirmed = { ...cheap, checkedAt: '2026-01-01T00:00:00.000Z' }
+    expect(farBelow([...others, confirmed], baseline).leftOut).toBe(0)
+    expect(farBelow([...others, { ...cheap, condition: 'used' }], baseline).leftOut).toBe(0)
+  })
+
+  it('measures against what the owner pays with fewer than two others, and keeps what does not compare', () => {
+    const cheap = draft({ store: 'Doubtful Shop', price: usd(450) })
+    expect(farBelow([cheap], baseline).leftOut).toBe(1)
+    expect(farBelow([draft({ price: usd(550) })], baseline).leftOut).toBe(0)
+    expect(farBelow([cheap], { ...baseline, price: null }).leftOut).toBe(0)
+    expect(farBelow([{ ...cheap, size: 'family size' }], baseline).leftOut).toBe(0)
   })
 })
 

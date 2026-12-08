@@ -1,7 +1,15 @@
 // Money for hunts (finance lane): minor units, pack sizes, landed cost, unit prices, savings and
 // the ranking of offers. Pure functions, no ctx, no AI. Money is whole minor units plus a
 // currency (data rule 6); only unit prices, which are for comparing, carry decimals.
-import type { Baseline, Money, Offer, OfferKind, Quality, UnitPrice } from '../contract.ts'
+import type {
+  Baseline,
+  Condition,
+  Money,
+  Offer,
+  OfferKind,
+  Quality,
+  UnitPrice,
+} from '../contract.ts'
 import type { OfferDraft } from './types.ts'
 
 /** A pack size in a standard unit: grams, millilitres or a count. */
@@ -233,7 +241,10 @@ export const deliveryFor = (
   }
 }
 
-/** An offer's fields that the stack, the profile and the page check fill (#1165, #1187). */
+/**
+ * An offer's fields that the stack, the profile and the page check fill (#1165, #1187), and its
+ * condition (#1431).
+ */
 export type OfferExtras = Pick<
   Offer,
   | 'landedKnown'
@@ -244,11 +255,13 @@ export type OfferExtras = Pick<
   | 'yearly'
   | 'checkedAt'
   | 'signedIn'
+  | 'condition'
 >
 
 /**
  * Those fields with nothing worked out yet, as an old offer row reads: its landed price is a total
- * only when its delivery is known and was added to it (landed() leaves out another currency's).
+ * only when its delivery is known and was added to it (landed() leaves out another currency's), and
+ * it is new.
  */
 export const plainExtras = (price: Money, shipping: Money | null): OfferExtras => ({
   landedKnown: shipping !== null && shipping.currency === price.currency,
@@ -259,6 +272,7 @@ export const plainExtras = (price: Money, shipping: Money | null): OfferExtras =
   yearly: null,
   checkedAt: null,
   signedIn: false,
+  condition: 'new',
 })
 
 const PER: Readonly<Record<Size['unit'], UnitPrice['per']>> = {
@@ -399,6 +413,7 @@ export const rankOffers = (
       yearly: yearlyOf(baseline, end, d.size, everyDays),
       checkedAt: d.checkedAt ?? null,
       signedIn: d.signedIn ?? false,
+      condition: d.condition ?? 'new',
     }
   })
 
@@ -409,11 +424,13 @@ export const rankOffers = (
       return o.landed.currency === base.currency ? 1 : 2
     }
     return knownFirst(
-      offers.sort(
-        (a, b) =>
-          group(a) - group(b) ||
-          (a.savingsPct !== null && b.savingsPct !== null ? b.savingsPct - a.savingsPct : 0) ||
-          byQuality(a, b),
+      newFirst(
+        offers.sort(
+          (a, b) =>
+            group(a) - group(b) ||
+            (a.savingsPct !== null && b.savingsPct !== null ? b.savingsPct - a.savingsPct : 0) ||
+            byQuality(a, b),
+        ),
       ),
     )
   }
@@ -430,11 +447,13 @@ export const rankOffers = (
   for (const [k, n] of tally) if (lead === null || n > (tally.get(lead) ?? 0)) lead = k
   const priced = (o: Offer): boolean => lead !== null && keyOf(o) === lead
   return knownFirst(
-    offers.sort(
-      (a, b) =>
-        Number(priced(b)) - Number(priced(a)) ||
-        (priced(a) && priced(b) ? (a.unitPrice?.minor ?? 0) - (b.unitPrice?.minor ?? 0) : 0) ||
-        byQuality(a, b),
+    newFirst(
+      offers.sort(
+        (a, b) =>
+          Number(priced(b)) - Number(priced(a)) ||
+          (priced(a) && priced(b) ? (a.unitPrice?.minor ?? 0) - (b.unitPrice?.minor ?? 0) : 0) ||
+          byQuality(a, b),
+      ),
     ),
   )
 }
@@ -476,8 +495,46 @@ const knownFirst = (ranked: Offer[]): Offer[] => {
 }
 
 /**
+ * How much cheaper than a new offer a second-hand one must be to lead (#1431), like for like, and
+ * at least how much it must save against what the owner pays: open box 5%, refurbished 10%, used
+ * 15%. A second-hand find leads only when it clearly beats new.
+ */
+export const CONDITION_MARGIN: Readonly<Record<Condition, number>> = {
+  new: 0,
+  open_box: 0.05,
+  refurbished: 0.1,
+  used: 0.15,
+}
+
+/**
+ * The ranking with one more guard (#1431), shaped like knownFirst(): a second-hand offer never
+ * ranks above a new one it doesn't beat by more than its margin (CONDITION_MARGIN), like for like.
+ * Each such offer moves to just after the last new one it doesn't clearly beat; the rest keep their
+ * order, so a ranking of new offers is as it was.
+ */
+const newFirst = (ranked: Offer[]): Offer[] => {
+  const out = [...ranked]
+  for (let i = out.length - 1; i >= 0; i--) {
+    const o = out[i]
+    if (o === undefined || o.condition === 'new') continue
+    const margin = CONDITION_MARGIN[o.condition]
+    const mine = yardstick(o)
+    let to = i
+    for (let j = i + 1; j < out.length; j++) {
+      const k = out[j]
+      if (k?.condition !== 'new') continue
+      const theirs = yardstick(k)
+      if (theirs.key === mine.key && mine.value >= theirs.value * (1 - margin)) to = j
+    }
+    if (to > i) out.splice(to, 0, ...out.splice(i, 1))
+  }
+  return out
+}
+
+/**
  * The best offer that saves at least minPct, or null: the first, in rank order, that saves
- * something, skipping an unsure match unless the hunt is at least 70% sure of it.
+ * something, skipping an unsure match unless the hunt is at least 70% sure of it, and a
+ * second-hand one that saves less than its margin (#1431).
  */
 export const bestOffer = (offers: readonly Offer[], minPct = 0): Offer | null =>
   offers.find(
@@ -485,8 +542,65 @@ export const bestOffer = (offers: readonly Offer[], minPct = 0): Offer | null =>
       o.savingsPct !== null &&
       o.savingsPct > 0 &&
       o.savingsPct >= minPct &&
+      o.savingsPct >= CONDITION_MARGIN[o.condition] * 100 &&
       (o.quality !== 'unsure' || o.confidence >= 70),
   ) ?? null
+
+/** Under this share of what like new finds cost, an unconfirmed new find is too good to be true. */
+export const FAR_BELOW = 0.5
+
+/**
+ * What `other` costs for `find`'s pack, in minor units: per like unit when both sizes read in one
+ * unit, else pack for pack when both sizes are missing or read the same, as savings() compares;
+ * null when they don't compare.
+ */
+const forPackOf = (
+  find: { price: Money; size: string | null },
+  other: { price: Money; size: string | null },
+): number | null => {
+  if (other.price.currency !== find.price.currency || other.price.minor <= 0) return null
+  const mine = parseSize(find.size)
+  const theirs = parseSize(other.size)
+  if (mine !== null && theirs !== null) {
+    return mine.unit === theirs.unit ? (other.price.minor / theirs.amount) * mine.amount : null
+  }
+  const comparable = (find.size === null && other.size === null) || sameText(find.size, other.size)
+  return comparable ? other.price.minor : null
+}
+
+const median = (xs: readonly number[]): number => {
+  const s = [...xs].sort((a, b) => a - b)
+  const mid = Math.floor(s.length / 2)
+  return s.length % 2 === 1 ? (s[mid] ?? 0) : ((s[mid - 1] ?? 0) + (s[mid] ?? 0)) / 2
+}
+
+/**
+ * The finds without the ones too good to be true (#1431): a new find of the very product (same or
+ * coupon) that no page confirmed is left out when its listed price is under FAR_BELOW of the
+ * median of the other new same-product finds that compare with it (per like unit, else pack for
+ * pack), when two or more do; with fewer, under FAR_BELOW of what the owner pays, by the same
+ * rules, when that is known. A find its own page confirmed always stays, and so does a
+ * second-hand one (its margin guards it). Answers the finds kept and how many were left out.
+ */
+export const farBelow = (
+  finds: readonly OfferDraft[],
+  baseline: Baseline,
+): { finds: OfferDraft[]; leftOut: number } => {
+  const newSame = (d: OfferDraft): boolean =>
+    SAME_PRODUCT.has(d.kind) && (d.condition ?? 'new') === 'new'
+  const kept = finds.filter((d) => {
+    if (!newSame(d) || d.checkedAt != null) return true
+    const others = finds.flatMap((o) => {
+      const v = o === d || !newSame(o) ? null : forPackOf(d, o)
+      return v === null ? [] : [v]
+    })
+    const paid =
+      baseline.price === null ? null : forPackOf(d, { price: baseline.price, size: baseline.size })
+    const yardstick = others.length >= 2 ? median(others) : paid
+    return yardstick === null || d.price.minor >= FAR_BELOW * yardstick
+  })
+  return { finds: kept, leftOut: finds.length - kept.length }
+}
 
 /**
  * The find a hunt's answer leads with (#1170, #1171): the best that beats what the owner pays;

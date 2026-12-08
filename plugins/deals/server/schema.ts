@@ -136,6 +136,11 @@ export const hunts = sqliteTable(
     couponsSearched: integer('coupons_searched', { mode: 'boolean' }).notNull().default(false),
     pagesChecked: integer('pages_checked').notNull().default(0),
     /**
+     * How many finds it left out as too good to be true (#1431): priced far below the rest and
+     * not confirmed on their own page. 0 for a hunt saved before it.
+     */
+    leftOut: integer('left_out').notNull().default(0),
+    /**
      * The owner's own Amazon page (#1163): read, unread (Amazon refused: off, signed out, no
      * browser) or none (nothing to read, or a hunt they did not ask for).
      */
@@ -260,6 +265,8 @@ export const offers = sqliteTable(
     landedMinor: integer('landed_minor'),
     size: text('size'),
     quality: text('quality').notNull(),
+    /** new, open_box, refurbished or used (#1431); an offer saved before it reads as new. */
+    condition: text('condition').notNull().default('new'),
     why: text('why').notNull(),
     confidence: integer('confidence').notNull(),
     /** Its place in the hunt's ranking, 0 best. */

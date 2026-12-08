@@ -30,11 +30,15 @@ describe('hunt ceilings', () => {
     expect(await huntCeilingUsd(ai, 'deep', true)).toBeGreaterThan(quick)
   })
 
-  it('leaves room in the default day for three quick hunts, or a quick one and a deep one (#1167)', async () => {
+  it('leaves room in the default day for three quick hunts, or one deep one that searches everywhere (#1167, #1431)', async () => {
     const quick = await huntCeilingUsd(ai, 'quick', true)
+    const deep = await huntCeilingUsd(ai, 'deep', true)
     expect((await budgetOf(usage(), ai)).quickHuntsLeft).toBe(3)
-    const both = quick + (await huntCeilingUsd(ai, 'deep', true))
-    expect(fits(usage(), both, { sweep: false })).toEqual({ ok: true })
+    expect(fits(usage(), 3 * quick, { sweep: false })).toEqual({ ok: true })
+    // A deep hunt reserves most of the portal's $0.50 day, so a quick one no longer fits beside it.
+    expect(deep).toBeLessThan(0.5)
+    expect(fits(usage(), deep, { sweep: false })).toEqual({ ok: true })
+    expect(fits(usage(), quick + deep, { sweep: false }).ok).toBe(false)
     // The sweep's quick hunt fits in the half of the portal's day it may use.
     expect(fits(usage(), quick, { sweep: true })).toEqual({ ok: true })
   })
@@ -81,6 +85,7 @@ describe('hunt ceilings', () => {
     }))
     const offer = (i: number) => ({
       kind: 'same',
+      condition: 'new',
       title: 'T'.repeat(300),
       store: 'S'.repeat(80),
       url: sources[i]?.url ?? null,

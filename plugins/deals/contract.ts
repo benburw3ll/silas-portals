@@ -20,10 +20,12 @@ export const Money = z.object({
 export type Money = z.infer<typeof Money>
 
 /**
- * How hard a hunt looks (#1167). quick, the default: other stores and coupons (and generics unless
- * the owner wants the exact brand), then the top three finds' own pages opened to confirm them.
- * deep: bigger packs too, and more searches in every angle. The names are public; server/plan.ts
- * holds what each runs.
+ * How hard a hunt looks (#1167, #1431). quick, the default: other stores and coupons (and generics
+ * unless the owner wants the exact brand), then the top three finds' own pages opened to confirm
+ * them. deep ("Search hard") looks everywhere and takes a few minutes: bigger packs, used listings,
+ * refurbished and open-box stock, outlets, liquidation and small shops too, more searches in every
+ * angle, and the top six finds' pages opened. The names are public; server/plan.ts holds what each
+ * runs.
  */
 export const DEPTHS = ['quick', 'deep'] as const
 export const Depth = z.enum(DEPTHS)
@@ -51,6 +53,15 @@ export type OfferKind = z.infer<typeof OfferKind>
 export const QUALITIES = ['same', 'equal', 'comparable', 'unsure'] as const
 export const Quality = z.enum(QUALITIES)
 export type Quality = z.infer<typeof Quality>
+
+/**
+ * The state an offer is sold in (#1431): new, open box (returned or ex-display, unused or barely
+ * used), refurbished (restored and checked, by the maker, the store or a third party) or used.
+ * A second-hand find leads only when it beats new by its margin (server/money.ts).
+ */
+export const CONDITIONS = ['new', 'open_box', 'refurbished', 'used'] as const
+export const Condition = z.enum(CONDITIONS)
+export type Condition = z.infer<typeof Condition>
 
 /** The price of one standard unit, for comparing packs: per 100 g, per 100 ml or each. */
 export const UnitPrice = z.object({
@@ -170,6 +181,9 @@ export const Offer = z.object({
     'What switching to it saves in a year at how often the owner buys; null without a cadence or a per-unit comparison.',
   ),
   quality: Quality,
+  condition: Condition.describe(
+    'new, open_box, refurbished or used: say a second-hand condition whenever you name the find.',
+  ),
   why: z.string().describe('Why it is as good, and what to check before buying.'),
   confidence: z.int().min(0).max(100).describe('How sure the hunt is of the price and match.'),
   checkedAt: z.iso
@@ -233,14 +247,15 @@ export type Timing = z.infer<typeof Timing>
 /**
  * The lines of a hunt's answer (#1171), each built by code from the stored offers; only `why` is
  * the model's one sentence. The message and the body's hunt card show the same lines, in order:
- * - winner: the best find, its store, price and price per unit;
+ * - winner: the best find, its store, price and price per unit, and its condition when second-hand;
  * - total: its real total, or that delivery and fees are unknown;
  * - stack: its discounts in one line, with what comes back later (#1187);
  * - compare: against what the owner pays, per unit and per year;
+ * - bestNew: the best new price, when the winner is second-hand (#1431);
  * - timing: buy now, fine or wait, with its fact (#1168);
  * - cart: what else the owner buys there that would clear a free-delivery minimum (#1170);
  * - checked: what the hunt checked ("prices checked 10:07 pm, coupons searched, your Amazon price read");
- * - why: one sentence of why, to the owner as "you";
+ * - why: the winner's own why, to the owner as "you" (the summary's first sentence when nothing won);
  * - beaten: the owner's own later find that beat it (#1169).
  * A line with nothing to say is left out, never written as "unknown".
  */
@@ -249,6 +264,7 @@ export const ANSWER_LINES = [
   'total',
   'stack',
   'compare',
+  'bestNew',
   'timing',
   'cart',
   'checked',
@@ -307,6 +323,12 @@ export type Beaten = z.infer<typeof Beaten>
 export const HuntChecks = z.object({
   coupons: z.boolean().describe('Whether it searched for coupons, codes, rebates and cashback.'),
   pages: z.int().min(0).describe("How many finds' own pages it opened to confirm them."),
+  leftOut: z
+    .int()
+    .min(0)
+    .describe(
+      'How many finds it left out as too good to be true: priced far below the rest and not confirmed on their own page.',
+    ),
   amazon: z
     .enum(['read', 'unread', 'none'])
     .describe(
@@ -449,7 +471,7 @@ export const find = defineAction({
   name: 'deals.find',
   label: 'Find it cheaper',
   description:
-    "Starts a hunt for a product for less. quick, the default, searches other stores and coupons (codes, clip coupons, rebates, cashback, subscribe discounts) and, unless told not to, generic versions that hold up, then opens the top three finds' own pages to confirm price, size and stock. deep also searches bigger packs and runs more searches in every angle, which costs more. For something the owner buys on Amazon, a hunt they ask for also reads their own signed-in Amazon price, coupon and Subscribe & Save first. It already knows what the owner pays and how often for what they buy, the stores and memberships in their shopping profile, and their earlier finds: pass what they pay now only when they say it. It only queues the hunt; the answer comes by message within a few minutes and in deals.results. Use it whenever the owner asks where something is cheapest, to find it cheaper, for a better deal, a coupon or a generic version. Say only what the chosen depth runs.",
+    "Starts a hunt for a product for less. quick, the default, searches other stores and coupons (codes, clip coupons, rebates, cashback, subscribe discounts) and, unless told not to, generic versions that hold up, then opens the top three finds' own pages to confirm price, size and stock. deep searches everywhere, takes a few minutes and costs more: bigger packs, used listings on marketplaces, refurbished and open-box stock, outlets, liquidation and small shops, four searches in every angle, and the top six finds' own pages opened; a second-hand find leads only when it clearly beats new. Use deep when the owner asks to search hard, deeper or everywhere, or for used, refurbished, open-box or outlet finds. For something the owner buys on Amazon, a hunt they ask for also reads their own signed-in Amazon price, coupon and Subscribe & Save first. It already knows what the owner pays and how often for what they buy, the stores and memberships in their shopping profile, and their earlier finds: pass what they pay now only when they say it. It only queues the hunt; the answer comes by message within a few minutes and in deals.results. Use it whenever the owner asks where something is cheapest, to find it cheaper, for a better deal, a coupon or a generic version. Say only what the chosen depth runs.",
   outside: true,
   input: z.object({
     query: z
@@ -461,7 +483,7 @@ export const find = defineAction({
       ),
     ...paidFields,
     depth: Depth.default('quick').describe(
-      'quick for every ordinary ask: stores, coupons and the top prices confirmed. deep only when the owner asks to search hard or deeper: bigger packs and more searches, which costs more.',
+      'quick for every ordinary ask: stores, coupons and the top prices confirmed. deep only when the owner asks to search hard, deeper or everywhere, or for used, refurbished, open-box or outlet finds: it searches everywhere (bigger packs, used listings, refurbished and open-box stock, outlets, liquidation and small shops), takes a few minutes and costs more.',
     ),
     generics: z
       .boolean()

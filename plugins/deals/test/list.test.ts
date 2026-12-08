@@ -124,7 +124,7 @@ async function seed() {
       searches: 1,
       costUsd: 0,
       offers: [found],
-      checks: { coupons: true, pages: 0, amazon: 'none' },
+      checks: { coupons: true, pages: 0, leftOut: 0, amazon: 'none' },
     },
     ctx,
   )

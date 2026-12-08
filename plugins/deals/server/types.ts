@@ -1,5 +1,13 @@
 // The shapes the server's modules hand each other. The public shapes are in ../contract.ts.
-import type { Depth, Discount, Money, OfferKind, Quality, ShopStore } from '../contract.ts'
+import type {
+  Condition,
+  Depth,
+  Discount,
+  Money,
+  OfferKind,
+  Quality,
+  ShopStore,
+} from '../contract.ts'
 
 /** What hunt.ts is asked to find. */
 export interface HuntRequest {
@@ -62,6 +70,11 @@ export interface OfferDraft {
   quality: Quality
   why: string
   confidence: number
+  /**
+   * New, open box, refurbished or used (#1431), as the structuring call or the find's own page
+   * said; out for new, as the owner's signed-in Amazon drafts and old stored drafts are.
+   */
+  condition?: Condition
   /** When the store's own page confirmed the price, size and stock (#1167); else null or out. */
   checkedAt?: string | null
   /** How far the order is under the store's free-delivery minimum (#1165); else null or out. */
@@ -84,8 +97,11 @@ export interface HuntOutcome {
   product: { name: string; brand: string | null; size: string | null } | null
   searches: number
   costUsd: number
-  /** What really ran: whether the coupons angle searched, and how many pages the check opened. */
-  checks: { coupons: boolean; pages: number }
+  /**
+   * What really ran: whether the coupons angle searched, how many pages the check opened, and how
+   * many finds it left out as priced far below the rest and not confirmed (#1431; out for none).
+   */
+  checks: { coupons: boolean; pages: number; leftOut?: number }
 }
 
 /** One line read off a receipt. */
