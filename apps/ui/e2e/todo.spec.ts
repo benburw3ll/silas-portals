@@ -79,10 +79,14 @@ test('Stop here keeps the task; one moved to the Backlog starts from there', asy
   await expect(timer.getByRole('timer')).toHaveText(/^(10:00|09:[0-5]\d)$/)
   await expect(timer).toContainText('Home')
 
-  // Stopping is no failure: the strip says so, and the task stays on the list.
+  // Stopping is no failure: the strip says so, the task stays on the list, and the strip offers
+  // it as the next pick with its own Start (#1437); nothing starts without a press.
   await timer.getByRole('button', { name: 'Stop here' }).click()
   await expect(timer.getByRole('timer')).toHaveCount(0)
-  await expect(timer.getByRole('status')).toHaveText('Timer stopped. It stays on the list.')
+  await expect(timer.getByRole('status')).toHaveText(
+    'Timer stopped. It stays on the list. Next: fold the laundry',
+  )
+  await expect(timer.getByRole('button', { name: /^Start fold the laundry/ })).toBeVisible()
   await expect(row).toBeVisible()
 
   // The same title again adds nothing, and says so.
