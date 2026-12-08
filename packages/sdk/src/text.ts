@@ -1,5 +1,6 @@
 // The SDK's text and number helpers, exported from the index: `squash` (whitespace to one space),
-// `oneLine` (squashed, and cut with "…") and `clamp` (a number kept in a range). Portals and core
+// `oneLine` (squashed, and cut with "…"), `clamp` (a number kept in a range) and `dayWords` (a day
+// key as "yesterday" or "Mon, Dec 1"). Portals and core
 // import these instead of writing their own: `pnpm check` refuses a plugin file that defines one
 // of the three names (scripts/lib/check-shared-helpers.ts). Nothing is imported here, so a widget
 // can use them as well as a server.
@@ -34,4 +35,29 @@ export function oneLine(text: string, max: number): string {
  */
 export function clamp(n: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, n))
+}
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/** A day key ("2026-12-01") as a calendar date at midnight UTC, so no time zone moves it. */
+const calendarDate = (day: string): Date => {
+  const [y = 0, m = 1, d = 1] = day.split('-').map(Number)
+  return new Date(Date.UTC(y, m - 1, d))
+}
+
+/**
+ * A day key ("2026-12-01") in the words a person reads (#1442): "yesterday" when it is the day
+ * before `today`, else "Mon, Dec 1". `today` is the owner's day (`ctx.dayOf()`); left out, the
+ * words never say "yesterday", for a line kept past its day. The date is read as a calendar date,
+ * never through a time zone.
+ */
+export function dayWords(day: string, today?: string): string {
+  const at = calendarDate(day)
+  if (today !== undefined && calendarDate(today).getTime() - at.getTime() === 86_400_000) {
+    return 'yesterday'
+  }
+  const weekday = WEEKDAYS[at.getUTCDay()] ?? ''
+  const month = MONTHS[at.getUTCMonth()] ?? ''
+  return `${weekday}, ${month} ${String(at.getUTCDate())}`
 }

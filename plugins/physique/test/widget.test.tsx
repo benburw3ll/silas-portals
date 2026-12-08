@@ -6,7 +6,7 @@ import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
 import { WidgetPageContext } from '@silas/ui'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
 import {
   addCheckin,
@@ -17,15 +17,30 @@ import {
   judge,
   photo,
   setPhotoSide,
-  type Dashboard,
+  Dashboard,
 } from '../contract.ts'
-import Widget, { APPEARANCE_OFF_LINE, focusFor, historyTitle, scoreTone } from '../ui/index.tsx'
+import Widget, {
+  APPEARANCE_OFF_LINE,
+  checkinAge,
+  compactLine,
+  focusFor,
+  historyTitle,
+  scoreTone,
+  todayIn,
+} from '../ui/index.tsx'
 
 let client: CoreClient | undefined
+// A fake clock two days after the last check-in (Sun, Mar 1), so it reads by its weekday (#1442).
+const TODAY = new Date('2026-03-03T12:00:00.000Z')
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(TODAY)
+})
 afterEach(() => {
   cleanup()
   client?.close()
   vi.unstubAllGlobals()
+  vi.useRealTimers()
 })
 
 const ID = 'a'.repeat(64)
@@ -656,5 +671,31 @@ describe('before and after', () => {
     }))
     show(mock)
     await screen.findByText('Before and after: comes with a check-in from about 4 weeks before.')
+  })
+})
+
+describe('how old a check-in is (#1442)', () => {
+  it('keeps the weekday within six days, and says its age past that', () => {
+    const today = todayIn('UTC')
+    expect(today).toBe('2026-03-03')
+    // Three days old keeps its weekday; five weeks old says so, in the line and the compact line.
+    expect(checkinAge('2026-02-28', today)).toBe('Saturday')
+    expect(checkinAge('2026-02-23', today)).toBe('8 days ago')
+    expect(checkinAge('2026-01-27', today)).toBe('5 weeks ago')
+    const old = judged()
+    const [last] = old.checkins
+    if (last === undefined) throw new Error('the fixture has a check-in')
+    const line = compactLine(
+      Dashboard.parse({ ...old, checkins: [{ ...last, date: '2026-01-27' }] }),
+      false,
+      false,
+      today,
+    )
+    // The age changes the words only: the tone is still the score's.
+    expect(line).toEqual({
+      value: '7.8',
+      state: 'Check-in #14 · 5 weeks ago',
+      tone: scoreTone(7.8),
+    })
   })
 })

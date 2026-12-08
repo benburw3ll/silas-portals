@@ -37,7 +37,7 @@ One line, 40 px tall, the full widget's width: a tone dot for the portal's state
 | Ring      | battery, as "82%"                             | the latest event and its time, or "Quiet"         |
 | Meals     | kilocalories logged, as "1,510"               | "3 of 4 meals" and the plan day                   |
 | Weight    | today's weight, as "181.6 lb" (plain: health) | the 7-day change, or "last weighed Tue"           |
-| WHOOP     | recovery, as "78%"                            | strain and sleep, as "12.4 · 7h 42m"              |
+| WHOOP     | recovery, as "78%"                            | "Strain 12.4 · Sleep 7h 42m"                      |
 | Physique  | the latest score, as "7.8"                    | "Check-in #14" and its day                        |
 | Quit That | the longest streak, as "28 days"              | the first habit's amount today                    |
 | Usage     | the 5-hour window left, as "34%"              | "Resets 10:15 PM"                                 |

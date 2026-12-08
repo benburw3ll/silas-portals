@@ -165,7 +165,7 @@ describe('physique.progress', () => {
     await s.call('physique.readProgress')
     const { ctx } = s.make()
     expect(await s.plugin.knows?.dailyLine('2026-02-09', ctx)).toMatch(/^Overall 6/)
-    expect(await s.plugin.knows?.dailyLine('2026-02-08', ctx)).toBe('Last check-in on 2026-02-05.')
+    expect(await s.plugin.knows?.dailyLine('2026-02-08', ctx)).toBe('Last check-in on Thu, Feb 5.')
   })
 })
 

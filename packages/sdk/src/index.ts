@@ -333,7 +333,7 @@ export {
   type PortalStatus,
   type PortalStatusHook,
 } from './status.ts'
-export { clamp, oneLine, squash } from './text.ts'
+export { clamp, dayWords, oneLine, squash } from './text.ts'
 export {
   checkTimelineAt,
   checkTimelineDay,

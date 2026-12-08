@@ -11,8 +11,8 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
-import { connect, dashboard, refresh, updated, type Dashboard, type Data } from '../contract.ts'
-import Widget, { hoursText, recoveryTone, ROOMY, WIDTH } from '../ui/index.tsx'
+import { connect, Dashboard, dashboard, refresh, updated, type Data } from '../contract.ts'
+import Widget, { compactLine, hoursText, recoveryTone, ROOMY, WIDTH } from '../ui/index.tsx'
 import { normalized } from './golden/normalized.ts'
 
 let client: CoreClient | undefined
@@ -281,6 +281,11 @@ describe('the WHOOP widget', () => {
 })
 
 describe('helpers', () => {
+  it('names strain and sleep in the compact line (#1442)', () => {
+    const line = compactLine(Dashboard.parse(view({ snapshot: design() })), false)
+    expect(line).toEqual({ value: '78%', state: 'Strain 12.4 · Sleep 7h 42m', tone: 'good' })
+  })
+
   it.each([
     [7.7, '7h 42m'],
     [7.12, '7h 07m'],

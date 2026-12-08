@@ -88,14 +88,39 @@ export function weekday(date: string): string {
 export const kindLabel = (kind: Checkin['kind'] | undefined) =>
   kind === 'candid' ? 'Candid' : 'Check-in'
 
-/** "Check-in #14 · Sunday" (or "Candid #15 · Tuesday"): the entry's number from one and its day. */
-const checkinName = (c: Checkin) =>
-  `${kindLabel(c.kind)} #${String(c.index + 1)} · ${weekday(c.date)}`
+/** Today's day key on the owner's clock, as the check-ins' dates are the owner's. */
+export function todayIn(timeZone: string | undefined, now = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone }).format(now)
+}
+
+/**
+ * How old a check-in is, in words (#1442): its weekday within the last 6 days ("Sunday"); past
+ * that its age, "8 days ago" under two weeks, then whole weeks ("5 weeks ago"), so an old one
+ * never reads as last Sunday's. With no today, the weekday. Words only: no tone, nothing sent.
+ */
+export function checkinAge(date: string, today?: string): string {
+  const days =
+    today === undefined
+      ? Number.NaN
+      : Math.round(
+          (Date.parse(`${today}T12:00:00Z`) - Date.parse(`${date}T12:00:00Z`)) / 86_400_000,
+        )
+  if (!(days >= 7)) return weekday(date)
+  if (days < 14) return `${String(days)} days ago`
+  return `${String(Math.floor(days / 7))} weeks ago`
+}
+
+/**
+ * "Check-in #14 · Sunday" (or "Candid #15 · Tuesday", "Check-in #9 · 5 weeks ago"): the entry's
+ * number from one and how old it is.
+ */
+const checkinName = (c: Checkin, today?: string) =>
+  `${kindLabel(c.kind)} #${String(c.index + 1)} · ${checkinAge(c.date, today)}`
 
 /** The status line under the title: the shown check-in, and whether it waits for scores. */
-export function statusLine(c: Checkin | undefined): string {
+export function statusLine(c: Checkin | undefined, today?: string): string {
   if (c === undefined) return 'No check-ins yet'
-  return `${checkinName(c)}${c.scores === null ? ' · scores pending' : ''}`
+  return `${checkinName(c, today)}${c.scores === null ? ' · scores pending' : ''}`
 }
 
 /** The compact line (#295): the latest Overall score and the latest check-in's name. */
@@ -103,6 +128,7 @@ export function compactLine(
   data: Data | undefined,
   failed: boolean,
   offline: boolean,
+  today?: string,
 ): CompactLine {
   if (offline) {
     return { value: '--', state: COMPACT_STATE_TEXT.offline, tone: COMPACT_STATE_TONE.offline }
@@ -118,8 +144,8 @@ export function compactLine(
   }
   const overall = latest.scores?.Overall
   return overall === undefined
-    ? { value: '--', state: `${checkinName(latest)} · scores pending`, tone: 'neutral' }
-    : { value: score(overall), state: checkinName(latest), tone: scoreTone(overall) }
+    ? { value: '--', state: `${checkinName(latest, today)} · scores pending`, tone: 'neutral' }
+    : { value: score(overall), state: checkinName(latest, today), tone: scoreTone(overall) }
 }
 
 export default function Widget() {
@@ -135,14 +161,16 @@ export default function Widget() {
   // On the portal's page the body takes the page's width, and lays out wide when it has the room.
   const { page } = useWidgetPage()
   const [box, watch] = useBox(WIDE_FROM)
+  // The owner's day, so an old check-in says how old it is (#1442).
+  const today = todayIn(useOwner()?.timeZone)
   return (
     <WidgetFrame
       family="glass"
       title="Physique"
       width={WIDTH}
       page={page ? 'wide' : undefined}
-      compact={compactLine(data, query.error !== null, offline)}
-      subtitle={data === undefined ? 'Loading…' : statusLine(current)}
+      compact={compactLine(data, query.error !== null, offline, today)}
+      subtitle={data === undefined ? 'Loading…' : statusLine(current, today)}
       actions={
         <StaleBadge
           updatedAt={data === undefined ? null : new Date(query.dataUpdatedAt)}

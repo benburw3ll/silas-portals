@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { LinePayload, MAX_GLANCE_TEXT_CHARS } from './glance.ts'
 import { exportPathSegments } from './exports.ts'
-import { clamp, oneLine, squash } from './index.ts'
+import { clamp, dayWords, oneLine, squash } from './index.ts'
 import { cleanStatus, MAX_STATUS_TEXT_CHARS } from './status.ts'
 
 /** A high surrogate with no low one after it: half an emoji, which shows as a broken glyph. */
@@ -56,6 +56,16 @@ describe('clamp', () => {
   it('leaves NaN as NaN, and gives `hi` for a range given backwards', () => {
     expect(clamp(Number.NaN, 0, 255)).toBeNaN()
     expect(clamp(5, 10, 1)).toBe(1)
+  })
+})
+
+describe('dayWords', () => {
+  it('says yesterday for the day before today, else the weekday and the date (#1442)', () => {
+    expect(dayWords('2026-11-30', '2026-12-01')).toBe('yesterday')
+    expect(dayWords('2026-12-01', '2026-12-03')).toBe('Tue, Dec 1')
+    expect(dayWords('2025-12-31', '2026-01-01')).toBe('yesterday')
+    // With no today, a kept line never says yesterday.
+    expect(dayWords('2026-11-30')).toBe('Mon, Nov 30')
   })
 })
 
