@@ -184,12 +184,19 @@ function lightOf(id: string, l: BridgeLight): Light {
 }
 
 /** The dashboard with each light's `heldBy` (#1257): `game` while an active lock holds it. */
-export function withHeld(d: Dashboard, held: ReadonlySet<string>): Dashboard {
+export function withHeld(
+  d: Dashboard,
+  held: ReadonlySet<string>,
+  signalled: ReadonlySet<string> = new Set(),
+): Dashboard {
   return {
     ...d,
     rooms: d.rooms.map((r) => ({
       ...r,
-      lights: r.lights.map((l): Light => ({ ...l, heldBy: held.has(l.id) ? 'game' : null })),
+      lights: r.lights.map((l): Light => ({
+        ...l,
+        heldBy: held.has(l.id) ? 'game' : signalled.has(l.id) ? 'signal' : null,
+      })),
     })),
   }
 }
@@ -255,6 +262,7 @@ export function dashboardOf(input: DashboardInput): Dashboard {
     updatedAt: input.updatedAt,
     effects: [...(input.effects ?? [])],
     restorable: 0,
+    signals: [],
   }
 }
 

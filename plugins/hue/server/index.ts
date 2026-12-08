@@ -33,6 +33,7 @@ import {
   apply,
   applyTheme,
   buttonPressed,
+  clearSignal,
   cue,
   dashboard,
   deleteTheme,
@@ -48,6 +49,8 @@ import {
   saveTheme,
   sensors,
   set,
+  signal,
+  signalCleared,
   startEffect,
   status,
   stopEffect,
@@ -90,6 +93,7 @@ import {
 import { miredsFor, xyFor } from './paint.ts'
 import { allOff, holds, onSince, type SnapLight } from './schema.ts'
 import { LIGHT_ID, lightPut, roomLightIds, sendPaced, type Put } from './send.ts'
+import { createSignals } from './signal.ts'
 import { createThemes, themePuts } from './themes.ts'
 
 /** A sensor's bridge id, as the v1 API numbers them. */
@@ -203,6 +207,7 @@ export function huePlugin(opts: HueOptions = {}) {
 
   const bridgeFor = (ctx: PluginContext) => openBridge(ctx, fetchFn)
   const roomLocks = createLocks(bridgeFor)
+  const lightSignals = createSignals({ bridgeFor, locks: roomLocks })
   const themes = createThemes()
   const animations = createEffects({ bridgeFor, locks: roomLocks, sleep, findTheme: themes.find })
 
@@ -228,7 +233,7 @@ export function huePlugin(opts: HueOptions = {}) {
     if (now - sensorsReadAt > SENSOR_GAP_MS) sensorsSeen.clear()
     sensorsReadAt = now
     let motions = 0
-    let presses = 0
+    const pressed: string[] = []
     for (const [id, sensor] of Object.entries(list)) {
       if (!SENSOR_ID.test(id) || sensorKind(sensor.type) === null) continue
       const { seen, event } = sensorStep(sensor.type, sensorsSeen.get(id), sensor.state)
@@ -238,13 +243,27 @@ export function huePlugin(opts: HueOptions = {}) {
         motions++
       } else if (event?.kind === 'button') {
         ctx.emit(buttonPressed, { sensorId: id, button: event.button, at: event.at })
-        presses++
+        pressed.push(id)
       } else if (event?.kind === 'unknownCode' && !unknownCodes.has(id)) {
         unknownCodes.add(id)
         ctx.log.warn({ sensor: id }, 'a button sent a code the portal does not know')
       }
     }
-    if (motions + presses > 0) ctx.log.info({ motions, presses }, 'sensors seen')
+    if (motions + pressed.length > 0) {
+      ctx.log.info({ motions, presses: pressed.length }, 'sensors seen')
+    }
+    // A press of a dimmer in a signal's room clears it (#1259); the next poll shows the change.
+    if (pressed.length > 0) {
+      try {
+        await lightSignals.pressed(ctx, pressed)
+      } catch (err) {
+        if (!(err instanceof ActionError)) throw err
+        ctx.log.warn(
+          { error: err.code },
+          'a press did not clear its signal: the bridge did not answer',
+        )
+      }
+    }
   }
 
   /** The scene list, with each room scene's light states for its swatches; cached. */
@@ -409,6 +428,11 @@ export function huePlugin(opts: HueOptions = {}) {
         readAt = ctx.now().getTime()
         ;[g, lights] = await Promise.all([bridge.groups(), bridge.lights()])
       }
+      // Signals (#1259), one level below: cleared ones put back, waiting ones shown once free.
+      if (await lightSignals.step(ctx, bridge, lights)) {
+        readAt = ctx.now().getTime()
+        ;[g, lights] = await Promise.all([bridge.groups(), bridge.lights()])
+      }
       groups = g
       animations.observe(lights, readAt)
       const sceneList = await readScenes(ctx, bridge, opts.scenes === true)
@@ -443,8 +467,9 @@ export function huePlugin(opts: HueOptions = {}) {
       next.effects = await animations.running(ctx)
       lastFailure = err.code
     }
-    // Which lights the game holds now (#1257), true to the locks at this read.
-    next = withHeld(next, await roomLocks.heldLights(ctx))
+    // Which lights the game holds now (#1257) and which a signal shows on (#1259), true to the
+    // rows at this read, and the signals.
+    next = await withHolds(ctx, next)
     next.restorable = await restorableCount(ctx)
     last = next
     const json = JSON.stringify({ ...next, updatedAt: null })
@@ -489,10 +514,16 @@ export function huePlugin(opts: HueOptions = {}) {
     if (last !== null && last.error === null && updatedAt !== null && updatedAt !== undefined) {
       // Fresh lights, with the locks as they are now: a lock since the read holds its lights.
       if (ctx.now().getTime() - Date.parse(updatedAt) < FRESH_MS) {
-        return withHeld(last, await roomLocks.heldLights(ctx))
+        return await withHolds(ctx, last)
       }
     }
     return await refresh(ctx)
+  }
+
+  /** The dashboard with each light's `heldBy` and the signals, as the rows are now. */
+  async function withHolds(ctx: PluginContext, d: Dashboard): Promise<Dashboard> {
+    const held = withHeld(d, await roomLocks.heldLights(ctx), await lightSignals.showing(ctx))
+    return { ...held, signals: await lightSignals.active(ctx) }
   }
 
   /**
@@ -1040,6 +1071,26 @@ export function huePlugin(opts: HueOptions = {}) {
       }),
       implement(unlock, ({ key }, ctx) => roomLocks.unlock(key, ctx)),
       implement(unlockAll, (_input, ctx) => roomLocks.unlockAll(ctx)),
+
+      // Signals (#1259): signal.ts. An animation over the signal's lights ends first, put back,
+      // so the signal's snapshot is the room's real look.
+      implement(signal, async (input, ctx) => {
+        const bridge = await bridgeFor(ctx)
+        await animations.release(
+          ctx,
+          bridge,
+          input.target.kind === 'room' ? { room: input.target.id } : { lights: [input.target.id] },
+          true,
+        )
+        const out = await lightSignals.signal(input, ctx)
+        await refresh(ctx)
+        return out
+      }),
+      implement(clearSignal, async (input, ctx) => {
+        const out = await lightSignals.clear(input, ctx)
+        if (out.cleared > 0) await refresh(ctx)
+        return out
+      }),
       implement(cue, async ({ room, strength }, ctx) => {
         await animations.release(ctx, await bridgeFor(ctx), { room })
         return await roomLocks.cue(room, strength, ctx)
@@ -1135,7 +1186,7 @@ export function huePlugin(opts: HueOptions = {}) {
         }
       }),
     ],
-    events: [updated, roomSwitched, lockChanged, motion, buttonPressed],
+    events: [updated, roomSwitched, lockChanged, motion, buttonPressed, signalCleared],
     automations,
     // A message with a room or light name, as last read, gets these tools (#140). Of the scene
     // names, only those of two words or more: one-word ones ("Read", "Relax") are common words.

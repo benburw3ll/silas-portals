@@ -83,6 +83,24 @@ export const manifest = defineManifest({
           readBy: [],
         },
         {
+          name: 'hue_signals',
+          kind: 'table',
+          about:
+            "Signals a rule or Silas set: the caller's key, the light or room, its colour and when it clears",
+          granularity: 'latest',
+          class: 'general',
+          readBy: ['hue.dashboard', 'hue.signal', 'hue.clearSignal'],
+        },
+        {
+          name: 'hue_signal_lights',
+          kind: 'table',
+          about:
+            "A signalled light's state from before its signal, and a rule's change kept for when it clears",
+          granularity: 'latest',
+          class: 'general',
+          readBy: ['hue.dashboard'],
+        },
+        {
           name: 'hue_kept_lights',
           kind: 'table',
           about: 'Saved states of lights a restore gave up on, kept for a week',

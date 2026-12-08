@@ -6,6 +6,7 @@
 // hue_themes: the owner's own light themes; hue_effects: running animations (#938).
 // hue_all_off: the lights the all-lights switch turned off, to put back as they were.
 // hue_after_lock: what a rule left for a light a lock holds, given to it when the lock ends (#1257).
+// hue_signals and hue_signal_lights: signals, a light that shows something happened (#1259).
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 export const onSince = sqliteTable('hue_onsince', {
@@ -204,4 +205,44 @@ export const effects = sqliteTable('hue_effects', {
   endsAt: text('ends_at'),
   snapshot: text('snapshot', { mode: 'json' }).$type<Record<string, SnapLight>>().notNull(),
   state: text('state', { mode: 'json' }).$type<EffectState>().notNull(),
+})
+
+/** A signal's colour (#1259): a hue and a saturation, or a white, as the bridge counts them. */
+export type SignalColour = { hue: number; sat: number } | { ct: number }
+
+/**
+ * A signal (#1259, ADR-0068 decision 6): a light or a room that shows a colour until it is
+ * cleared, one row per caller's key. Its lights are in `hue_signal_lights`. Ids, a colour, times
+ * and the caller's key only.
+ */
+export const signals = sqliteTable('hue_signals', {
+  /** The caller's id for this signal; hue.clearSignal ends it. */
+  key: text('key').primaryKey(),
+  targetKind: text('target_kind', { enum: ['light', 'room'] }).notNull(),
+  /** The bridge's id for the light, or for the room or zone. */
+  targetId: text('target_id').notNull(),
+  colour: text('colour', { mode: 'json' }).$type<SignalColour>().notNull(),
+  show: text('show', { enum: ['steady', 'pulse', 'flash'] }).notNull(),
+  /** UTC: when it clears by itself; null while it holds until cleared. */
+  until: text('until'),
+  /** UTC. */
+  startedAt: text('started_at').notNull(),
+})
+
+/**
+ * A light a signal holds (#1259): one row per light id, one signal per light. `snapshot` is the
+ * light as it was before the signal showed on it (what goes back when it clears); null while the
+ * signal waits for a lock on the light to end. `kept` is a rule's change to the light while the
+ * signal showed (ADR-0068 decision 1), given to it over the snapshot when the signal clears.
+ * Ids, times and the light's own states only.
+ */
+export const signalLights = sqliteTable('hue_signal_lights', {
+  /** The bridge's light id. */
+  light: text('light').primaryKey(),
+  /** The signal's key. */
+  key: text('key').notNull(),
+  snapshot: text('snapshot', { mode: 'json' }).$type<SnapLight>(),
+  kept: text('kept', { mode: 'json' }).$type<KeptState>(),
+  /** UTC: when the signal last showed on it; null while it waits. */
+  shownAt: text('shown_at'),
 })

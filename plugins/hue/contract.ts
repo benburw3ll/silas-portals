@@ -170,10 +170,11 @@ export const Light = z.object({
   sat: z.number().nullable(),
   ctNow: z.number().nullable(),
   /**
-   * What holds it now (ADR-0068): `game` while an active Red Light lock holds it, null when
-   * nothing does. A rule's change to a held light waits for the hold to end (#1257).
+   * What holds it now (ADR-0068): `game` while an active Red Light lock holds it, `signal` while
+   * a signal shows on it (#1259), null when nothing does. The game comes first. A rule's change
+   * to a held light waits for the hold to end (#1257).
    */
-  heldBy: z.enum(['game']).nullable().default(null),
+  heldBy: z.enum(['game', 'signal']).nullable().default(null),
 })
 export type Light = z.output<typeof Light>
 
@@ -251,6 +252,40 @@ export const RunningEffect = z.object({
 })
 export type RunningEffect = z.output<typeof RunningEffect>
 
+/** What a signal targets (#1259): one light, or a room's or zone's lights, by bridge id. */
+export const SignalTarget = z.object({
+  kind: z.enum(['light', 'room']),
+  id: z.string().regex(/^\d{1,4}$/),
+})
+export type SignalTarget = z.output<typeof SignalTarget>
+
+/**
+ * A signal's colour (#1259), as the bridge counts: a hue (0 to 65535: 0 red, 10923 yellow, 21845
+ * green, 43690 blue, 54613 pink) with a saturation (0 to 254), or a white in mireds (153 cool
+ * daylight to 500 warm).
+ */
+export const SignalColour = z.union([
+  z.object({ hue: z.int().min(0).max(65535), sat: z.int().min(0).max(254) }).strict(),
+  z.object({ ct: z.int().min(153).max(500) }).strict(),
+])
+export type SignalColour = z.output<typeof SignalColour>
+
+export const SIGNAL_SHOWS = ['steady', 'pulse', 'flash'] as const
+
+/** An active signal (#1259), as the dashboard lists it. */
+export const ActiveSignal = z.object({
+  key: z.string(),
+  target: SignalTarget,
+  colour: SignalColour,
+  show: z.enum(SIGNAL_SHOWS),
+  /** When it clears by itself, or null while it holds until cleared. */
+  until: z.iso.datetime().nullable(),
+  /** Its lights showing it now, and those waiting for the game's lock to end. */
+  showing: z.array(z.string()),
+  waiting: z.array(z.string()),
+})
+export type ActiveSignal = z.output<typeof ActiveSignal>
+
 export const Dashboard = z.object({
   rooms: z.array(Room),
   /** Over rooms only, as v0.1 counts. */
@@ -264,6 +299,8 @@ export const Dashboard = z.object({
   effects: z.array(RunningEffect).default([]),
   /** The lights hue.switchAll turned off and puts back as they were when switched on again. */
   restorable: z.number().default(0),
+  /** The signals holding a light now (#1259), oldest first. */
+  signals: z.array(ActiveSignal).default([]),
 })
 export type Dashboard = z.output<typeof Dashboard>
 
@@ -493,6 +530,67 @@ export const cue = defineAction({
   tool: false,
 })
 
+/**
+ * The caller's id for a signal: an automation passes one of its own, such as "laundry". It goes
+ * out on hue.signalCleared, so it is an event id.
+ */
+const SignalKey = EventId
+
+export const signal = defineAction({
+  name: 'hue.signal',
+  label: 'Show a signal on a light',
+  description:
+    'Shows that something happened on a light or a room until it is cleared: "turn the office light blue when the laundry timer is done, until I clear it". The lights take the colour (steady, or pulse or flash now and then), hold it, and go back to what they were doing when it clears: on hue.clearSignal, after `minutes`, when the light is switched off, or on a dimmer press in that room. For a rule, give bridge ids from hue.lights (a light) or hue.rooms (a room), never names, and a key of its own. A Red Light lock comes first: on a locked light the signal waits and shows once the lock ends. The same key again changes that signal. Not for a plain colour change (hue_paint) or a breath (hue.cue).',
+  input: z.object({
+    target: SignalTarget.describe(
+      'kind light with a bridge light id from hue.lights, or kind room with a room or zone id from hue.rooms',
+    ),
+    colour: SignalColour.describe(
+      'A hue 0-65535 (0 red, 10923 yellow, 21845 green, 43690 blue, 54613 pink) with sat 0-254 (254 strongest), or a white as ct in mireds (153 cool to 500 warm)',
+    ),
+    show: z
+      .enum(SIGNAL_SHOWS)
+      .default('steady')
+      .describe(
+        'steady: the colour; pulse: it breathes for 15 seconds each minute; flash: it blinks every 10 seconds',
+      ),
+    minutes: z
+      .int()
+      .min(1)
+      .max(720)
+      .optional()
+      .describe('Clears by itself after this many minutes; left out, it holds until cleared'),
+    key: SignalKey.describe("The caller's id for this signal; hue.clearSignal ends it"),
+  }),
+  output: z.object({
+    /** How many of its lights show it now. */
+    shown: z.int().min(0),
+    /** How many wait for a lock on them to end. */
+    waiting: z.int().min(0),
+  }),
+  mutates: true,
+})
+
+export const clearSignal = defineAction({
+  name: 'hue.clearSignal',
+  label: 'Clear a signal',
+  description:
+    'Clears a signal by its key, or every signal on a light or a room: its lights go back to what they were doing before it (or to what a rule set for them meanwhile). Clearing one that has already cleared changes nothing.',
+  input: z
+    .object({
+      key: SignalKey.optional().describe('The key hue.signal was given'),
+      target: SignalTarget.optional().describe(
+        'Every signal on this light, or on any light of this room or zone',
+      ),
+    })
+    .refine((i) => (i.key === undefined) !== (i.target === undefined), 'Give a key or a target.'),
+  output: z.object({ cleared: z.int().min(0) }),
+  mutates: true,
+  // Its name says it clears (#515): Silas never offers to let it run without asking. It deletes
+  // no data: the lights go back.
+  risk: 'delete',
+})
+
 export const themes = defineAction({
   name: 'hue.themes',
   label: 'List the light themes',
@@ -628,6 +726,20 @@ export const buttonPressed = defineEvent({
     /** Which of its buttons, 1 to 4. */
     button: z.int().min(1).max(4),
     /** When the bridge saw it (its `lastupdated`, UTC). */
+    at: z.iso.datetime(),
+  }),
+  retain: false,
+})
+
+export const signalCleared = defineEvent({
+  topic: 'hue.signalCleared',
+  label: 'a signal on a light clears',
+  description:
+    "Sent when a signal ends and its lights go back: by the owner (hue.clearSignal from the body, Silas or a door), a rule's hue.clearSignal, its minutes running out, its light switched off, or a dimmer press. Carries the signal's key, never a light's name.",
+  payload: z.object({
+    /** The key hue.signal was given. */
+    key: EventId,
+    by: z.enum(['owner', 'time', 'off', 'button', 'rule']),
     at: z.iso.datetime(),
   }),
   retain: false,
