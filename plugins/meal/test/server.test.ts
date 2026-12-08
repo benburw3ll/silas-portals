@@ -12,7 +12,7 @@ import {
 import type { TrackerFile } from '../server/export.ts'
 import { mealPlugin } from '../server/index.ts'
 import type { Plan } from '../server/plan.ts'
-import { checks, history, planVersions, state, training } from '../server/schema.ts'
+import { checks, history, perfect, planVersions, state, training } from '../server/schema.ts'
 import { HISTORY, PLAN, seed, TRACKER } from './fixtures.ts'
 
 // Wednesday 2026-03-04, 18:00 UTC; the owner is in UTC.
@@ -798,7 +798,7 @@ describe('writing', () => {
     for (const item of ['oats', 'eggs', 'chicken', 'oats']) await run('meal.check', { item })
     expect(await run('meal.end_day', {})).toEqual({
       ok: true,
-      result: 'Ended Wed (2026-03-04). Perfect day: True. Streak: 3. Now on Thu.',
+      result: 'Ended Wed: a perfect day, 3 in a row. Now on Thu.',
     })
     const named = f.emitted.filter((e) => e.topic !== 'meal.updated')
     const at = NOW.toISOString()
@@ -822,8 +822,64 @@ describe('writing', () => {
     expect(d).toMatchObject({ cur: 'Thu', streak: 3, loggedDays: 2 })
     expect(d.split.find((x) => x.name === 'Push')?.on).toBe(true)
     expect(await s.run('meal.end_day', {})).toMatchObject({
-      result: 'Ended Thu (2026-03-05). Perfect day: False. Streak: 0. Now on Fri.',
+      result: 'Ended Thu: 0 of 4 foods. Now on Fri.',
     })
+  })
+
+  it('takes back End day while the calendar is still on that day, its ticks intact (#1435)', async () => {
+    const s = await setup()
+    for (const item of ['oats', 'eggs', 'chicken']) await s.run('meal.check', { item })
+    const before = await s.dash()
+    const wed = (d: Dashboard) => allCells(d).filter((c) => c.day === 'Wed' && c.done).length
+    const endedWed = async () =>
+      (await s.db.select().from(history)).filter((h) => h.date === '2026-03-04')
+    expect(await s.run('meal.end_day')).toMatchObject({
+      result: 'Ended Wed: a perfect day, 3 in a row. Now on Thu.',
+    })
+    expect(await endedWed()).toHaveLength(1)
+    expect(await s.run('meal.undo_end_day')).toEqual({
+      ok: true,
+      result: '↩ Undone. Wed is back in progress.',
+    })
+    // Its log entry and its perfect day are gone; Wed is in progress again with its ticks.
+    const after = await s.dash()
+    expect(await endedWed()).toEqual([])
+    expect((await s.db.select().from(perfect)).map((p) => p.date)).not.toContain('2026-03-04')
+    expect(after).toMatchObject({ cur: 'Wed', streak: before.streak })
+    expect(wed(after)).toBe(wed(before))
+
+    // /endday undo does the same, and a second one has nothing to take back.
+    const ctx = s.make().ctx
+    await s.command('endday').run('', ctx)
+    expect((await s.command('endday').run('undo', ctx)).text).toBe(
+      '↩ Undone. Wed is back in progress.',
+    )
+    expect((await s.command('endday').run('undo', ctx)).text).toBe(
+      'Nothing to undo: no day was ended today.',
+    )
+    // Once the calendar is on the next day, the catch-up owns it: nothing to take back.
+    await s.command('endday').run('', ctx)
+    const thu = { now: new Date('2026-03-05T18:00:00.000Z') }
+    expect(await s.run('meal.undo_end_day', {}, thu)).toMatchObject({
+      result: 'Nothing to undo: no day was ended today.',
+    })
+    expect(await endedWed()).toHaveLength(1)
+  })
+
+  it('takes back a Sunday’s End day over the new week, putting its ticks back (#1435)', async () => {
+    const s = await setup()
+    const sun = { now: new Date('2026-03-08T18:00:00.000Z') }
+    for (const item of ['oats', 'eggs']) await s.run('meal.check', { item }, sun)
+    const before = await s.dash(sun)
+    expect(before).toMatchObject({ week: '2026-03-02', cur: 'Sun' })
+    const done = (d: Dashboard) => allCells(d).filter((c) => c.day === 'Sun' && c.done).length
+    expect(done(before)).toBeGreaterThan(0)
+    await s.run('meal.end_day', {}, sun)
+    expect(await s.dash(sun)).toMatchObject({ week: '2026-03-09', cur: 'Mon' })
+    await s.run('meal.undo_end_day', {}, sun)
+    const after = await s.dash(sun)
+    expect(after).toMatchObject({ week: '2026-03-02', cur: 'Sun' })
+    expect(done(after)).toBe(done(before))
   })
 
   it('follows the calendar: logs the day left behind, skips untracked days, shows them in History', async () => {
@@ -881,7 +937,7 @@ describe('writing', () => {
     )
 
     expect(await run('meal.end_day')).toMatchObject({
-      result: 'Ended Wed (2026-03-04). Perfect day: False. Streak: 0. Now on Thu.',
+      result: 'Ended Wed: 5 of 5 foods. Now on Thu.',
     })
     const [, ended] = await s.db.select().from(history)
     expect(ended?.record).toMatchObject({ date: '2026-03-04', perfect: false, failed: true })
@@ -1251,8 +1307,8 @@ describe('Telegram commands, as v0.1’s', () => {
       "⚠️ No item matching 'pizza' due on Wed.",
     )
     expect((await s.command('check').run('', ctx)).text).toBe('Usage: /check <item>')
-    expect((await s.command('endday').run('', ctx)).text).toMatch(
-      /^✅ Ended Wed \(2026-03-04\)\. Perfect day: False\./,
+    expect((await s.command('endday').run('', ctx)).text).toBe(
+      '✅ Ended Wed: 3 of 5 foods. Now on Thu.',
     )
     expect((await s.command('failday').run('', ctx)).text).toBe(
       '❌ Counted Thu 2026-03-05 as a fail day. 1 fail day in the last 7 days.',

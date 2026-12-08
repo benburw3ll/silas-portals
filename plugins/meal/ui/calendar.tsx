@@ -417,7 +417,7 @@ export function DayFacts({ d, unit }: { d: RecentDay; unit: Unit }) {
   if (unit !== null && d.weight !== null) {
     parts.push(
       <span key="weight">
-        <Num>{weightText(d.weight)}</Num> {unit}
+        <span style={muted}>Weight</span> <Num>{weightText(d.weight)}</Num> {unit}
       </span>,
     )
   }
@@ -684,10 +684,14 @@ export function History(props: { page?: boolean; date: string; onDate: (date: st
               marginTop: 10,
             }}
           >
-            <Tile name="Perfect" value={String(r.perfectDays)} />
+            <Tile name="Perfect days" value={String(r.perfectDays)} />
             <Tile name="Best run" value={String(r.bestStreak)} />
-            <Tile name="Done" value={r.donePct === null ? '–' : `${String(r.donePct)}%`} />
+            <Tile name="Foods done" value={r.donePct === null ? '–' : `${String(r.donePct)}%`} />
           </div>
+          {/* What the three count, and over which days (#1435). */}
+          <p style={{ ...label, margin: '4px 2px 0' }}>
+            Over the days logged in the last four weeks, up to yesterday.
+          </p>
           {r.missedMost.length > 0 && (
             <div style={card}>
               <div style={{ ...label, marginBottom: 4 }}>Most missed</div>

@@ -13,7 +13,7 @@ import {
   squash,
   type PluginContext,
 } from '@silas/sdk'
-import { asc, desc, eq, gte } from 'drizzle-orm'
+import { and, asc, desc, eq, gte } from 'drizzle-orm'
 import { randomUUIDv7 } from 'node:crypto'
 import { z } from 'zod'
 import {
@@ -30,6 +30,7 @@ import {
   dayFailed,
   editPlan,
   endDay,
+  undoEndDay,
   estimateExtras,
   EXTRA_MAX_CHARS,
   extraLogged,
@@ -271,6 +272,30 @@ const foodsOf = (i: { item?: string | undefined; items?: string[] | undefined })
 
 /** The want that names the cheat meal's weekday: a setting, never a goal to meet. */
 const CHEAT_DAY = 'cheatDay'
+
+/**
+ * End day's answer, as a person would say it (#1435): "Ended Mon: 5 of 6 foods. Now on Tue.", or
+ * "Ended Mon: a perfect day, 4 in a row. Now on Tue."; a day with extra food says so in its own
+ * words. No ISO date and no True or False.
+ */
+export function endedWords(
+  was: string,
+  record: { perfect: boolean; dueCount: number; doneCount: number },
+  run: number,
+  extraFoods: number,
+  now: string,
+): string {
+  const how = record.perfect
+    ? `: a perfect day${run > 1 ? `, ${String(run)} in a row` : ''}.`
+    : record.dueCount === 0
+      ? '.'
+      : `: ${String(record.doneCount)} of ${String(record.dueCount)} foods.`
+  const fail =
+    extraFoods === 0
+      ? ''
+      : ` A fail day: ${String(extraFoods)} extra ${extraFoods === 1 ? 'food' : 'foods'}.`
+  return `Ended ${was}${how}${fail} Now on ${now}.`
+}
 
 export function mealPlugin() {
   // Per core process: whether an edit is in progress.
@@ -1047,11 +1072,55 @@ export function mealPlugin() {
         }
       }
     }
-    const fail =
-      against === 0
-        ? ''
-        : ` A fail day: ${String(against)} extra ${against === 1 ? 'food' : 'foods'}.`
-    return `Ended ${was} (${record.date}). Perfect day: ${isPerfect ? 'True' : 'False'}.${fail} Streak: ${String(n)}. Now on ${next.cur}.`
+    return endedWords(was, record, n, against, next.cur)
+  }
+
+  /**
+   * Takes back the last End day (meal.undo_end_day, `/endday undo`, the body's Undo; #1435) while
+   * the calendar is still on the day it ended: past that, the catch-up would end it again at once,
+   * and a later fix is a tick on the past day. The day's log entry, its perfect day and the fail
+   * day its extra food made go, and the day is in progress again with its training and its ticks
+   * (put back from its record when the week had rolled over), all in one write. A day the
+   * catch-up ended, or a stray second undo, has nothing to take back.
+   */
+  async function undoTheEnd(ctx: PluginContext): Promise<string> {
+    const s = await readState(ctx)
+    const date = addDays(dayDate(s.week, s.cur), -1)
+    const ended = date === calendarDay(ctx) ? await lastRecord(ctx, date) : undefined
+    const record = ended?.record as { auto?: unknown } | undefined
+    if (ended === undefined || record?.auto === true) {
+      ctx.log.info({ undone: false }, 'meal day end not undone')
+      return 'Nothing to undo: no day was ended today.'
+    }
+    const day = weekdayOf(date)
+    const week = mondayOf(date)
+    const rolled = week !== s.week
+    // Over a new week the ticks were cleared: the record's ticked foods go back, by their names
+    // on the plan, as a past day's tick finds them.
+    const plan = rolled ? await readPlan(ctx) : EMPTY_PLAN
+    const back = rolled
+      ? itemsIn(ended.record).flatMap((item) => {
+          if (!item.checked) return []
+          const same =
+            item.group === PINS
+              ? plan.pins.find((p) => p.name === item.item)
+              : plan.foods.find((x) => (x.folder ?? '') === item.group && x.text === item.item)
+          return same === undefined
+            ? []
+            : [tickWrite(ctx, { day, item: same.id, done: true, checkedAt: item.checkedAt })]
+        })
+      : []
+    await ctx.db.batch([
+      ctx.db.delete(history).where(eq(history.id, ended.id)),
+      ctx.db.delete(perfect).where(eq(perfect.date, date)),
+      ctx.db.delete(failDays).where(and(eq(failDays.date, date), eq(failDays.byExtras, true))),
+      ...(rolled ? [ctx.db.delete(checks)] : []),
+      ...back,
+      stateWrite(ctx, { ...s, week, cur: day, trained: trainedIn(ended.record) }),
+    ])
+    await afterChange(ctx, date)
+    ctx.log.info({ undone: true, rolled, ticks: back.length }, 'meal day end undone')
+    return `↩ Undone. ${day} is back in progress.`
   }
 
   /** An ended day's last record, as History and the stats read it; undefined with none. */
@@ -1606,6 +1675,16 @@ export function mealPlugin() {
       ),
 
       implement(
+        undoEndDay,
+        async (_input, ctx) => {
+          const result = await undoTheEnd(ctx)
+          await changed(ctx)
+          return { ok: true, result }
+        },
+        { describe: () => 'Take back the last End day' },
+      ),
+
+      implement(
         failDay,
         async ({ failed, date }, ctx) => ({ ok: true, ...(await markFail(ctx, failed, date)) }),
         // The held mark in words, naming the day it lands on: the day asked for, else the stored
@@ -2032,8 +2111,15 @@ export function mealPlugin() {
       }),
       defineCommand({
         command: 'endday',
-        description: 'end the meal day and log it',
-        run: async (_arg, ctx) => {
+        description: 'end the meal day and log it; /endday undo takes it back',
+        run: async (arg, ctx) => {
+          const words = arg.trim().toLowerCase()
+          if (words === 'undo') {
+            const undone = await undoTheEnd(ctx)
+            await changed(ctx)
+            return { text: undone }
+          }
+          if (words !== '') return { text: 'Usage: /endday, or /endday undo to take it back' }
           const result = await endTheDay(ctx)
           await changed(ctx)
           return { text: `✅ ${result}` }

@@ -19,6 +19,7 @@ import {
   DAYS,
   editPlan,
   endDay,
+  undoEndDay,
   failDay,
   failDaysRead,
   importPdf,
@@ -369,7 +370,7 @@ describe('the meal widget', () => {
     expect(screen.getByText('33%')).toBeTruthy()
     // The status line is the day in progress; the streak is a chip in the number face.
     expect(screen.getByText('Wednesday')).toBeTruthy()
-    expect(nums(screen.getByText(reads('2 days')))).toEqual(['2'])
+    expect(nums(screen.getByText(reads('2 perfect days')))).toEqual(['2'])
     // The day bar is on top, on the day in progress, with its week under it.
     expect(shown()).toBe('Wed · Mar 4')
     expect(strip().getAllByRole('button')).toHaveLength(7)
@@ -403,7 +404,7 @@ describe('the meal widget', () => {
   it('the compact line reads the foods done of due, the day and the streak', () => {
     expect(compactLine(dashboard.output.parse(data()), false, false)).toEqual({
       value: '2 of 6',
-      state: 'Wednesday · 2 days',
+      state: 'Wednesday · 2 perfect days',
       tone: 'neutral',
     })
     expect(compactLine(dashboard.output.parse(allDone()), false, false)).toMatchObject({
@@ -800,7 +801,7 @@ describe('the meal widget', () => {
     expect(inputs(mock, 'meal.ask')).toEqual([{ question: 'what do I miss?' }])
   })
 
-  it('shows no streak chip at 0 days, and "1 day" from one (#1076)', async () => {
+  it('shows no streak chip at 0 days, and "1 perfect day" from one (#1076, #1435)', async () => {
     const chip = () => screen.queryByTitle(/^Perfect days in a row/)
     show(() => ({ ...data(), streak: 0 }))
     await screen.findByRole('region', { name: 'Lunch box' }, { timeout: 5000 })
@@ -810,8 +811,8 @@ describe('the meal widget', () => {
     client?.close()
     show(() => ({ ...data(), streak: 1 }))
     await screen.findByRole('region', { name: 'Lunch box' }, { timeout: 5000 })
-    expect(chip()?.textContent).toBe('1 day')
-    expect(nums(screen.getByText(reads('1 day')))).toEqual(['1'])
+    expect(chip()?.textContent).toBe('1 perfect day')
+    expect(nums(screen.getByText(reads('1 perfect day')))).toEqual(['1'])
   })
 
   it('dismisses the plan box’s reply with its ✕ (#1076)', async () => {
@@ -888,6 +889,22 @@ describe('the meal widget', () => {
       expect(inputs(mock, 'meal.end_day')).toEqual([{}])
       expect(inputs(mock, 'meal.clear_week')).toEqual([{}])
     })
+  })
+
+  it('says what End day did on the result line, with Undo that takes it back (#1435)', async () => {
+    const mock = show().handle(undoEndDay, () => ({
+      ok: true,
+      result: '↩ Undone. Wed is back in progress.',
+    }))
+    await screen.findByRole('region', { name: 'Lunch box' })
+    fireEvent.click(screen.getByRole('button', { name: 'End Wed' }))
+    expect((await screen.findByRole('status')).textContent).toBe('Ended Wed. Undo')
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => {
+      expect(screen.getByRole('status').textContent).toBe('↩ Undone. Wed is back in progress.')
+    })
+    expect(inputs(mock, 'meal.undo_end_day')).toEqual([{}])
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
   })
 
   it('counts the day as a fail day beside End day, says the 7 days’ count, and takes it back', async () => {
@@ -1028,7 +1045,7 @@ describe('the calendar on its tab', () => {
     const mock = show(data, false, trainedWeeks)
     await screen.findByRole('region', { name: 'Lunch box' })
     // Today's facts: no state (its bar says it), the weigh-in, and only the parts WHOOP has.
-    expect(facts().textContent).toBe('179.9 lb · Strain 3.2')
+    expect(facts().textContent).toBe('Weight 179.9 lb · Strain 3.2')
     tab('Calendar')
     expect(dayButton('Wed 4 Mar').getAttribute('aria-pressed')).toBe('true')
     expect(dayButton('Tue 3 Mar').getAttribute('aria-label')).toBe(
@@ -1051,7 +1068,7 @@ describe('the calendar on its tab', () => {
     fireEvent.click(dayButton('Mon 2 Mar'))
     // WHOOP's numbers in the number face, the recovery in its zone (62: yellow).
     expect(facts().textContent).toBe(
-      'Perfect · 180.4 lb · Recovery 62% · Sleep 7 h 10 min · Strain 11.4',
+      'Perfect · Weight 180.4 lb · Recovery 62% · Sleep 7 h 10 min · Strain 11.4',
     )
     expect(nums(facts())).toEqual(['180.4', '62', '7', '10', '11.4'])
     expect(within(facts()).getByText('62').closest('[style*="--wb-tone-warn"]')).not.toBeNull()

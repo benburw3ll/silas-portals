@@ -85,8 +85,7 @@ describe('extra food on the day in progress', () => {
     expect(s.sent('meal.dayFailed')).toEqual([])
 
     expect(await s.run('meal.end_day')).toMatchObject({
-      result:
-        'Ended Wed (2026-03-04). Perfect day: False. A fail day: 2 extra foods. Streak: 0. Now on Thu.',
+      result: 'Ended Wed: 5 of 5 foods. A fail day: 2 extra foods. Now on Thu.',
     })
     const record = (await s.db.select().from(history)).at(-1)?.record as Record<string, unknown>
     expect(record).toMatchObject({
@@ -308,7 +307,7 @@ describe('the cheat meal', () => {
       cheat: true,
     })
     expect(await s.run('meal.end_day')).toMatchObject({
-      result: 'Ended Wed (2026-03-04). Perfect day: True. Streak: 3. Now on Thu.',
+      result: 'Ended Wed: a perfect day, 3 in a row. Now on Thu.',
     })
     expect(await s.db.select().from(failDays)).toEqual([])
     expect((await s.db.select().from(history)).at(-1)?.record).toMatchObject({
