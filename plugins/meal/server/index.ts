@@ -106,7 +106,7 @@ import {
   utcOfLocal,
   type ExtraRow,
 } from './extras.ts'
-import { allTicked, met, nudgeText } from './remind.ts'
+import { allTicked, met, nudgeText, REMINDER_NUDGE } from './remind.ts'
 import { checks, extras, failDays, history, perfect, state, training } from './schema.ts'
 import { recentFrom, recentOf, weighInsOf, whoopDaysOf } from './recent.ts'
 import { historyStats, MAX_STATS_CHARS } from './stats.ts'
@@ -1027,6 +1027,15 @@ export function mealPlugin() {
     const at = ctx.now().toISOString()
     if (byExtras) ctx.emit(dayFailed, { date: record.date, day: was, failed: true, at })
     ctx.emit(dayEnded, { date: record.date, day: was, perfect: isPerfect, streak: n, at })
+    // A day ended with something still unticked closes its reminder's open run at once (#1216):
+    // dismissed, not left to its window to count as ignored. A complete day's run already ended
+    // acted on its last tick. The day is logged either way, so a failure here is only logged.
+    if (recordWithFail(record, false).perfect !== true) {
+      await ctx.nudges.end(REMINDER_NUDGE, record.date).catch((err: unknown) => {
+        const error = err instanceof Error ? err.name : typeof err
+        ctx.log.warn({ error }, "the reminder's run could not be ended")
+      })
+    }
     const fail =
       against === 0
         ? ''

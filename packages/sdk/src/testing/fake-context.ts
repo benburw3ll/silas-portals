@@ -209,6 +209,8 @@ export interface FakeContext {
   proposed: ProposalInput[]
   /** Every ctx.nudges.start with a key in range, in order, with what it answered. */
   nudgesStarted: { nudge: string; key: string; answer: NudgeStartAnswer }[]
+  /** Every ctx.nudges.end with a key in range, in order (#1216). */
+  nudgesEnded: { nudge: string; key: string }[]
   /** Every URL ctx.browser.get asked for, in order. */
   fetched: string[]
   /** Every URL ctx.browser.getDrawn asked for, in order (not in `fetched`). */
@@ -609,6 +611,7 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
   const resolved: FakeContext['resolved'] = []
   const proposed: ProposalInput[] = []
   const nudgesStarted: FakeContext['nudgesStarted'] = []
+  const nudgesEnded: FakeContext['nudgesEnded'] = []
   const ai: PluginAi = {
     ask: (request) => {
       asked.push(request)
@@ -722,6 +725,15 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
         return Promise.resolve(answer)
       },
       on: (nudge) => Promise.resolve(opts.nudgesOn?.includes(nudge) ?? false),
+      // A run ends only in core; here each call is recorded and answers that one ended.
+      end: (nudge, key) => {
+        if (key.length < 1 || key.length > MAX_NUDGE_KEY_CHARS) {
+          const most = String(MAX_NUDGE_KEY_CHARS)
+          return Promise.reject(new Error(`fakeContext: a nudge's key is 1 to ${most} characters`))
+        }
+        nudgesEnded.push({ nudge, key })
+        return Promise.resolve(true)
+      },
     },
     memory: {
       list: () => Promise.resolve([...(opts.memory ?? [])]),
@@ -754,6 +766,7 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
     resolved,
     proposed,
     nudgesStarted,
+    nudgesEnded,
     fetched,
     drawnReads,
     acts,

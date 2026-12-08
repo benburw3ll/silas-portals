@@ -95,6 +95,15 @@ export interface PluginNudges {
    */
   start(nudge: string, key: string): Promise<NudgeStartAnswer>
   /**
+   * Ends the open run of one of this portal's own nudges (`<id>.<name>`) whose key is `key` (a
+   * timed run's key is its owner day, "YYYY-MM-DD") as `dismissed` (#1216): the owner closed what
+   * it was about another way, such as ending the day, so it is neither acted nor ignored. Its
+   * message loses its buttons and nothing more is sent. Answers whether a run ended: false when
+   * none was open, and where nudges don't run. Throws for another portal's nudge or a key out of
+   * range (a bug). Log the key's length, never the key.
+   */
+  end(nudge: string, key: string): Promise<boolean>
+  /**
    * Whether the owner has one of this portal's own nudges (`<id>.<name>`) switched on: false
    * for one that is off or not declared, and where nudges don't run. A portal reads it before
    * work done only for that nudge, such as an AI call ahead of its text (#1127). Throws for

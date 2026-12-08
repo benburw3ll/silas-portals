@@ -11,7 +11,7 @@ import { cue, lock, unlock, unlockAll } from '../../../plugins/hue/contract.ts'
 import { mealPlugin } from '../../../plugins/meal/server/index.ts'
 import { weightPlugin } from '../../../plugins/weight/server/index.ts'
 import { startCore } from '../src/core.ts'
-import { nudges } from '../src/db/schema/core.ts'
+import { nudgeOutcomes, nudges } from '../src/db/schema/core.ts'
 import {
   NudgeSettingsStore,
   releaseActionFits,
@@ -121,6 +121,9 @@ describe('the weigh-in nudge', () => {
 })
 
 describe('the meal reminder', () => {
+  /** The reminder's tracked outcome row for the day (#146): what the outcome stats count. */
+  const outcomeOf = async (t: { db: { orm: Awaited<ReturnType<typeof testApp>>['db']['orm'] } }) =>
+    (await t.db.orm.select().from(nudgeOutcomes).where(eq(nudgeOutcomes.name, 'meal.unticked')))[0]
   const FOODS = ['oats (80 g)', 'eggs (3)', 'rice (200 g)', 'chicken (150 g)']
   const setup = async () => {
     const meal = mealPlugin()
@@ -180,6 +183,11 @@ describe('the meal reminder', () => {
     await vi.waitFor(async () => {
       expect(await row()).toMatchObject({ state: 'ended', outcome: 'acted', endedBy: 'event' })
     })
+    // Ending the complete day after leaves it acted (#1216).
+    at('20:20')
+    expect((await t.host.call('meal.end_day', {})).ok).toBe(true)
+    expect(await row()).toMatchObject({ state: 'ended', outcome: 'acted', endedBy: 'event' })
+    expect(await outcomeOf(t)).toMatchObject({ day: DAY, outcome: 'acted' })
   })
 
   it('is dodged on a complete day, and the repeat is skipped once the day was ended', async () => {
@@ -199,13 +207,17 @@ describe('the meal reminder', () => {
     expect(sent()).toHaveLength(1)
     at('20:30')
     expect((await t.host.call('meal.end_day', {})).ok).toBe(true)
+    // End day ends the open run at once (#1216): dismissed by its portal, never left to its
+    // window to count as ignored.
+    expect(await row()).toMatchObject({ state: 'ended', outcome: 'dismissed', endedBy: 'portal' })
+    expect(await outcomeOf(t)).toMatchObject({ day: DAY, outcome: 'dismissed' })
     at('21:30')
     await t.nudges?.tick()
     expect(sent()).toHaveLength(1)
-    expect(await row()).toMatchObject({ state: 'open', step: 2 })
     at('22:00')
     await t.nudges?.tick()
-    expect(await row()).toMatchObject({ state: 'ended', outcome: 'expired', endedBy: 'window' })
+    expect(await row()).toMatchObject({ state: 'ended', outcome: 'dismissed', endedBy: 'portal' })
+    expect(await outcomeOf(t)).toMatchObject({ outcome: 'dismissed' })
     expect(sent()).toHaveLength(1)
   })
 

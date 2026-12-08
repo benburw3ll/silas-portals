@@ -361,7 +361,7 @@ function portalProposals(
  * context's chain, which a dodge's event carries on, as ctx.emit's does.
  */
 function portalNudges(
-  engine: () => Pick<NudgeEngine, 'startRun' | 'switchedOn'> | undefined,
+  engine: () => Pick<NudgeEngine, 'startRun' | 'switchedOn' | 'endRun'> | undefined,
   pluginId: string,
   chain: Cause,
 ): PluginNudges {
@@ -379,6 +379,16 @@ function portalNudges(
       const running = engine()
       if (running === undefined) throw new Error('Nudges are not running in this core.')
       return await running.startRun(nudge, key, { portal: pluginId }, chain)
+    },
+    end: async (nudge, key) => {
+      if (key.length < 1 || key.length > MAX_NUDGE_KEY_CHARS) {
+        throw new Error(`A nudge's key is 1 to ${String(MAX_NUDGE_KEY_CHARS)} characters.`)
+      }
+      if (!nudge.startsWith(`${pluginId}.`)) {
+        throw new Error(`${pluginId} may only end its own nudges.`)
+      }
+      // Where nudges don't run, there is no run to end.
+      return (await engine()?.endRun(nudge, key, pluginId)) ?? false
     },
   }
 }
@@ -481,7 +491,8 @@ export class PluginHost {
   readonly #alerts: AlertService | null
   readonly #proposals: Pick<ProposalService, 'propose'> | null
   readonly #memory: ((portal: string) => PluginMemory) | null
-  readonly #nudges: (() => Pick<NudgeEngine, 'startRun' | 'switchedOn'> | undefined) | null
+  readonly #nudges:
+    (() => Pick<NudgeEngine, 'startRun' | 'switchedOn' | 'endRun'> | undefined) | null
   readonly #timeline: Pick<Timeline, 'forPlugin'> | null
   readonly #extra: readonly ActionSource[]
   readonly #audit: CallAudit | null
@@ -530,7 +541,7 @@ export class PluginHost {
       /** A portal's own memory facts (#151), read-only; ctx.memory reads none when not given. */
       memory?: (portal: string) => PluginMemory
       /** The nudge engine (#525), made after the host; ctx.nudges is unavailable when not given. */
-      nudges?: () => Pick<NudgeEngine, 'startRun' | 'switchedOn'> | undefined
+      nudges?: () => Pick<NudgeEngine, 'startRun' | 'switchedOn' | 'endRun'> | undefined
       /** The shared timeline (#105): ctx.timeline is unavailable when not given. */
       timeline?: Pick<Timeline, 'forPlugin'>
       /** Actions from outside the compiled-in plugins: the v0.1 bridge and the assistant. */
