@@ -191,7 +191,7 @@ Left to right: the mark (a violet diamond and the assistant's name in capitals),
 
 The owner's finding of 2026-11-19, in short: the portals should have fuller views on the desktop, readable without clicking into anything; picking six is fine for now, but it should be possible to add more; there should be no placeholders for the ones not picked; and the menu is ugly, so the system is to be rethought. [ADR-0040](../adr/0040-one-list-for-what-sits-on-the-desktop.md) records the decisions.
 
-**The idea:** the Desktop page is one table of every portal, in the portal order, and each row has one control with three positions: **Off, Glance, Full**. Slots, the slot count, empty rows, native selects, the Save button and the green "Saved" go.
+**The idea:** the Desktop page is one table of every portal, in the portal order, and each row has one control with three positions: **Hidden, Glance, Full** ("Hidden" since #1441: it hides the portal from the desktop and switches nothing off). Slots, the slot count, empty rows, native selects, the Save button and the green "Saved" go.
 
 1. **Two sizes, one control.** Glance is the tile, 80 tall and one or two grid columns wide (a slot's view). Full is the portal's body kept open (section 9). The control is a flat segmented control in the console's look: a grey selected segment, never blue, never green.
 2. **A portal is on the desktop once.** Full wins: while a portal's body is kept, its tile is not drawn. "Let go" returns the portal to what it was before: Glance if it has a glance entry, else Off.
@@ -200,7 +200,7 @@ The owner's finding of 2026-11-19, in short: the portals should have fuller view
 5. **No medium size.** A third size would need a new view for every portal; the full body in the console family is already the dense view. Revisit only if the owner asks after using Full.
 6. **Choosing the glance view.** When a portal offers more than one glance view, a second small segmented control with the views' names shows in the row, only while Glance is chosen. With one view nothing shows. The default is the portal's first declared glance view.
 7. **Saving.** Every change saves at once, one request per change. No Save button, no "Saved". On a failure the control returns to its old position and the row shows one red line.
-8. **Rows that cannot be shown.** A portal that is off or needs setup: the row is dimmed and only Off is active, with "Switch it on first" or "Needs setup" in amber, a link to the portal's page. A portal with no glance view: the Glance segment is disabled.
+8. **Rows that cannot be shown.** A portal that is off or needs setup: the row is dimmed and only Hidden is active, with "Switch it on first" or "Needs setup" in amber, a link to the portal's page. A portal with no glance view: the Glance segment is disabled.
 9. **No room.** If the hub can read the shell's last placement, a row left out says "No room on this screen" in amber. If it cannot, one static line stays under the table: "Items that do not fit the screen are left out, last first."
 10. **The page.** Title "On the desktop". One table, hairline rows, and a foot line with counts ("3 at a glance · 2 full"). Nothing else is on the page after ADR-0039.
 11. **On the desktop itself:** a body's header keeps "Keep open" and "Let go". A click on a tile, or Enter on it, opens the console and that portal's body in the pane, as its rail row does (#1072, ADR-0069).
@@ -212,14 +212,14 @@ The owner's finding of 2026-11-19, in short: the portals should have fuller view
 
 **The page.**
 
-| Row state                 | What the owner sees                                                       |
-| ------------------------- | ------------------------------------------------------------------------- |
-| Off, Glance or Full       | The portal's name, the three-position control, up and down                |
-| Glance, several views     | The second control with the views' names                                  |
-| Off or needs setup        | Dimmed, only Off active, "Switch it on first" or "Needs setup" in amber   |
-| No glance view            | The Glance segment disabled                                               |
-| Left out for lack of room | "No room on this screen" in amber, or the one static line under the table |
-| A save that failed        | The control back at its old position and one red line in the row          |
+| Row state                 | What the owner sees                                                        |
+| ------------------------- | -------------------------------------------------------------------------- |
+| Hidden, Glance or Full    | The portal's name, the three-position control, up and down                 |
+| Glance, several views     | The second control with the views' names                                   |
+| Off or needs setup        | Dimmed, only Hidden active, "Switch it on first" or "Needs setup" in amber |
+| No glance view            | The Glance segment disabled                                                |
+| Left out for lack of room | "No room on this screen" in amber, or the one static line under the table  |
+| A save that failed        | The control back at its old position and one red line in the row           |
 
 **The shell.** Tiles are the `slots` entries whose portal is on and not kept, and kept bodies are the kept list, six at most. Both are packed in the portal order by the grid's rule (section 18); what has no room is left out, last first.
 

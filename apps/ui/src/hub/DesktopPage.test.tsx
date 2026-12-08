@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The Desktop page (#724, #730; ADR-0039, ADR-0040): "On the desktop", one table of every portal
-// with Off · Glance · Full, the order, the foot, and the Screen line under it, on a fake core with
-// invented portals and monitors.
+// with Hidden · Glance · Full (#1441: "Off" read as switching the portal off), the order, the
+// foot, and the Screen line under it, on a fake core with invented portals and monitors.
 import { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -192,10 +192,10 @@ describe('the Desktop page’s table (ADR-0040)', () => {
     expect(row('Example 01').hasAttribute('data-off')).toBe(false)
     expect(pressed('Example Note')).toEqual(['Full'])
     expect(pressed('Example Lamp')).toEqual(['Glance'])
-    expect(pressed('Example Jar')).toEqual(['Off'])
+    expect(pressed('Example Jar')).toEqual(['Hidden'])
   })
 
-  it('sends one request for Off, Glance and Full, and a refusal puts the control back with its red line', async () => {
+  it('sends one request for Hidden, Glance and Full, and a refusal puts the control back with its red line', async () => {
     const core = fakeCore()
     show(core)
     await screen.findByRole('rowheader', { name: /^Example Jar/ })
@@ -207,9 +207,9 @@ describe('the Desktop page’s table (ADR-0040)', () => {
     await waitFor(() => {
       expect(pressed('Example Lamp')).toEqual(['Full'])
     })
-    click('Example Note', 'Off')
+    click('Example Note', 'Hidden')
     await waitFor(() => {
-      expect(pressed('Example Note')).toEqual(['Off'])
+      expect(pressed('Example Note')).toEqual(['Hidden'])
     })
     expect(patches(core.calls)).toEqual([
       ['/v1/layout/zorb-jar/desktop', { show: 'glance' }],
@@ -230,12 +230,12 @@ describe('the Desktop page’s table (ADR-0040)', () => {
       expect(
         (await within(row('Example Note')).findByRole('alert', {}, { timeout: 2000 })).textContent,
       ).toBe(words)
-      expect(pressed('Example Note')).toEqual(['Off'])
+      expect(pressed('Example Note')).toEqual(['Hidden'])
     }
     expect(patches(core.calls)).toHaveLength(6)
   })
 
-  it('dims an off row with only Off active, disables Glance with no view, and shows the views only at a glance with two or more', async () => {
+  it('dims an off row with only Hidden active, disables Glance with no view, and shows the views only at a glance with two or more', async () => {
     const core = fakeCore()
     show(core)
     await screen.findByRole('rowheader', { name: /^Example Off/ })
@@ -245,7 +245,7 @@ describe('the Desktop page’s table (ADR-0040)', () => {
         .filter((b) => !(b as HTMLButtonElement).disabled)
         .map((b) => b.textContent)
     expect(row('Example Off').hasAttribute('data-off')).toBe(true)
-    expect(enabled('Example Off')).toEqual(['Off'])
+    expect(enabled('Example Off')).toEqual(['Hidden'])
     // The amber line leads to the portal's page, where the step is taken (#822).
     const off = within(row('Example Off')).getByRole('link', { name: 'Switch it on first' })
     expect(off.getAttribute('href')).toBe('#/portals/zorb-off')
@@ -254,8 +254,8 @@ describe('the Desktop page’s table (ADR-0040)', () => {
     })
     expect(setup.getAttribute('href')).toBe('#/portals/zorb-scale')
     expect(row('Example Scale').hasAttribute('data-off')).toBe(true)
-    expect(enabled('Example Scale')).toEqual(['Off'])
-    expect(enabled('Example Bare')).toEqual(['Off', 'Full'])
+    expect(enabled('Example Scale')).toEqual(['Hidden'])
+    expect(enabled('Example Bare')).toEqual(['Hidden', 'Full'])
     expect(row('Example Bare').hasAttribute('data-off')).toBe(false)
 
     // One view at a glance: no second control. Two views, off: none either.

@@ -400,6 +400,14 @@
   font-size: 12px;
 }
 
+/* When a job last ran, when it went well (#1441): muted, where a failure would be. */
+.ran {
+  display: block;
+  margin-top: 2px;
+  color: var(--wb-text-muted);
+  font-size: 12px;
+}
+
 /* A portal that needs setup (#206): the one step to take, under its name. */
 .setup {
   display: block;

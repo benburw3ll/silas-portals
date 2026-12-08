@@ -195,7 +195,7 @@ export function InboxCard({ name, now: fixedNow }: { name: string; now?: number 
       {inbox.error !== null && <p className={styles.error}>{inbox.error.message}</p>}
       {/* Nothing waiting and nothing decided: one line across the card, not three columns. */}
       {data !== undefined && pending.length === 0 && data.history.length === 0 && (
-        <p className={styles.muted}>No experiments waiting for your yes.</p>
+        <p className={styles.muted}>No proposals waiting for your OK.</p>
       )}
       {data !== undefined && (pending.length > 0 || data.history.length > 0) && (
         // With no history yet, two columns: Waiting has the room (#897).
@@ -203,7 +203,7 @@ export function InboxCard({ name, now: fixedNow }: { name: string; now?: number 
           <div>
             <h3 className={styles.section}>Waiting</h3>
             {pending.length === 0 ? (
-              <p className={styles.muted}>No experiments waiting for your yes.</p>
+              <p className={styles.muted}>No proposals waiting for your OK.</p>
             ) : (
               <ul className={styles.waiting}>
                 {pending.map((p) => {

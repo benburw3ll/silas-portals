@@ -136,6 +136,14 @@ describe('the Alerts page', () => {
   it('sets the hourly limit and the retry, with no quiet switch or select (ADR-0066)', async () => {
     const core = show()
     const limit = await screen.findByLabelText('Most alerts an hour')
+    // The limits sit under the lists, in a closed fold (#1441).
+    const fold = limit.closest('details')
+    expect(fold?.open).toBe(false)
+    expect(fold?.querySelector('summary')?.textContent).toBe('Limits')
+    const lists = screen.getByRole('region', { name: 'From portals' })
+    expect(
+      fold === null ? 0 : lists.compareDocumentPosition(fold) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
     fireEvent.change(limit, { target: { value: '5' } })
     fireEvent.keyDown(limit, { key: 'Enter' })
     const retry = screen.getByLabelText(/^Retry a failed send for/)

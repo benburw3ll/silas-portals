@@ -1,7 +1,8 @@
 // The Desktop page's table (#730; docs/design/desktop-console.md, section 14; ADR-0040): every
 // portal with a widget, in the portal order and then the rest by name, each with one control,
-// Off · Glance · Full, saved the moment it changes (one PATCH /v1/layout/<id>/desktop, core
-// changing that one portal in one transaction). A portal with two or more glance views gets a
+// Hidden · Glance · Full, saved the moment it changes (one PATCH /v1/layout/<id>/desktop, core
+// changing that one portal in one transaction). "Hidden", not "Off" (#1441): it hides the portal
+// from the desktop and switches nothing off; the Portals page's switch does that. A portal with two or more glance views gets a
 // second control with their names while it is at a glance. ↑ and ↓ save the order with
 // PATCH /v1/layout/scene/belt { order }.
 import { useMutation, useQueryClient } from '@tanstack/react-query'
@@ -30,7 +31,7 @@ import { portalState } from './wall.ts'
 
 const LAYOUT = '/v1/layout'
 
-const SHOW_LABEL: Record<DesktopShow, string> = { off: 'Off', glance: 'Glance', full: 'Full' }
+const SHOW_LABEL: Record<DesktopShow, string> = { off: 'Hidden', glance: 'Glance', full: 'Full' }
 
 /** A row's line for a portal that waits for its connection. */
 const NEEDS_SETUP = 'Needs setup'
@@ -62,7 +63,7 @@ export interface DeskRow {
 }
 
 /**
- * The rows, as core answers them: kept is Full, an entry at a glance is Glance, else Off. The
+ * The rows, as core answers them: kept is Full, an entry at a glance is Glance, else Hidden. The
  * portal order first (every portal on, the saved order first), then the rest by name.
  */
 export function deskRows(

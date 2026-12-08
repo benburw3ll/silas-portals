@@ -202,3 +202,20 @@
   list-style: none;
   font-variant-numeric: tabular-nums;
 }
+
+/* The rules that can be set up, folded under the rest (#1441): one muted line, closed. */
+.later > summary {
+  color: var(--wb-text-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.later > summary:focus-visible {
+  border-radius: 4px;
+  box-shadow: var(--wb-focus);
+  outline: none;
+}
+
+.later > ul {
+  margin-top: 8px;
+}
