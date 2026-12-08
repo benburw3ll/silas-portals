@@ -24,7 +24,7 @@ export function portalFacts(today: string): string[] {
   const day = (by: number) => dayFrom(today, by)
   const tasks = TODO_TASKS.map(
     (t) =>
-      `"${t.title}" (${t.area}; ${t.on === null ? 'Backlog' : t.on === 0 ? 'today' : day(t.on)}${t.done ? ', done this morning' : ''})`,
+      `"${t.title}" (${t.area}; ${t.on === null ? 'Backlog' : t.on === 0 ? 'today' : day(t.on)}${t.done ? ', done earlier today' : ''})`,
   )
   const people = PEOPLE.map((p) => {
     const born = day(p.birthdayIn).slice(5)

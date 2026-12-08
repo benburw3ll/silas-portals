@@ -96,7 +96,7 @@ export async function makeEvalHome(
   await mkdir(home, { recursive: true })
   const env = { ...process.env, SILAS_HOME: home, SILAS_LOG_LEVEL: 'info' }
   const { config } = devChatEnv(env, join(home, 'unused'), { realAi: opts.devKey !== null })
-  const { today } = await loadFixtureHome(config)
+  const { today, clock } = await loadFixtureHome(config)
   const paths = resolvePaths(config.home)
   const db = openDatabase(paths.db)
   try {
@@ -106,7 +106,7 @@ export async function makeEvalHome(
     // The everyday portals' rows (#1149) need their tables, which core would make at its start.
     const running = await switches.on()
     await migrate(db.sqlite, [CORE_MIGRATIONS, ...new PluginRegistry(running).migrationSources()])
-    await seedEverydayPortals(db.plugins, today)
+    await seedEverydayPortals(db.plugins, today, clock)
     // Rows on the shared timeline before the fortnight, for the pattern questions (#107).
     await seedTimeline(db, today)
     // Red Light's one rule is its goal's master: the write the owner's Set rule click makes.

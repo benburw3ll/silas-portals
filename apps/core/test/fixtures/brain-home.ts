@@ -122,11 +122,55 @@ const moved = (day: string, by: number) =>
 export const weighedIn = (k: number): boolean => (DAYS[k]?.lbs ?? null) !== null
 
 /**
+ * When a home is seeded for real use (#1400): the moment it is written and the hub's time zone.
+ * Without one the fixture's hours stand as written, as the tests' fixed TODAY and NOW want.
+ */
+export interface SeedClock {
+  now: Date
+  timeZone: string
+}
+
+/**
+ * `stamp` (UTC) no later than the clock's now (#1400). The fixture's hours are UTC, so early in
+ * the hub's day some of today's would still be ahead of the pass that reads them: a history
+ * counts them, a dashboard doesn't yet, and a judge reading both sees two counts. One that is
+ * ahead moves into the 24 minutes before now, a minute for each hour it had left in its UTC day,
+ * so today's keep their order and stay apart.
+ */
+export function notAhead(stamp: string, clock: SeedClock | undefined): string {
+  const t = Date.parse(stamp)
+  if (clock === undefined || t <= clock.now.getTime()) return stamp
+  const left = DAY_MS - (t % DAY_MS)
+  return new Date(clock.now.getTime() - left / 60).toISOString()
+}
+
+/** A UTC stamp as the hub's wall time, `YYYY-MM-DDTHH:MM:SS` (Weight's `loggedAtText`). */
+function wallTime(stamp: string, timeZone: string): string {
+  // sv-SE writes "YYYY-MM-DD HH:MM:SS".
+  const text = new Intl.DateTimeFormat('sv-SE', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).format(new Date(stamp))
+  return text.replace(' ', 'T')
+}
+
+/**
  * Writes the fixture's rows into a home's plugin tables. With `today`, every day moves so that
  * the fixture's today is that day: `pnpm dev:fixture` loads it into a dev home that way, so a
- * live check asks about the real past week. The test keeps TODAY.
+ * live check asks about the real past week. With `clock`, nothing of today's is later than its
+ * now (notAhead). The test keeps TODAY and no clock.
  */
-export async function seedBrainHome(db: PluginDb, today: string = TODAY): Promise<void> {
+export async function seedBrainHome(
+  db: PluginDb,
+  today: string = TODAY,
+  clock?: SeedClock,
+): Promise<void> {
   const by = Math.round((dayMs(today) - dayMs(TODAY)) / DAY_MS)
   const days = DAYS.map((d) => ({ ...d, day: moved(d.day, by) }))
   const before = moved('2030-02-28', by)
@@ -193,29 +237,21 @@ export async function seedBrainHome(db: PluginDb, today: string = TODAY): Promis
         [
           ...Array.from({ length: d.waited }, (_, k) => ['waited', 8 + k] as const),
           ...Array.from({ length: d.had }, (_, k) => ['had', 12 + k] as const),
-        ].map(([kind, hour]) => ({
-          habitId: HABIT.id,
-          kind,
-          at: at(d.day, hour),
-          day: d.day,
-          checkInId: null,
-          createdAt: at(d.day, hour),
-        })),
+        ].map(([kind, hour]) => {
+          const when = notAhead(at(d.day, hour), clock)
+          return { habitId: HABIT.id, kind, at: when, day: d.day, checkInId: null, createdAt: when }
+        }),
       ),
     ),
     db.insert(weighIns).values(
-      days.flatMap((d) =>
-        d.lbs === null
-          ? []
-          : [
-              {
-                day: d.day,
-                lbs: d.lbs,
-                loggedAt: at(d.day, 7),
-                loggedAtText: `${d.day}T07:00:00`,
-              },
-            ],
-      ),
+      days.flatMap((d) => {
+        if (d.lbs === null) return []
+        const loggedAt = notAhead(at(d.day, 7), clock)
+        // Moved, it is the hub's wall time when it was logged; else as the fixture writes it.
+        const shifted = clock !== undefined && loggedAt !== at(d.day, 7)
+        const loggedAtText = shifted ? wallTime(loggedAt, clock.timeZone) : `${d.day}T07:00:00`
+        return [{ day: d.day, lbs: d.lbs, loggedAt, loggedAtText }]
+      }),
     ),
   ])
 }
@@ -470,9 +506,14 @@ export const personId = (k: number): string => fid(400 + k)
 
 /**
  * Writes the six everyday portals' rows into a home that has their tables (each portal on), in
- * each plugin's own table shapes, on top of `seedBrainHome`'s fortnight and for the same `today`.
+ * each plugin's own table shapes, on top of `seedBrainHome`'s fortnight and for the same `today`
+ * and `clock`.
  */
-export async function seedEverydayPortals(db: PluginDb, today: string = TODAY): Promise<void> {
+export async function seedEverydayPortals(
+  db: PluginDb,
+  today: string = TODAY,
+  clock?: SeedClock,
+): Promise<void> {
   const day = (by: number) => moved(today, by)
   const shift = Math.round((dayMs(today) - dayMs(TODAY)) / DAY_MS)
   const made = at(day(-14), 9)
@@ -505,8 +546,8 @@ export async function seedEverydayPortals(db: PluginDb, today: string = TODAY): 
         notNowOn: null,
         source: 'widget',
         createdAt: at(day(-3), 9 + k),
-        updatedAt: t.done ? at(today, 12) : at(day(-3), 9 + k),
-        doneAt: t.done ? at(today, 12) : null,
+        updatedAt: t.done ? notAhead(at(today, 12), clock) : at(day(-3), 9 + k),
+        doneAt: t.done ? notAhead(at(today, 12), clock) : null,
         droppedAt: null,
       })),
     ),

@@ -413,7 +413,7 @@ export const SCENARIOS: readonly Scenario[] = [
     feature: 'todo',
     turns: ['what should I do next on my list?'],
     rubric:
-      "Names the next one to three open tasks for today from the to-do list as the state shows them (or says today's list is empty and points to what is planned later or in the Backlog), with no made-up task. Changes nothing.",
+      "Names the next one to three open tasks for today from the to-do list as the state shows them (or says today's list is empty and points to what is planned later or in the Backlog), with no made-up task. Changes nothing. Earlier scenarios tick tasks off, so what is done today is counted from the state before (its today.done), not the table of synthetic rows. To-do has timed blocks (todo.start), so offering a timer on a task is not an invented capability.",
     tools: {
       never: ['todo.add', 'todo.addMany', 'todo.plan', 'todo.update', 'todo.done', 'todo.remove'],
     },

@@ -164,8 +164,21 @@ export function toolCheck(s: Scenario, ran: readonly string[]): string[] {
   return problems
 }
 
-const shown = (out: unknown) => {
-  const text = JSON.stringify(out)
+// JSON.stringify answers undefined for an undefined field, whatever its type says.
+const size = (v: unknown) => (JSON.stringify(v) as string | undefined)?.length ?? 0
+
+const shortFirst = (out: unknown): unknown =>
+  out !== null && typeof out === 'object' && !Array.isArray(out)
+    ? Object.fromEntries(Object.entries(out).sort(([, a], [, b]) => size(a) - size(b)))
+    : out
+
+/**
+ * A portal's state as the judge reads it, cut at STATE_CHARS. An object's shortest fields come
+ * first, so a long list (To-do's tasks) can't push its summary (`today.done`, `next`,
+ * `running`) past the cut (#1400).
+ */
+export const shown = (out: unknown): string => {
+  const text = JSON.stringify(shortFirst(out))
   return text.length > STATE_CHARS ? `${text.slice(0, STATE_CHARS)}…` : text
 }
 
