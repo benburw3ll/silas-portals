@@ -1022,11 +1022,15 @@ const HUB_SHOWN_WITHIN: Duration = Duration::from_secs(3);
 
 /// The hub screen opened from outside the console (open_hub, #1279) is pinned at the bottom and
 /// shown without the focus, so a maximised app would hide it. Once it shows, it is lifted on top
-/// of every window and takes the focus, as the plain hub does. Clicking away still leaves
-/// (scene.rs, its Focused(false)), as do its close control and Escape. When the focus is refused,
-/// it still shows on top, and a click into it gives it the focus. Leaving destroys the window,
-/// which clears the lift (subclass.rs, WM_NCDESTROY), so nothing stays on top after it. Not on the
-/// main thread.
+/// of every window and takes the focus, as the plain hub does; one already open comes forward
+/// again the same way (a tray click while it is open, #1453). The lift drops the hub's owner, the
+/// scene window, which the subclass holds at the bottom and Windows moves with an owned window:
+/// owned, the hub never went on top (subclass.rs, lift). Clicking away still leaves (scene.rs,
+/// its Focused(false)), a beat later, as do its close control and Escape; the activation taken
+/// back in the moment after it came forward (the taskbar, the Start menu, an ending second
+/// launch) is taken back instead (scene.rs, outside_loss). When the focus is refused, it still
+/// shows on top, and a click into it gives it the focus. Leaving destroys the window, which clears
+/// the lift (subclass.rs, WM_NCDESTROY), so nothing stays on top after it. Not on the main thread.
 fn lift_hub_screen(app: &AppHandle) {
     let Some(h) = app.get_webview_window(HUB).map(|w| hwnd(&w)) else {
         return;
@@ -1050,6 +1054,8 @@ fn lift_hub_screen(app: &AppHandle) {
         if !same || !scene::hub_open(&a) || !win::probe::is_visible(h) {
             return None;
         }
+        // Before it takes the activation, so a loss from here on is heard as this coming forward's.
+        scene::came_forward(&a);
         Some((
             win::subclass::lift(h, true),
             win::focus::force_foreground(h),

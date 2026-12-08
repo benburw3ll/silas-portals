@@ -65,6 +65,14 @@ pub(crate) const REOPENS_MAX: usize = 3;
 pub(crate) const REOPENS_WITHIN: Duration = Duration::from_secs(60);
 /// The scene's hub shows once its page has loaded, or after this anyway.
 const HUB_SHOW_AFTER: Duration = Duration::from_millis(300);
+/// The moment after the hub comes forward from outside the console (windows.rs, open_hub) in
+/// which a loss of its activation is the taskbar, the Start menu or an ending second launch taking
+/// it back, never the owner clicking away: the hub takes it back (after_loss, #1453).
+const HUB_SETTLE: Duration = Duration::from_millis(1500);
+/// How long the hub that came forward from outside waits after losing its activation before it
+/// acts on it: a tray click's press takes the activation and its release brings the hub forward
+/// again, so a click on the tray while it is open never closes it (#1453).
+const HUB_BEAT: Duration = Duration::from_millis(400);
 /// An opaque scene window's colour before its page paints (#890): the console's window colour
 /// (`--wb-window-bg` in packages/ui/src/styles/tokens.css) without its alpha, which the hub's
 /// plate (apps/ui/src/hub/HubSkin.module.css), a portal's page (apps/ui/src/screen.module.css)
@@ -138,6 +146,10 @@ struct State {
     /// Which scene hub is the current one (one more per entry), so a leave meant for a hub that
     /// has gone never closes the next one (#479).
     hub_instance: u64,
+    /// When the scene's hub last came forward on top of every window from outside the console
+    /// (came_forward, #1453); None for one the console opened, which leaves at once on a loss of
+    /// its activation.
+    hub_forward: Option<Instant>,
     /// The collection ("All portals", #466) is open in the outside stage's place. One thing is
     /// open at a time: opening it closes a body and leaves the hub; a body or an entry closes it.
     collection: bool,
@@ -2310,6 +2322,7 @@ pub fn enter(app: &AppHandle, page: Option<&str>, keyboard: bool) -> Result<(), 
         s.hub = true;
         s.hub_keys = keys;
         s.hub_keys_held = false;
+        s.hub_forward = None;
         s.hub_instance += 1;
         s.hub_instance
     };
@@ -2328,17 +2341,30 @@ pub fn enter(app: &AppHandle, page: Option<&str>, keyboard: bool) -> Result<(), 
     windows::reload_on_crash(&w);
     // Alt+F4 never closes it behind the shell's back.
     guard_close(&w);
-    // Clicking the desktop (or any other app) leaves, once the owner has clicked into it. Not when
-    // the hotkey hid the desktop: hiding the hub takes its activation, and it comes back with the
-    // rest when the desktop shows again.
+    // Clicking the desktop (or any other app) leaves once the hub has the activation: the owner
+    // clicked into it, or it came forward from outside the console, where a loss is acted on
+    // after a beat (outside_loss). Not when the hotkey hid the desktop: hiding the hub takes its
+    // activation, and it comes back with the rest when the desktop shows again.
     let a = app.clone();
     w.on_window_event(move |e| {
         if let WindowEvent::Focused(false) = e
             && hub_open(&a)
             && !windows::hidden(&a)
         {
-            info!("scene: the hub lost the activation; leaving");
             let a = a.clone();
+            let forward = state(&a).hub_forward;
+            if let Some(at) = forward {
+                let lost_after = at.elapsed();
+                let (class, process) = win::focus::class_and_process(win::focus::foreground());
+                info!(
+                    "scene: the hub lost the activation to {class} ({process}), {} ms after it \
+                     came forward",
+                    lost_after.as_millis()
+                );
+                thread::spawn(move || outside_loss(&a, instance, lost_after));
+                return;
+            }
+            info!("scene: the hub lost the activation; leaving");
             // This hub only: an entry that won the race meanwhile opened another (#479).
             thread::spawn(move || leave_in_turn(&a, Some(instance)));
         }
@@ -2535,6 +2561,69 @@ fn leave_in_turn(app: &AppHandle, only: Option<u64>) {
     leave(app);
 }
 
+/// The scene's hub came forward on top of every window from outside the console (windows.rs,
+/// lift_hub_screen, #1453): a loss of its activation from now on is acted on after HUB_BEAT, and
+/// one within HUB_SETTLE is taken back. Main thread, before it takes the activation.
+pub fn came_forward(app: &AppHandle) {
+    let mut s = state(app);
+    if s.hub {
+        s.hub_forward = Some(Instant::now());
+    }
+}
+
+/// What the hub that came forward from outside the console does a beat (HUB_BEAT) after it lost
+/// the activation, `lost_after` its coming forward (#1453).
+#[derive(Debug, PartialEq, Eq)]
+enum AfterLoss {
+    /// It has the activation again: a tray click brought it forward meanwhile.
+    Stays,
+    /// Lost in the moment after it came forward: the taskbar, the Start menu or the ending
+    /// second launch took it, so the hub takes it back.
+    TakesBack,
+    /// Lost once it had settled: the owner clicked away.
+    Leaves,
+}
+
+fn after_loss(lost_after: Duration, has_it: bool) -> AfterLoss {
+    if has_it {
+        AfterLoss::Stays
+    } else if lost_after < HUB_SETTLE {
+        AfterLoss::TakesBack
+    } else {
+        AfterLoss::Leaves
+    }
+}
+
+/// The hub that came forward from outside lost the activation `lost_after` its coming forward:
+/// a beat later it stays, takes the activation back, or leaves (after_loss). This hub only
+/// (#479), and nothing while the hotkey hides the desktop. One that can't take the activation
+/// back leaves, so it is never left on top of every window without it, where a click away
+/// would not close it. Not on the main thread.
+fn outside_loss(app: &AppHandle, instance: u64, lost_after: Duration) {
+    thread::sleep(HUB_BEAT);
+    if !hub_open(app) || state(app).hub_instance != instance || windows::hidden(app) {
+        return;
+    }
+    let Some(h) = app.get_webview_window(HUB).map(|w| hwnd(&w)) else {
+        return;
+    };
+    match after_loss(lost_after, win::focus::foreground() == h) {
+        AfterLoss::Stays => info!("scene: the hub has the activation again; it stays"),
+        AfterLoss::TakesBack => {
+            if on_main(app, move || win::focus::force_foreground(h)) == Some(true) {
+                info!("scene: the hub took the activation back");
+            } else {
+                warn!("scene: the hub could not take the activation back; leaving");
+                leave_in_turn(app, Some(instance));
+            }
+        }
+        AfterLoss::Leaves => {
+            info!("scene: the hub lost the activation; leaving");
+            leave_in_turn(app, Some(instance));
+        }
+    }
+}
+
 /// Closes the scene's hub (its token goes with it) and puts the scene back. Not on the main
 /// thread.
 pub fn leave(app: &AppHandle) {
@@ -2544,6 +2633,7 @@ pub fn leave(app: &AppHandle) {
             return;
         }
         s.hub_keys = false;
+        s.hub_forward = None;
         std::mem::take(&mut s.hub_keys_held)
     };
     let hub = app.get_webview_window(HUB);
@@ -3650,6 +3740,20 @@ pub fn hub_leave(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_hub_from_outside_takes_back_an_early_loss_and_leaves_on_a_later_one() {
+        let ms = Duration::from_millis;
+        // The taskbar or the ending second launch took the activation right after (#1453).
+        assert_eq!(after_loss(ms(15), false), AfterLoss::TakesBack);
+        assert_eq!(after_loss(ms(850), false), AfterLoss::TakesBack);
+        // Once it settled, a loss is the owner clicking away.
+        assert_eq!(after_loss(HUB_SETTLE, false), AfterLoss::Leaves);
+        assert_eq!(after_loss(ms(60_000), false), AfterLoss::Leaves);
+        // A tray click's press took it and its release brought the hub forward again: it stays.
+        assert_eq!(after_loss(ms(60_000), true), AfterLoss::Stays);
+        assert_eq!(after_loss(ms(15), true), AfterLoss::Stays);
+    }
 
     #[test]
     fn each_fall_back_opens_the_hub_with_its_code_and_no_widget_window() {
