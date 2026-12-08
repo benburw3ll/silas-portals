@@ -25,9 +25,9 @@ export interface CardNow {
 
 /**
  * What is on now, for the card: the running block with its countdown (a paused one says so, an
- * untimed one has no end to count to); else the Backlog task that has waited longest, with how
- * long; else, with an empty Backlog, the next pick with its length, or that today is done, clear
- * or empty. Worked out from the block's end at `now`, never counted down.
+ * untimed one has no end to count to); else "Done for today" on a closed day (#1437); else the
+ * Backlog task that has waited longest, with how long; else, with an empty Backlog, the next pick
+ * with its length, or that today is clear or empty. Worked out from the block's end at `now`, never counted down.
  */
 export function cardNow(b: Board, now: number): CardNow {
   const r = b.running
@@ -40,9 +40,10 @@ export function cardNow(b: Board, now: number): CardNow {
       ? { title, detail: `${clockFace(left)} left`, waits: false }
       : { title, detail: "time's up", waits: true }
   }
+  // A closed day reads as closed (#1437), ahead of the Backlog's pick.
+  if (b.today.closed) return { title: 'Done for today', detail: '', waits: false }
   const waiting = waitingPick(b)
   if (waiting !== null) return { title: waiting.task.title, detail: waiting.words, waits: false }
-  if (b.today.closed) return { title: 'Done for today', detail: '', waits: false }
   const next = picksOf(b)[0]
   if (next !== undefined) {
     return { title: next.title, detail: `next · ${String(next.blockMinutes)} min`, waits: false }

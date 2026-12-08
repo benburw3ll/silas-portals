@@ -58,9 +58,9 @@ export function waitingPick(board: GlanceBoard): { task: Task; words: string } |
 }
 
 /**
- * What is on now: the running block until its end, or the break; else the Backlog task that has
- * waited longest ("waiting 12 days"); else, with an empty Backlog, "Done for today" once the day
- * is closed, the next pick from today's list, or "Nothing left today". A block past its end reads
+ * What is on now: the running block until its end, or the break; else "Done for today" once the
+ * day is closed (#1437); else the Backlog task that has waited longest ("waiting 12 days"); else,
+ * with an empty Backlog, the next pick from today's list, or "Nothing left today". A block past its end reads
  * "time's up", even before the tick has said so.
  */
 export function nowGlance(board: GlanceBoard, now: Date): DueGlance {
@@ -79,9 +79,10 @@ export function nowGlance(board: GlanceBoard, now: Date): DueGlance {
     if (r.untimed) return { title: r.title, at: null, state: NOW_STATES.running }
     return { title: r.title, at: r.endsAt, state: up ? NOW_STATES.timeUp : NOW_STATES.running }
   }
+  // A closed day reads as closed (#1437), ahead of the Backlog's pick.
+  if (board.today.closed) return { title: 'Done for today', at: null, state: NOW_STATES.closed }
   const waiting = waitingPick(board)
   if (waiting !== null) return { title: waiting.task.title, at: null, state: waiting.words }
-  if (board.today.closed) return { title: 'Done for today', at: null, state: NOW_STATES.closed }
   const first = board.tasks.find((t) => t.id === board.next[0])
   // Nothing left has no state word, so the console never names it as what is next (#1433).
   if (first === undefined) return { title: 'Nothing left today', at: null, state: '' }
@@ -91,8 +92,8 @@ export function nowGlance(board: GlanceBoard, now: Date): DueGlance {
 /**
  * The `line` view (#1042), the tile's one-line form. Core's free line is the day's daily line,
  * else "No data yet", so a list with open tasks read as empty on any day before the first task
- * was done. This says what the `now` view says while a block runs; else the Backlog task that has
- * waited longest, with how long; else today's next task; else what was done today ("2 done
+ * was done. This says what the `now` view says while a block runs; else, on an open day, the
+ * Backlog task that has waited longest, with how long, then today's next task; else what was done today ("2 done
  * today"); else how many tasks are open on the days to come. Null with no task at all, which core
  * shows as "No data yet". A title it names is one the `now` view already shows.
  */
@@ -101,16 +102,22 @@ export function lineGlance(board: GlanceBoard, now: Date): LineGlance | null {
     const on = nowGlance(board, now)
     return { value: on.title, state: on.state, tone: 'info' }
   }
-  const waiting = waitingPick(board)
-  if (waiting !== null) return { value: waiting.task.title, state: waiting.words, tone: 'neutral' }
-  const closed = board.today.closed
-  const first = closed ? undefined : board.tasks.find((t) => t.id === board.next[0])
-  if (first !== undefined) return { value: first.title, state: NOW_STATES.next, tone: 'neutral' }
-  const state = closed ? NOW_STATES.closed : ''
   // The board's done tasks are the ones done today.
   const done = board.tasks.filter((t) => t.status === 'done').length
-  if (done > 0) return { value: `${String(done)} done today`, state, tone: 'neutral' }
+  // A closed day reads as closed (#1437), ahead of the Backlog's pick: "Done for today · 2 done".
+  if (board.today.closed) {
+    return {
+      value: 'Done for today',
+      state: done > 0 ? `${String(done)} done` : '',
+      tone: 'neutral',
+    }
+  }
+  const waiting = waitingPick(board)
+  if (waiting !== null) return { value: waiting.task.title, state: waiting.words, tone: 'neutral' }
+  const first = board.tasks.find((t) => t.id === board.next[0])
+  if (first !== undefined) return { value: first.title, state: NOW_STATES.next, tone: 'neutral' }
+  if (done > 0) return { value: `${String(done)} done today`, state: '', tone: 'neutral' }
   const open = board.tasks.filter((t) => t.status === 'open').length
-  if (open > 0) return { value: `${String(open)} open`, state, tone: 'neutral' }
-  return closed ? { value: 'Done for today', state, tone: 'neutral' } : null
+  if (open > 0) return { value: `${String(open)} open`, state: '', tone: 'neutral' }
+  return null
 }

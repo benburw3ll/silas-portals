@@ -241,12 +241,16 @@ describe('the To-do widget at the pane width', () => {
     const backlogCol = container.querySelector<HTMLElement>('[data-col="backlog"]')
     if (dayCol === null || backlogCol === null) throw new Error('no columns')
     expect(dayTitle(container)).toMatch(/^Today/)
-    // No row carries a start of its own, on today or in the Backlog: a timer starts from a row's
-    // moves. Nothing from the Backlog is on today.
+    // Only the next pick carries a start of its own, with its length (#1437); the other rows,
+    // on today or in the Backlog, start from their moves. Nothing from the Backlog is on today.
     expect(within(dayCol).getByText('Second example')).toBeTruthy()
     expect(within(backlogCol).getByText('Backlog example')).toBeTruthy()
     expect(container.querySelector('[data-task]')).not.toBeNull()
     expect(screen.queryByRole('button', { name: /^Start timer/ })).toBeNull()
+    expect(screen.getAllByRole('button', { name: /^Start / }).map((b) => b.textContent)).toEqual([
+      'Start · 15 min',
+    ])
+    expect(within(rowOf(container, 't1')).getByRole('button', { name: /^Start / })).toBeTruthy()
     expect(within(dayCol).queryByText('Backlog example')).toBeNull()
 
     // The next day, read from todo.days, then back past today to the day before.
@@ -571,6 +575,55 @@ describe('the timer strip', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Done' }))
     await waitFor(() => {
       expect(callsOf(core, 'todo.stop')).toEqual([{ outcome: 'stopped' }, { outcome: 'done' }])
+    })
+  })
+
+  it('shows each open row’s length, starts the next pick in one press, and offers it after Done (#1437)', async () => {
+    const core = coreWith()
+      .handle(start, () => RUNNING)
+      .handle(stop, ({ outcome }) => ({ ended: { ...RUNNING, outcome }, next: null }))
+    const { container } = show(core, createElement(Widget))
+    await screen.findByText('Example task')
+    // Every open row on today says how long it is; a done one and a Backlog row don't.
+    const length = (id: string) =>
+      rowOf(container, id).querySelector('[data-length]')?.textContent ?? null
+    expect([length('t1'), length('t2'), length('t4'), length('t5'), length('t3')]).toEqual([
+      '15 min',
+      '10 min',
+      '15 min',
+      null,
+      null,
+    ])
+    fireEvent.click(screen.getByRole('button', { name: 'Start Example task, 15 min' }))
+    await waitFor(() => {
+      expect(callsOf(core, 'todo.start')).toEqual([{ id: 't1', minutes: 15 }])
+    })
+    cleanup()
+    client?.close()
+
+    // After Done the strip names the next pick with its own Start; nothing starts by itself.
+    let running: Session | null = RUNNING
+    const after = new MockCore()
+      .handle(board, () => boardOf({ running, next: ['t2'] }))
+      .handle(history, () => HISTORY)
+      .handle(days, ({ from }) => dayOf(from))
+      .handle(start, () => RUNNING)
+      .handle(stop, ({ outcome }) => {
+        running = null
+        return { ended: { ...RUNNING, outcome }, next: null }
+      })
+    show(after, createElement(Widget))
+    await screen.findByRole('timer')
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    const said = await screen.findByRole('status')
+    await waitFor(() => {
+      expect(said.textContent).toBe('Done. One less. Next: Second example')
+    })
+    expect(callsOf(after, 'todo.start')).toEqual([])
+    const bar = screen.getByRole('region', { name: 'Timer' })
+    fireEvent.click(within(bar).getByRole('button', { name: 'Start Second example, 10 min' }))
+    await waitFor(() => {
+      expect(callsOf(after, 'todo.start')).toEqual([{ id: 't2', minutes: 10 }])
     })
   })
 
