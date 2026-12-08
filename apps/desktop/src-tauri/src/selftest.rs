@@ -518,14 +518,10 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
             && s["allVisible"] == true
             && s["regionSet"] == true
     });
-    let reads = [&snaps[0]["userAppKeptFocus"], &snaps[1]["userAppKeptFocus"]];
-    let focus_kept = if !reads.iter().all(|k| focus_ok(k)) {
-        json!(false)
-    } else if reads.iter().all(|k| **k == true) {
-        json!(true)
-    } else {
-        json!(IN_USE)
-    };
+    let focus_kept = all_words(&[
+        snaps[0]["userAppKeptFocus"].clone(),
+        snaps[1]["userAppKeptFocus"].clone(),
+    ]);
     let scene_ok = windows_ok
         && focus_ok(&focus_kept)
         && served_from_core
@@ -1803,11 +1799,14 @@ fn console_check(app: &AppHandle, portal: &str, widgets: &[String]) -> Value {
 /// What it opens never covers the strip, closed or open, and never the rail while open (#1004).
 /// Its hotkey's command gives it the keyboard, on top while it has it, and, pressed again, gives
 /// the keyboard back to the window that had it, at the bottom again; `Prompt (close)` does the
-/// same. The owner's app has the focus again after.
+/// same. The owner's app has the focus again after. Where the foreground went is read as `moved`
+/// reads it, so a desktop in use leaves those reads not run (#997).
 fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
     let Some(w) = app.get_webview_window(BAR) else {
         return json!({ "ok": false, "error": "no prompt window" });
     };
+    // Whether the owner's app had the foreground as the stage began: `moved`'s `had` (#997).
+    let had_app = user_app == 0 || has_focus(user_app);
     let h = hwnd(&w);
     let scene_h = scene_hwnd(app);
     let served = wait_served(BAR, Served::Core);
@@ -1842,9 +1841,15 @@ fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
     let hides = hid && probe::is_visible(h);
 
     // No page focuses it: the strip's control while the scene is not the foreground window.
-    let refused = focus::foreground() != scene_h && scene::show_bar(app).is_err() && {
+    let scene_behind = focus::foreground() != scene_h;
+    let refused = scene_behind && scene::show_bar(app).is_err() && {
         sleep(Duration::from_millis(300));
         focus::foreground() != h
+    };
+    let refused_read = if scene_behind {
+        json!(refused)
+    } else {
+        moved(false, had_app, 0)
     };
 
     // The page's title grows it upward, on top, and brings it back to the row, let down.
@@ -1942,8 +1947,10 @@ fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
     let had = focus::foreground();
     crate::bar::hotkey(app);
     let took_grown = wait_foreground(|fg| fg == h);
+    let took_grown_read = moved(took_grown, had_app, had);
     crate::bar::hotkey(app);
     let left_grown = had == 0 || wait_foreground(|fg| fg == had);
+    let left_grown_read = moved(left_grown, had_app, h);
     sleep(Duration::from_millis(200));
     // With no window to give the keyboard back to, the prompt keeps it, and is on top.
     let left_over_scene = had == 0 || wait_until(over_scene);
@@ -1972,16 +1979,20 @@ fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
     let had = focus::foreground();
     crate::bar::hotkey(app);
     let took = wait_foreground(|fg| fg == h);
-    let on_top_focused = took && wait_until(|| probe::is_topmost(h));
+    let took_read = moved(took, had_app, had);
+    let topmost_focused = !took || wait_until(|| probe::is_topmost(h));
     crate::bar::hotkey(app);
     let gave_back = had == 0 || wait_foreground(|fg| fg == had);
+    let gave_back_read = moved(gave_back, had_app, h);
     let bottom_again = had == 0 || wait_until(|| !probe::is_topmost(h));
     // `Prompt (close)` gives it back too, and the row stays the row, at the bottom again.
     let had = focus::foreground();
     crate::bar::hotkey(app);
     let took_again = wait_foreground(|fg| fg == h);
+    let took_again_read = moved(took_again, had_app, had);
     title("Prompt (close)");
     let closed_back = had == 0 || wait_foreground(|fg| fg == had);
+    let closed_back_read = moved(closed_back, had_app, h);
     title("Prompt");
     sleep(Duration::from_millis(300));
     let still_row = row.zip(rect_of(h)).is_some_and(|(r, g)| near(g, r))
@@ -1993,8 +2004,10 @@ fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
     let clicked = had != h
         && on_main(app, move || focus::force_foreground(h)).unwrap_or(false)
         && wait_foreground(|fg| fg == h);
+    let clicked_read = moved(clicked, had_app, had);
     title("Prompt (close)");
     let click_back = had == 0 || wait_foreground(|fg| fg == had);
+    let click_back_read = moved(click_back, had_app, h);
     title("Prompt");
     sleep(Duration::from_millis(300));
     let click_gives_back = clicked && click_back;
@@ -2010,13 +2023,28 @@ fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
             }
             sleep(Duration::from_millis(200));
         };
+    let app_back_read = moved(app_back, had_app, 0);
     sleep(Duration::from_millis(300));
+    // Where the foreground went, in one word (#997): a desktop in use leaves the stage's other
+    // reads to decide it.
+    let foreground_reads = all_words(&[
+        refused_read,
+        took_grown_read,
+        left_grown_read,
+        took_read,
+        gave_back_read,
+        took_again_read,
+        closed_back_read,
+        clicked_read,
+        click_back_read,
+        app_back_read,
+    ]);
     json!({
-        "ok": clear && served && at_row && token && tool && hides && refused && grown && on_top
-            && strip_clear && rail_clear
-            && grown_stays && back && let_down && took && on_top_focused && gave_back
-            && bottom_again && took_again && closed_back && still_row && click_gives_back
-            && app_back,
+        "ok": clear && served && at_row && token && tool && hides && grown && on_top
+            && strip_clear && rail_clear && left_over_scene && left_size && back && let_down
+            && topmost_focused && bottom_again && still_row && focus_ok(&foreground_reads),
+        "foregroundReads": foreground_reads,
+        "foreground": if foreground_reads == true { Value::Null } else { foreground_named() },
         "sceneRegionLeavesItsRect": clear,
         "servedFromCore": served,
         "atPromptRect": at_row,
@@ -2036,7 +2064,7 @@ fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
         "backToTheRow": back,
         "letDownAsTheRow": let_down,
         "hotkeyGivesItTheKeyboard": took,
-        "onTopWhileFocused": on_top_focused,
+        "onTopWhileFocused": took && topmost_focused,
         "hotkeyAgainGivesItBack": gave_back,
         "atTheBottomAgainWhenItLosesTheFocus": bottom_again,
         "closeGivesItBack": took_again && closed_back && still_row,
@@ -2099,6 +2127,26 @@ fn kept_word(back: bool, had: bool, ours: bool) -> Value {
 /// Whether a `kept_focus` read lets its stage pass: kept, or not run.
 fn focus_ok(kept: &Value) -> bool {
     *kept != Value::Bool(false)
+}
+
+/// A read of where a stage moved the foreground, made once it settled (#997): true, or else
+/// false when the owner's app had the foreground as the stage began (`had`) and the shell's own
+/// window, `from` (where the move began) or no window has it now. Otherwise not run: the stage
+/// began without the app in front, or a third program took the foreground.
+fn moved(ok: bool, had: bool, from: Hwnd) -> Value {
+    let fg = if ok { 0 } else { focus::foreground() };
+    kept_word(ok, had, fg == 0 || fg == from || focus::is_ours(fg))
+}
+
+/// Reads in one word (#997): false if any is false, true if all are true, else not run.
+fn all_words(reads: &[Value]) -> Value {
+    if !reads.iter().all(focus_ok) {
+        json!(false)
+    } else if reads.iter().all(|r| *r == true) {
+        json!(true)
+    } else {
+        json!(IN_USE)
+    }
 }
 
 /// The window with the foreground, by its class and owner process only (#997).
@@ -2690,6 +2738,12 @@ fn hub_screen_check(app: &AppHandle, user_app: Hwnd) -> Value {
     let above_scene = hub != 0 && below(hub).contains(&scene_hwnd(app));
     let below_app = hub != 0 && user_app != 0 && below(user_app).contains(&hub);
     let app_kept_keys = kept_focus(user_app, had);
+    // With the desktop in use, the app's place in the z-order says nothing either (#997).
+    let below_app = if !below_app && app_kept_keys == IN_USE {
+        json!(IN_USE)
+    } else {
+        json!(below_app)
+    };
     let clear_of_slots = hub_rect.is_some_and(|g| {
         plan.slots.iter().all(|s| {
             let s = scene_physical(&m, s);
@@ -2717,7 +2771,7 @@ fn hub_screen_check(app: &AppHandle, user_app: Hwnd) -> Value {
     }
     sleep(Duration::from_millis(500));
     json!({
-        "ok": shown && at_screen && no_region && above_scene && below_app
+        "ok": shown && at_screen && no_region && above_scene && focus_ok(&below_app)
             && focus_ok(&app_kept_keys) && clear_of_slots && closed && plain,
         "hubShown": shown,
         "atScreenRect": at_screen,
@@ -2856,7 +2910,7 @@ fn allowed_below(desc: &str, own_exe: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{IN_USE, focus_ok, free_portals, kept_word};
+    use super::{IN_USE, all_words, focus_ok, free_portals, kept_word};
     use serde_json::json;
 
     fn ids(list: &[&str]) -> Vec<String> {
@@ -2886,5 +2940,10 @@ mod tests {
         assert_eq!(kept_word(false, false, true), json!(IN_USE));
         assert_eq!(kept_word(false, true, false), json!(IN_USE));
         assert!(focus_ok(&json!(IN_USE)) && focus_ok(&json!(true)) && !focus_ok(&json!(false)));
+        // A stage's reads: one fault fails it, whatever else could not be read.
+        let (t, f, n) = (json!(true), json!(false), json!(IN_USE));
+        assert_eq!(all_words(&[t.clone(), t.clone()]), t);
+        assert_eq!(all_words(&[t.clone(), n.clone()]), n);
+        assert_eq!(all_words(&[n, f.clone(), t]), f);
     }
 }
