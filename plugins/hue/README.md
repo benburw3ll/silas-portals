@@ -8,6 +8,8 @@ The **Lights** widget (#356) is one row per room or zone, in the bridge's order,
 
 - **A row:** a round dot in its lights' own colours (grey when off), the name, its state in muted type ("Warm white · 47% · on 1h 5m", "2 of 3 lights · Blue · 80%", or "Off"), a thin brightness bar and a switch. The bar is the control: a click or drag (or the arrow keys) sets the room's brightness through `hue.apply` when it lets go.
 - **A click on the name** opens, under the row, its lights with their switches and colour dots, its scenes and the room's colour picker; a second click folds it, and only one room is open at a time. An unreachable light says "Not reachable" in warning type.
+- **Rules as chips** (#1260, ADR-0068 decisions 3 and 4): each room, zone and light row shows the owner's light rules that reach it, read from core's `automations.ownFor` (a rule reaches a row through a call's `{ kind, id }`, `{ target }` or `{ room }`), muted while off; a rule for every light (or for none of the rows) sits on one "Every light" line under the rows. A room's own timer is a chip too. A click on a chip opens its detail: the rule in words, its next run, Switch off or on (`automations.switchOwn`) and Delete, which asks once more in place (`automations.removeOwn`). A light the Red Light game holds shows a red chip that opens the Red Light tab; a light or room showing a signal shows its colour with Clear (`hue.clearSignal`). The list is read on mount and again on `hue.updated`, at most every 30 seconds; every write is a click.
+- **The rule builder** (#1262): `+ Rule` on an opened room and on each of its lights, or a chip's Change, opens a panel under the row in three parts. **When:** a time and days, sunrise or sunset with an offset, the room turned on or off (`hue.roomSwitched`), a motion sensor or button (`hue.motion`, `hue.buttonPressed`), or another portal's event, from the portals that are on (core's `automations.eventsFor`), by what it says. **Only if:** dark out, between two times, some days, someone home or nobody (Presence's `presence.now` check, while Presence is on), this light or room on or off (`hue.isOn`). **Do:** a routine (on or off; a brightness and a colour or white, or on a room a theme or an animation; then off after a while or when another portal's event comes) or a signal (a colour, steady, pulse or flash; until cleared, for a while, or until an event, by a wait and `hue.clearSignal`). Under the parts, core's `automations.checkOwn` says the rule in one line with its dry run and whether it would save off, saving nothing; Save calls `automations.saveOwn` (with `replaces` from Change) under a name that reads like the chip ("Sunset → on 60% warm white"). The starting points (on at sunset, off at bedtime, a wake-up fade, a motion night light, focus while a To-do timer runs, a signal when one ends, and on a room "Off after a while", which sets the room's own timer instead of a rule) only fill the parts in: nothing exists until Save. No AI.
 - **At the bottom:** the all-lights switch, the stale badge, and the AI mood box folded behind "Describe a mood".
 - **Folded** (#295), the line is the rooms on as "N of M" and the brightest room with its level, or "All off".
 
@@ -56,6 +58,26 @@ A lock holds a room or zone in a colour until its caller ends it: the nudge engi
 - **Next to a lock:** `hue.onTooLong` doesn't ask about a room under one; a `hue.lightFor` hold on it (or on a group sharing its lights) goes when the lock starts, and `hue.lightFor` answers `{ changed: false }`.
 - **Ending every lock:** `hue.unlockAll` ends them all and puts every room back, for the hub's kill switch and `cli` (both come with the nudge engine, #145; the hub calls it as the owner). With core stopped or the portal switched off (the hub's Portals page), nothing holds the lights: they stay as they are and the Hue app changes them. The rows stay, so the lock picks up again when the portal is back, until its 20 hours are up.
 
+## Signals (#1259)
+
+A signal says something happened ("the office light blue when the laundry timer is done") and holds until it is cleared, then the lights go back to what they were doing (ADR-0068 decision 6). Nothing signals by itself: a signal comes only from a rule the owner made or from asking Silas.
+
+- **`hue.signal { target: { kind: 'light' | 'room', id }, colour: { hue, sat } | { ct }, show = 'steady', minutes?, key }`** (a tool, automatable) writes the signal (`hue_signals`) and one row per light (`hue_signal_lights`, one signal per light) before any light changes. Each free light then takes the colour, its state as it was kept beside it as the snapshot: on lights keep their brightness (at least 100 of 254), off ones come on at 60%. `pulse` breathes 15 seconds at once and each minute; `flash` blinks at once and every 10 seconds. The same key again changes that signal (a light it no longer targets goes back); a light another signal holds moves to this one with its snapshot, and a signal left with no light ends. An unknown light or room is `not_found`. It answers how many lights show it and how many wait.
+- **One level below a lock.** A light in any lock's snapshot (held, or being put back) waits: no snapshot, no write. Once the lock's rows are gone, the poll shows the signal on it. A lock that starts on a light a signal shows on takes the signal's snapshot as its original (and a rule's change the signal kept into `hue_after_lock`), and the signal waits there. A lock never yields to a signal.
+- **A rule's change waits for the signal.** The locks' gate keeps an automation's change to a light a signal shows on, on its row, the same way as for a lock; it is given to the light over the snapshot when the signal clears. The owner's own change goes through, as today.
+- **It clears** on `hue.clearSignal { key } | { target }` (a tool, automatable: every signal on the light, or on any light of the room), after `minutes` (1 to 720), when the poll reads every light it shows on switched off (15 seconds after it showed), and on a press of a dimmer or button the bridge lists in its room (a switch the bridge lists in no room clears every signal). Cleared, each light goes back to its snapshot with any kept change over it; switched off, it stays off and comes on next time as it was. A light a lock holds is the lock's to put back. `hue.signalCleared { key, by }` says by what: `owner` (a call that isn't an automation's), `rule`, `time`, `off` or `button`.
+- **On the dashboard,** `heldBy` is `signal` on a light a signal shows on (`game` comes first), and `signals` lists each with its key, target, colour, show, end, and its showing and waiting lights.
+- An animation over the signal's lights ends first, put back, so the snapshot is the room's real look; an automation's animation started on a signalled room later replaces it. No AI. Logs carry keys, counts and times only.
+
+## Room timers (#1240)
+
+A room can have its own timer: turned on for any reason (the app, a switch, a rule, Silas), its lights go off by themselves after so many minutes. Nothing has one until the owner sets it: in the room's opened panel ("Turns off after": Never, 15 min to 3 h, and the warning before it), or by asking Silas (`hue.setRoomTimer`).
+
+- **`hue.setRoomTimer { room, offAfterMinutes: 5–720 | null, warnMinutes?: 0–60 }`** (a tool) keeps one row per room in `hue_room_timers`; null clears it. Rooms only: a light sits in one room but in many zones, so a zone is `unknown_room`. The warning is 10 minutes when left out (none for a timer of 10 minutes or less), and must be shorter than the timer (`warning_too_long`). `hue.roomTimers` lists them.
+- **The count starts when the poll sees the room go on** (the same "on since" as the row's state line). `warnMinutes` before the end, the `hue.autoOff` alert sends one Telegram message, "💡 **Utility** turns off in 10 min.", with "Keep on until I turn it off" and "Turn off now". Keep holds the room on until it is next seen off; the timer starts again from the next on. At the end the poll turns the room off (an animation on it ends first, put back) and sends `hue.roomSwitched`.
+- **A lock comes first.** A room with a light the Red Light game holds is left on and counts on; the poll turns it off once the lock has ended and put it back. The room's `hue.onTooLong` message is not sent while it has a timer: the timer already says when it goes off.
+- **On the dashboard,** a timed room has `timer { offAfterMinutes, warnMinutes, offAt, kept }`: the row's state line ends "off in 12m" while it counts, or "kept on".
+
 ## Themes (#938)
 
 A theme is a set of colours (up to six), a white and a brightness. Twelve are built in (`presets.ts`: Neon night, Synthwave, Aurora, Deep sea, Sunset, Ember, Forest, Sakura, Focus, Reading, Relax and Nightlight); the owner's own come after them as `own-1`, `own-2` and on.
@@ -91,31 +113,36 @@ An animation keeps a room's lights moving until it is stopped: `hue.startEffect 
 
 ## Actions
 
-| Action            | Tool | What                                                                                                                                |
-| ----------------- | ---- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `hue.status`      | yes  | v0.1's `hue_status`: rooms and zones (all/some/off, brightness), lights with their room and kind, and scene names with their room.  |
-| `hue.set`         | yes  | v0.1's `hue_set`: a room, zone or light by name (or "all"), on/off, brightness in %, or a scene; reads the change back.             |
-| `hue.paint`       | yes  | Sets lights one by one, with no AI: on/off, brightness in %, and a colour (#rrggbb, to xy in its gamut) or a white (kelvin).        |
-| `hue.mood`        | no   | v0.1's `hue_mood`: Claude turns a description into a state per light (Sonnet 5.5, effort low, `core:hue`); applied light by light.  |
-| `hue.dashboard`   | no   | What the widget shows.                                                                                                              |
-| `hue.apply`       | no   | The widget's changes to one room or light: on/off, brightness, colour (hue and saturation), white, or a scene.                      |
-| `hue.switchAll`   | no   | The card's power button: off saves the lights that are on and turns every light off; on puts them back as they were.                |
-| `hue.lightFor`    | no   | For automations: a room or zone on for 1–120 minutes (brightness optional), held in `hue_holds`; a room already on is left alone.   |
-| `hue.rooms`       | no   | The rooms and zones as `{ choices: [{ id, label }] }`, for an automation's room setting.                                            |
-| `hue.sensors`     | no   | The motion sensors and buttons as `{ choices: [{ id, label }] }`, for an automation's sensor setting; `kind` keeps one.             |
-| `hue.lights`      | no   | Every light as `{ choices: [{ id, label, room, kind, reachable, locked }] }` (at most 200): `locked` while an active lock holds it. |
-| `hue.lock`        | no   | Holds a room, a zone or single lights in a colour, until `hue.unlock` (see "Locks"); `may: ask` until the owner says `auto`.        |
-| `hue.unlock`      | no   | Ends one lock by its key; the room's last one puts every light back from its snapshot. An unknown key changes nothing.              |
-| `hue.unlockAll`   | no   | Ends every lock and puts every locked room back: the kill switch.                                                                   |
-| `hue.cue`         | no   | One breath (`short`) or 15 seconds (`long`) of the bridge's alert on a room, with no state change; not on a room under a lock.      |
-| `hue.themes`      | no   | The light themes: the built-in ones, then the owner's (see "Themes").                                                               |
-| `hue.applyTheme`  | no   | Paints a room (or every light) in a theme; refused on a room under a lock.                                                          |
-| `hue.saveTheme`   | no   | Makes or changes one of the owner's themes; a built-in one can't be changed.                                                        |
-| `hue.deleteTheme` | no   | Deletes one of the owner's themes; a built-in one can't be deleted.                                                                 |
-| `hue.startEffect` | no   | Starts an animation in a room (see "Animations"), keeping its lights' states first.                                                 |
-| `hue.stopEffect`  | no   | Stops a room's animation and, unless told not to, puts its lights back.                                                             |
+| Action             | Tool | What                                                                                                                                |
+| ------------------ | ---- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `hue.status`       | yes  | v0.1's `hue_status`: rooms and zones (all/some/off, brightness), lights with their room and kind, and scene names with their room.  |
+| `hue.set`          | yes  | v0.1's `hue_set`: a room, zone or light by name (or "all"), on/off, brightness in %, or a scene; reads the change back.             |
+| `hue.paint`        | yes  | Sets lights one by one, with no AI: on/off, brightness in %, and a colour (#rrggbb, to xy in its gamut) or a white (kelvin).        |
+| `hue.mood`         | no   | v0.1's `hue_mood`: Claude turns a description into a state per light (Sonnet 5.5, effort low, `core:hue`); applied light by light.  |
+| `hue.dashboard`    | no   | What the widget shows.                                                                                                              |
+| `hue.apply`        | no   | The widget's changes to one room or light: on/off, brightness, colour (hue and saturation), white, or a scene.                      |
+| `hue.switchAll`    | no   | The card's power button: off saves the lights that are on and turns every light off; on puts them back as they were.                |
+| `hue.lightFor`     | no   | For automations: a room or zone on for 1–120 minutes (brightness optional), held in `hue_holds`; a room already on is left alone.   |
+| `hue.rooms`        | no   | The rooms and zones as `{ choices: [{ id, label }] }`, for an automation's room setting.                                            |
+| `hue.sensors`      | no   | The motion sensors and buttons as `{ choices: [{ id, label }] }`, for an automation's sensor setting; `kind` keeps one.             |
+| `hue.isOn`         | no   | A check (ADR-0088): whether a room, zone or light is on now, from the last read, for a light rule's "Only if".                      |
+| `hue.lights`       | no   | Every light as `{ choices: [{ id, label, room, kind, reachable, locked }] }` (at most 200): `locked` while an active lock holds it. |
+| `hue.lock`         | no   | Holds a room, a zone or single lights in a colour, until `hue.unlock` (see "Locks"); `may: ask` until the owner says `auto`.        |
+| `hue.unlock`       | no   | Ends one lock by its key; the room's last one puts every light back from its snapshot. An unknown key changes nothing.              |
+| `hue.unlockAll`    | no   | Ends every lock and puts every locked room back: the kill switch.                                                                   |
+| `hue.cue`          | no   | One breath (`short`) or 15 seconds (`long`) of the bridge's alert on a room, with no state change; not on a room under a lock.      |
+| `hue.signal`       | yes  | Shows a colour on a light or room until cleared, then puts it back (see "Signals"); waits on a light the game holds.                |
+| `hue.clearSignal`  | yes  | Clears a signal by its key, or every signal on a light or room; its lights go back.                                                 |
+| `hue.roomTimers`   | no   | The rooms with their own timer (see "Room timers").                                                                                 |
+| `hue.setRoomTimer` | yes  | Gives a room its own timer, off after 5–720 minutes with a warning before; null clears it.                                          |
+| `hue.themes`       | no   | The light themes: the built-in ones, then the owner's (see "Themes").                                                               |
+| `hue.applyTheme`   | no   | Paints a room (or every light) in a theme; refused on a room under a lock.                                                          |
+| `hue.saveTheme`    | no   | Makes or changes one of the owner's themes; a built-in one can't be changed.                                                        |
+| `hue.deleteTheme`  | no   | Deletes one of the owner's themes; a built-in one can't be deleted.                                                                 |
+| `hue.startEffect`  | no   | Starts an animation in a room (see "Animations"), keeping its lights' states first.                                                 |
+| `hue.stopEffect`   | no   | Stops a room's animation and, unless told not to, puts its lights back.                                                             |
 
-Its manifest `uses` core's `automations.checkOwn`, `automations.saveOwn`, `automations.switchOwn`, `automations.removeOwn` and `automations.ownFor` (ADR-0068 decision 4): the owner's light rules, saved as core automations. They are for the body alone, the three writes only on the owner's click; they ship at Auto in this portal's master, and Never stops them. Nothing in the body calls them yet.
+Its manifest `uses` core's `automations.checkOwn`, `automations.saveOwn`, `automations.switchOwn`, `automations.removeOwn`, `automations.ownFor` and `automations.eventsFor` (ADR-0068 decision 4 and its note): the owner's light rules, saved as core automations. They are for the body alone, the three writes only on the owner's click; they ship at Auto in this portal's master, and Never stops them. Nothing in the body calls them yet.
 
 Silas's tools never call AI (#138): Silas picks the colours itself and sets them with `hue.paint`, and `hue.mood` serves the widget's mood box only. `hue.paint` turns `#rrggbb` into CIE xy (sRGB gamma, then Philips' wide-gamut D65 matrix, the inverse of the widget's) and moves a colour the light can't show to the nearest point of its gamut: the corners the bridge reports, else its gamut type (A, B or C), else Gamut C. Kelvin becomes mireds (1,000,000 / K) within the light's white range. It refuses a colour for a light that shows only whites or brightness, checks every light before changing any, skips unreachable ones and reads the result back.
 
@@ -127,10 +154,12 @@ Silas's tools never call AI (#138): Silas picks the colours itself and sets them
   - `hue.roomOnAtSunset`: at sunset plus `offset` minutes (−15 by default), `hue.apply` turns the chosen `room` on, if the latest `hue.updated` has every light off. The room is a required choice from `hue.rooms` with no default.
 - **`hue.roomSwitched`** (a named event, ADR-0026; not retained): the poll saw a room or zone go from all off to on, or back to all off. `{ roomId, type, on, at }`: the bridge's group id (never its name), `Room` or `Zone`, whether it's on now, and when the poll saw it. The first poll on a new home reports every room that is already on.
 - **`hue.lockChanged`** (a named event; not retained): a room's (or a lock set's) first lock started, or its last lock ended and its lights are back. `{ roomId, locked, at }`: the bridge's group id, or the set's own `set-…` id, never a name, a lock's key or its snapshot.
-- **`hue.poll`:** every 10 seconds (a quiet job: its runs log at debug). It reads `/groups` and `/lights`, ends due holds, keeps the locked rooms (and puts back ended ones), and reads the scene list every 10 minutes (each room scene's light states only when the scene changed). Then it keeps the on-for times and checks the alert, and last reads the sensors (see "Sensors and buttons").
+- **`hue.signalCleared`** (a named event; not retained): a signal ended and its lights went back. `{ key, by, at }`: the signal's key and what cleared it (see "Signals"), never a light's name.
+- **`hue.poll`:** every 10 seconds (a quiet job: its runs log at debug). It reads `/groups` and `/lights`, ends due holds, keeps the locked rooms (and puts back ended ones), steps the signals, and reads the scene list every 10 minutes (each room scene's light states only when the scene changed). Then it keeps the on-for times and checks the alert, and last reads the sensors (see "Sensors and buttons").
 - **`hue.effects`:** every second (a quiet job), steps the running animations within the bridge's limits, and ends those due to end or whose room is locked; with none running it does nothing (see "Animations").
 - **`/hue`:** `on`, `off` or a scene name, as v0.1's. With nothing after it, it offers On, Off and up to 12 scenes as buttons.
 - **`hue.onTooLong`** (ADR-0015): for each room (not zone) on longer than `hours` (3 by default; 0 never asks), one message: "💡 **Den** has been on for 3h 5m. Turn it off?", with Turn off, Snooze and "Keep on until I turn it off". Turn off resolves it; Snooze holds it back for `snoozeMinutes` (60 by default); Keep mutes it until the room is seen off. Its switch and options are on the hub's Silas page and in `cli alerts`.
+- **`hue.autoOff`:** the warning before a room's own timer turns it off (see "Room timers"), with Keep on and Turn off now. Only for rooms the owner gave a timer with a warning; its switch is on the hub's Silas page and in `cli alerts`.
 
 ## Sensors and buttons
 

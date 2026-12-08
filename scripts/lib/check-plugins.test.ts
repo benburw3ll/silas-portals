@@ -30,6 +30,7 @@ import {
   sizesPresenceProblems,
   snapshotChainProblems,
   syncDbCalls,
+  tabOfAcross,
   timelineNameProblems,
   timelineWrites,
   toolProblems,
@@ -225,6 +226,30 @@ describe('internalUses', () => {
       ['blip', '"uses" names "zorb.feed", which only core may call (internal)', true],
       ['blip', '"uses" names "zorb.eat", which only core may call (internal)', true],
     ])
+  })
+})
+
+describe('tabOfAcross (ADR-0068 decision 7)', () => {
+  it('refuses a tabOf naming an unknown portal, itself or a tab, and passes one under a portal', () => {
+    const defs = [
+      { manifest: { id: 'zorb' } },
+      { manifest: { id: 'blip', tabOf: 'zorb' } },
+      { manifest: { id: 'quax', tabOf: 'nowhere' } },
+      { manifest: { id: 'flim', tabOf: 'flim' } },
+      { manifest: { id: 'grue', tabOf: 'blip' } },
+    ]
+    expect(tabOfAcross(defs).map((p) => [p.plugin, p.problem, p.fatal])).toEqual([
+      ['quax', '"tabOf" names "nowhere", which no plugin is', true],
+      ['flim', '"tabOf" names the portal itself', true],
+      ['grue', '"tabOf" names "blip", which is a tab itself', true],
+    ])
+  })
+
+  it("passes the repo's own: Red Light sits under the lights portal", async () => {
+    const { default: redLight } = await import('../../plugins/red-light/server/index.ts')
+    const { default: hue } = await import('../../plugins/hue/server/index.ts')
+    expect(redLight.manifest.tabOf).toBe('hue')
+    expect(tabOfAcross([hue, redLight])).toEqual([])
   })
 })
 

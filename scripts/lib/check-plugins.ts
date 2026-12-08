@@ -956,7 +956,7 @@ export async function checkDefinition(dir: string, id: string): Promise<string[]
 /**
  * Problems across every plugin together (ADR-0026): each `listens` topic is some plugin's event
  * (or core's), and each `uses` name some plugin's action. An unknown one fails; one named by an
- * old alias is only a warning.
+ * old alias is only a warning. Each `tabOf` names a portal that is not a tab (ADR-0068).
  */
 export async function listensAcross(
   dirs: readonly string[],
@@ -997,7 +997,34 @@ export async function listensAcross(
         }
       : { plugin, problem: `"uses" names "${action}", which no plugin declares`, fatal: true },
   )
-  return [...listens, ...uses, ...internalUses(defs)]
+  return [...listens, ...uses, ...internalUses(defs), ...tabOfAcross(defs)]
+}
+
+/**
+ * Each `tabOf` (ADR-0068 decision 7) names another portal that is not a tab itself: one level of
+ * tabs, under a portal that has its own row in the console's rail.
+ */
+export function tabOfAcross(
+  defs: readonly unknown[],
+): { plugin: string; problem: string; fatal: boolean }[] {
+  const manifests = (defs as { manifest?: { id?: unknown; tabOf?: unknown } }[]).flatMap(
+    ({ manifest }) => (typeof manifest?.id === 'string' ? [{ ...manifest, id: manifest.id }] : []),
+  )
+  const tabOf = new Map(manifests.map((m) => [m.id, m.tabOf]))
+  return manifests.flatMap(({ id, tabOf: main }) => {
+    if (main === undefined) return []
+    const problem =
+      typeof main !== 'string'
+        ? '"tabOf" must be a portal id'
+        : main === id
+          ? '"tabOf" names the portal itself'
+          : !tabOf.has(main)
+            ? `"tabOf" names "${main}", which no plugin is`
+            : tabOf.get(main) !== undefined
+              ? `"tabOf" names "${main}", which is a tab itself`
+              : null
+    return problem === null ? [] : [{ plugin: id, problem, fatal: true }]
+  })
 }
 
 interface UsesDef {

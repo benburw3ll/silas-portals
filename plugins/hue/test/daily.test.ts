@@ -70,7 +70,8 @@ describe('the hue master', () => {
       expect(order.indexOf(typed ?? '')).toBe(order.indexOf(basename(seed)) + 1)
       const db = testDb(pathToFileURL(`${home}/`))
       expect(await db.select().from(onSince)).toEqual([
-        { room: '1', name: 'Room A', since: '2026-03-05T12:00:00.000Z', type: null },
+        // Later migrations add columns: kept_at (#1240) starts empty.
+        { room: '1', name: 'Room A', since: '2026-03-05T12:00:00.000Z', type: null, keptAt: null },
       ])
     } finally {
       rmSync(home, { recursive: true, force: true })

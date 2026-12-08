@@ -28,6 +28,8 @@ export interface FakeGroup {
   name: string
   type: 'Room' | 'Zone' | 'LightGroup'
   lights: string[]
+  /** The sensors the bridge lists in it (#1259). */
+  sensors?: string[]
   action?: { bri?: number }
 }
 
@@ -179,6 +181,7 @@ export function fakeBridge(state: FakeBridgeState = fakeBridgeState()): FakeBrid
           name: id === '0' ? 'Group 0' : (g?.name ?? ''),
           type: id === '0' ? 'LightGroup' : (g?.type ?? 'Room'),
           lights: ids,
+          sensors: g?.sensors ?? [],
           state: { any_on: on.some(Boolean), all_on: on.length > 0 && on.every(Boolean) },
           action: { on: on.some(Boolean), ...(g?.action ?? {}) },
         }

@@ -8,21 +8,35 @@
 // compact line and no pin. Only a kept body has a lock, whose unlocking lets its header drag the
 // window (ADR-0046); the shell saves where it is locked again, and nothing here writes a setting.
 // A body never leaves the console because of its width (ADR-0069 decision 1): one wider than its
-// window scrolls sideways inside it.
+// window scrolls sideways inside it. In the console a portal that shares its rail row with another
+// (`tabOf`, ADR-0068 decision 7) has a tab strip over its body, as the scene says on the focus
+// channel; a tab, or a body's own link (`useOpenPortal`), asks the scene to open another portal.
 import { GLANCE_VIEW_ID, SIZES_WIDE } from '@silas/sdk'
 import {
+  panelId,
+  tabId,
   WidgetCloseContext,
   WidgetFamilyOverride,
   WidgetKeepContext,
+  WidgetOpenContext,
   WidgetPageContext,
   type WidgetKeep,
   type WidgetPage,
 } from '@silas/ui'
 import { isTauri } from '@tauri-apps/api/core'
-import { createElement, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import {
+  createElement,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react'
 import plate from '../screen.module.css'
 import { dragKept, fitWindowTo, keepOpen, lockKept, moveToPage, unplaceKept } from '../shell.ts'
 import styles from './focus.module.css'
+import { BodyTabStrip, type BodyTab } from './tabs.tsx'
 
 /**
  * The scene page hears the focus page here: its close, and that its body has painted (the scene
@@ -104,6 +118,56 @@ export function closeFocus(plugin: string): void {
     channel.close()
   }
   if (!isTauri()) window.close()
+}
+
+/**
+ * Asks the scene to open a portal's body in the console's pane (ADR-0068 decision 7), as a press
+ * on its row or its tile would: the console opens, and a portal under another as a tab opens on
+ * its tab. The scene opens only a portal that is on. Outside the app the scene's own page opens
+ * it the same way, in a window of its own.
+ */
+export function openPortal(plugin: string): void {
+  if (typeof BroadcastChannel === 'undefined') return
+  const channel = new BroadcastChannel(FOCUS_CHANNEL)
+  channel.postMessage({ open: plugin })
+  channel.close()
+}
+
+/**
+ * The tabs the scene says go over `plugin`'s body (`{ tabsOf, tabs }` on the focus channel), or
+ * null when the message is not that answer. Read loosely: a tab is an id and a name.
+ */
+export function tabsHeard(data: unknown, plugin: string): BodyTab[] | null {
+  const m = data as { tabsOf?: unknown; tabs?: unknown } | null
+  if (m?.tabsOf !== plugin || !Array.isArray(m.tabs)) return null
+  return (m.tabs as unknown[]).flatMap((t) => {
+    const tab = t as { id?: unknown; name?: unknown } | null
+    return typeof tab?.id === 'string' && typeof tab.name === 'string'
+      ? [{ id: tab.id, name: tab.name }]
+      : []
+  })
+}
+
+/**
+ * The tabs over this body in the console (ADR-0068 decision 7): asked of the scene once, then as
+ * the scene says them (a portal switched on or off, or the scene loading after the body). None
+ * outside the console, for a portal alone, or for a list this body's portal is not in.
+ */
+function useBodyTabs(plugin: string, inConsole: boolean): BodyTab[] {
+  const [tabs, setTabs] = useState<BodyTab[]>([])
+  useEffect(() => {
+    if (!inConsole || typeof BroadcastChannel === 'undefined') return
+    const channel = new BroadcastChannel(FOCUS_CHANNEL)
+    channel.onmessage = (e: MessageEvent) => {
+      const heard = tabsHeard(e.data, plugin)
+      if (heard !== null) setTabs(heard)
+    }
+    channel.postMessage({ askTabs: plugin })
+    return () => {
+      channel.close()
+    }
+  }, [plugin, inConsole])
+  return inConsole && tabs.length > 1 && tabs.some((t) => t.id === plugin) ? tabs : []
 }
 
 /**
@@ -196,6 +260,9 @@ export function FocusChrome({
   // a slot the body's own size, which it caps; kept, the height its columns hold.
   useEffect(() => (measure === null ? undefined : fitWindowTo(measure)), [measure])
   const inConsole = place === 'pane' || place === 'grown'
+  // A portal under another, or with one under it, has a tab each over its body (ADR-0068).
+  const tabs = useBodyTabs(plugin, inConsole)
+  const ids = useId()
   // The scene shows a loading line under the clear window until the body has painted.
   useEffect(() => (inConsole ? sayPainted(plugin, root) : undefined), [inConsole, plugin, root])
   // Expand grows the console round the body, and Shrink sinks it back (ADR-0069); the same
@@ -284,6 +351,23 @@ export function FocusChrome({
   }, [root])
   // Under a slot the window is an opaque plate (#472), the body scrolling under its header.
   const plated = place === 'slot'
+  // The tab strip over the body, and the body as its tab's panel. The strip is the box's first
+  // child, or nothing in its place, so the body's element stays and keeps its state as the strip
+  // comes and goes.
+  const tabbed = tabs.length > 0
+  const strip = tabbed
+    ? createElement(BodyTabStrip, {
+        tabs,
+        plugin,
+        ids,
+        onTab: (id: string) => {
+          if (id !== plugin) openPortal(id)
+        },
+      })
+    : null
+  const panel = tabbed
+    ? { role: 'tabpanel', id: panelId(ids, plugin), 'aria-labelledby': tabId(ids, plugin) }
+    : {}
   return createElement(
     WidgetCloseContext.Provider,
     { value: close },
@@ -294,24 +378,29 @@ export function FocusChrome({
         WidgetKeepContext.Provider,
         { value: keep },
         createElement(
-          'div',
-          {
-            className: plated ? `${styles.place} ${plate.plate}` : styles.place,
-            'data-place': place,
-          },
+          WidgetOpenContext.Provider,
+          { value: openPortal },
           createElement(
             'div',
-            { className: plated ? `${styles.box} ${plate.scroll}` : styles.box },
+            {
+              className: plated ? `${styles.place} ${plate.plate}` : styles.place,
+              'data-place': place,
+            },
             createElement(
               'div',
-              { className: styles.measure, ref: setMeasure },
-              // In the console and kept open every frame takes the console's family (#693, #700,
-              // ADR-0069); under a slot its own. The provider stays in every place, so a move
-              // keeps its state.
+              { className: plated ? `${styles.box} ${plate.scroll}` : styles.box },
+              strip,
               createElement(
-                WidgetFamilyOverride,
-                { value: place === 'slot' ? null : 'console' },
-                children,
+                'div',
+                { className: styles.measure, ref: setMeasure, ...panel },
+                // In the console and kept open every frame takes the console's family (#693,
+                // #700, ADR-0069); under a slot its own. The provider stays in every place, so a
+                // move keeps its state.
+                createElement(
+                  WidgetFamilyOverride,
+                  { value: place === 'slot' ? null : 'console' },
+                  children,
+                ),
               ),
             ),
           ),

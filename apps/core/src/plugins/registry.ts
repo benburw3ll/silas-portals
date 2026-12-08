@@ -66,12 +66,23 @@ export const PORTAL_CORE_ACTIONS: ReadonlyMap<string, ReadonlySet<string>> = new
   ['nudges.setLight', new Set(['red-light'])],
   ['nudges.allowLock', new Set(['red-light'])],
   ['nudges.setBack', new Set(['red-light'])],
+  // A read (#740, ADR-0037's note): the lock rules' next starts, for Red Light's due view.
+  ['nudges.list', new Set(['red-light'])],
   ['automations.checkOwn', new Set(['hue'])],
   ['automations.saveOwn', new Set(['hue'])],
   ['automations.switchOwn', new Set(['hue'])],
   ['automations.removeOwn', new Set(['hue'])],
   ['automations.ownFor', new Set(['hue'])],
+  // A read (#1262): the events of the portals that are on, for the rule builder's When.
+  ['automations.eventsFor', new Set(['hue'])],
 ])
+
+/**
+ * The reads on PORTAL_CORE_ACTIONS that the paired portal's own server code (`ctx.call`, caller
+ * `plugin`) may call too, not only its window (#740). Every other pair stays the owner's door's
+ * alone (ADR-0037 condition 1, ADR-0068 condition 1). Pinned by the same test.
+ */
+export const PORTAL_CODE_READS: ReadonlySet<string> = new Set(['nudges.list'])
 
 /** Whether `portal` may name core's action `name`: an exact pair on PORTAL_CORE_ACTIONS. */
 export const mayNameCoreAction = (name: string, portal: string): boolean =>

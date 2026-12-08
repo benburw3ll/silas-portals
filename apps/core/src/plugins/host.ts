@@ -60,6 +60,7 @@ import { ADMIN } from '../auth/scopes.ts'
 import {
   mayNameCoreAction,
   portalOffMessage,
+  PORTAL_CODE_READS,
   PORTAL_CORE_ACTIONS,
   RESERVED_IDS,
   type PluginRegistry,
@@ -167,6 +168,17 @@ const ownersDoor = (name: string, caller: Caller | undefined): boolean =>
   DOOR_CALLERS.has(caller) &&
   caller.kind === 'http' &&
   (caller.id === ADMIN || mayNameCoreAction(name, caller.id))
+
+/**
+ * Whether a call of core's action `name` is the paired portal's own code reading it (#740): a
+ * read on PORTAL_CODE_READS, by `ctx.call` (caller `plugin`, whose id is the context's own) of a
+ * portal PORTAL_CORE_ACTIONS pairs with it. No write ever passes here.
+ */
+const portalsOwnRead = (name: string, mutates: boolean, caller: Caller | undefined): boolean =>
+  !mutates &&
+  caller?.kind === 'plugin' &&
+  PORTAL_CODE_READS.has(name) &&
+  mayNameCoreAction(name, caller.id)
 
 /** The caller of the call each served context belongs to: core's own record, never an input. */
 const SERVED = new WeakMap<PluginContext, Caller>()
@@ -788,9 +800,11 @@ export class PluginHost {
     // Core's actions a portal names (ADR-0037 conditions 1 and 2): only the `http` door, as the
     // route passes it for an allow-listed portal's exact scope or the admin token; every other
     // caller (a portal's code, an automation, a nudge, Silas, Telegram, core, the command bar,
-    // none) is refused before the input is read.
+    // none) is refused before the input is read. The one more way in is a read on
+    // PORTAL_CODE_READS by its paired portal's own code (#740).
     if (action !== undefined && PORTAL_CORE_ACTIONS.has(action.contract.name)) {
-      if (!ownersDoor(action.contract.name, caller)) {
+      const { name: core, mutates } = action.contract
+      if (!ownersDoor(core, caller) && !portalsOwnRead(core, mutates, caller)) {
         return {
           ok: false,
           status: 409,
@@ -865,8 +879,11 @@ export class PluginHost {
       error: 'not_allowed',
       message: why,
     })
-    // Core's and Silas's own actions are never a portal's or an automation's to call (ADR-0026).
-    if (RESERVED_IDS.has(ownerOf(name))) return notAllowed(`"${name}" is core's own.`)
+    // Core's and Silas's own actions are never a portal's or an automation's to call (ADR-0026),
+    // but for a read its paired portal's code may make (#740), whose `may` is in that portal's
+    // master (ADR-0037 decision 2).
+    const coreRead = portalsOwnRead(name, mutates, caller)
+    if (RESERVED_IDS.has(ownerOf(name)) && !coreRead) return notAllowed(`"${name}" is core's own.`)
     const needsOk: ActionOutcome = {
       ok: false,
       status: 409,
@@ -875,7 +892,7 @@ export class PluginHost {
     }
     const unattended = caller.kind === 'plugin' && (cause.kind === 'job' || cause.chain.length > 0)
     if (unattended && mutates) return needsOk
-    const may = await this.#may(action)
+    const may = coreRead ? await this.mayForPortal(name, caller.id) : await this.#may(action)
     if (may === 'never') return notAllowed(`The owner set "${name}" to Never in its portal master.`)
     if (unattended) return null
     // An automation's or a nudge's call is never the owner's own click, even when the event it

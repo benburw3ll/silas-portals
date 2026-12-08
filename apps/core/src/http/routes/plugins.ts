@@ -12,7 +12,9 @@ const Switch = z.strictObject({ on: z.boolean() })
  * /v1/plugins: the loaded plugins this token may use, and whether each has a widget window.
  * The shell opens one widget window per plugin with `widget: true`. A plugin that depends on
  * something unofficial also has its `experimental` sentence. Each carries its `scene`: the orb's
- * glyph and its glance views (#388); a `scene` token sees every portal's entry (ADR-0030).
+ * glyph and its glance views (#388); a `scene` token sees every portal's entry (ADR-0030). A
+ * portal under another as a tab carries that portal's id as `tabOf` (ADR-0068 decision 7), here
+ * and on /switches, so the console's rail and the hub's Portals page put it under that portal.
  *
  * Synthetic stand-ins (#395, dev homes only) follow, listed with the example's widget; they have
  * no switch, so /switches never lists them.
@@ -34,17 +36,23 @@ export function pluginRoutes(
 ): Hono<{ Variables: AuthVariables }> {
   const r = new Hono<{ Variables: AuthVariables }>()
   const running = new Set(plugins.map((p) => p.manifest.id))
-  const view = (s: PortalState) => ({
-    id: s.id,
-    name: s.name,
-    description: s.description,
-    devOnly: s.devOnly,
-    ...(s.experimental === null ? {} : { experimental: s.experimental }),
-    widget: widgets.has(s.id),
-    glyph: sceneOf(switches.portal(s.id).manifest.scene, false).glyph,
-    on: s.on,
-    running: running.has(s.id),
-  })
+  /** The portal it sits under as a tab (ADR-0068 decision 7), when its manifest says so. */
+  const tab = (tabOf: string | undefined) => (tabOf === undefined ? {} : { tabOf })
+  const view = (s: PortalState) => {
+    const { manifest } = switches.portal(s.id)
+    return {
+      id: s.id,
+      name: s.name,
+      description: s.description,
+      devOnly: s.devOnly,
+      ...(s.experimental === null ? {} : { experimental: s.experimental }),
+      widget: widgets.has(s.id),
+      glyph: sceneOf(manifest.scene, false).glyph,
+      ...tab(manifest.tabOf),
+      on: s.on,
+      running: running.has(s.id),
+    }
+  }
 
   r.get('/', async (c) => {
     const { scopes } = c.get('auth')
@@ -67,7 +75,7 @@ export function pluginRoutes(
           .filter(
             ({ manifest }) => hasScope(scopes, pluginScope(manifest.id)) || hasScope(scopes, SCENE),
           )
-          .map(({ manifest: { id, name, version, description, experimental, scene } }) => ({
+          .map(({ manifest: { id, name, version, description, experimental, scene, tabOf } }) => ({
             id,
             name,
             version,
@@ -75,6 +83,7 @@ export function pluginRoutes(
             widget: widgets.has(id),
             scene: sceneOf(scene, widgets.has(id)),
             ...(experimental === undefined ? {} : { experimental }),
+            ...tab(tabOf),
           })),
         ...standIns
           .filter(({ id }) => hasScope(scopes, pluginScope(id)) || hasScope(scopes, SCENE))

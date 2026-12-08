@@ -63,6 +63,8 @@ export const BridgeGroup = z
     name: z.string(),
     type: z.string(),
     lights: z.array(z.string()).catch([]).default([]),
+    /** The sensors the bridge lists in it (a dimmer switch's room, #1259); often none. */
+    sensors: z.array(z.string()).catch([]).default([]),
     state: z
       .object({ any_on: z.boolean().catch(false), all_on: z.boolean().catch(false) })
       .loose()

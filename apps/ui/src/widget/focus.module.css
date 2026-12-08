@@ -82,6 +82,13 @@
   padding: 0 20px 20px;
 }
 
+/* A portal's tabs over its body (ADR-0068 decision 7, tabs.tsx): the shared tab list on the
+   console's surface at the body's own side padding, its hairline under it, then the body's
+   header. It scrolls with the body, as the header does. */
+.tabs {
+  padding: 14px 20px 0;
+}
+
 /* The frame's window variables (packages/ui WidgetFrame.module.css) cleared: no plate. */
 .place:is([data-place='pane'], [data-place='grown']) [data-wb-family] {
   --wb-window-bg: transparent;

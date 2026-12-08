@@ -6,9 +6,10 @@
 // (ADR-0069), every part moving to its new place on one spring (spring.ts). With no shell the
 // page places it by the same rule and keeps its own open state. It reads only what the scene
 // page reads, writes nothing to core, calls no portal and reads no art slot. A rail row is a
-// portal's glyph and name, with no value, dot or key. The status chip, while it counts portals,
-// opens a list of them with their reasons (chip.tsx). While all is clear, the ticker names an
-// unread weekly brief (#147), and its press opens the chat; the chip stays as it is.
+// portal's glyph and name, with no value, dot or key; a portal under another as a tab shares its
+// row, red while that tab is (tabs.ts, ADR-0068 decision 7). The status chip, while it counts
+// portals, opens a list of them with their reasons (chip.tsx). While all is clear, the ticker
+// names an unread weekly brief (#147), and its press opens the chat; the chip stays as it is.
 import { KeepGlyph, LineText, Num } from '@silas/ui'
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { chipLabel, chipListTitle, ChipListPanel, useChipList } from './chip.tsx'
@@ -33,6 +34,7 @@ import {
   span,
   wanting,
 } from './status.ts'
+import { opensTo, railRows, rowOf, useBodyTabs } from './tabs.ts'
 
 const HUB_PAGE = 'portals'
 /** How many portals the Overview lists under "Wants something" before it says how many more. */
@@ -174,18 +176,21 @@ export function Console({
   const paneAt = useBlock<HTMLElement>(inPanel(c.pane, c), surface, { shut: !open })
   const painted = useBodyPainted(rects.focusOpen)
   // The rail: every portal that is on, the belt's saved order first, then the rest by name. The
-  // scene token cannot read the clusters (GET /v1/layout is the admin's), so it is one list.
+  // scene token cannot read the clusters (GET /v1/layout is the admin's), so it is one list. A
+  // portal under another as a tab shares that portal's row (ADR-0068 decision 7, tabs.ts).
   const belt = new Set(data.belt.map((p) => p.id))
   const rest = data.portals.filter((p) => !p.state.off && !belt.has(p.id))
-  const rail = [...data.belt, ...rest.sort((a, b) => a.name.localeCompare(b.name))]
-  const dueViews = rail.flatMap((p) => {
+  const on = [...data.belt, ...rest.sort((a, b) => a.name.localeCompare(b.name))]
+  const rail = railRows(on)
+  const dueViews = on.flatMap((p) => {
     const v = p.views.find((x) => x.shape === 'due')
     return v === undefined ? [] : [{ portal: p.id, view: v.id }]
   })
   const dueRead = useSlotViews(core, dueViews)
+  // Each due item counted under its row: a tab's (a red light's time) under its main portal's.
   const dues = dueViews.flatMap((v, i) => {
     const d = dueOf(dueRead[i] ?? null)
-    return d === null ? [] : [{ ...d, portal: v.portal }]
+    return d === null ? [] : [{ ...d, portal: rowOf(rail, v.portal)?.id ?? v.portal }]
   })
   const status = consoleStatus(rail, dues, data.online, now, data.brief === true)
   const chipRef = useRef<HTMLButtonElement>(null)
@@ -202,6 +207,20 @@ export function Console({
     if (!open) await setOpen(true)
     if (rects.focusOpen !== id) focus(id)
   }
+  // A row with tabs opens its red tab or the one opened last (tabs.ts); the row of the body
+  // already open opens nothing more. Any other id (a tile's, a tab's) opens that portal.
+  const shownRow = rowOf(rail, rects.focusOpen)
+  const openAt = (id: string) => {
+    const row = rail.find((r) => r.id === id)
+    if (row === undefined) return openRow(id)
+    return openRow(
+      shownRow?.id === row.id && rects.focusOpen !== null ? rects.focusOpen : opensTo(row),
+    )
+  }
+  // The open body's tabs, and what a body asks to open: a portal that is on and not kept.
+  useBodyTabs(rects.focusOpen, rail, (id) => {
+    if (on.some((p) => p.id === id) && !data.kept.includes(id)) void openRow(id)
+  })
   // Escape closes the chip's list, back on the chip; else the body, then the console, then the hub.
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
@@ -353,7 +372,7 @@ export function Console({
                 width: Math.max(0, c.rail.width - 2 * CHIP_LIST_INSET),
                 maxHeight: Math.max(0, c.rail.height - 2 * CHIP_LIST_INSET),
               }}
-              onOpen={(id) => void openRow(id)}
+              onOpen={(id) => void openAt(id)}
             />
           )}
           {status.brief === true ? (
@@ -377,7 +396,7 @@ export function Console({
               className={styles.ticker}
               title={tickerTitle}
               onClick={() => {
-                if (status.portal !== null) void openRow(status.portal.id)
+                if (status.portal !== null) void openAt(status.portal.id)
               }}
             >
               {ticker}
@@ -440,11 +459,13 @@ export function Console({
                     className={styles.row}
                     data-row={p.id}
                     data-kept={kept || undefined}
+                    // A tab's red state names the row in red (ADR-0068 decision 7).
+                    data-red={(p.from !== undefined && p.state.tone === 'bad') || undefined}
                     aria-disabled={kept || undefined}
-                    aria-current={rects.focusOpen === p.id || undefined}
+                    aria-current={shownRow?.id === p.id || undefined}
                     title={rowValue(p) || undefined}
                     onClick={() => {
-                      if (!kept) void openRow(p.id)
+                      if (!kept) void openAt(p.id)
                     }}
                   >
                     <GlyphIcon name={p.glyph} size={16} />

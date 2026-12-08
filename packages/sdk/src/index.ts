@@ -235,6 +235,7 @@ export {
   SIZES_COMPACT,
   SIZES_WIDE,
   sizesProblems,
+  tabOfProblems,
   usesProblems,
   type PluginManifest,
   type PortalSizes,

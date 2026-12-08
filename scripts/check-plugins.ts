@@ -36,7 +36,8 @@ for (const id of ids) {
   failed = true
   console.error([`plugins/${id}:`, ...problems.map((p) => `  - ${p}`)].join('\n'))
 }
-// Every plugin together: each `listens` topic is some plugin's event (ADR-0026).
+// Every plugin together: each `listens` topic is some plugin's event (ADR-0026), each `uses` name
+// some plugin's action, and each `tabOf` a portal that is not a tab (ADR-0068).
 for (const { plugin, problem, fatal } of await listensAcross(
   ids.map((id) => join(pluginsDir, id)),
 )) {

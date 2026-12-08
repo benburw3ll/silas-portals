@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { CoreClient } from '@silas/sdk/client'
 import { CoreProvider, createQueryClient } from '@silas/sdk/react'
-import { useWidgetPage, WidgetFrame } from '@silas/ui'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { useOpenPortal, useWidgetPage, WidgetFrame } from '@silas/ui'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -388,5 +388,118 @@ describe('the focus view (#392)', () => {
     expect(closed).toHaveBeenCalledTimes(2)
     posted.mockRestore()
     closed.mockRestore()
+  })
+})
+
+describe('a portal’s tabs over its body (ADR-0068 decision 7, #1258)', () => {
+  // Synthetic: Zorbulon is the main portal and Quaxle its tab, as the lights and Red Light.
+  const both = [
+    { id: 'zorbulon', name: 'Zorbulon' },
+    { id: 'quaxle', name: 'Quaxle' },
+  ]
+
+  /** The scene's side of the channel: it answers a body's ask with `tabs`, and keeps what it hears. */
+  function scene(tabs: { id: string; name: string }[]) {
+    const heard: unknown[] = []
+    const channel = new BroadcastChannel(FOCUS_CHANNEL)
+    channel.onmessage = (e: MessageEvent) => {
+      heard.push(e.data)
+      const asked = (e.data as { askTabs?: unknown }).askTabs
+      if (typeof asked === 'string') channel.postMessage({ tabsOf: asked, tabs })
+    }
+    return {
+      heard,
+      close: () => {
+        channel.close()
+      },
+    }
+  }
+
+  function body(plugin: string, place: FocusPlace = 'pane') {
+    const root = document.createElement('div')
+    document.body.append(root)
+    function Body() {
+      const open = useOpenPortal()
+      return (
+        <WidgetFrame family="glass" title={plugin}>
+          <input aria-label="Draft" />
+          <button type="button" onClick={() => open?.('quaxle')}>
+            Open Quaxle
+          </button>
+        </WidgetFrame>
+      )
+    }
+    render(
+      <FocusChrome plugin={plugin} root={root} place={place}>
+        <Body />
+      </FocusChrome>,
+      { container: root },
+    )
+  }
+
+  it('shows a tab per portal over the body, its own chosen, and a press on another asks the scene to open it', async () => {
+    const at = scene(both)
+    try {
+      body('zorbulon')
+      const draft = screen.getByLabelText('Draft')
+      const list = await screen.findByRole('tablist', { name: 'Zorbulon' })
+      const tabs = within(list).getAllByRole('tab')
+      expect(tabs.map((t) => [t.textContent, t.getAttribute('aria-selected')])).toEqual([
+        ['Zorbulon', 'true'],
+        ['Quaxle', 'false'],
+      ])
+      // The body is the chosen tab's panel, the same element it was before the strip came.
+      const panel = screen.getByRole('tabpanel', { name: 'Zorbulon' })
+      expect(panel.contains(draft)).toBe(true)
+      expect(screen.getByLabelText('Draft')).toBe(draft)
+      expect(list.closest('[data-wb-family]')?.getAttribute('data-wb-family')).toBe('console')
+      // Its own tab asks nothing; the other asks the scene for that portal's body.
+      fireEvent.click(within(list).getByRole('tab', { name: 'Zorbulon' }))
+      fireEvent.click(within(list).getByRole('tab', { name: 'Quaxle' }))
+      await waitFor(() => {
+        expect(at.heard).toContainEqual({ open: 'quaxle' })
+      })
+      expect(at.heard).not.toContainEqual({ open: 'zorbulon' })
+    } finally {
+      at.close()
+    }
+  })
+
+  it('lets a body open another portal itself, as a chip in the lights’ body opens the game', async () => {
+    const at = scene([])
+    try {
+      body('zorbulon')
+      fireEvent.click(screen.getByRole('button', { name: 'Open Quaxle' }))
+      await waitFor(() => {
+        expect(at.heard).toContainEqual({ open: 'quaxle' })
+      })
+    } finally {
+      at.close()
+    }
+  })
+
+  it('draws no strip for a portal alone (its tab switched off), and none outside the console', async () => {
+    const lone = scene([{ id: 'zorbulon', name: 'Zorbulon' }])
+    try {
+      body('zorbulon')
+      await waitFor(() => {
+        expect(lone.heard).toContainEqual({ askTabs: 'zorbulon' })
+      })
+      await act(() => new Promise((done) => setTimeout(done, 50)))
+      expect(screen.queryByRole('tablist')).toBeNull()
+      expect(screen.queryByRole('tabpanel')).toBeNull()
+    } finally {
+      lone.close()
+    }
+    cleanup()
+    const kept = scene(both)
+    try {
+      body('zorbulon', 'kept')
+      await act(() => new Promise((done) => setTimeout(done, 50)))
+      expect(kept.heard).not.toContainEqual({ askTabs: 'zorbulon' })
+      expect(screen.queryByRole('tablist')).toBeNull()
+    } finally {
+      kept.close()
+    }
   })
 })
