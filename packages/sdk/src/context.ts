@@ -143,9 +143,9 @@ export interface PluginContext {
    */
   readonly timeline: PluginTimeline
   /**
-   * Core's data home, for files a plugin writes outside its tables, like the Amazon portal's
-   * skeleton files under logs\; null only in tests that don't give one. Keep the plugin's own
-   * data in its tables, ctx.blobs and ctx.secrets.
+   * Core's data home, for files a plugin writes outside its tables, such as a page's skeleton
+   * under logs\ (no portal writes one today); null only in tests that don't give one. Keep the
+   * plugin's own data in its tables, ctx.blobs and ctx.secrets.
    */
   readonly dataHome: string | null
   /**
