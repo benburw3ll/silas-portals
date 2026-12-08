@@ -1226,6 +1226,15 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
           after = all.findLastIndex((e) => onDay(e) && kindOf(e) === 'checkin')
           if (after === -1) after = all.findLastIndex(onDay)
           if (after === -1) {
+            // Nothing on that day: the newest check-in with photos before it, and the answer's
+            // `after` says which day that is.
+            const dayOf = (e: Entry | undefined) => String(e?.date).slice(0, 10)
+            for (const [i, e] of all.entries()) {
+              if (kindOf(e) !== 'checkin' || photosOf(e).length === 0 || dayOf(e) > date) continue
+              if (after === -1 || dayOf(e) >= dayOf(all[after])) after = i
+            }
+          }
+          if (after === -1) {
             return {
               ok: true as const,
               found: false,
@@ -1426,7 +1435,7 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
       defineCommand({
         command: 'physique',
         description:
-          'Your last check-in, "judge" to score today\'s, or "look" for the appearance check. Send a photo captioned "physique" or "check in" to save one, or "candid" for a candid photo',
+          'Your last check-in, "judge" to score today\'s, "look" for the appearance check, or "before" for a before and after. Send a photo captioned "physique" or "check in" to save one, or "candid" for a candid photo',
         // As physique.judge's, so the AI call fits (#679).
         timeoutMs: 200_000,
         run: async (arg, ctx) => {

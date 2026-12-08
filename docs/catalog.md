@@ -140,15 +140,15 @@ What each portal keeps, one entry per table (#106, [ADR-0020](adr/0020-data-and-
 
 ## Physique (`physique`)
 
-| Name                      | Kind  | About                                                                              | Unit  | Granularity | Class  | Read by                                                        |
-| ------------------------- | ----- | ---------------------------------------------------------------------------------- | ----- | ----------- | ------ | -------------------------------------------------------------- |
-| `physique_checkins`       | table | Progress check-ins: day, photos, an optional weight, a note and scores once judged |       | moment      | health | `physique.checkins`, `physique.progress`, `physique.dashboard` |
-| `physique_files`          | table | Each check-in and inspiration image: the original, a smaller copy and a thumbnail  |       | moment      | media  | `physique.dashboard`, `physique.photo`                         |
-| `physique_inspiration`    | table | The inspiration board: images, each with an optional label and note                |       | moment      | media  | `physique.dashboard`                                           |
-| `physique_appearance`     | table | Appearance checks: when asked and answered, the photo, scores and what to do next  |       | moment      | health | `physique.appearanceChecks`, `physique.dashboard`              |
-| `physique_progress_reads` | table | The weekly read of what changed in the photos, one per week                        |       | moment      | health | `physique.progress`                                            |
-| `physique_settings`       | table | Compare, the judging prompts and focus, and whether the weekly read runs by itself |       | latest      | health | `physique.dashboard`                                           |
-| `physique.checkin`        | event | A progress check-in saved, at its time; never its photos, note, scores or weight   | count | moment      | health |                                                                |
+| Name                      | Kind  | About                                                                              | Unit  | Granularity | Class  | Read by                                                                                |
+| ------------------------- | ----- | ---------------------------------------------------------------------------------- | ----- | ----------- | ------ | -------------------------------------------------------------------------------------- |
+| `physique_checkins`       | table | Progress check-ins: day, photos, an optional weight, a note and scores once judged |       | moment      | health | `physique.checkins`, `physique.progress`, `physique.dashboard`, `physique.beforeAfter` |
+| `physique_files`          | table | Each check-in and inspiration image: the original, a smaller copy and a thumbnail  |       | moment      | media  | `physique.dashboard`, `physique.photo`, `physique.beforeAfter`                         |
+| `physique_inspiration`    | table | The inspiration board: images, each with an optional label and note                |       | moment      | media  | `physique.dashboard`                                                                   |
+| `physique_appearance`     | table | Appearance checks: when asked and answered, the photo, scores and what to do next  |       | moment      | health | `physique.appearanceChecks`, `physique.dashboard`                                      |
+| `physique_progress_reads` | table | The weekly read of what changed in the photos, one per week                        |       | moment      | health | `physique.progress`                                                                    |
+| `physique_settings`       | table | Compare, the judging prompts and focus, and whether the weekly read runs by itself |       | latest      | health | `physique.dashboard`                                                                   |
+| `physique.checkin`        | event | A progress check-in saved, at its time; never its photos, note, scores or weight   | count | moment      | health |                                                                                        |
 
 ## Presence (`presence`)
 

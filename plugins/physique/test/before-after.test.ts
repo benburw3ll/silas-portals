@@ -1,7 +1,7 @@
 // The before-and-after picture: the stitch itself, which check-in is the "before", Silas's tool
 // and the reply to a new check-in photo. Synthetic data only: every photo is a flat colour made
 // here with jpeg-js.
-import { type ActionImpl, type PluginDb } from '@silas/sdk'
+import type { PluginDb } from '@silas/sdk'
 import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import jpeg from 'jpeg-js'
@@ -171,9 +171,9 @@ async function setup() {
   const blobs = new Map<string, Uint8Array>()
   const fake = fakeContext({ now: NOW, db: testDb(plugin.migrations), blobs })
   await seed(fake.ctx.db, blobs)
-  const action = plugin.actions.find((a) => a.contract.name === beforeAfter.name) as ActionImpl
-  const command = plugin.commands?.[0]
-  if (command === undefined) throw new Error('no command')
+  const action = plugin.actions.find((a) => a.contract.name === beforeAfter.name)
+  const command = plugin.commands[0]
+  if (action === undefined || command === undefined) throw new Error('no action or command')
   return { fake, action, command }
 }
 
@@ -198,6 +198,9 @@ describe('physique.beforeAfter and the door', () => {
     // The first check-in has nothing before it.
     const first = beforeAfter.output.parse(await action.run({ date: '2026-02-05' }, fake.ctx))
     expect(first).toMatchObject({ found: false, reason: 'no-earlier', chatPhotos: null })
+    // A day with no check-in falls to the newest one before it, and says which.
+    const between = beforeAfter.output.parse(await action.run({ date: '2026-03-01' }, fake.ctx))
+    expect(between).toMatchObject({ found: true, after: { index: 1, date: '2026-02-26' } })
     // No AI is asked at any point.
     expect(fake.asked).toHaveLength(0)
   })

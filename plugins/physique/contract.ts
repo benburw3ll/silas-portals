@@ -374,7 +374,7 @@ export const beforeAfter = defineAction({
       .date()
       .optional()
       .describe(
-        'The day (YYYY-MM-DD) of the check-in shown as the after; the newest check-in with photos when left out',
+        'The day (YYYY-MM-DD) of the check-in shown as the after, or the newest one before that day when it has none; the newest check-in with photos when left out',
       ),
     weeks: z
       .number()

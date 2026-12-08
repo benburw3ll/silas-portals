@@ -164,10 +164,10 @@ const GLYPH_H = 7
  * bottom-left corner of the `width`-wide area that starts at `left`.
  */
 function label(canvas: Bitmap, left: number, width: number, text: string): void {
-  const chars = [...text]
+  const chars = Array.from({ length: text.length }, (_, i) => text.charAt(i))
   if (chars.length === 0) return
   // Dots a 1024 px photo shows at 3 px each, and never wider than the photo.
-  const fit = Math.floor(width / (chars.length * (GLYPH_W + 1) + 3))
+  const fit = Math.floor(width / (chars.length * (GLYPH_W + 1) + 4))
   const dot = Math.min(Math.max(1, Math.round(canvas.height / 340)), fit)
   if (dot < 1) return
   const pad = dot * 2
