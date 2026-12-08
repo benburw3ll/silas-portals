@@ -268,6 +268,10 @@ export async function learn(ctx: PluginContext): Promise<number> {
 }
 
 export function huntJobs(deps: HuntDeps): JobDef[] {
+  // The first tick after a start learns every item again, so one whose store, price or count came
+  // from an Amazon order reads only the purchases Deals still reads (ADR-0091) before any hunt or
+  // look-up uses it, not at the next 03:30. A pass that finds nothing to change writes nothing.
+  let relearned = false
   return [
     defineJob({
       name: 'deals.runHunts',
@@ -280,6 +284,10 @@ export function huntJobs(deps: HuntDeps): JobDef[] {
       // slow is never taken for one left behind.
       timeoutMs: 14 * 60_000,
       run: async (ctx) => {
+        if (!relearned) {
+          relearned = true
+          if ((await relearn(ctx)) > 0) await emitUpdated(ctx)
+        }
         await runNextHunt(deps, ctx)
       },
     }),

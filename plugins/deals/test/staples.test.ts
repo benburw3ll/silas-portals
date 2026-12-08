@@ -6,7 +6,7 @@ import { testDb } from '@silas/sdk/testing/db'
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import { Item } from '../contract.ts'
-import plugin from '../server/index.ts'
+import plugin, { dealsPlugin } from '../server/index.ts'
 import { hunts, items, purchases } from '../server/schema.ts'
 import {
   cadence,
@@ -203,5 +203,46 @@ describe('learning what the owner buys', () => {
     expect(await itemCounts(ctx)).toEqual({ items: 2, watching: 0 })
     // Nothing was deleted.
     expect(await db.select().from(purchases).where(eq(purchases.source, 'amazon'))).toHaveLength(3)
+  })
+
+  it('learns again without Amazon on the first hunt tick after a start, and only then', async () => {
+    const db = testDb(plugin.migrations)
+    const fake = fakeContext({ now: day(0), db })
+    const tea = await notePurchase(
+      { name: 'Example Tea', store: 'Store A', price: usd(399), source: 'receipt' },
+      ctxAt(db, -20),
+    )
+    const amazonOrder = async () => {
+      await db
+        .update(items)
+        .set({ store: 'Amazon', lastPriceMinor: 299, bought: 2 })
+        .where(eq(items.id, tea.id))
+    }
+    await db.insert(purchases).values({
+      id: 'amazon-tea',
+      itemId: tea.id,
+      store: 'Amazon',
+      priceMinor: 299,
+      currency: 'USD',
+      boughtAt: day(-5).toISOString(),
+      day: day(-5).toISOString().slice(0, 10),
+      source: 'amazon',
+      createdAt: day(-5).toISOString(),
+      updatedAt: day(-5).toISOString(),
+    })
+    await amazonOrder()
+    const started = dealsPlugin()
+    const tick = () => started.jobs.find((j) => j.name === 'deals.runHunts')?.run(fake.job)
+
+    await tick()
+    expect(await findItem('Example Tea', fake.ctx)).toMatchObject({
+      store: 'Store A',
+      lastPrice: usd(399),
+      bought: 1,
+    })
+    // The minute after, the tick only runs hunts: nothing learns again until 03:30.
+    await amazonOrder()
+    await tick()
+    expect(await findItem('Example Tea', fake.ctx)).toMatchObject({ store: 'Amazon' })
   })
 })
