@@ -90,19 +90,22 @@ What each portal keeps, one entry per table (#106, [ADR-0020](adr/0020-data-and-
 | `github_issue_summaries` | table | AI summaries of a card's open issues, for the board's panel only                      |      | latest      | general | `github.issueSummaries`                            |
 | `github_writes`          | table | Each move or delete on a board: kind, repository, number and outcome, never a title   |      | moment      | general |                                                    |
 
-## Hue (`hue`)
+## Lights (`hue`)
 
-| Name              | Kind  | About                                                                           | Unit | Granularity | Class   | Read by                                               |
-| ----------------- | ----- | ------------------------------------------------------------------------------- | ---- | ----------- | ------- | ----------------------------------------------------- |
-| `hue_onsince`     | table | The rooms and zones that are on, and since when                                 |      | latest      | general | `hue.status`, `hue.set`, `hue.paint`, `hue.dashboard` |
-| `hue_locks`       | table | Locks holding a room or lights in a colour: room, colour, fade, state and times |      | latest      | general | `hue.dashboard`, `hue.lights`                         |
-| `hue_lock_rooms`  | table | A locked room's lights as they were before its lock                             |      | latest      | general |                                                       |
-| `hue_after_lock`  | table | The state a rule gave a locked light, put on it when its lock ends              |      | latest      | general |                                                       |
-| `hue_kept_lights` | table | Saved states of lights a restore gave up on, kept for a week                    |      | latest      | general |                                                       |
-| `hue_holds`       | table | Rooms an automation turned on for some minutes, and when they turn off          |      | latest      | general |                                                       |
-| `hue_all_off`     | table | The lights the all-lights switch turned off, each as it was                     |      | latest      | general | `hue.dashboard`                                       |
-| `hue_effects`     | table | Animations running in a room: effect, theme, speed, times and the lights before |      | latest      | general |                                                       |
-| `hue_themes`      | table | The owner's own light themes: name, colours, white and brightness               |      | latest      | general | `hue.themes`                                          |
+| Name                | Kind  | About                                                                                           | Unit | Granularity | Class   | Read by                                               |
+| ------------------- | ----- | ----------------------------------------------------------------------------------------------- | ---- | ----------- | ------- | ----------------------------------------------------- |
+| `hue_onsince`       | table | The rooms and zones that are on, and since when                                                 |      | latest      | general | `hue.status`, `hue.set`, `hue.paint`, `hue.dashboard` |
+| `hue_locks`         | table | Locks holding a room or lights in a colour: room, colour, fade, state and times                 |      | latest      | general | `hue.dashboard`, `hue.lights`                         |
+| `hue_lock_rooms`    | table | A locked room's lights as they were before its lock                                             |      | latest      | general |                                                       |
+| `hue_after_lock`    | table | The state a rule gave a locked light, put on it when its lock ends                              |      | latest      | general |                                                       |
+| `hue_room_timers`   | table | The rooms with their own timer: minutes on before they turn off, and the warning's minutes      |      | latest      | general | `hue.roomTimers`, `hue.setRoomTimer`, `hue.dashboard` |
+| `hue_signals`       | table | Signals a rule or Silas set: the caller's key, the light or room, its colour and when it clears |      | latest      | general | `hue.dashboard`, `hue.signal`, `hue.clearSignal`      |
+| `hue_signal_lights` | table | A signalled light's state from before its signal, and a rule's change kept for when it clears   |      | latest      | general | `hue.dashboard`                                       |
+| `hue_kept_lights`   | table | Saved states of lights a restore gave up on, kept for a week                                    |      | latest      | general |                                                       |
+| `hue_holds`         | table | Rooms an automation turned on for some minutes, and when they turn off                          |      | latest      | general |                                                       |
+| `hue_all_off`       | table | The lights the all-lights switch turned off, each as it was                                     |      | latest      | general | `hue.dashboard`                                       |
+| `hue_effects`       | table | Animations running in a room: effect, theme, speed, times and the lights before                 |      | latest      | general |                                                       |
+| `hue_themes`        | table | The owner's own light themes: name, colours, white and brightness                               |      | latest      | general | `hue.themes`                                          |
 
 ## Meal (`meal`)
 
