@@ -293,6 +293,11 @@ export const BoardIssue = z.object({
    * written before the issue's last change. Left out by a read from before the field.
    */
   updatedAt: z.iso.datetime().optional(),
+  /**
+   * Closed as not planned while still under its card (#1317): counted nowhere, and listed apart
+   * after the closed ones. Left out for every other issue.
+   */
+  dropped: z.literal(true).optional(),
 })
 export type BoardIssue = z.infer<typeof BoardIssue>
 

@@ -4,7 +4,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { MockActionError } from '@silas/sdk/testing'
 import { describe, expect, it, vi } from 'vitest'
-import { refreshBoards } from '../contract.ts'
+import { refreshBoards, type BoardIssue } from '../contract.ts'
 import {
   ago,
   ALPHA,
@@ -12,6 +12,7 @@ import {
   BETA,
   BETA_BOARD,
   boardCore,
+  ISSUES_12,
   lane,
   lanes,
   openPanel,
@@ -163,6 +164,28 @@ describe('the Board view', () => {
     key('ArrowRight')
     expect(pickedCard()).toBe('111')
     expect(within(pane()).getByRole('heading').textContent).toBe('Quux portal')
+  })
+
+  it('folds an issue closed as not planned apart, under Dropped, after the closed ones (#1317)', async () => {
+    const dropped: BoardIssue = {
+      number: 1098,
+      title: 'A made-up dropped thing',
+      open: false,
+      openedAt: ago(96),
+      waitsOnOwner: false,
+      dropped: true,
+    }
+    show(boardCore({}, [], { 101: [...ISSUES_12, dropped] }))
+    await lanes()
+    const p = await openPanel(101)
+    fireEvent.click(within(p).getByRole('button', { name: /Closed 70/ }))
+    const closed = within(p).getByRole('list', { name: 'Closed issues' })
+    expect(closed.querySelector('[data-closed-issue="1098"]')).toBeNull()
+    const fold = within(p).getByRole('button', { name: /Dropped 1/ })
+    expect(fold.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(fold)
+    const list = within(p).getByRole('list', { name: 'Dropped issues' })
+    expect(list.querySelector('[data-closed-issue="1098"]')).not.toBeNull()
   })
 
   it('opens a card’s panel over the board’s right side: its code, name, place, a bar in its state, GitHub ↗ and its issues', async () => {

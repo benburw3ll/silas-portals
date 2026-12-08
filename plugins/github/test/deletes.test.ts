@@ -79,6 +79,70 @@ describe("the board's deletes (#1309)", () => {
     expect(await audit(t)).toEqual(['body issue-close 10 done', 'body issue-unlink 10 done'])
   })
 
+  it('an issue closed as not planned on github.com counts as a delete does, listed under Dropped (#1317)', async () => {
+    const w = boardWorld()
+    const alpha = (n: number) => w.issues.find((i) => i.repo === ALPHA && i.number === n)
+    const ten = alpha(10)
+    if (ten === undefined) throw new Error('fixture')
+    // Closed as not planned on github.com: still under card 1, and GitHub's own count has it.
+    ten.open = false
+    ten.stateReason = 'not_planned'
+    const t = boardHarness(w)
+    await t.job('github.poll')
+    const cardOne = async () =>
+      Boards.parse(await t.call('github.boards', {})).boards[0]?.cards.find((c) => c.number === 1)
+    expect(await cardOne()).toMatchObject({ closed: 2, total: 3 })
+    const mark = t.gh.calls.length
+
+    // Read, the card counts one closed of two, as Delete issue left it in the test above.
+    const view = BoardView.parse(await t.call('github.board', { repo: ALPHA, milestone: 1 }))
+    expect(view.cards[0]).toMatchObject({ closed: 1, total: 2 })
+    expect(view).toMatchObject({ openIssues: 1, closedIssues: 1 })
+    expect(view.issues.map((i) => [i.number, i.open, i.dropped ?? false])).toEqual([
+      [11, true, false],
+      [12, false, false],
+      [10, false, true],
+    ])
+    expect(await cardOne()).toMatchObject({ closed: 1, total: 2 })
+    // One read, nothing written; and neither a delete nor a move names it.
+    expect(sent(t, mark)).toEqual([])
+    await expect(t.call('github.deleteIssue', { repo: ALPHA, issue: 10 })).rejects.toMatchObject({
+      code: 'unknown_issue',
+    })
+    await expect(
+      t.call('github.moveIssue', { repo: ALPHA, issue: 10, milestone: 2 }),
+    ).rejects.toMatchObject({ code: 'unknown_issue' })
+  })
+
+  it('a card with one issue closed as done and one as not planned counts one closed of one (#1317)', async () => {
+    const w = boardWorld()
+    const alpha = (n: number) => w.issues.find((i) => i.repo === ALPHA && i.number === n)
+    const thirteen = alpha(13)
+    if (thirteen === undefined) throw new Error('fixture')
+    thirteen.open = false
+    w.issues.push({
+      repo: ALPHA,
+      number: 14,
+      id: 1014,
+      title: 'A made-up dropped issue',
+      open: false,
+      stateReason: 'not_planned',
+      milestone: 2,
+      labels: [],
+      body: null,
+      subs: [],
+    })
+    alpha(2)?.subs.push(14)
+    const t = boardHarness(w)
+    await t.job('github.poll')
+    const two = BoardView.parse(await t.call('github.board', { repo: ALPHA, milestone: 2 }))
+    expect(two.cards[0]).toMatchObject({ closed: 1, total: 1 })
+    expect(two.issues.map((i) => [i.number, i.dropped ?? false])).toEqual([
+      [13, false],
+      [14, true],
+    ])
+  })
+
   it('closes an issue taken off its card on GitHub since the board read, and sends nothing else', async () => {
     const w = boardWorld()
     const t = boardHarness(w)

@@ -238,7 +238,11 @@ export function unshow(): void {
  * Every press is recorded in `calls`, so a test can say none was made; so is every delete, which
  * answers done unless a test says otherwise (the board it reads stays as it was).
  */
-export function boardCore(over: Partial<Boards> = {}, held: IssueSummary[] = []): MockCore {
+export function boardCore(
+  over: Partial<Boards> = {},
+  held: IssueSummary[] = [],
+  issues?: Record<number, BoardIssue[]>,
+): MockCore {
   const data = { ...BOARDS, ...over }
   return new MockCore()
     .handle(status, () => SNAPSHOT)
@@ -249,7 +253,7 @@ export function boardCore(over: Partial<Boards> = {}, held: IssueSummary[] = [])
       if (b === undefined) throw new Error('unknown repo')
       // The pane asks by card; never by milestone and card together.
       if (input.milestone !== undefined && input.card !== undefined) throw new Error('both')
-      return viewOf(b, input.card)
+      return viewOf(b, input.card, issues)
     })
     .handle(issueSummaries, (input) => ({
       summaries: held.filter((s) => input.numbers.includes(s.number)),

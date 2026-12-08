@@ -130,36 +130,66 @@ export async function cardRows(ctx: PluginContext, repo: string): Promise<CardRo
     .orderBy(asc(boardCards.position))
 }
 
-/** The issues read under a board's cards, each card's in its order. */
+/**
+ * The issues read under a board's cards, each card's in its order: those closed as not planned
+ * left out (#1317), so no move or delete names one.
+ */
 export async function issueRows(ctx: PluginContext, repo: string): Promise<IssueRow[]> {
   return await ctx.db
     .select()
     .from(boardIssues)
-    .where(eq(boardIssues.repo, repo))
+    .where(and(eq(boardIssues.repo, repo), eq(boardIssues.dropped, false)))
     .orderBy(asc(boardIssues.card), asc(boardIssues.position))
 }
 
-function toCard(c: CardRow): BoardCard {
+/** A card's key in droppedByCard. */
+const cardKey = (repo: string, card: number): string => `${repo.toLowerCase()}#${String(card)}`
+
+/**
+ * How many issues each card holds closed as not planned, as last read under it (#1317), by
+ * cardKey. GitHub's own summary counts them as closed, so a card's counts take them off.
+ */
+async function droppedByCard(ctx: PluginContext): Promise<Map<string, number>> {
+  const rows = await ctx.db
+    .select({ repo: boardIssues.repo, card: boardIssues.card })
+    .from(boardIssues)
+    .where(eq(boardIssues.dropped, true))
+  const out = new Map<string, number>()
+  for (const r of rows) {
+    const key = cardKey(r.repo, r.card)
+    out.set(key, (out.get(key) ?? 0) + 1)
+  }
+  return out
+}
+
+/** A card as shown: its counts leave out the issues it holds closed as not planned (#1317). */
+function toCard(c: CardRow, dropped = 0): BoardCard {
+  const off = Math.min(dropped, c.closed, c.total)
   return {
     number: c.number,
     code: c.code,
     title: c.title,
     milestone: c.milestone,
     lane: c.lane,
-    closed: c.closed,
-    total: c.total,
+    closed: c.closed - off,
+    total: c.total - off,
     waitsOnOwner: c.waitsOnOwner,
     dueOn: c.dueOn,
   }
 }
 
 /** The cards as shown: the Done lane's only with `done`. */
-function shown(row: BoardRow, cards: readonly CardRow[], done: boolean): BoardCard[] {
+function shown(
+  row: BoardRow,
+  cards: readonly CardRow[],
+  done: boolean,
+  dropped: ReadonlyMap<string, number>,
+): BoardCard[] {
   const doneLanes = new Set(lanesOf(row).flatMap((l) => (l.done ? [l.id] : [])))
   return cards
     .filter((c) => done || c.lane === null || !doneLanes.has(c.lane))
     .slice(0, MAX_CARDS)
-    .map(toCard)
+    .map((c) => toCard(c, dropped.get(cardKey(c.repo, c.number))))
 }
 
 /** Every board as last read, from the tables; `done` adds the Done lane's cards. */
@@ -171,6 +201,7 @@ export async function readBoards(
   const state = await readBoardsState(ctx)
   const rows = await ctx.db.select().from(boardsTable).orderBy(asc(boardsTable.position))
   const cards = await ctx.db.select().from(boardCards).orderBy(asc(boardCards.position))
+  const dropped = await droppedByCard(ctx)
   const boards = rows.slice(0, MAX_BOARDS).map((row): Board => ({
     repo: row.repo,
     lanes: lanesOf(row).slice(0, 20),
@@ -178,6 +209,7 @@ export async function readBoards(
       row,
       cards.filter((c) => c.repo === row.repo),
       input.done,
+      dropped,
     ),
     waitsOnOwner: row.waitsOnOwner,
     error: row.error,
@@ -216,7 +248,7 @@ export async function readBoard(
   if (input.milestone === undefined && input.card === undefined) {
     return {
       ...view,
-      cards: shown(row, cards, input.done),
+      cards: shown(row, cards, input.done, await droppedByCard(ctx)),
       issues: [],
       openIssues: 0,
       closedIssues: 0,
@@ -237,14 +269,17 @@ export async function readBoard(
   }
   const issues = await oneAtATime(http, () => readCardIssues(ctx, http, row.repo, card.number))
   const waiting = new Set(waitingOfRow(row))
-  const open = issues.filter((i) => i.open)
-  const closed = issues.filter((i) => !i.open)
+  // Closed as not planned (#1317): listed apart, last, and counted nowhere.
+  const dropped = issues.filter((i) => i.dropped)
+  const open = issues.filter((i) => i.open && !i.dropped)
+  const closed = issues.filter((i) => !i.open && !i.dropped)
+  const counted = toCard(card, dropped.length)
   // A full page may not be all of them: the card's own summary counts the rest.
   const full = issues.length >= 100
   return {
     ...view,
-    cards: [toCard(card)],
-    issues: [...open, ...closed].slice(0, MAX_ISSUES).map((i): BoardIssue => ({
+    cards: [counted],
+    issues: [...open, ...closed, ...dropped].slice(0, MAX_ISSUES).map((i): BoardIssue => ({
       number: i.number,
       title: i.title,
       open: i.open,
@@ -252,9 +287,10 @@ export async function readBoard(
       waitsOnOwner: waiting.has(i.number),
       bug: i.bug,
       updatedAt: i.updatedAt,
+      ...(i.dropped ? { dropped: true } : {}),
     })),
-    openIssues: full ? Math.max(open.length, card.total - card.closed) : open.length,
-    closedIssues: full ? Math.max(closed.length, card.closed) : closed.length,
+    openIssues: full ? Math.max(open.length, counted.total - counted.closed) : open.length,
+    closedIssues: full ? Math.max(closed.length, counted.closed) : closed.length,
   }
 }
 
@@ -306,6 +342,7 @@ function issueWrites(
         open: i.open,
         openedAt: i.openedAt,
         milestone: i.milestone,
+        dropped: i.dropped,
         updatedAt: at,
       }
       return ctx.db

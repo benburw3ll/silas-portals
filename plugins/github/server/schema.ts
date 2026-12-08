@@ -166,6 +166,11 @@ export const boardIssues = sqliteTable(
     open: integer('open', { mode: 'boolean' }).notNull(),
     openedAt: text('opened_at').notNull(),
     milestone: integer('milestone'),
+    /**
+     * Closed as not planned while still under its card (#1317): kept so the card's counts leave
+     * it out, and never an issue a move or a delete names (issueRows skips it).
+     */
+    dropped: integer('dropped', { mode: 'boolean' }).notNull().default(false),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },
