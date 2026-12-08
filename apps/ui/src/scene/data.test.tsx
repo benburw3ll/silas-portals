@@ -34,6 +34,8 @@ describe('the scene’s reads (#390)', () => {
       word: 'Set up in the hub',
       tone: 'warn',
       off: false,
+      // Only about setup: listed as wanting, never counted on the chip (#1433).
+      setup: true,
     })
     expect(new Set(calls.map((c) => c.replace(/portals\/[^/]+\//, 'portals/<id>/')))).toEqual(
       new Set(['GET /v1/plugins', 'GET /v1/layout/scene', 'GET /v1/portals/<id>/glance/line']),

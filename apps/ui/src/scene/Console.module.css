@@ -543,6 +543,18 @@ button.ticker {
   margin: 20px 0 8px;
 }
 
+/* Today's due lines in the hero (#1433): the list's own marks and spacing off; the last line has
+   no rule under it, the card's edge is enough. */
+.today {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.today li:last-child {
+  border-bottom: none;
+}
+
 /* Under a body's window until it has painted (ADR-0069): the pane is never blank. */
 .opening {
   margin: 0;

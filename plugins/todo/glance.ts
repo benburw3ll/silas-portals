@@ -83,7 +83,9 @@ export function nowGlance(board: GlanceBoard, now: Date): DueGlance {
   if (waiting !== null) return { title: waiting.task.title, at: null, state: waiting.words }
   if (board.today.closed) return { title: 'Done for today', at: null, state: NOW_STATES.closed }
   const first = board.tasks.find((t) => t.id === board.next[0])
-  return { title: first?.title ?? 'Nothing left today', at: null, state: NOW_STATES.next }
+  // Nothing left has no state word, so the console never names it as what is next (#1433).
+  if (first === undefined) return { title: 'Nothing left today', at: null, state: '' }
+  return { title: first.title, at: null, state: NOW_STATES.next }
 }
 
 /**

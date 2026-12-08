@@ -29,7 +29,8 @@ import {
   clockTime,
   consoleStatus,
   dueOf,
-  nextDue,
+  isDone,
+  nextItem,
   reasonOf,
   span,
   wanting,
@@ -301,9 +302,12 @@ export function Console({
     </>
   )
   const { parts } = beltSummary(rail)
+  // The states line shows only when a portal fails or needs setup (#1433): all ready says nothing.
+  const trouble = rail.some((p) => p.state.tone === 'bad' || p.state.setup === true)
   // While core is away every tone is neutral, so nothing is listed as wanting the owner.
   const wants = wanting(rail)
-  const next = nextDue(dues, now)
+  // "Next" says what the ticker would: a timed item still to come, else the first open one.
+  const next = nextItem(dues, now)
   // A body in the console (the pane, or the console grown round it): its window is clear over the
   // pane, so until it has painted the pane says it is on its way, never blank (ADR-0069).
   const inConsole = rects.focusPlace === 'pane' || rects.focusPlace === 'grown'
@@ -521,17 +525,40 @@ export function Console({
                   {rail.length} {rail.length === 1 ? 'portal' : 'portals'}
                 </p>
               </header>
+              {/* Today first (#1433): one line per portal's due view, in rail order, a tick once
+                  it is done. Its counts in the number face, as every number (section 3). */}
               <div className={styles.hero} data-level={status.level}>
-                <span className={styles.cap}>States</span>
-                {/* Its counts in the number face, as every number in the console (section 3). */}
-                <h3>
-                  {parts.length === 0 ? (
-                    'Nothing to show yet'
-                  ) : (
-                    <LineText text={parts.join(' · ')} />
-                  )}
-                </h3>
+                <span className={styles.cap}>Today</span>
+                {dues.length === 0 ? (
+                  <h3>Nothing due today</h3>
+                ) : (
+                  <ul className={styles.today}>
+                    {dues.map((d, i) => (
+                      <li key={`${d.portal}-${String(i)}`} className={styles.line}>
+                        <b>
+                          <LineText text={d.title} />
+                        </b>
+                        {d.at !== null && <span className={styles.num}>{clockTime(d.at)}</span>}
+                        {d.state !== '' && (
+                          <span>
+                            <LineText text={d.state} />
+                          </span>
+                        )}
+                        {isDone(d) && (
+                          <span data-tone="good" aria-label="done">
+                            ✓
+                          </span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
+              {trouble && parts.length > 0 && (
+                <p className={styles.quiet} data-states>
+                  <LineText text={parts.join(' · ')} />
+                </p>
+              )}
               <h4 className={styles.cap}>Wants something</h4>
               {wants.length === 0 && <p className={styles.quiet}>Nothing.</p>}
               {wants.slice(0, WANTS_SHOWN).map((p) => (
@@ -553,7 +580,7 @@ export function Console({
               ) : (
                 <p className={styles.line}>
                   <b>{next.title}</b>
-                  <span className={styles.num}>{clockTime(next.at)}</span>
+                  {next.at !== null && <span className={styles.num}>{clockTime(next.at)}</span>}
                   {next.state !== '' && <span>{next.state}</span>}
                 </p>
               )}
