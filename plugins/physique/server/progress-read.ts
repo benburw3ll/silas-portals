@@ -12,10 +12,10 @@ import {
 } from '../contract.ts'
 import { photosOf } from './files.ts'
 import {
-  imageContent,
   JUDGE_MAX_TOKENS,
   JUDGE_MODEL,
   MAX_SENT_BYTES,
+  photoContent,
   type JudgeImage,
 } from './judge.ts'
 import { entryImages, loadCheckins } from './photos-load.ts'
@@ -79,6 +79,7 @@ const SYSTEM = [
   'You are a constructive fitness coach reading how my body has changed over time.',
   'You get photos of me from my newest check-in (NOW) and from earlier check-ins (EARLIER, and FIRST for my first check-in with photos), each labelled with its date, and my weekly numbers.',
   `Compare the photos region by region: ${READ_REGIONS.join(', ')}. A trend is better, worse or same; it is unclear when the photos can't show it, because the region is hidden or the photos are too different to compare.`,
+  'A photo may come under a line naming its view (front, back or side): compare a view with the same view of the other check-ins.',
   'Lighting, pose, angle, distance and pump change how a body looks. When they differ between the photos, lower your confidence and say so in the summary.',
   'Read the photos together with the numbers, and say in with_weight whether they look like fat loss, gain or recomposition. Leave with_weight empty when there is no weight trend.',
   'Write plainly, kindly and directly, in short sentences. Make no medical claims, and never state a body-fat percentage as a fact.',
@@ -201,7 +202,7 @@ export async function readBodyChange(
         type: 'text',
         text: `${g.label}: check-in of ${g.date}, ${String(g.photos.length)} photo(s)`,
       },
-      ...g.photos.map(imageContent),
+      ...photoContent(g.photos),
     )
   }
   const reply = await ctx.ai.askJson(BodyRead, {

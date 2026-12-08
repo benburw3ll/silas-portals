@@ -30,6 +30,12 @@ export const files = sqliteTable('physique_files', {
   /** At most 1024 px on its long side (what Claude is sent); null for imported images. */
   view: text('view'),
   thumb: text('thumb'),
+  /**
+   * Which way a check-in photo faces (the contract's PHOTO_SIDES): front, back, side, or other for
+   * one that was looked at and is none of them. Null until it is labelled, and on every image that
+   * isn't a check-in photo.
+   */
+  side: text('side'),
 })
 
 /** One row (id 1): v0.1's settings.json and prompt.txt, and its overrides. */

@@ -37,6 +37,12 @@ export const WeighInAt = z.object({
 export const CheckinSummary = z.looseObject({
   date: z.string(),
   photos: z.number().int().describe('How many photos; the photos themselves are never sent.'),
+  views: z
+    .array(z.string())
+    .optional()
+    .describe(
+      'Which way each labelled photo faces, in the order shown: front, back or side. A photo with no label yet is left out.',
+    ),
   weighIn: WeighInAt.nullable()
     .optional()
     .describe(
@@ -58,6 +64,14 @@ export const checkins = defineAction({
   }),
 })
 
+/**
+ * Which way a check-in photo faces: the front, the back or a side of the body; "other" for a photo
+ * that is none of them (a close-up, no person), which also says it was looked at.
+ */
+export const PHOTO_SIDES = ['front', 'back', 'side', 'other'] as const
+export const PhotoSide = z.enum(PHOTO_SIDES)
+export type PhotoSideT = z.output<typeof PhotoSide>
+
 /** A photo's blobs: the widget shows the smallest one there is. */
 export const Photo = z.object({
   /** v0.1's file name, such as "20261031-120000-1.jpg". */
@@ -65,6 +79,8 @@ export const Photo = z.object({
   original: z.string(),
   view: z.string().nullable(),
   thumb: z.string().nullable(),
+  /** Which way it faces, once labelled; null until then, and on images that aren't check-in photos. */
+  side: PhotoSide.nullable().default(null),
 })
 
 export const Advice = z.object({
@@ -269,6 +285,16 @@ export const judge = defineAction({
   timeoutMs: 200_000,
 })
 
+export const setPhotoSide = defineAction({
+  name: 'physique.setPhotoSide',
+  description:
+    'Sets which way a check-in photo faces (front, back, side or other), when the label it was given is wrong.',
+  input: z.object({ name: z.string().min(1).max(200), side: PhotoSide }),
+  output: z.object({ saved: z.boolean() }),
+  mutates: true,
+  tool: false,
+})
+
 export const setAppearancePrompt = defineAction({
   name: 'physique.setAppearancePrompt',
   description:
@@ -368,7 +394,7 @@ const BeforeAfterSide = z.object({
 export const beforeAfter = defineAction({
   name: 'physique.beforeAfter',
   description:
-    'Physique: sends the owner a before-and-after picture of their progress photos: a check-in’s photos, each stitched side by side with the photo from the check-in about 4 weeks earlier, before on the left and after on the right, each with its day. Use when the owner asks for a before and after, a side by side, a comparison photo or how they looked 4 weeks ago. chatPhotos go to the owner’s chat as they are: say which days they show, and don’t describe them. No AI looks at the photos.',
+    'Physique: sends the owner a before-and-after picture of their progress photos: a check-in’s photos, each stitched side by side with the photo of the same view (front beside front, back beside back) from the check-in about 4 weeks earlier, before on the left and after on the right, each with its day. Use when the owner asks for a before and after, a side by side, a comparison photo or how they looked 4 weeks ago. chatPhotos go to the owner’s chat as they are: say which days they show, and don’t describe them. No AI looks at the photos.',
   input: z.object({
     date: z.iso
       .date()
@@ -390,7 +416,7 @@ export const beforeAfter = defineAction({
       .max(12)
       .optional()
       .describe(
-        'Only this photo of the check-in, counted from 1; every photo both check-ins have, up to five, when left out',
+        'Only this photo of the check-in, counted from 1 in the order shown (front, back, side, then the rest); every photo both check-ins have, up to five, when left out',
       ),
     index: z
       .number()
@@ -410,10 +436,15 @@ export const beforeAfter = defineAction({
     after: BeforeAfterSide.nullable(),
     /** Days from the before to the after. */
     days: z.number().int().nullable(),
-    /** How many photos the two check-ins have in the same place, five at most; 0 when not found. */
+    /**
+     * How many of the check-in's photos have a partner in the earlier one: the same view when both
+     * are labelled, else the same place; five at most, 0 when not found.
+     */
     places: z.number().int(),
-    /** One picture per photo both check-ins have in the same place, up to five; null when not found. */
+    /** One picture per photo with a partner, up to five; null when not found. */
     chatPhotos: ChatPhotos.nullable(),
+    /** Each picture's view (front, back or side), in chatPhotos' order; null for one with no label. */
+    views: z.array(PhotoSide.nullable()).default([]),
   }),
 })
 

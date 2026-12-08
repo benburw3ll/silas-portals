@@ -1,0 +1,1 @@
+ALTER TABLE `physique_files` ADD `side` text;

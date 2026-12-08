@@ -16,6 +16,7 @@ import {
   dashboard,
   judge,
   photo,
+  setPhotoSide,
   type Dashboard,
 } from '../contract.ts'
 import Widget, { APPEARANCE_OFF_LINE, focusFor, historyTitle, scoreTone } from '../ui/index.tsx'
@@ -275,6 +276,40 @@ describe('the Physique widget', () => {
     await screen.findByText('Judged by claude-sonnet-5-5 vs 1 inspiration photo.')
     expect(calls).toEqual(['judge:1'])
     expect(screen.queryByText('Send photos to Claude?')).toBeNull()
+  })
+
+  it('names each check-in photo’s view under its tile, and saves the owner’s own pick', async () => {
+    const base = data()
+    const picked: unknown[] = []
+    const mock = new MockCore()
+      .handle(dashboard, () => ({
+        ...base,
+        checkins: base.checkins.map((c) =>
+          c.index === 1
+            ? {
+                ...c,
+                photos: [
+                  { ...pic('20260301-070000-2.jpg'), side: 'front' as const },
+                  pic('20260301-070000-1.jpg'),
+                ],
+              }
+            : c,
+        ),
+      }))
+      .handle(setPhotoSide, (input) => {
+        picked.push(input)
+        return { saved: true }
+      })
+    show(mock)
+    const front = await screen.findByRole<HTMLSelectElement>('combobox', {
+      name: 'View of photo 1',
+    })
+    expect(front.value).toBe('front')
+    // A photo not looked at yet says so, and takes a label like any other.
+    const waiting = screen.getByRole<HTMLSelectElement>('combobox', { name: 'View of photo 2' })
+    expect(waiting.selectedOptions[0]?.textContent).toBe('No label yet')
+    await userEvent.selectOptions(waiting, 'Back')
+    expect(picked).toEqual([{ name: '20260301-070000-1.jpg', side: 'back' }])
   })
 
   it('adds a check-in with photos and no weight field, and says what is missing first', async () => {

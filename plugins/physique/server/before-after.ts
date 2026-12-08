@@ -1,13 +1,14 @@
-// The before-and-after picture: a check-in's photos, each beside the photo in the same place of
-// the check-in from about four weeks earlier, stitched by server/stitch.ts. No AI and nothing
+// The before-and-after picture: a check-in's photos, each beside the photo of the same view (front
+// beside front, back beside back; the same place where a label is missing) of the check-in from
+// about four weeks earlier, stitched by server/stitch.ts. No AI and nothing
 // stored: the picture is made from the kept photos when it is asked for. The widget, Silas's tool,
 // `/physique before` and the reply to a new check-in photo all come through here, so they show
 // the same picture.
 import { isImageBlobType, MAX_CHAT_PHOTOS, type PluginContext } from '@silas/sdk'
-import { eq } from 'drizzle-orm'
 import { BEFORE_AFTER_WEEKS, type BeforeAfterReason } from '../contract.ts'
-import { kindOf, PHOTOS, photosOf, type Entry } from './files.ts'
-import { files } from './schema.ts'
+import { kindOf, photosOf, type Entry } from './files.ts'
+import { placedPhotos, type PlacedPhoto } from './photos-load.ts'
+import { partnerOf, viewOf, type View } from './sides.ts'
 import { sideBySide } from './stitch.ts'
 
 const DAY_MS = 86_400_000
@@ -72,40 +73,26 @@ const CACHE_SIZE = 12
 const cache = new Map<string, Uint8Array>()
 
 /** The image a photo's file row shows: its 1024 px copy when there is one, else the original. */
-async function imageOf(
-  ctx: PluginContext,
-  name: string,
-): Promise<{ id: string; load: () => Promise<Uint8Array | null> } | null> {
-  const row = (
-    await ctx.db
-      .select()
-      .from(files)
-      .where(eq(files.path, `${PHOTOS}/${name}`))
-  )[0]
-  if (row === undefined) return null
-  const id = row.view ?? row.original
-  return {
-    id,
-    load: async () => {
-      const blob = await ctx.blobs.get(id)
-      return blob === null || !isImageBlobType(blob.type) ? null : blob.data
-    },
-  }
-}
+const imageOf = (photo: PlacedPhoto): string | null =>
+  photo.row === undefined ? null : (photo.row.view ?? photo.row.original)
 
 async function pictureOf(
   ctx: PluginContext,
-  before: { name: string; date: string },
-  after: { name: string; date: string },
+  before: { photo: PlacedPhoto; date: string },
+  after: { photo: PlacedPhoto; date: string },
 ): Promise<Uint8Array | null> {
-  const left = await imageOf(ctx, before.name)
-  const right = await imageOf(ctx, after.name)
+  const left = imageOf(before.photo)
+  const right = imageOf(after.photo)
   if (left === null || right === null) return null
-  const key = `${left.id}:${right.id}:${before.date}:${after.date}`
+  const key = `${left}:${right}:${before.date}:${after.date}`
   const kept = cache.get(key)
   if (kept !== undefined) return kept
-  const leftBytes = await left.load()
-  const rightBytes = await right.load()
+  const load = async (id: string) => {
+    const blob = await ctx.blobs.get(id)
+    return blob === null || !isImageBlobType(blob.type) ? null : blob.data
+  }
+  const leftBytes = await load(left)
+  const rightBytes = await load(right)
   if (leftBytes === null || rightBytes === null) return null
   const picture = sideBySide(leftBytes, rightBytes, { before: before.date, after: after.date })
   if (picture === null) return null
@@ -126,21 +113,32 @@ export type BeforeAfter =
       before: Side
       after: Side
       days: number
-      /** How many photos the two check-ins have in the same place, five at most. */
+      /** How many of the after's photos have a real partner in the before, five at most. */
       places: number
       pictures: Uint8Array[]
+      /** Each picture's view, in the pictures' order; null for a photo with no label. */
+      views: (View | null)[]
     }
   | { found: false; reason: BeforeAfterReason; before: Side | null; after: Side | null }
 
 /**
  * The before-and-after pictures of entry `after` (the newest check-in with photos when not given),
- * as JPEGs. With `photo`, only that photo of it (from 0), beside the earlier check-in's photo in
- * the same place, or its first when it has fewer; without, every place both have, up to five.
+ * as JPEGs. Each photo goes beside the earlier check-in's photo of the same view (front beside
+ * front, back beside back), or, where a label is missing, the one in the same place
+ * (partnerOf, server/sides.ts). Without `photo` or `name`: every photo with a real partner, up to
+ * five. With `photo` (from 0): that one of them, and past them the photos whose partner is a
+ * stand-in (the earlier check-in's first of that view, or its first). With `name`: that photo of
+ * the after, by its file name.
  */
 export async function beforeAfterOf(
   ctx: PluginContext,
   entries: readonly Entry[],
-  opts: { after?: number | undefined; weeks?: number | undefined; photo?: number | undefined } = {},
+  opts: {
+    after?: number | undefined
+    weeks?: number | undefined
+    photo?: number | undefined
+    name?: string | undefined
+  } = {},
 ): Promise<BeforeAfter> {
   const afterIndex = opts.after ?? newestWithPhotos(entries)
   const afterEntry = afterIndex === null ? undefined : entries[afterIndex]
@@ -154,27 +152,63 @@ export async function beforeAfterOf(
     return { found: false, reason: 'no-earlier', before: null, after }
   }
   const before: Side = { index: beforeIndex, date: dayOf(beforeEntry) }
-  const afterPhotos = photosOf(afterEntry)
-  const beforePhotos = photosOf(beforeEntry)
-  const places = Math.min(MAX_CHAT_PHOTOS, afterPhotos.length, beforePhotos.length)
+  const afterPhotos = await placedPhotos(ctx, afterEntry)
+  const beforePhotos = await placedPhotos(ctx, beforeEntry)
+  interface Pair {
+    after: PlacedPhoto
+    before: PlacedPhoto
+    exact: boolean
+  }
+  const pairs = afterPhotos.flatMap((photo, p): Pair[] => {
+    const partner = partnerOf(afterPhotos, beforePhotos, p)
+    const beside = partner === null ? undefined : beforePhotos[partner.index]
+    return partner === null || beside === undefined
+      ? []
+      : [{ after: photo, before: beside, exact: partner.exact }]
+  })
+  const exact = pairs.filter((pair) => pair.exact)
+  const places = Math.min(MAX_CHAT_PHOTOS, exact.length)
+  // The real partners first, then the stand-ins, each in the photos' order.
+  const ordered = [...exact, ...pairs.filter((pair) => !pair.exact)]
   const wanted =
-    opts.photo === undefined ? Array.from({ length: places }, (_, i) => i) : [opts.photo]
+    opts.name !== undefined
+      ? pairs.filter((pair) => pair.after.name === opts.name)
+      : opts.photo !== undefined
+        ? ordered.slice(opts.photo, opts.photo + 1)
+        : exact.slice(0, places)
   const pictures: Uint8Array[] = []
-  for (const place of wanted) {
-    const afterName = afterPhotos[place]
-    const beforeName = beforePhotos[place] ?? beforePhotos[0]
-    if (afterName === undefined || beforeName === undefined) continue
+  const views: (View | null)[] = []
+  for (const pair of wanted) {
     // Between pictures, core's other work gets its turn: stitching is all on one thread.
     if (pictures.length > 0) await new Promise((resolve) => setImmediate(resolve))
     const picture = await pictureOf(
       ctx,
-      { name: beforeName, date: before.date },
-      { name: afterName, date: after.date },
+      { photo: pair.before, date: before.date },
+      { photo: pair.after, date: after.date },
     )
-    if (picture !== null) pictures.push(picture)
+    if (picture === null) continue
+    pictures.push(picture)
+    views.push(viewOf(pair.after.side))
   }
   if (pictures.length === 0) return { found: false, reason: 'unreadable', before, after }
-  return { found: true, before, after, days: daysApart(before.date, after.date), places, pictures }
+  const days = daysApart(before.date, after.date)
+  return { found: true, before, after, days, places, pictures, views }
+}
+
+/**
+ * The photo names of entry `after` and of its "before", for labelling both sides of a before and
+ * after before it is made (server/side-detect.ts); [] when there is no such entry.
+ */
+export function pairPhotoNames(
+  entries: readonly Entry[],
+  after: number | null,
+  weeks?: number,
+): string[] {
+  const afterEntry = after === null ? undefined : entries[after]
+  if (after === null || afterEntry === undefined) return []
+  const before = beforeOf(entries, after, weeks)
+  const beforeEntry = before === null ? undefined : entries[before]
+  return [...photosOf(afterEntry), ...(beforeEntry === undefined ? [] : photosOf(beforeEntry))]
 }
 
 /** Why there is no picture, in the owner's words. */

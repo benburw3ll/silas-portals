@@ -2,8 +2,9 @@
 // tables, in v0.1's own JSON shape, and every image in the plugin's blobs (ADR-0016) by a
 // v0.1-style file name; the database and blobs are the only copy (ADR-0013). Only if the owner
 // set export folders is Physique also written there in v0.1's layout.
-// Photos go to Claude only on the owner's own press, or for an appearance check the owner switched
-// on: no consent step, since the owner is the portal's only user (#756).
+// Photos go to Claude on the owner's own press, for an appearance check the owner switched on, for
+// the weekly read, and once per check-in photo for its front, back or side label
+// (server/side-detect.ts): no consent step, since the owner is the portal's only user (#756).
 // Logs carry counts, states and costs, never notes, prompts, scores or photos.
 import {
   ActionError,
@@ -47,6 +48,7 @@ import {
   readProgress,
   setAppearancePrompt,
   setCompare,
+  setPhotoSide,
   setPrompt,
   setProgressAuto,
   updated,
@@ -72,7 +74,7 @@ import {
   judgeAppearance as judgeAppearancePhoto,
   type PreviousItem,
 } from './appearance-judge.ts'
-import { beforeAfterOf, NO_BEFORE_AFTER } from './before-after.ts'
+import { beforeAfterOf, newestWithPhotos, NO_BEFORE_AFTER, pairPhotoNames } from './before-after.ts'
 import { dailyLine } from './daily.ts'
 import { judgePhotos, type JudgeReference, type JudgeResult } from './judge.ts'
 import {
@@ -109,6 +111,8 @@ import {
 import { entryImages, loadImage } from './photos-load.ts'
 import { readBodyChange } from './progress-read.ts'
 import { appearance, checkins, files, inspiration, progressReads, settings } from './schema.ts'
+import { labelSides, labelWaiting } from './side-detect.ts'
+import { inPlace, sideOf, viewOf, type View } from './sides.ts'
 import { backfill, keepDay } from './timeline.ts'
 
 const SETTINGS_ROW = 1
@@ -412,6 +416,7 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
           original: row.original,
           view: row.view,
           thumb: row.thumb,
+          side: sideOf(row.side),
         }
   }
 
@@ -510,10 +515,13 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
       status: typeof e.status === 'string' ? e.status : 'pending review',
       scores: scores === null || Object.keys(scores).length === 0 ? null : scores,
       focus: e.focus === undefined || e.focus === null ? null : strings(e.focus),
-      photos: photosOf(e).flatMap((n) => {
-        const p = photoOf(byPath, `${PHOTOS}/${n}`)
-        return p === null ? [] : [p]
-      }),
+      // In place: front, back, side, then the rest (server/sides.ts).
+      photos: inPlace(
+        photosOf(e).flatMap((n) => {
+          const p = photoOf(byPath, `${PHOTOS}/${n}`)
+          return p === null ? [] : [p]
+        }),
+      ),
       advice:
         ai === null
           ? null
@@ -684,7 +692,7 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
     ctx: PluginContext,
     { weight, note, photos, kind: asked }: z.output<typeof addCheckin.input>,
     via?: typeof VIA_MESSAGE,
-  ): Promise<{ index: number; photos: number; kind: KindT }> {
+  ): Promise<{ index: number; photos: number; kind: KindT; names: string[] }> {
     const unit = ctx.owner().units.weight
     let lbs: number | null = null
     if (weight !== undefined) {
@@ -735,7 +743,7 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
         at: now.toISOString(),
       })
     }
-    return { index: all.length, photos: names.length, kind }
+    return { index: all.length, photos: names.length, kind, names }
   }
 
   /**
@@ -753,7 +761,7 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
     note: string,
     upload: { original: string },
     kind: KindT,
-  ): Promise<{ index: number; photo: number; joined: boolean; full: boolean }> {
+  ): Promise<{ index: number; photo: number; name: string; joined: boolean; full: boolean }> {
     const now = ctx.now()
     const today = ctx.dayOf(now)
     const rows = await ctx.db.select().from(checkins).orderBy(asc(checkins.ord))
@@ -782,7 +790,7 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
         ctx.log.info({ photos: names.length + 1, joined: true }, 'door photo saved')
         await exportAll(ctx)
         changed(ctx)
-        return { index: target.ord, photo: names.length + 1, joined: true, full: false }
+        return { index: target.ord, photo: names.length + 1, name, joined: true, full: false }
       }
       // The row changed after it was read (a judgement landed): never write over it.
     }
@@ -790,39 +798,47 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
     const full = last !== undefined && unjudged(last) && photosOf(last).length >= MAX_JUDGE_PHOTOS
     const saved = await saveCheckin(ctx, { note, photos: [upload], kind }, VIA_MESSAGE)
     ctx.log.info({ photos: saved.photos, joined: false }, 'door photo saved')
-    return { index: saved.index, photo: 1, joined: false, full }
+    const [name = ''] = saved.names
+    return { index: saved.index, photo: 1, name, joined: false, full }
   }
+
+  /** " (back)" after "Before and after" when the picture's view is known; "" otherwise. */
+  const viewWords = (view: View | null | undefined): string =>
+    view === null || view === undefined ? '' : ` (${view})`
 
   /**
    * `/physique before`: the newest check-in's first photo beside the one from about four weeks
-   * earlier, as one picture with its days as the caption; or why there is none. No AI.
+   * earlier, as one picture with its days as the caption; or why there is none. The two
+   * check-ins' photos that have no side yet are labelled first (one small AI call, only then), so
+   * a front goes beside a front.
    */
   async function beforeAfterByMessage(ctx: PluginContext): Promise<CommandReply> {
-    const made = await beforeAfterOf(ctx, await list(ctx, checkins), { photo: 0 })
+    const all = await list(ctx, checkins)
+    await labelSides(ctx, pairPhotoNames(all, newestWithPhotos(all)))
+    const made = await beforeAfterOf(ctx, all, { photo: 0 })
     if (!made.found) return { text: NO_BEFORE_AFTER[made.reason] }
     const [picture] = made.pictures
     if (picture === undefined) return { text: NO_BEFORE_AFTER.unreadable }
     ctx.log.info({ days: made.days, bytes: picture.length }, 'before and after sent')
     return {
-      text: `Before and after: **${made.before.date}** on the left, **${made.after.date}** on the right (${apartWords(made.days)} apart).`,
+      text: `Before and after${viewWords(made.views[0])}: **${made.before.date}** on the left, **${made.after.date}** on the right (${apartWords(made.days)} apart).`,
       photo: { mediaType: 'image/jpeg', data: picture },
     }
   }
 
   /**
    * A new check-in photo's own before and after, for the reply that saved it: that photo beside
-   * the photo in the same place of the check-in from about four weeks earlier. Null with nothing
-   * that far back, or when it can't be made: the photo is saved either way, so this never throws.
+   * the photo of the same view (the same place, where a label is missing) of the check-in from
+   * about four weeks earlier. Null with nothing that far back, or when it can't be made: the photo
+   * is saved either way, so this never throws.
    */
   async function beforeAfterForDoor(
     ctx: PluginContext,
-    saved: { index: number; photo: number },
+    all: readonly Entry[],
+    saved: { index: number; name: string },
   ): Promise<{ line: string; data: Uint8Array } | null> {
     try {
-      const made = await beforeAfterOf(ctx, await list(ctx, checkins), {
-        after: saved.index,
-        photo: saved.photo - 1,
-      })
+      const made = await beforeAfterOf(ctx, all, { after: saved.index, name: saved.name })
       if (!made.found) {
         if (made.reason === 'unreadable') ctx.log.info({}, 'before and after not made')
         return null
@@ -831,7 +847,7 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
       if (picture === undefined) return null
       ctx.log.info({ days: made.days, bytes: picture.length }, 'before and after sent')
       return {
-        line: `Before and after: ${made.before.date} on the left, today on the right (${apartWords(made.days)} apart).`,
+        line: `Before and after${viewWords(made.views[0])}: ${made.before.date} on the left, today on the right (${apartWords(made.days)} apart).`,
         data: picture,
       }
     } catch (err) {
@@ -1141,16 +1157,22 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
         const shown = sorted.slice(-n)
         // The weight on each check-in's day, so Silas knows it photo by photo.
         const weighIns = await weighInsForDays(ctx, daysOf(shown))
+        const byPath = await fileRows(ctx)
         return {
           ok: true as const,
           total: all.length,
           checkins: shown.map((e) => {
             const saved = typeof e.weight === 'number' ? inUnit(e.weight) : null
+            // Which views it has (front, back, side), in place, so Silas knows what was sent.
+            const views = inPlace(
+              photosOf(e).map((n) => ({ side: sideOf(byPath.get(`${PHOTOS}/${n}`)?.side) })),
+            ).flatMap((p) => viewOf(p.side) ?? [])
             return {
               ...e,
               kind: kindOf(e),
               date: String(e.date),
               photos: photosOf(e).length,
+              ...(views.length === 0 ? {} : { views }),
               ...(saved === null ? {} : { weight: saved }),
               weighIn: weighInOf(weighIns, e, saved),
             }
@@ -1273,15 +1295,37 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
           after: made.after,
           days: made.days,
           places: made.places,
-          chatPhotos: made.pictures.map((p, i) => ({
-            type: 'image/jpeg' as const,
-            data: Buffer.from(p).toString('base64'),
-            caption: `${made.before.date} and ${made.after.date}, ${apart} apart${made.pictures.length > 1 ? ` (${String(i + 1)}/${String(made.pictures.length)})` : ''}`,
-          })),
+          chatPhotos: made.pictures.map((p, i) => {
+            const view = made.views[i] ?? null
+            return {
+              type: 'image/jpeg' as const,
+              data: Buffer.from(p).toString('base64'),
+              caption: `${made.before.date} and ${made.after.date}, ${apart} apart${view === null ? '' : `, ${view}`}${made.pictures.length > 1 ? ` (${String(i + 1)}/${String(made.pictures.length)})` : ''}`,
+            }
+          }),
+          views: made.views,
         }
       }),
 
-      implement(addCheckin, async (input, ctx) => await saveCheckin(ctx, input)),
+      implement(addCheckin, async (input, ctx) => {
+        const { names, ...saved } = await saveCheckin(ctx, input)
+        // A check-in's photos get their front, back or side label as they are saved: one small
+        // AI call, which never fails the save.
+        if (saved.kind === 'checkin') await labelSides(ctx, names)
+        return saved
+      }),
+
+      // The owner's own label for a photo, when the one it was given is wrong: kept as it is set,
+      // and never guessed again.
+      implement(setPhotoSide, async ({ name, side }, ctx) => {
+        const done = await ctx.db
+          .update(files)
+          .set({ side })
+          .where(eq(files.path, `${PHOTOS}/${cleanName(name)}`))
+          .returning({ path: files.path })
+        if (done.length > 0) changed(ctx)
+        return { saved: done.length > 0 }
+      }),
 
       implement(addInspiration, async ({ label, note, images }, ctx) => {
         const now = ctx.now()
@@ -1482,10 +1526,21 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
             // The kind (#682): "candid" or "check in" in the caption, else the check-in day.
             const kind = captionKind(photo.caption) ?? (await todayKind(ctx))
             const saved = await saveDoorPhoto(ctx, note, { original }, kind)
+            // A check-in photo is labelled front, back or side once it is saved, with the photos
+            // of the check-in it goes beside that have no label yet: one small AI call, and the
+            // photo is kept whatever becomes of it. A candid photo isn't a pose: no label.
+            const all = kind === 'checkin' ? await list(ctx, checkins) : []
+            if (kind === 'checkin') await labelSides(ctx, pairPhotoNames(all, saved.index))
+            const view =
+              kind === 'checkin'
+                ? viewOf(sideOf((await fileRow(ctx, `${PHOTOS}/${saved.name}`))?.side))
+                : null
             const open = 'Open Physique in the hub to see it.'
             const judged = `(up to ${String(MAX_JUDGE_PHOTOS)} are judged)`
             const savedAs =
-              kind === 'checkin' ? "Saved as this week's check-in." : 'Saved as a candid photo.'
+              kind === 'checkin'
+                ? `Saved as this week's check-in.${view === null ? '' : ` It is the **${view}** photo.`}`
+                : 'Saved as a candid photo.'
             const noun = kind === 'checkin' ? 'check-in' : 'candid entry'
             const buttons = [
               [{ text: `Judge this ${noun}`, command: `/physique judge ${String(saved.index)}` }],
@@ -1495,7 +1550,7 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
             const ask = asksSomething(photo.caption) ? { ask: true as const } : {}
             // A check-in photo comes back beside the one from about four weeks earlier, as the
             // reply's picture, whenever there is one that far back; a candid photo never does.
-            const pair = kind === 'checkin' ? await beforeAfterForDoor(ctx, saved) : null
+            const pair = kind === 'checkin' ? await beforeAfterForDoor(ctx, all, saved) : null
             const withPair = (text: string): CommandReply => ({
               text: pair === null ? text : `${text}\n${pair.line}`,
               buttons,
@@ -1539,6 +1594,15 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
           'The weekly read of body change (#942): on Monday morning, reads the week just ended once if it had a check-in with photos. Does nothing while it is switched off.',
         schedule: '0 5 * * 1',
         run: weeklyRead,
+      }),
+      defineJob({
+        name: 'physique.sides',
+        description:
+          'Labels the check-in photos that have no front, back or side label yet, newest first, a few a night. Does nothing, and asks no AI, once every photo has one.',
+        schedule: '20 4 * * *',
+        run: async (ctx) => {
+          await labelWaiting(ctx, await list(ctx, checkins))
+        },
       }),
     ],
     migrations: new URL('../migrations/', import.meta.url),
