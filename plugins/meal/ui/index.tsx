@@ -1083,7 +1083,7 @@ function Training({ view, split }: { view: DayShown; split: readonly string[] })
             justifyContent: 'center',
           }}
         >
-          <DayFigure trained={view.trained} failed={view.failed} height={44} />
+          <DayFigure trained={view.trained} height={44} />
         </span>
         <TrainingChips
           split={split}

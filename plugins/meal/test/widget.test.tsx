@@ -1061,13 +1061,18 @@ describe('the calendar on its tab', () => {
       'Mon 2 Mar: perfect, 4 of 4, trained Pull, 180.4 lb, recovery 62%, sleep 7 h 10 min, strain 11.4',
     )
 
-    // A fail day of last week opens too: the line, the header's chip and the heavy figure.
+    // A fail day of last week opens too: the line and the header's chip say it, and the figure
+    // beside the chips stays the day's training.
     fireEvent.click(dayButton('Sat 28 Feb'))
     expect(shown()).toBe('Sat · Feb 28')
     expect(facts().textContent).toBe('Fail day')
     expect(
       screen.getByTitle('Saturday is a fail day (its Fail day switch takes it back)'),
     ).toBeTruthy()
+    await waitFor(() => {
+      expect(document.querySelector('svg[data-view="front"]')).not.toBeNull()
+    })
+    expect(document.querySelector('svg[data-view="fail"]')).toBeNull()
     expect(inputs(mock, 'meal.toggle')).toEqual([])
   })
 
@@ -1087,7 +1092,10 @@ describe('the calendar on its tab', () => {
     expect(fri.querySelector<SVGElement>('svg[data-view="front"]')?.style.opacity).toBe('0.6')
     expect(lit(fri)).toBeGreaterThan(lit(tue))
     expect(dayButton('Sun 1 Mar').querySelector('svg[data-view="rest"]')).not.toBeNull()
-    expect(dayButton('Sat 28 Feb').querySelector('svg[data-view="fail"]')).not.toBeNull()
+    // A fail day keeps its body figure, with the heavy figure as a mark in its corner.
+    const sat = dayButton('Sat 28 Feb')
+    expect(sat.querySelector('svg[data-view="fail"]')).not.toBeNull()
+    expect(sat.querySelector('svg[data-view="front"]')).not.toBeNull()
     // A day not tracked has no figure and can still be pressed; a day to come can't.
     const untracked = dayButton('Tue 24 Feb')
     expect(untracked.querySelector('svg')).toBeNull()
@@ -1159,7 +1167,9 @@ describe('the calendar on its tab', () => {
     })
     expect(inputs(mock, 'meal.fail_day')).toEqual([{ failed: true, date: '2026-02-24' }])
     tab('Calendar')
+    // The fail day is marked, and what was trained on it stays lit.
     expect(dayButton('Tue 24 Feb').querySelector('svg[data-view="fail"]')).not.toBeNull()
+    expect(lit(dayButton('Tue 24 Feb'))).toBeGreaterThan(0)
   })
 
   it('lists the training over the four weeks, and says how to log it when there is none', async () => {
