@@ -6,6 +6,7 @@
 // answer, in a shape its reader refuses). And no test passes while the page breaks core's content
 // security policy (apps/core/src/http/ui.ts), or a body reads an answer in a shape it refuses.
 import { test as base, expect } from '@playwright/test'
+import { crc32, deflateSync } from 'node:zlib'
 
 export { expect }
 
@@ -89,12 +90,44 @@ async function act(baseURL: string, name: string, input: unknown): Promise<void>
 /** A day before today, as YYYY-MM-DD: never today, so no time zone makes it tomorrow. */
 const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10)
 
+type Rgb = readonly [number, number, number]
+
+/** An invented picture, made here: a `w` by `h` PNG of diagonal bands in two colours. */
+export function inventedPng(w: number, h: number, a: Rgb, b: Rgb): Buffer {
+  const row = w * 3 + 1
+  const raw = Buffer.alloc(row * h)
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++)
+      raw.set(Math.floor((x + y) / 24) % 2 === 0 ? a : b, y * row + 1 + x * 3)
+  }
+  const chunk = (type: string, data: Buffer) => {
+    const typed = Buffer.concat([Buffer.from(type, 'ascii'), data])
+    const head = Buffer.alloc(4)
+    head.writeUInt32BE(data.length)
+    const tail = Buffer.alloc(4)
+    tail.writeUInt32BE(crc32(typed))
+    return Buffer.concat([head, typed, tail])
+  }
+  const header = Buffer.alloc(13)
+  header.writeUInt32BE(w, 0)
+  header.writeUInt32BE(h, 4)
+  header[8] = 8 // bits per sample
+  header[9] = 2 // truecolour
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk('IHDR', header),
+    chunk('IDAT', deflateSync(raw)),
+    chunk('IEND', Buffer.alloc(0)),
+  ])
+}
+
 /**
  * Invented data for the room check (wide.spec.ts, #1271), through each portal's own actions, so
  * a body draws its layout with something in it rather than its empty state: people in circles
- * with birthdays, two weeks of weigh-ins, a habit with two uses and two
- * check-ins. Every name and value is made up. The tests that need a fresh home run before it
- * (the files run in order), and it adds to what they left.
+ * with birthdays, two weeks of weigh-ins, a habit with two uses and two check-ins, and six
+ * invented pictures in Photos (#1287), as a picture pasted in its body adds one. Every name and
+ * value is made up. The tests that need a fresh home run before it (the files run in order), and
+ * it adds to what they left.
  */
 export async function seedRoom(baseURL: string): Promise<void> {
   const people = [
@@ -113,4 +146,36 @@ export async function seedRoom(baseURL: string): Promise<void> {
   await act(baseURL, 'quit-that.log', { habit: 'Zorbulon soda', kind: 'waited' })
   await act(baseURL, 'physique.addCheckin', { weight: 178.2, note: 'Invented check-in.' })
   await act(baseURL, 'physique.addCheckin', { weight: 177.6, note: 'Another invented one.' })
+  const colours: [Rgb, Rgb][] = [
+    [
+      [200, 80, 60],
+      [240, 200, 120],
+    ],
+    [
+      [40, 90, 160],
+      [150, 200, 230],
+    ],
+    [
+      [60, 140, 90],
+      [200, 230, 160],
+    ],
+    [
+      [120, 60, 150],
+      [220, 170, 230],
+    ],
+    [
+      [180, 150, 40],
+      [250, 240, 180],
+    ],
+    [
+      [70, 70, 70],
+      [200, 200, 200],
+    ],
+  ]
+  for (const [i, [a, b]] of colours.entries()) {
+    // Landscape and portrait in turn, as a camera roll has.
+    const [width, height] = i % 2 === 0 ? [320, 240] : [240, 320]
+    const data = inventedPng(width, height, a, b).toString('base64')
+    await act(baseURL, 'photos.add', { data, width, height })
+  }
 }
