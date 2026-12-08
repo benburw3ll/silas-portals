@@ -11,6 +11,7 @@ import {
   implement,
   READY,
   squash,
+  type CommandReply,
   type PluginContext,
 } from '@silas/sdk'
 import { and, asc, desc, eq, gte } from 'drizzle-orm'
@@ -111,6 +112,7 @@ import { allTicked, mealDayOf, met, nudgeText, REMINDER_NUDGE } from './remind.t
 import { checks, extras, failDays, history, perfect, state, training } from './schema.ts'
 import { recentFrom, recentOf, weighInsOf, whoopDaysOf } from './recent.ts'
 import { historyStats, MAX_STATS_CHARS } from './stats.ts'
+import { claimMeal, countWords, mealArg, mealNumber, mealsWords } from './telegram.ts'
 import { afterChange, backfill } from './timeline.ts'
 import {
   isRest,
@@ -695,6 +697,68 @@ export function mealPlugin() {
         extraView(e, ctx.owner().timeZone),
       ),
     }
+  }
+
+  type MealDay = Awaited<ReturnType<typeof mealDay>>
+  /** The day's count, as /meal's header: the foods that aren't optional and the pins due. */
+  const countOf = (m: MealDay) => {
+    const counted = [...m.foods.filter((f) => !f.optional), ...m.pins]
+    return { done: counted.filter((i) => i.done).length, due: counted.length }
+  }
+  /** Meal N's foods due on the day in progress, its optional ones left out, in list order. */
+  const foodsOfMeal = (m: MealDay, meal: number) =>
+    m.foods.filter((f) => !f.optional && mealNumber(f.folder) === meal)
+
+  /**
+   * "meal 2" and "/meal 2" (#1436): ticks Meal 2's foods on the day in progress, with no AI, and
+   * answers in one line with the day's count and an Undo button for what it ticked.
+   */
+  async function tickMeal(ctx: PluginContext, meal: number): Promise<CommandReply> {
+    const m = await mealDay(ctx)
+    const foods = foodsOfMeal(m, meal)
+    if (foods.length === 0) {
+      const numbers = m.foods.flatMap((f) => mealNumber(f.folder) ?? [])
+      return { text: `No Meal ${String(meal)} on today’s list. ${mealsWords(numbers)}` }
+    }
+    const todo = foods.filter((f) => !f.done)
+    if (todo.length === 0) {
+      return { text: `Meal ${String(meal)} was already ticked. ${countWords(countOf(m))}` }
+    }
+    await tickDay(
+      ctx,
+      m.date,
+      todo.map((f) => f.id),
+      true,
+    )
+    await changed(ctx)
+    ctx.log.info({ ticked: todo.length }, 'meal ticked from a message')
+    const places = todo.map((f) => foods.indexOf(f)).join(',')
+    return {
+      text: `Meal ${String(meal)} ticked. ${countWords(countOf(await mealDay(ctx)))}`,
+      buttons: [[{ text: '↩ Undo', command: `/meal undo ${m.date} ${String(meal)} ${places}` }]],
+    }
+  }
+
+  /** An Undo under tickMeal's answer: unticks the foods it ticked, while that day is in progress. */
+  async function untickMeal(
+    ctx: PluginContext,
+    date: string,
+    meal: number,
+    places: readonly number[],
+  ): Promise<CommandReply> {
+    const m = await mealDay(ctx)
+    if (m.date !== date) return { text: 'That day has ended, so nothing was unticked.' }
+    const foods = foodsOfMeal(m, meal)
+    const ids = places.flatMap((i) => {
+      const f = foods[i]
+      return f?.done === true ? [f.id] : []
+    })
+    if (ids.length > 0) {
+      await tickDay(ctx, date, ids, false)
+      await changed(ctx)
+    }
+    ctx.log.info({ unticked: ids.length }, 'meal tick from a message undone')
+    return { text: `↩ Undone. ${countWords(countOf(await mealDay(ctx)))}` }
   }
 
   /**
@@ -2058,12 +2122,24 @@ export function mealPlugin() {
       ...['meal', 'meals'].map((command) =>
         defineCommand({
           command,
-          description: command === 'meal' ? "today's meal checklist" : 'the same as /meal',
+          description:
+            command === 'meal'
+              ? 'today\'s meal checklist; /meal 2 ticks Meal 2, and so does sending "meal 2"'
+              : 'the same as /meal',
+          // "meal 2", "ate meal 2", "had meal 2", "meal 2 done" (#1436): ./telegram.ts.
+          ...(command === 'meal'
+            ? { claim: (text: string) => Promise.resolve(claimMeal(text)) }
+            : {}),
           // The list in its sections: a folder's name as a heading, a loose food with none, the
           // pins due last under "Pins". The header counts what the daily line counts (#1190):
           // the foods that aren't optional (mealDay marks them with `optionalItem`) and the due
           // pins. Optional foods are still listed, with their ticks.
-          run: async (_arg, ctx) => {
+          run: async (arg, ctx) => {
+            const asked = mealArg(arg)
+            if (asked.kind === 'tick') return await tickMeal(ctx, asked.meal)
+            if (asked.kind === 'undo') {
+              return await untickMeal(ctx, asked.date, asked.meal, asked.places)
+            }
             const m = await mealDay(ctx)
             const counted = [...m.foods.filter((f) => !f.optional), ...m.pins]
             const done = counted.filter((i) => i.done).length

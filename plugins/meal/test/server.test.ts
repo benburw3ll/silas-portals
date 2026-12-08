@@ -1292,6 +1292,51 @@ describe('the AI', () => {
 })
 
 describe('Telegram commands, as v0.1’s', () => {
+  it('ticks a meal from "meal 2" and its forms with no AI, and Undo unticks what it ticked (#1436)', async () => {
+    const s = await setup()
+    const f = s.make()
+    const meal = s.command('meal')
+    for (const text of ['meal 2', 'Ate meal 2', 'had meal 2.', 'MEAL 2 done', '  meal 2  ']) {
+      expect(await meal.claim?.(text, f.ctx), text).toBe('2')
+    }
+    for (const text of [
+      'meal 2 was huge',
+      'meal',
+      'meal two',
+      'my meal 2',
+      '/meal 2',
+      'meal 2 3',
+    ]) {
+      expect(await meal.claim?.(text, f.ctx), text).toBeNull()
+    }
+    const first = await meal.run('1', f.ctx)
+    expect(first).toEqual({
+      text: 'Meal 1 ticked. 4 of 5 foods today.',
+      buttons: [[{ text: '↩ Undo', command: '/meal undo 2026-03-04 1 0,1' }]],
+    })
+    expect((await meal.run('1', f.ctx)).text).toBe('Meal 1 was already ticked. 4 of 5 foods today.')
+    // Rice was ticked already, so the message ticks Chicken alone; Greens is optional and stays.
+    const second = await meal.run('2', f.ctx)
+    expect(second.text).toBe('Meal 2 ticked. 5 of 5 foods today.')
+    expect(second.buttons?.[0]?.[0]?.command).toBe('/meal undo 2026-03-04 2 0')
+    expect((await meal.run('5', f.ctx)).text).toBe(
+      'No Meal 5 on today’s list. Today’s meals: 1 and 2.',
+    )
+    // Undo unticks exactly what that message ticked: Chicken, never Rice.
+    expect((await meal.run('undo 2026-03-04 2 0', f.ctx)).text).toBe(
+      '↩ Undone. 4 of 5 foods today.',
+    )
+    const d = await s.dash()
+    expect(cell(d, 'Rice (1 cup)', 'Wed')?.done).toBe(true)
+    expect(cell(d, 'Chicken (6 oz)', 'Wed')?.done).toBe(false)
+    expect(cell(d, 'Greens (optional)', 'Wed')?.done).not.toBe(true)
+    // No AI, and the button fits Telegram's button data.
+    expect(f.asked).toEqual([])
+    expect(
+      new TextEncoder().encode('wb:/meal undo 2026-03-04 12 0,1,2,3,4,5,6,7').length,
+    ).toBeLessThanOrEqual(64)
+  })
+
   it('/meal lists the day; /check ticks; /endday ends it; /plan needs a change', async () => {
     const s = await setup()
     const ctx = s.make().ctx
