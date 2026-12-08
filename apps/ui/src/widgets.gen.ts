@@ -30,7 +30,13 @@ export const WIDGETS: Readonly<Record<string, () => Promise<WidgetModule>>> = {
 
 /** Each widget's orb glyph and glance views (#388), from its manifest's `scene` field. */
 export const SCENES: Readonly<
-  Record<string, { glyph: string; glance: readonly { id: string; label: string; shape: string }[] }>
+  Record<
+    string,
+    {
+      glyph: string
+      glance: readonly { id: string; label: string; shape: string; empty?: string }[]
+    }
+  >
 > = {
   'amazon': {"glyph":"parcel","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
   'deals': {"glyph":"tag","glance":[{"id":"line","label":"At a glance","shape":"line"}]},

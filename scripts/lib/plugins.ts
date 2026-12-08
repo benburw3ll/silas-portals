@@ -124,7 +124,13 @@ export function renderWidgetsModule(
     '',
     "/** Each widget's orb glyph and glance views (#388), from its manifest's `scene` field. */",
     'export const SCENES: Readonly<',
-    '  Record<string, { glyph: string; glance: readonly { id: string; label: string; shape: string }[] }>',
+    '  Record<',
+    '    string,',
+    '    {',
+    '      glyph: string',
+    '      glance: readonly { id: string; label: string; shape: string; empty?: string }[]',
+    '    }',
+    '  >',
     '> = {',
     ...ids.flatMap((id) => {
       const scene = scenes[id]
