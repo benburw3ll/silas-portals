@@ -407,7 +407,12 @@ describe('a portal’s tabs over its body (ADR-0068 decision 7, #1258)', () => {
       const asked = (e.data as { askTabs?: unknown }).askTabs
       if (typeof asked === 'string') channel.postMessage({ tabsOf: asked, tabs })
     }
-    return { heard, close: () => channel.close() }
+    return {
+      heard,
+      close: () => {
+        channel.close()
+      },
+    }
   }
 
   function body(plugin: string, place: FocusPlace = 'pane') {

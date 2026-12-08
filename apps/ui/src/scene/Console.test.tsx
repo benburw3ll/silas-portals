@@ -506,7 +506,15 @@ describe('a portal and its tab share one row (ADR-0068 decision 7, #1258)', () =
     page.onmessage = (e: MessageEvent) => {
       heard.push(e.data)
     }
-    return { heard, say: (m: unknown) => page.postMessage(m), close: () => page.close() }
+    return {
+      heard,
+      say: (m: unknown) => {
+        page.postMessage(m)
+      },
+      close: () => {
+        page.close()
+      },
+    }
   }
 
   it('shows one row named after the main portal, red with the tab’s line while the tab is red', async () => {
