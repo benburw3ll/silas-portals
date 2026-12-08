@@ -98,7 +98,13 @@ describe("People's glance hook", () => {
   it('declares the line, the due item and the Coming up card', () => {
     expect(manifest.scene?.glance).toEqual([
       { id: PEOPLE_LINE_VIEW, label: 'At a glance', shape: 'line' },
-      { id: PEOPLE_NEXT_VIEW, label: 'Next birthday', shape: 'due' },
+      {
+        id: PEOPLE_NEXT_VIEW,
+        label: 'Next birthday',
+        shape: 'due',
+        // Its own empty line (#838): with no birthday, the step that fills it.
+        empty: 'Add a birthday in People',
+      },
       { id: PEOPLE_COMING_VIEW, label: 'Coming up', shape: 'card' },
     ])
   })
