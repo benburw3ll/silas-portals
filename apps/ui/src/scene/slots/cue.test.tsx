@@ -278,11 +278,20 @@ describe('a tile’s cue on the rail', () => {
     clock += CUE_QUIET_MS
     answer.value = '4 notes'
     answer.tone = 'warn'
+    // Every cue the tile takes, in order (#1346): the sweep runs on real timers for CUE_MS, so
+    // on a busy machine the new text may be found only once it rests on its glow.
+    const cues: (string | undefined)[] = []
+    const watch = new MutationObserver(() => {
+      if (cues.at(-1) !== tile?.dataset.cue) cues.push(tile?.dataset.cue)
+    })
+    if (tile !== null) watch.observe(tile, { attributes: true, attributeFilter: ['data-cue'] })
     act(() => {
       mock.emit(changed, { portal: 'zorbulon', view: 'line' })
     })
     await screen.findByText('4 notes')
-    expect(tile?.dataset.cue).toBe('sweep')
+    await waitFor(() => {
+      expect(cues[0]).toBe('sweep')
+    })
     expect(tile?.dataset.cueTone).toBe('warn')
     // A warn tile, so the arc rests on its glow (#1299), which its portal opened clears.
     await waitFor(
@@ -291,6 +300,9 @@ describe('a tile’s cue on the rail', () => {
       },
       { timeout: CUE_MS + 1_000 },
     )
+    // It swept first, then rested on its glow, whatever the wait for the text took.
+    expect(cues).toEqual(['sweep', 'glow'])
+    watch.disconnect()
     drawn.rerender(
       <SlotRail
         rects={rects}
