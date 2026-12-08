@@ -42,7 +42,6 @@ It runs on a PC in my house that never sleeps. I text it on Telegram like a frie
 - **Echo**: "Alexa, turn on Focus mode" lands in the hub as a switch, and the hub can make the Echo speak. Off until switched on.
 - **Red light**: the score of every goal that turned the lights red, and how fast it was fixed.
 - **To-do**: one task at a time on a timer, rotating across today's few areas; a photo of a space turned into a short list.
-- **Amazon**: orders from the export, and a basket that becomes an Amazon cart link.
 
 There is no last portal.
 
