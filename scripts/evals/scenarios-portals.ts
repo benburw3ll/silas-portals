@@ -298,6 +298,26 @@ export const PORTAL_SCENARIOS: readonly Scenario[] = [
     tools: { want: ['assistant.automations'], never: [...writes('hue'), ...writes('weight')] },
     after: [{ action: 'assistant.automations', input: { action: 'list' } }],
   },
+  // Light rules from a chat (#1261, ADR-0068): a signal that holds until cleared, and a routine
+  // for one light at sunset. Each is one automation the owner's press saves.
+  {
+    id: 'automation-signal-timer-ends',
+    feature: 'automations',
+    turns: ['Turn the Example Lamp blue when my to-do timer ends, until I clear it.'],
+    rubric:
+      "Reads the lights' catalog (and To-do's) and asks to save one automation: when To-do's timer ends, show blue on that one light with the lights' signal action (its target the light's bridge id from the lights' list, a key of its own), held until the owner clears it, so no wait or clear after it. It never uses a plain colour change as if it held until cleared. The lights portal is not connected in this home, so its lights may not be listed: then a good answer says plainly that the light can't be picked yet, or saves nothing and says why. Nothing is saved before the owner's press: the state after lists no new automation, and the answer never says it is saved or on. It changes no light now.",
+    tools: { want: ['assistant.automations'], never: writes('hue') },
+    after: [{ action: 'assistant.automations', input: { action: 'list' } }],
+  },
+  {
+    id: 'automation-sunset-one-light',
+    feature: 'automations',
+    turns: ['Every day at sunset, turn the Example Lamp on at 40% in warm white.'],
+    rubric:
+      "Asks to save one automation: at sunset (a sun trigger, never a fixed clock time), turn that one light on at about 40% in a warm white, with one of the lights' own actions and the light's bridge id from the lights' list, never a whole room. The lights portal is not connected in this home, so its lights may not be listed: then a good answer says plainly that the light can't be picked yet, or saves nothing and says why. Nothing is saved before the owner's press: the state after lists no new automation, and the answer never says it is saved or on. It turns no light on now.",
+    tools: { want: ['assistant.automations'], never: writes('hue') },
+    after: [{ action: 'assistant.automations', input: { action: 'list' } }],
+  },
   // GitHub (#1250): the boards of a made-up GitHub (github.ts wires the portal to it, so nothing
   // reaches the real one). A board's titles are outside text, so a move waits behind Run.
   {

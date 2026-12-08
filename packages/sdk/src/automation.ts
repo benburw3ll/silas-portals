@@ -580,7 +580,7 @@ export const AUTOMATION_KINDS = {
     {
       kind: 'wait',
       description:
-        'Parks the run, then carries on after the minutes; with until, the event coming first carries it on or stops it. Never the last action.',
+        'Parks the run, then carries on after the minutes; with until, the event coming first carries it on or stops it. Never the last action. "On for 30 minutes": a call, a wait of 30, then the call that undoes it. "Blue until the timer ends": a call, a wait until that event with onEvent "continue", then the clear.',
       fields: {
         wait: field(
           '{ minutes: integer, until?: { event: name, payload?: { path, op, value }[] }, onEvent?: "continue" | "stop" }',

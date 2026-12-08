@@ -648,7 +648,7 @@ export const clearSignal = defineAction({
   name: 'hue.clearSignal',
   label: 'Clear a signal',
   description:
-    'Clears a signal by its key, or every signal on a light or a room: its lights go back to what they were doing before it (or to what a rule set for them meanwhile). Clearing one that has already cleared changes nothing.',
+    'Clears a signal by its key, or every signal on a light or a room: its lights go back to what they were doing before it (or to what a rule set for them meanwhile). Clearing one that has already cleared changes nothing. In a rule it is the last action after a wait until an event ("blue until the dryer is done"), with the key its hue.signal was given.',
   input: z
     .object({
       key: SignalKey.optional().describe('The key hue.signal was given'),
