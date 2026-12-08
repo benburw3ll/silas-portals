@@ -1,30 +1,75 @@
 // Each page gets window.__WB__ before any script runs, as the shell's init script gives it
-// (apps/desktop/src-tauri/src/windows.rs): core's address, a token and core's API version. And
-// no test passes while the page breaks core's content security policy (apps/core/src/http/ui.ts).
+// (apps/desktop/src-tauri/src/windows.rs): core's address, a token and core's API version. A
+// portal's body (widget.html#/<id>) gets a token with the one scope `plugin:<id>`, as the shell
+// mints its window's (#851) and the dev server's boot does (apps/ui/vite.config.ts); every other
+// page gets the admin token (#1289: a body that read core under the admin's token got the admin's
+// answer, in a shape its reader refuses). And no test passes while the page breaks core's content
+// security policy (apps/core/src/http/ui.ts), or a body reads an answer in a shape it refuses.
 import { test as base, expect } from '@playwright/test'
 
 export { expect }
+
+const adminToken = () => process.env.SILAS_E2E_TOKEN ?? ''
+
+/** One `plugin:<id>` token per portal for the run's one core, minted once, as the shell does. */
+let portalTokens: Promise<Record<string, string>> | null = null
+
+async function mintPortalTokens(coreUrl: string): Promise<Record<string, string>> {
+  const auth = { authorization: `Bearer ${adminToken()}` }
+  const res = await fetch(`${coreUrl}/v1/plugins`, { headers: auth })
+  if (!res.ok) throw new Error(`/v1/plugins answered ${String(res.status)}`)
+  const { plugins } = (await res.json()) as { plugins: { id: string }[] }
+  const out: Record<string, string> = {}
+  for (const { id } of plugins) {
+    const minted = await fetch(`${coreUrl}/v1/auth/tokens`, {
+      method: 'POST',
+      headers: { ...auth, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: `window:${id}`, scopes: [`plugin:${id}`], ephemeral: true }),
+    })
+    const body = (await minted.json().catch(() => null)) as { token?: unknown } | null
+    if (minted.status !== 201 || typeof body?.token !== 'string') {
+      throw new Error(`core refused a token for ${id} (${String(minted.status)})`)
+    }
+    out[id] = body.token
+  }
+  return out
+}
 
 export const test = base.extend({
   page: async ({ page, baseURL }, provide) => {
     const coreUrl = baseURL ?? ''
     const health = (await (await fetch(`${coreUrl}/v1/health`)).json()) as { apiVersion: number }
+    portalTokens ??= mintPortalTokens(coreUrl).catch((err: unknown) => {
+      portalTokens = null
+      throw err
+    })
     const boot = {
       coreUrl,
-      token: process.env.SILAS_E2E_TOKEN ?? '',
+      admin: adminToken(),
+      portals: await portalTokens,
       apiVersion: health.apiVersion,
     }
     await page.addInitScript((b) => {
-      ;(window as { __WB__?: unknown }).__WB__ = Object.freeze(b)
+      // The body's portal from its page, as the shell picks the window's token; else the admin's.
+      const m =
+        location.pathname === '/widget.html' ? /^#\/?([a-z][a-z0-9-]*)/.exec(location.hash) : null
+      const token = (m === null ? undefined : b.portals[m[1] ?? '']) ?? b.admin
+      ;(window as { __WB__?: unknown }).__WB__ = Object.freeze({
+        coreUrl: b.coreUrl,
+        token,
+        apiVersion: b.apiVersion,
+      })
     }, boot)
     const violations: string[] = []
+    const refused: string[] = []
     page.on('console', (msg) => {
-      if (msg.type() === 'error' && msg.text().includes('Content Security Policy')) {
-        violations.push(msg.text())
-      }
+      if (msg.type() !== 'error') return
+      if (msg.text().includes('Content Security Policy')) violations.push(msg.text())
+      if (msg.text().includes('answered in an unexpected shape')) refused.push(msg.text())
     })
     await provide(page)
     expect(violations).toEqual([])
+    expect(refused).toEqual([])
   },
 })
 
@@ -33,7 +78,7 @@ async function act(baseURL: string, name: string, input: unknown): Promise<void>
   const res = await fetch(`${baseURL}/v1/actions/${name}`, {
     method: 'POST',
     headers: {
-      authorization: `Bearer ${process.env.SILAS_E2E_TOKEN ?? ''}`,
+      authorization: `Bearer ${adminToken()}`,
       'content-type': 'application/json',
     },
     body: JSON.stringify(input),
