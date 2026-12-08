@@ -837,11 +837,16 @@ export class TelegramDispatch {
         )
       }
     } catch (err) {
-      await this.#failed(chat, name, err, t0, signal, {
-        text,
-        from,
-        ...(quoted === undefined ? {} : { quoted }),
-      })
+      // Try again runs the message as just sent, so a late one never gets it: nothing old acts
+      // unasked (#86), and the owner sends it again if they still want it.
+      await this.#failed(
+        chat,
+        name,
+        err,
+        t0,
+        signal,
+        late === null ? { text, from, ...(quoted === undefined ? {} : { quoted }) } : undefined,
+      )
       return
     }
     // Whatever the send comes to, the command ran: a reply that can't go out is never a reason to

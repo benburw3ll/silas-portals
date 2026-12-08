@@ -442,6 +442,13 @@ describe('Telegram commands', () => {
     expect(client.sent.at(-1)?.text).toBe(FAULT_LINE)
     expect(client.sent.at(-1)?.reply_markup?.inline_keyboard).toEqual(retry(2))
 
+    // A late message that fails gets the plain line and no Try again: it would run as if just
+    // sent, with nothing held (#86).
+    const late = { sentAt: new Date(Date.now() - 3 * 3_600_000), ageMs: 3 * 3_600_000 }
+    await d.message(CHAT, 'switch the den off', signal, 'text', undefined, late)
+    expect(client.sent.at(-1)?.text).toBe(FAULT_LINE)
+    expect(client.sent.at(-1)?.reply_markup).toBeUndefined()
+
     fail = null
     await d.callback(CHAT, press('wc:1:run'), 'wc:1:run', signal)
     expect(client.sent.at(-1)?.text).toBe('Back now.')
