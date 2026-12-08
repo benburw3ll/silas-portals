@@ -42,7 +42,7 @@ export const manifest = defineManifest({
   master: defineMaster({
     knows: {
       catalog: [
-        'Check-ins: progress photos, an optional weight, a note, and scores by category once judged.',
+        'Check-ins: photos labelled front, back or side, an optional weight, a note, and scores once judged.',
         'Weekly progress: each week’s average weight and newest scores, and the 1, 4 and 12-week changes.',
         'A weekly read of what changed in the photos against earlier check-ins, at most one a week.',
         'A before and after: a check-in’s photos side by side with those of about 4 weeks earlier.',
@@ -69,10 +69,15 @@ export const manifest = defineManifest({
           name: 'physique_files',
           kind: 'table',
           about:
-            'Each check-in and inspiration image: the original, a smaller copy and a thumbnail',
+            'Each check-in and inspiration image, its smaller copies, and a check-in photo’s view: front, back or side',
           granularity: 'moment',
           class: 'media',
-          readBy: ['physique.dashboard', 'physique.photo', 'physique.beforeAfter'],
+          readBy: [
+            'physique.dashboard',
+            'physique.photo',
+            'physique.beforeAfter',
+            'physique.checkins',
+          ],
         },
         {
           name: 'physique_inspiration',

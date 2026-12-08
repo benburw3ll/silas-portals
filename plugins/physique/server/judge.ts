@@ -4,7 +4,8 @@
 // with the references, it is asked again without them, and the result says so, as in v0.1.
 import { ActionError, type AiContent, type AiImageType, type PluginContext } from '@silas/sdk'
 import { z } from 'zod'
-import { CATEGORIES } from '../contract.ts'
+import { CATEGORIES, type PhotoSideT } from '../contract.ts'
+import { viewOf } from './sides.ts'
 
 /** Sonnet 5.5 at effort medium, as v0.1's vision task; output and thinking within 8,000. */
 export const JUDGE_MODEL = 'claude-sonnet-5-5'
@@ -46,6 +47,8 @@ type Judgement = z.infer<typeof Judgement>
 export interface JudgeImage {
   type: AiImageType
   data: Uint8Array
+  /** Which way a check-in photo faces, when it is labelled. */
+  side?: PhotoSideT | null
 }
 export interface JudgeReference extends JudgeImage {
   label: string
@@ -81,6 +84,20 @@ export const imageContent = (i: JudgeImage): AiContent => {
   }
   return { type: 'image', mediaType: i.type, data: Buffer.from(i.data).toString('base64') }
 }
+
+/**
+ * A check-in's photos for a call, in the order given: a photo labelled front, back or side comes
+ * under a line saying so, so the judge knows which view it is reading. Unlabelled photos are sent
+ * as they always were.
+ */
+export const photoContent = (photos: readonly JudgeImage[]): AiContent[] =>
+  photos.flatMap((p, i): AiContent[] => {
+    const view = viewOf(p.side)
+    const image = imageContent(p)
+    return view === null
+      ? [image]
+      : [{ type: 'text', text: `Photo ${String(i + 1)}: ${view} view` }, image]
+  })
 
 /** What v0.1 stored on the check-in as `ai`, and what the action reports. */
 export interface JudgeResult {
@@ -167,7 +184,7 @@ export async function judgePhotos(
         type: 'text',
         text: `Here are ${String(opts.photos.length)} photo(s) of ME from my check-in. Judge me.${weighInText(opts.weighIn)}`,
       },
-      ...opts.photos.map(imageContent),
+      ...photoContent(opts.photos),
     ]
     if (history !== null) content.push({ type: 'text', text: history })
     if (useRefs) {

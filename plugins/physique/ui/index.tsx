@@ -35,10 +35,14 @@ import {
   judgeAppearance,
   MAX_JUDGE_PHOTOS,
   MAX_JUDGE_REFERENCES,
+  PHOTO_SIDES,
+  PhotoSide,
   setCompare,
+  setPhotoSide,
   setPrompt,
   updated,
   type Dashboard,
+  type PhotoSideT,
 } from '../contract.ts'
 import { apartWords } from '../format.ts'
 import { imagesOf, prepare } from './images.ts'
@@ -452,9 +456,65 @@ export function photoDayLine(c: Checkin, unit: Data['unit']): string {
   return `${dayLabel(day)} · ${w.weight.toFixed(1)} ${unitWord(unit)}${at}`
 }
 
+/** A photo's side as the body writes it. */
+export const SIDE_LABELS: Readonly<Record<PhotoSideT, string>> = {
+  front: 'Front',
+  back: 'Back',
+  side: 'Side',
+  other: 'Other',
+}
+
+/** The pick under a tile: its word and arrow on one centred line, as quiet as the day's caption. */
+const sidePick: CSSProperties = {
+  display: 'flex',
+  justifyContent: 'center',
+  alignItems: 'center',
+  gap: 2,
+  width: '100%',
+  minHeight: 0,
+  marginTop: 2,
+  padding: '1px 0',
+  border: 'none',
+  background: 'transparent',
+  color: 'var(--wb-text-muted)',
+  font: 'inherit',
+  fontSize: 11,
+  cursor: 'pointer',
+}
+
+/**
+ * Under a check-in photo: which way it faces, as it was labelled when it came in, and the owner's
+ * way to put a wrong label right. The photos are shown front, back, side, then the rest, so a
+ * changed label moves the tile.
+ */
+function SidePicker({ photo, place }: { photo: Photo; place: number }) {
+  const set = useAction(setPhotoSide, { invalidates: [dashboard] })
+  return (
+    <select
+      aria-label={`View of photo ${String(place)}`}
+      value={photo.side ?? ''}
+      disabled={set.isPending}
+      style={sidePick}
+      onChange={(e) => {
+        const side = PhotoSide.safeParse(e.currentTarget.value)
+        if (side.success) set.mutate({ name: photo.name, side: side.data })
+      }}
+    >
+      {photo.side === null && <option value="">No label yet</option>}
+      {PHOTO_SIDES.map((s) => (
+        <option key={s} value={s}>
+          {SIDE_LABELS[s]}
+        </option>
+      ))}
+    </select>
+  )
+}
+
 /**
  * The shown check-in's first three photos as tall tiles, a click enlarges one, and under them its
- * day and weight. A check-in without photos says so in a line, not an empty tile.
+ * day and weight. A check-in's photos each carry their view (front, back or side) under the tile;
+ * a candid photo has none unless it was given one. A check-in without photos says so in a line,
+ * not an empty tile.
  */
 function Photos({ checkin, unit }: { checkin: Checkin | undefined; unit: Data['unit'] }) {
   const [big, setBig] = useState<Photo | null>(null)
@@ -466,7 +526,7 @@ function Photos({ checkin, unit }: { checkin: Checkin | undefined; unit: Data['u
   return (
     <>
       <div role="group" aria-label="Photos" style={tiles}>
-        {photos.map((p) => (
+        {photos.map((p, i) => (
           <figure key={p.name} style={{ margin: 0, minWidth: 0 }}>
             <Thumb
               photo={p}
@@ -475,6 +535,9 @@ function Photos({ checkin, unit }: { checkin: Checkin | undefined; unit: Data['u
                 setBig(p)
               }}
             />
+            {(checkin.kind === 'checkin' || p.side !== null) && (
+              <SidePicker photo={p} place={i + 1} />
+            )}
           </figure>
         ))}
       </div>
@@ -499,6 +562,11 @@ function BeforeAfter({ checkin }: { checkin: Checkin }) {
   )
   const d = made.data
   if (d === undefined) return null
+  // A changed label can leave fewer pictures than the step shown: back to the first.
+  if (!d.found && d.reason === 'unreadable' && place > 1) {
+    setPlace(1)
+    return null
+  }
   if (!d.found || d.before === null || d.after === null || d.days === null) {
     return d.reason === 'no-earlier' && checkin.kind === 'checkin' ? (
       <p style={muted}>Before and after: comes with a check-in from about 4 weeks before.</p>
@@ -506,6 +574,8 @@ function BeforeAfter({ checkin }: { checkin: Checkin }) {
   }
   const picture = d.chatPhotos?.[0]
   if (picture === undefined) return null
+  // The shown picture's view, when its photo is labelled: "Front 1 of 2 · next".
+  const shownView = d.views[0] ?? null
   const days = `${dayLabel(d.before.date)} → ${dayLabel(d.after.date)} · ${apartWords(d.days)} apart`
   return (
     <Fold title={`Before and after  (${apartWords(d.days)})`} open>
@@ -522,7 +592,7 @@ function BeforeAfter({ checkin }: { checkin: Checkin }) {
               setPlace(place >= d.places ? 1 : place + 1)
             }}
           >
-            {`Photo ${String(place)} of ${String(d.places)} · next`}
+            {`${shownView === null ? 'Photo' : SIDE_LABELS[shownView]} ${String(place)} of ${String(d.places)} · next`}
           </Button>
         )}
       </div>

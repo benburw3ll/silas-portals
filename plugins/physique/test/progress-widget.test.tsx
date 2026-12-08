@@ -31,7 +31,7 @@ const ID = 'b'.repeat(64)
 /** A 1x1 transparent PNG, made up here. */
 const PIXEL =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='
-const pic = (name: string) => ({ name, original: ID, view: null, thumb: null })
+const pic = (name: string) => ({ name, original: ID, view: null, thumb: null, side: null })
 
 const checkin = (index: number, date: string) => ({
   index,
