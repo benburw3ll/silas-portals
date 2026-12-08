@@ -529,7 +529,7 @@ describe('the portals’ default groups', () => {
     expect(new Set(groups(['meal', 'weight', 'whoop', 'physique', 'quit-that']))).toEqual(
       new Set(['body']),
     )
-    expect(new Set(groups(['amazon', 'deals', 'github', 'people', 'photos', 'todo']))).toEqual(
+    expect(new Set(groups(['deals', 'github', 'people', 'photos', 'todo']))).toEqual(
       new Set(['mind']),
     )
     expect(clusterOf('presence', { presence: 'body' })).toBe('body')

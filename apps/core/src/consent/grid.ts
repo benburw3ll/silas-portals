@@ -35,7 +35,7 @@ export const isConsentDestination = (v: unknown): v is ConsentDestination =>
 
 /**
  * A fresh home's grid: today's behaviour (ADR-0022, "what a door carries today, it keeps"). Every
- * cell starts on, as data flows today: finance to Telegram too, where Amazon's orders already go.
+ * cell starts on, as data flows today: finance to Telegram too, where Deals' answers already go.
  * The owner turns a cell off; turning one back on needs the owner's confirm (the route's).
  */
 export const DEFAULT_GRID: ConsentGrid = Object.freeze(

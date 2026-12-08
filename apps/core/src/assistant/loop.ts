@@ -20,9 +20,8 @@
 // `outside`, reach Claude inside the outside wrapper (outside.ts). A turn whose door says it
 // carries outside text, or once such a result comes back, holds every call that changes
 // something for the owner's Run button, over every other rule that would run it. Reads still
-// run, `never` is still refused, and the log says only that it held and why. One call is let
-// through (ADR-0080, own-ask.ts): the Amazon confirm with empty input, when the owner's own typed
-// words asked for the cart and all the outside text so far is Amazon's.
+// run, `never` is still refused, and the log says only that it held and why. No call is let
+// through (ADR-0091 ended ADR-0080's one exception).
 //
 // Deferred tools (ADR-0058): a turn that would send every portal sends most of their tools with
 // `defer_loading`, and Claude finds one with the API's search tool. The search runs on the API's
@@ -50,13 +49,6 @@ import { RULE_CHANGE_KIND, ruleChangeButtons, TurnConfirm } from './rule-change.
 import type { Remembered } from './memory.ts'
 import { callShape, deletesByOp, namedBy, switchKeys } from './named.ts'
 import { OUTSIDE_HOLD, PHOTO_CLOSE, PHOTO_OPEN, wrapOutside } from './outside.ts'
-import {
-  meansEmpty,
-  OWN_CART_ADD_ACTION,
-  OWN_CART_ASK,
-  OWN_CART_ASK_ACTION,
-  ownCartAskMiss,
-} from './own-ask.ts'
 import type { ProgressListener, TurnProgress } from './progress.ts'
 import { AUTOMATION_CHANGE_KIND, changesAutomation } from './automation-change.ts'
 import { MEMORY_FORGET_KIND, memoryChange } from './memory-forget.ts'
@@ -203,13 +195,6 @@ export interface TurnInput {
    * owner's Run button, over `holdAfter` and every other rule that would run it; reads run.
    */
   outside?: boolean
-  /**
-   * The owner's own words of this message, when the door says they typed them (ADR-0080): never
-   * for a forward, a quote's words, a photo, a voice note, an old message, a plan turn or a turn
-   * Silas started. Only own-ask.ts reads it, for the one call it lets through a hold that outside
-   * text made; null or absent, nothing is let through.
-   */
-  typed?: string | null
   /**
    * Cancels the turn, and carries why: a time limit (`AbortSignal.timeout()`) or anything else,
    * such as core stopping. The AI call in flight is dropped; a tool that is running is left to
@@ -475,25 +460,6 @@ export async function runTurn(
    * outside action's result came back. Never unset within the turn.
    */
   let outside = input.outside === true || image !== null
-  /** The actions whose outside results this turn read, for the owner's cart ask (ADR-0080). */
-  const outsideFrom = new Set<string>()
-  /**
-   * The cart's add (ADR-0080): `now`, it came back ok in a round of this turn; `before`, in an
-   * earlier round, which is what a confirm reads. `before` is set only between rounds, so a
-   * confirm asked beside the add, in the same round, never sees it.
-   */
-  const cartAdded = { now: false, before: false }
-  /** The owner's cart ask was granted this turn: once, so a second confirm is held. */
-  let ownAskUsed = false
-  // The owner's typed words count only in a turn with nothing else to say they aren't (ADR-0080):
-  // its door's outside text, a photo, an old message's or a plan's hold, or Silas starting it.
-  const typed =
-    input.outside === true ||
-    image !== null ||
-    (input.hold ?? null) !== null ||
-    input.started === true
-      ? null
-      : (input.typed ?? null)
   const used: string[] = []
   const ran: ToolRun[] = []
   const held: HeldCall[] = []
@@ -596,35 +562,10 @@ export async function runTurn(
     // names included. `never` isn't offered, and is refused here if asked for. Decided before the
     // first await: a call asked for beside an outside read, in the same round, was chosen before
     // its result came back.
-    // The one exception (ADR-0080, own-ask.ts): the owner's own cart ask's confirm, after this
-    // turn's add came back ok, lifts for this one call the holds outside text made (this turn's,
-    // and the ten minutes after one) and the plain message's hold on a later change of another
-    // action (below). Granted once a turn, the moment it is decided, before any await: a second
-    // confirm, in the same round or a later one, is held as before. Its input may spell its
-    // defaults out (#1340): it counts when it means the same as an empty one to its own schema.
-    const cartAsk =
-      tool?.action === OWN_CART_ASK_ACTION && !reads && (outside || holdAfter?.named === true)
-    const miss = cartAsk
-      ? ownCartAskMiss(impl !== undefined && meansEmpty(impl.contract.input, call.input), {
-          typed,
-          outsideFrom,
-          added: cartAdded.before,
-          used: ownAskUsed,
-        })
-      : null
-    const ownAsk = cartAsk && miss === null
-    if (ownAsk) ownAskUsed = true
-    if (miss !== null) {
-      // The first condition that failed, by its code: never the owner's words or the input.
-      deps.log.info(
-        { tool: call.name, rule: OWN_CART_ASK, miss },
-        "the owner's own cart ask did not apply to the confirm",
-      )
-    }
     let why =
       tool === undefined
         ? null
-        : outside && !reads && !ownAsk
+        : outside && !reads
           ? OUTSIDE_HOLD
           : hold !== null && !reads
             ? hold
@@ -678,15 +619,6 @@ export async function runTurn(
       ) {
         // More of the change the owner asked for (ADR-0056, ADR-0062): it runs as the first did,
         // and a list shows it as done.
-        holdAfter.runs = runs + 1
-        first = true
-      } else if (ownAsk) {
-        // The owner's own cart ask (ADR-0080 decision 6): its confirm follows the add the words
-        // asked for, though it is another action and its empty input names nothing, so this hold
-        // on a later change (and, after a recent outside turn, its naming test) is lifted for
-        // this one call. It takes the first change's place when that is still free, so nothing
-        // else gets it, and it counts as one of the turn's runs.
-        if (holdAfter.left > 0) holdAfter.left--
         holdAfter.runs = runs + 1
         first = true
       } else {
@@ -817,18 +749,6 @@ export async function runTurn(
         gist: inputGist(call.input),
       }
       ran.push(run)
-      // The action, the rule's name and a count: never the owner's words (ADR-0080).
-      if (ownAsk) {
-        deps.log.info(
-          {
-            tool: call.name,
-            action: tool.action,
-            rule: OWN_CART_ASK,
-            outsideReads: outsideFrom.size,
-          },
-          "the owner's own cart ask: the confirm runs with no Run press",
-        )
-      }
       // Not the turn's signal: cancelling the turn must not stop a write halfway. The action
       // still ends at its own time limit and when core stops.
       // An assistant tool returns data and never calls AI itself (#138).
@@ -840,15 +760,12 @@ export async function runTurn(
       // marked, and from now on every change of this turn waits for the owner.
       if (impl?.contract.outside === true) {
         readOutside = true
-        outsideFrom.add(tool.action)
         if (!outside) {
           outside = true
           deps.log.info({ tool: call.name }, 'a tool read outside text: later changes are held')
         }
       }
       failed = !outcome.ok
-      // The cart's add went through (ADR-0080): a confirm in a later round may follow it.
-      if (outcome.ok && tool.action === OWN_CART_ADD_ACTION) cartAdded.now = true
       // The tool's own question, of its one kind: nothing has changed yet.
       const kind = ASKING.get(tool.action)
       const parsedAsk = outcome.ok && kind !== undefined ? Asked.safeParse(outcome.output) : null
@@ -1017,8 +934,6 @@ export async function runTurn(
       if (aborted()) return cancelled(rounds)
       throw err
     }
-    // Between rounds only (ADR-0080): an add of this round lets a confirm of the next one through.
-    if (cartAdded.now) cartAdded.before = true
     messages.push({ role: 'user', content: results })
   }
 }
