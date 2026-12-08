@@ -248,6 +248,7 @@ export function dashboardOf(input: DashboardInput): Dashboard {
       colors: lit.flatMap((l) => (l.color === null ? [] : [l.color])),
       lights,
       scenes,
+      timer: null,
     })
     if (g.type === 'Room') {
       lightsOn += lit.length

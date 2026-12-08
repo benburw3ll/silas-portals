@@ -83,6 +83,15 @@ export const manifest = defineManifest({
           readBy: [],
         },
         {
+          name: 'hue_room_timers',
+          kind: 'table',
+          about:
+            "The rooms with their own timer: minutes on before they turn off, and the warning's minutes",
+          granularity: 'latest',
+          class: 'general',
+          readBy: ['hue.roomTimers', 'hue.setRoomTimer', 'hue.dashboard'],
+        },
+        {
           name: 'hue_signals',
           kind: 'table',
           about:

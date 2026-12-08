@@ -7,6 +7,7 @@
 // hue_all_off: the lights the all-lights switch turned off, to put back as they were.
 // hue_after_lock: what a rule left for a light a lock holds, given to it when the lock ends (#1257).
 // hue_signals and hue_signal_lights: signals, a light that shows something happened (#1259).
+// hue_room_timers: a room's own timer, off after a set time with a warning (#1240).
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 export const onSince = sqliteTable('hue_onsince', {
@@ -20,6 +21,27 @@ export const onSince = sqliteTable('hue_onsince', {
    * written before it was kept, until the next poll fills it.
    */
   type: text('type'),
+  /**
+   * UTC: when the owner pressed Keep on its timer's warning (#1240), so it stays on until turned
+   * off. It goes with the row when the room is seen off, so the next time its timer starts afresh.
+   */
+  keptAt: text('kept_at'),
+})
+
+/**
+ * A room's own timer (#1240): turned on for any reason, its lights go off by themselves after
+ * `off_after_minutes`, with a warning `warn_minutes` before (0: none). One row per room the owner
+ * set one for; every room starts with none. Ids and numbers only.
+ */
+export const roomTimers = sqliteTable('hue_room_timers', {
+  /** The bridge's id for the room (a Room, never a Zone). */
+  room: text('room').primaryKey(),
+  /** 5–720. */
+  offAfterMinutes: integer('off_after_minutes').notNull(),
+  /** 0–60, shorter than the timer. */
+  warnMinutes: integer('warn_minutes').notNull(),
+  /** UTC. */
+  updatedAt: text('updated_at').notNull(),
 })
 
 /**

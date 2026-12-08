@@ -53,6 +53,7 @@ import {
 } from './shared.tsx'
 import { Studio, STUDIO_FROM } from './studio.tsx'
 import { ThemeChips } from './themes.tsx'
+import { RoomTimerControl, timerNote } from './timer.tsx'
 
 /**
  * The compact line (#295, docs/design/v1-screens.md): rooms on, and the brightest room that is
@@ -281,6 +282,7 @@ function RoomRow(props: {
             </span>
             <span id={stateId} style={{ ...muted, ...cut, display: 'block' }}>
               {stateLine(r, onFor(r.onSince, now, owner?.timeZone))}
+              {timerNote(r, now)}
             </span>
             <span
               aria-hidden
@@ -382,6 +384,7 @@ function RoomRow(props: {
             </>
           )}
           <ThemeChips room={r} />
+          <RoomTimerControl room={r} />
           <div style={{ marginTop: 10 }}>
             <RoomColourButton
               room={r}

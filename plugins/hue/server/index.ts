@@ -46,6 +46,8 @@ import {
   paint,
   rooms,
   roomSwitched,
+  roomTimers as roomTimersList,
+  setRoomTimer,
   saveTheme,
   sensors,
   set,
@@ -94,6 +96,7 @@ import { miredsFor, xyFor } from './paint.ts'
 import { allOff, holds, onSince, type SnapLight } from './schema.ts'
 import { LIGHT_ID, lightPut, roomLightIds, sendPaced, type Put } from './send.ts'
 import { createSignals } from './signal.ts'
+import { createRoomTimers } from './timers.ts'
 import { createThemes, themePuts } from './themes.ts'
 
 /** A sensor's bridge id, as the v1 API numbers them. */
@@ -149,6 +152,9 @@ const OnTooLongOptions = z.object({
     .describe('Hours a room is on before I ask (0 = never)'),
   snoozeMinutes: z.int().min(5).max(720).default(60).describe('Snooze, in minutes'),
 })
+
+/** A room's timer (#1240) has its minutes on the room itself, so its warning takes no option. */
+const AutoOffOptions = z.object({})
 
 const MoodReply = z.object({
   summary: z.string(),
@@ -210,6 +216,13 @@ export function huePlugin(opts: HueOptions = {}) {
   const lightSignals = createSignals({ bridgeFor, locks: roomLocks })
   const themes = createThemes()
   const animations = createEffects({ bridgeFor, locks: roomLocks, sleep, findTheme: themes.find })
+  // A room's own timer (#1240): timers.ts; its alert is defined below with the others.
+  const timers = createRoomTimers({
+    bridgeFor,
+    locks: roomLocks,
+    release: (ctx, bridge, room) => animations.release(ctx, bridge, { room }),
+    alert: () => autoOff,
+  })
 
   /**
    * The poll's sensor part (#511), after the lights and in its own try: a failed `/sensors` read
@@ -310,6 +323,8 @@ export function huePlugin(opts: HueOptions = {}) {
           .where(eq(onSince.room, id))
           .returning({ room: onSince.room })
         await ctx.alerts.resolve(onTooLong, id)
+        // A room's timer warning (#1240) is over too: the next time on, it starts afresh.
+        await ctx.alerts.resolve(autoOff, id)
         // Only the read that removed the row says so: a refresh racing the poll sends nothing.
         if (gone.length > 0)
           ctx.emit(roomSwitched, { roomId: id, type: g.type, on: false, at: now })
@@ -334,10 +349,12 @@ export function huePlugin(opts: HueOptions = {}) {
     const limit = hours * 3_600_000
     const now = ctx.now().getTime()
     const locked = await roomLocks.lockedTest(ctx)
+    // A room with its own timer (#1240) follows that instead of this general ask.
+    const timed = await timers.rooms(ctx)
     for (const row of await roomRows(ctx)) {
       const g = groups[row.room]
       // A room under a lock (#489) is meant to stay on.
-      if (g?.type !== 'Room' || locked(row.room, g.lights)) continue
+      if (g?.type !== 'Room' || locked(row.room, g.lights) || timed.has(row.room)) continue
       const age = now - Date.parse(row.since)
       if (age <= limit) continue
       await ctx.alerts.raise(onTooLong, row.room, {
@@ -437,6 +454,12 @@ export function huePlugin(opts: HueOptions = {}) {
       animations.observe(lights, readAt)
       const sceneList = await readScenes(ctx, bridge, opts.scenes === true)
       await track(ctx, g)
+      // A room's own timer (#1240), from the on-for times just kept.
+      if (await timers.step(ctx, bridge, g)) {
+        ;[g, lights] = await Promise.all([bridge.groups(), bridge.lights()])
+        groups = g
+        await track(ctx, g)
+      }
       next = dashboardOf({
         groups: g,
         lights,
@@ -523,7 +546,7 @@ export function huePlugin(opts: HueOptions = {}) {
   /** The dashboard with each light's `heldBy` and the signals, as the rows are now. */
   async function withHolds(ctx: PluginContext, d: Dashboard): Promise<Dashboard> {
     const held = withHeld(d, await roomLocks.heldLights(ctx), await lightSignals.showing(ctx))
-    return { ...held, signals: await lightSignals.active(ctx) }
+    return await timers.decorate(ctx, { ...held, signals: await lightSignals.active(ctx) })
   }
 
   /**
@@ -580,6 +603,17 @@ export function huePlugin(opts: HueOptions = {}) {
         snoozeMinutes,
       }
     },
+  })
+
+  // A room's own timer's warning (#1240): sent once, a few minutes before the off, only for a
+  // room the owner gave a timer with a warning.
+  const autoOff: AlertDef<typeof AutoOffOptions> = defineAlert({
+    name: 'hue.autoOff',
+    title: "A room's timer is about to turn it off",
+    description:
+      'Warns over Telegram a few minutes before a room with its own timer turns off, with Keep on and Turn off now.',
+    options: AutoOffOptions,
+    onButton: (press, ctx) => timers.onButton(press, ctx),
   })
 
   return definePlugin({
@@ -1086,6 +1120,13 @@ export function huePlugin(opts: HueOptions = {}) {
         await refresh(ctx)
         return out
       }),
+      // A room's own timer (#1240): timers.ts.
+      implement(roomTimersList, (_input, ctx) => timers.list(ctx)),
+      implement(setRoomTimer, async (input, ctx) => {
+        const out = await timers.set(input, ctx)
+        await refresh(ctx)
+        return out
+      }),
       implement(clearSignal, async (input, ctx) => {
         const out = await lightSignals.clear(input, ctx)
         if (out.cleared > 0) await refresh(ctx)
@@ -1261,7 +1302,7 @@ export function huePlugin(opts: HueOptions = {}) {
         },
       }),
     ],
-    alerts: [onTooLong],
+    alerts: [onTooLong, autoOff],
     migrations: new URL('../migrations/', import.meta.url),
   })
 }

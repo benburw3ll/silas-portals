@@ -7,7 +7,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
-import { apply, dashboard, mood, updated } from '../contract.ts'
+import { apply, dashboard, mood, setRoomTimer, updated } from '../contract.ts'
 import { SET_UP_STEP } from '../steps.ts'
 import Widget from '../ui/index.tsx'
 
@@ -288,6 +288,71 @@ describe('the Lights widget', () => {
         .replace(/^\s*\/\/.*$/gm, '')
       expect(code.match(/#[0-9a-fA-F]{3,8}\b|rgba?\(\s*\d|hsla?\(\s*\d/g), file).toBeNull()
     }
+  })
+
+  it("sets and clears a room's own timer from its opened panel, and its row counts down or says kept on (#1240)", async () => {
+    const timed = (kept: boolean): Dash => {
+      const d = data()
+      const den = d.rooms[0]
+      if (den !== undefined) {
+        den.timer = {
+          offAfterMinutes: 60,
+          warnMinutes: 10,
+          offAt: kept ? null : new Date(NOW.getTime() + 12 * 60_000).toISOString(),
+          kept,
+        }
+      }
+      return d
+    }
+    let kept = false
+    const mock = new MockCore()
+      .handle(dashboard, () => timed(kept))
+      .handle(setRoomTimer, (input) => ({
+        timer:
+          input.offAfterMinutes === null
+            ? null
+            : { room: input.room, offAfterMinutes: input.offAfterMinutes, warnMinutes: 10 },
+      }))
+    client = mock.client({ plugin: 'hue' })
+    render(
+      <CoreProvider client={client}>
+        <Widget />
+      </CoreProvider>,
+    )
+    const den = await screen.findByRole('region', { name: 'Den' })
+    expect(den.textContent).toContain('on 1h 5m · off in 12m')
+    // Nothing is sent until the owner changes one.
+    fireEvent.click(within(den).getByRole('button', { name: 'Den' }))
+    const after = within(den).getByRole('combobox', { name: 'Den turns off after' })
+    expect((after as HTMLSelectElement).value).toBe('60')
+    fireEvent.change(within(den).getByRole('combobox', { name: 'Den warning' }), {
+      target: { value: '5' },
+    })
+    fireEvent.change(after, { target: { value: '' } })
+    const studio = screen.getByRole('region', { name: 'Studio' })
+    fireEvent.click(within(studio).getByRole('button', { name: 'Studio' }))
+    // A room without one has no warning to pick yet.
+    expect(within(studio).queryByRole('combobox', { name: 'Studio warning' })).toBeNull()
+    fireEvent.change(within(studio).getByRole('combobox', { name: 'Studio turns off after' }), {
+      target: { value: '30' },
+    })
+    await waitFor(() => {
+      expect(mock.calls.filter((c) => c.action === 'hue.setRoomTimer').map((c) => c.input)).toEqual(
+        [
+          { room: '1', offAfterMinutes: 60, warnMinutes: 5 },
+          { room: '1', offAfterMinutes: null },
+          { room: '2', offAfterMinutes: 30 },
+        ],
+      )
+    })
+    kept = true
+    await act(async () => {
+      mock.emit(updated, timed(true))
+      await Promise.resolve()
+    })
+    await waitFor(() => {
+      expect(screen.getByRole('region', { name: 'Den' }).textContent).toContain('· kept on')
+    })
   })
 
   it('follows live updates', async () => {

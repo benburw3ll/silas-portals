@@ -201,6 +201,18 @@ export const Room = z.object({
   colors: z.array(Hex),
   lights: z.array(Light),
   scenes: z.array(Scene),
+  /** Its own timer (#1240), on a Room the owner set one for; null otherwise. */
+  timer: z
+    .object({
+      offAfterMinutes: z.int(),
+      warnMinutes: z.int(),
+      /** When it turns off, while it's on and not kept; null otherwise. */
+      offAt: z.iso.datetime().nullable(),
+      /** The owner pressed Keep: on until turned off. */
+      kept: z.boolean(),
+    })
+    .nullable()
+    .default(null),
 })
 export type Room = z.output<typeof Room>
 
@@ -385,6 +397,48 @@ export const rooms = defineAction({
     choices: z.array(z.object({ id: RoomId, label: z.string() })).max(200),
   }),
   tool: false,
+})
+
+/** A room's own timer (#1240), as hue.roomTimers lists it. */
+export const RoomTimer = z.object({
+  room: RoomId,
+  offAfterMinutes: z.int().min(5).max(720),
+  warnMinutes: z.int().min(0).max(60),
+})
+export type RoomTimer = z.output<typeof RoomTimer>
+
+export const roomTimers = defineAction({
+  name: 'hue.roomTimers',
+  label: "List the rooms' timers",
+  description:
+    'The rooms with their own timer: off after so many minutes, with a warning so many minutes before.',
+  input: z.object({}),
+  output: z.object({ timers: z.array(RoomTimer).max(200) }),
+  tool: false,
+})
+
+export const setRoomTimer = defineAction({
+  name: 'hue.setRoomTimer',
+  label: "Set a room's timer",
+  description:
+    'Gives a room its own timer: turned on for any reason, its lights go off by themselves after offAfterMinutes, with a Telegram warning warnMinutes before that offers "Keep on until I turn it off". offAfterMinutes null clears the timer. Rooms only (not zones), by bridge id from hue.rooms. Use for "turn the utility room off after an hour".',
+  input: z.object({
+    room: RoomId.describe("The room's bridge id, as hue.rooms gives it"),
+    offAfterMinutes: z
+      .int()
+      .min(5)
+      .max(720)
+      .nullable()
+      .describe('Minutes on before it turns off, 5-720; null clears the timer'),
+    warnMinutes: z
+      .int()
+      .min(0)
+      .max(60)
+      .optional()
+      .describe('Minutes before the off to warn, 0-60 (0: no warning); 10 when left out'),
+  }),
+  output: z.object({ timer: RoomTimer.nullable() }),
+  mutates: true,
 })
 
 /** A sensor's bridge id (#511). */
