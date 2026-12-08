@@ -171,7 +171,7 @@ describe('the console (#697)', () => {
     const caps = [...overview.querySelectorAll('[class*="cap"]')].map((n) => n.textContent)
     expect(caps.slice(0, 2)).toEqual(['Today', 'Wants something'])
     const today = [...overview.querySelectorAll('li')].map((n) => n.textContent)
-    expect(today.some((t) => t?.includes('Lunch: Example soup'))).toBe(true)
+    expect(today.some((t) => t.includes('Lunch: Example soup'))).toBe(true)
     expect(overview.querySelectorAll('li [aria-label="done"]')).toHaveLength(1)
     expect(overview.textContent).toContain('Portal C')
     // A portal needs setup, so the states line shows under Today.
