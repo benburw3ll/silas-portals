@@ -12,6 +12,7 @@
     "@silas/sdk": "workspace:*",
     "@silas/ui": "workspace:*",
     "drizzle-orm": "catalog:",
+    "jpeg-js": "catalog:",
     "react": "catalog:",
     "zod": "catalog:"
   },

@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
 import {
   addCheckin,
+  beforeAfter,
   CATEGORIES,
   Checkin,
   dashboard,
@@ -535,5 +536,51 @@ describe('the body on the portal’s page (#1075)', () => {
     await screen.findByText('Check-in #2 · Sunday · scores pending')
     expect(document.querySelector('[data-wb-family]')?.hasAttribute('data-wb-page')).toBe(false)
     expect(document.querySelector('[data-layout="wide"]')).toBeNull()
+  })
+})
+
+describe('before and after', () => {
+  it('shows the stitched picture under the photos, with its days, and steps through the photos', async () => {
+    const asked: unknown[] = []
+    const mock = new MockCore().handle(dashboard, () => data())
+    mock.handle(beforeAfter, (input) => {
+      asked.push(input)
+      return {
+        ok: true as const,
+        found: true,
+        reason: null,
+        before: { index: 0, date: '2026-02-01' },
+        after: { index: 1, date: '2026-03-01' },
+        days: 28,
+        places: 2,
+        chatPhotos: [{ type: 'image/jpeg' as const, data: PIXEL }],
+      }
+    })
+    show(mock)
+    const picture = await screen.findByRole('img', {
+      name: 'Before and after: Sun 2/1 → Sun 3/1 · 4 weeks apart',
+    })
+    expect(picture.closest('details')?.open).toBe(true)
+    expect(screen.getByText('Before and after (4 weeks)')).toBeTruthy()
+    expect(asked[0]).toEqual({ index: 1, photo: 1 })
+    await userEvent.click(screen.getByRole('button', { name: 'Photo 1 of 2 · next' }))
+    await screen.findByRole('button', { name: 'Photo 2 of 2 · next' })
+    expect(asked.at(-1)).toEqual({ index: 1, photo: 2 })
+  })
+
+  it('says one line when no check-in is that far back', async () => {
+    const mock = new MockCore().handle(dashboard, () => data())
+    mock.handle(beforeAfter, () => ({
+      ok: true as const,
+      found: false,
+      reason: 'no-earlier' as const,
+      before: null,
+      after: { index: 1, date: '2026-03-01' },
+      days: null,
+      places: 0,
+      chatPhotos: null,
+    }))
+    show(mock)
+    await screen.findByText('Before and after: comes with a check-in from about 4 weeks before.')
   })
 })

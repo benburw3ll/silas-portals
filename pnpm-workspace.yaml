@@ -24,6 +24,9 @@ catalog:
   eslint: 10.13.0
   eslint-plugin-react-hooks: 7.1.1
   globals: 17.13.0
+  # Physique's before-and-after picture: decodes two JPEG photos and encodes them side by side. Pure
+  # JavaScript, no dependencies and no install script, so core's bundle needs no native image library.
+  jpeg-js: 0.4.4
   jsdom: 30.1.3
   lefthook: 2.2.2
   # The Amazon portal's HTML reader (ADR-0051): spec-exact parsing of pages the browser fetched.
