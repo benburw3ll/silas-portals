@@ -10,7 +10,7 @@ import {
   type PluginContext,
 } from '@silas/sdk'
 import { z } from 'zod'
-import type { AnswerLine, Hunt, Offer } from '../contract.ts'
+import type { AnswerLine, Condition, Hunt, Offer } from '../contract.ts'
 import { addToBasket } from './cart.ts'
 import { formatMoney, winnerOf } from './money.ts'
 import { NEW_HERE_HINT } from './stack.ts'
@@ -27,15 +27,24 @@ const storeLink = ({ store, url }: Offer): string =>
     ? `**${store}**`
     : `**[${store.replace(/[[\]\n]/g, ' ').trim()}](${url.replace(/\(/g, '%28').replace(/\)/g, '%29')})**`
 
+/** A second-hand condition in a line (#1431); new says nothing. */
+const CONDITION_WORDS: Partial<Record<Condition, string>> = {
+  open_box: 'open box',
+  refurbished: 'refurbished',
+  used: 'used',
+}
+
 /**
  * One offer as a plain line: the store as a link, its total (or "fees unknown" beside the price
- * when delivery or fees are unknown, never as a total: #1165), what it costs once money comes
- * back and on the next order (#1187), how far it is under a free-delivery minimum, savings, the
- * coupon, and a discount it just misses.
+ * when delivery or fees are unknown, never as a total: #1165), a second-hand condition (#1431),
+ * what it costs once money comes back and on the next order (#1187), how far it is under a
+ * free-delivery minimum, savings, the coupon, and a discount it just misses.
  */
 export function offerLine(o: Offer): string {
   const parts = [storeLink(o), formatMoney(o.landed)]
   if (!o.landedKnown) parts.push('fees unknown')
+  const condition = CONDITION_WORDS[o.condition]
+  if (condition !== undefined) parts.push(condition)
   if (o.after !== null) parts.push(`${formatMoney(o.after)} after money back`)
   if (o.repeat !== null) parts.push(`${formatMoney(o.repeat)} on the next order`)
   if (o.shortOfFree !== null) {
@@ -181,7 +190,9 @@ async function press({ key, button }: AlertPress, ctx: PluginContext): Promise<A
       ctx,
     )
     await emitUpdated(ctx)
-    return keep('Searching deeper: the results come in a few minutes.')
+    return keep(
+      'Searching hard: everywhere, used, refurbished, open box and odd shops too. The results come in a few minutes.',
+    )
   }
   if (button === 'unwatch' && hunt.itemId !== null) {
     const item = await getItem(hunt.itemId, ctx)

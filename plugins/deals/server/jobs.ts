@@ -206,7 +206,11 @@ export async function runNextHunt(deps: HuntDeps, ctx: PluginContext): Promise<s
       summary: outcome.summary,
       offers,
       baseline,
-      checks: { ...outcome.checks, amazon: signedIn.amazon },
+      checks: {
+        ...outcome.checks,
+        leftOut: outcome.checks.leftOut ?? 0,
+        amazon: signedIn.amazon,
+      },
       // Worked out now, since it depends on the day (#1168).
       timing: await timingFor(row, offers, ctx),
       cart: winner === null ? null : cartMath(winner, bought, ctx.now(), row.itemId),
@@ -325,6 +329,10 @@ export function huntJobs(deps: HuntDeps): JobDef[] {
       schedule: '* * * * *',
       catchUp: false,
       quiet: true,
+      // A deep hunt runs seven angles and six page checks, three at a time (#1431): longer than
+      // the SDK's default 10 minutes may be, and still under STUCK_MS, so a hunt that is only
+      // slow is never taken for one left behind.
+      timeoutMs: 14 * 60_000,
       run: async (ctx) => {
         await runNextHunt(deps, ctx)
         // The day's Amazon drops, in one message once they settled (#1020).

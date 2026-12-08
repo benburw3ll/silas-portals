@@ -64,7 +64,12 @@ function stateLine(h: Hunt): { text: string; tone: Tone } | null {
     case 'queued':
       return { text: 'In line; it starts in a moment.', tone: 'neutral' }
     case 'running':
-      return { text: 'Looking at stores, coupons and packs now.', tone: 'info' }
+      return h.depth === 'deep'
+        ? {
+            text: 'Looking everywhere now: used, refurbished, open box and odd shops too. It takes a few minutes.',
+            tone: 'info',
+          }
+        : { text: 'Looking at stores, coupons and packs now.', tone: 'info' }
     case 'waiting':
       return { text: h.error ?? 'Waiting for AI budget; it runs when there is room.', tone: 'warn' }
     case 'failed':
@@ -271,7 +276,13 @@ const VERDICT: Record<Timing['verdict'], { word: string; tone: AnswerLine['tone'
   wait: { word: 'Wait', tone: 'warn' },
 }
 /** The lines about the price, which the verdict follows when the answer has no line of its own. */
-const PRICE_LINES: readonly AnswerLine['kind'][] = ['winner', 'total', 'stack', 'compare']
+const PRICE_LINES: readonly AnswerLine['kind'][] = [
+  'winner',
+  'total',
+  'stack',
+  'compare',
+  'bestNew',
+]
 
 /**
  * The lines the card shows: the answer's, with the verdict once. An answer worked out with its

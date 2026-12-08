@@ -1,7 +1,7 @@
 import { ActionError, type AiReply, type AiRequest } from '@silas/sdk'
 import { fakeContext } from '@silas/sdk/testing'
 import { describe, expect, it } from 'vitest'
-import { readChecks, runHunt } from '../server/hunt.ts'
+import { readChecks, runHunt, UNCONFIRMED } from '../server/hunt.ts'
 import { landed } from '../server/money.ts'
 import { NO_SHOPPING, type HuntRequest } from '../server/types.ts'
 
@@ -36,6 +36,7 @@ const searched = (r?: AiRequest): Partial<AiReply> =>
 
 const found = (over: Record<string, unknown> = {}) => ({
   kind: 'same',
+  condition: 'new',
   title: 'Example Oats 24 oz',
   store: 'Shop B',
   url: 'https://shop-b.example/p/oats?utm_source=feed',
@@ -94,7 +95,7 @@ describe('runHunt', () => {
     expect(searches[0]?.web?.maxSearches).toBe(3)
     expect(out.searches).toBe(9)
     expect(out.costUsd).toBeCloseTo(0.06)
-    expect(out.checks).toEqual({ coupons: true, pages: 0 })
+    expect(out.checks).toEqual({ coupons: true, pages: 0, leftOut: 0 })
     expect(out.offers[0]).toMatchObject({
       store: 'Shop B',
       url: 'https://shop-b.example/p/oats',
@@ -105,8 +106,14 @@ describe('runHunt', () => {
     expect(out.product?.brand).toBe('Example')
   })
 
-  /** Four finds at shops b to e, and each page check's line by the site it may open. */
-  const checking = (says: Record<string, { line: string; opened?: boolean }>) => {
+  /**
+   * Four finds at shops b to e (each with its overrides, when given), and each page check's line
+   * by the site it may open.
+   */
+  const checking = (
+    says: Record<string, { line: string; opened?: boolean }>,
+    over: readonly Record<string, unknown>[] = [],
+  ) => {
     const NOW = new Date('2026-03-04T10:00:00.000Z')
     const shops = ['b', 'c', 'd', 'e'].map((s) => ({
       url: `https://shop-${s}.example/p/oats`,
@@ -130,10 +137,10 @@ describe('runHunt', () => {
         }
       },
       json: structured([
-        found(),
-        found({ store: 'Shop C', url: shops[1]?.url, price: 4.79 }),
-        found({ store: 'Shop D', url: shops[2]?.url, price: 4.59 }),
-        found({ store: 'Shop E', url: shops[3]?.url, price: 5.19 }),
+        found(over[0]),
+        found({ store: 'Shop C', url: shops[1]?.url, price: 4.79, ...over[1] }),
+        found({ store: 'Shop D', url: shops[2]?.url, price: 4.59, ...over[2] }),
+        found({ store: 'Shop E', url: shops[3]?.url, price: 5.19, ...over[3] }),
       ]),
     })
     return { f, at: NOW.toISOString() }
@@ -164,7 +171,7 @@ describe('runHunt', () => {
       ['Shop C', 529, at],
       ['Shop E', 519, null],
     ])
-    expect(out.checks).toEqual({ coupons: true, pages: 3 })
+    expect(out.checks).toEqual({ coupons: true, pages: 3, leftOut: 0 })
     expect(out.costUsd).toBeCloseTo(0.06 + 0.006)
     expect(out.summary).toMatch(/1 price changed, 1 find dropped out/)
   })
@@ -186,6 +193,73 @@ describe('runHunt', () => {
       ['Shop E', 519, null],
     ])
     expect(out.checks.pages).toBe(2)
+  })
+
+  it("takes each find's condition from the notes, and its own page's over them (#1431)", async () => {
+    // In the first ranking's order: Shop D (open box), Shop B and Shop E; Shop C, used and not
+    // 15% under new, ranks after them and is not checked.
+    const { f } = checking(
+      {
+        'shop-d.example': {
+          line: 'CHECK | 1 | 4.59 USD | 24 oz | yes | same | Refurbished, grade A',
+        },
+      },
+      [{}, { condition: 'used' }, { condition: 'open_box' }],
+    )
+    const out = await runHunt(request(), f.ctx)
+    expect(Object.fromEntries(out.offers.map((o) => [o.store, o.condition]))).toEqual({
+      'Shop B': 'new',
+      'Shop C': 'used',
+      'Shop D': 'refurbished',
+      'Shop E': 'new',
+    })
+    // Shop B's check ran and opened nothing: its why says so, once. Shop C's never ran.
+    const why = (store: string) => out.offers.find((o) => o.store === store)?.why
+    expect(why('Shop B')).toBe(`The same oats for less. ${UNCONFIRMED}`)
+    expect(why('Shop C')).toBe('The same oats for less.')
+  })
+
+  it.each([
+    ['left out and counted when no page confirmed it', false],
+    ['kept when its own page confirmed it', true],
+  ])('a find priced far below the rest is %s (#1431)', async (_w, confirmed) => {
+    const line = 'CHECK | 1 | 1.99 USD | 24 oz | yes | same | new'
+    const { f } = checking(confirmed ? { 'shop-e.example': { line } } : {}, [
+      {},
+      {},
+      {},
+      { price: 1.99 },
+    ])
+    const out = await runHunt(request(), f.ctx)
+    expect(out.offers.some((o) => o.store === 'Shop E')).toBe(confirmed)
+    expect(out.checks.leftOut).toBe(confirmed ? 0 : 1)
+    expect(
+      out.summary.includes(
+        '1 find left out: priced far below the rest and not confirmed on its own page.',
+      ),
+    ).toBe(!confirmed)
+  })
+
+  it('searches hard three angles at a time after the stores, and a refusal starts no later wave (#1431)', async () => {
+    const f = fakeContext({
+      reply: (r) => {
+        const asks = r.messages[0]?.content
+        if (!isCheck(r) && typeof asks === 'string' && asks.includes('Bigger packs')) {
+          throw new ActionError('ai_cap_reached', 'The daily AI cap is reached.', 429)
+        }
+        return searched(r)
+      },
+      json: structured([found()]),
+    })
+    const out = await runHunt(request({ depth: 'deep' }), f.ctx)
+    // Stores, then coupons, bulk and generics together; the bulk refusal stops used, refurb, odd.
+    const searches = f.asked.filter((r) => r.web !== undefined && !isCheck(r))
+    expect(searches.map((r) => r.web?.maxSearches)).toEqual([4, 4, 4, 4])
+    expect(out.searches).toBe(9)
+    expect(out.checks.coupons).toBe(true)
+    expect(out.summary).toContain(
+      'the bulk, used, refurb and odd searches did not run (The daily AI cap is reached.)',
+    )
   })
 
   it('reads a page price with a comma for decimals or for thousands', () => {
@@ -217,7 +291,8 @@ describe('runHunt', () => {
     })
     const out = await runHunt(request(), f.ctx)
     expect(out.summary).toBe('Your price was not given. Shop B beats what you pay.')
-    expect(out.offers[0]?.why).toBe("You pay more now, and you aren't a member.")
+    // Its page check found nothing for it, so the why says so after the model's words.
+    expect(out.offers[0]?.why).toBe(`You pay more now, and you aren't a member. ${UNCONFIRMED}`)
   })
 
   it.each([
@@ -292,6 +367,7 @@ describe('runHunt', () => {
           store: 'Shop D',
           title: 'Oats',
           url: null,
+          price: 31,
           shipping: null,
           freeShipWith: 'a Shop D Pass',
         }),

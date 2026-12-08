@@ -12,6 +12,7 @@ export const OFFER_EXTRAS = {
   yearly: null,
   checkedAt: null,
   signedIn: false,
+  condition: 'new',
 } satisfies Partial<Offer>
 
 export const HUNT_EXTRAS = {
@@ -19,7 +20,7 @@ export const HUNT_EXTRAS = {
   timing: null,
   cart: null,
   act: null,
-  checks: { coupons: false, pages: 0, amazon: 'none' },
+  checks: { coupons: false, pages: 0, leftOut: 0, amazon: 'none' },
   beatenBy: null,
 } satisfies Partial<Hunt>
 

@@ -47,8 +47,8 @@ export const manifest = defineManifest({
   master: defineMaster({
     knows: {
       catalog: [
-        'Hunts for products for less: other stores, coupons, bigger packs and generic versions',
-        'Each offer found: price, store, link, coupon, unit price, savings and why it holds up',
+        'Hunts for less: other stores, coupons, bigger packs, generics; searching hard, used, refurbished and odd shops',
+        'Each offer found: price, store, link, coupon, unit price, savings, condition and why it holds up',
         'What the owner buys again and again, from receipts, Amazon and what they said',
         'How often they buy each item, the last price and when they will likely buy it next',
         'What each thing on a list costs where, from hunts, receipts and Amazon',
@@ -77,7 +77,8 @@ export const manifest = defineManifest({
         {
           name: 'deals_offers',
           kind: 'table',
-          about: 'Offers a hunt found: store, title, link, price, coupon, landed price and verdict',
+          about:
+            'Offers a hunt found: store, title, link, price, coupon, landed price, condition and verdict',
           granularity: 'moment',
           class: 'finance',
           readBy: [

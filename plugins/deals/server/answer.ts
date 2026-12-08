@@ -1,10 +1,10 @@
 // A hunt's answer (#1171): one fact a line, worked out by code from the stored offers, never by
-// the model, whose summary keeps one sentence of why. The message and the body's hunt card show
-// the same lines, in the contract's order. A line with nothing to say is left out: no line says
-// "unknown" but the total's "fees unknown". The owner's own later find that beat a hunt is the
-// body's line, from `beatenBy`, never one of these. Pure: no ctx, no clock (the caller formats
-// the time), no AI.
-import type { AnswerLine, Hunt, Offer, OfferKind, UnitPrice } from '../contract.ts'
+// the model, whose words keep only the why: the winner's own (#1431), else the summary's first
+// sentence. The message and the body's hunt card show the same lines, in the contract's order. A
+// line with nothing to say is left out: no line says "unknown" but the total's "fees unknown". The
+// owner's own later find that beat a hunt is the body's line, from `beatenBy`, never one of these.
+// Pure: no ctx, no clock (the caller formats the time), no AI.
+import type { AnswerLine, Condition, Hunt, Offer, OfferKind, UnitPrice } from '../contract.ts'
 import { cartText } from './cart.ts'
 import { formatMoney, unitPrice, winnerOf } from './money.ts'
 import { NEW_HERE_HINT } from './stack.ts'
@@ -14,7 +14,7 @@ import { timingText } from './timing.ts'
 export const AMAZON_UNREAD =
   "your Amazon price wasn't read (the Amazon portal is off, signed out or has no browser linked)"
 
-/** The longest "why" a message carries: one sentence. */
+/** The longest "why" a message carries: whole sentences, or one cut short. */
 const MAX_WHY = 240
 
 /** What the answer is built from: what a saved hunt holds. */
@@ -35,15 +35,46 @@ const PER_WORDS: Readonly<Record<UnitPrice['per'], string>> = {
   each: 'each',
 }
 
-/** "Best: Store B, $28.99 for 5 lb ($1.28 per 100 g)": the store exactly as the offer has it. */
+/** A second-hand condition as the answer says it (#1431); new says nothing. */
+const CONDITION_WORDS: Partial<Record<Condition, string>> = {
+  open_box: 'open box',
+  refurbished: 'refurbished',
+  used: 'used',
+}
+
+/** The kinds that are the very product, for the best new price. */
+const SAME_PRODUCT: readonly OfferKind[] = ['same', 'coupon']
+
+/**
+ * "Best: Store B, $28.99 for 5 lb ($1.28 per 100 g)", or "Best: Example Outlet, $38.00,
+ * refurbished" for a second-hand find: the store exactly as the offer has it.
+ */
 function winnerText(w: Offer): string {
   const unit = unitPrice(w.price, w.size)
+  const condition = CONDITION_WORDS[w.condition]
   return [
     `Best: ${w.store}, ${formatMoney(w.price)}`,
     w.size === null ? '' : ` for ${w.size}`,
+    condition === undefined ? '' : `, ${condition}`,
     KIND_WORDS[w.kind] === undefined ? '' : `, ${KIND_WORDS[w.kind] ?? ''}`,
     unit === null ? '' : ` (${formatMoney(unit)} ${PER_WORDS[unit.per]})`,
   ].join('')
+}
+
+/**
+ * The best new price when the winner is second-hand (#1431): the first new offer of the very
+ * product in rank order, "Best new: Example Store, $59.98", "before fees" when they are unknown.
+ */
+function bestNewLine(w: Offer, offers: readonly Offer[]): AnswerLine | null {
+  if (w.condition === 'new') return null
+  const n = offers.find((o) => o.condition === 'new' && SAME_PRODUCT.includes(o.kind))
+  if (n === undefined) return null
+  const fees = n.landedKnown ? '' : ' before fees'
+  return {
+    kind: 'bestNew',
+    text: `Best new: ${n.store}, ${formatMoney(n.landed)}${fees}`,
+    tone: 'plain',
+  }
 }
 
 /** Its real total, or its price with "fees unknown" (#1165). */
@@ -111,7 +142,7 @@ function compareLine(w: Offer, baseline: AnswerFacts['baseline']): AnswerLine | 
 
 /**
  * What the hunt checked: the winner's price on its own page (only when it was), the coupons, the
- * owner's Amazon page.
+ * finds it left out as too good to be true (#1431), the owner's Amazon page.
  */
 function checkedLine(
   h: AnswerFacts,
@@ -119,9 +150,13 @@ function checkedLine(
   timeText: (iso: string) => string,
 ): AnswerLine | null {
   const at = w?.checkedAt ?? null
+  const out = h.checks.leftOut
   const parts = [
     at === null ? null : `prices checked ${timeText(at)}`,
     h.checks.coupons ? 'coupons searched' : null,
+    out > 0
+      ? `${String(out)} ${out === 1 ? 'find' : 'finds'} left out (far below the rest, not confirmed)`
+      : null,
     h.checks.amazon === 'read' ? 'your Amazon price read' : null,
     h.checks.amazon === 'unread' ? AMAZON_UNREAD : null,
   ].filter((p) => p !== null)
@@ -134,19 +169,41 @@ function checkedLine(
   }
 }
 
-/** The summary's first sentence: the one thing the model wrote that the answer keeps. */
-function whyLine(summary: string | null): AnswerLine | null {
-  const s = (summary ?? '').trim()
-  if (s === '') return null
-  const first = (/^.*?[.!?](?=\s|$)/s.exec(s)?.[0] ?? s).replace(/\s+/g, ' ').trim()
-  const text = first.length <= MAX_WHY ? first : `${first.slice(0, MAX_WHY - 1).trimEnd()}…`
-  return { kind: 'why', text, tone: 'plain' }
+/** A text's sentences, its spaces made one. */
+const sentences = (s: string): string[] =>
+  (
+    s
+      .replace(/\s+/g, ' ')
+      .trim()
+      .match(/.*?[.!?](?=\s|$)|.+$/g) ?? []
+  )
+    .map((x) => x.trim())
+    .filter((x) => x !== '')
+
+/**
+ * The why, the one thing the model wrote that the answer keeps: the winner's own why, as many
+ * whole sentences as fit in MAX_WHY (#1431), since the summary can praise a find the page check
+ * dropped or the ranking put lower; with no winner, the summary's first sentence. A first sentence
+ * longer than MAX_WHY is cut short.
+ */
+function whyLine(text: string | null, whole: boolean): AnswerLine | null {
+  const [first, ...rest] = sentences(text ?? '')
+  if (first === undefined) return null
+  if (first.length > MAX_WHY) {
+    return { kind: 'why', text: `${first.slice(0, MAX_WHY - 1).trimEnd()}…`, tone: 'plain' }
+  }
+  let said = first
+  for (const s of whole ? rest : []) {
+    if (said.length + 1 + s.length > MAX_WHY) break
+    said = `${said} ${s}`
+  }
+  return { kind: 'why', text: said, tone: 'plain' }
 }
 
 /**
  * The hunt's answer, line by line: the winner, its total, its stack, against what the owner pays,
- * buy now or wait, the cart math, what was checked, and why. `timeText` formats a time in the
- * owner's time zone.
+ * the best new price beside a second-hand winner, buy now or wait, the cart math, what was
+ * checked, and why. `timeText` formats a time in the owner's time zone.
  */
 export function answerLines(h: AnswerFacts, timeText: (iso: string) => string): AnswerLine[] {
   const w = winnerOf(h.offers, h.baseline)
@@ -172,6 +229,7 @@ export function answerLines(h: AnswerFacts, timeText: (iso: string) => string): 
       totalLine(w, h.cart),
       stackLine(w),
       compareLine(w, h.baseline),
+      bestNewLine(w, h.offers),
     )
   }
   if (h.timing !== null) {
@@ -180,6 +238,9 @@ export function answerLines(h: AnswerFacts, timeText: (iso: string) => string): 
     lines.push({ kind: 'timing', text: timingText(h.timing), tone })
   }
   if (h.cart !== null) lines.push({ kind: 'cart', text: cartText(h.cart), tone: 'plain' })
-  lines.push(checkedLine(h, w, timeText), whyLine(h.summary))
+  lines.push(
+    checkedLine(h, w, timeText),
+    w === null ? whyLine(h.summary, false) : whyLine(w.why, true),
+  )
   return lines.filter((l) => l !== null)
 }

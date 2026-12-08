@@ -5,7 +5,7 @@
 import { useOwner } from '@silas/sdk/react'
 import { Button, Chip, Num, type Tone } from '@silas/ui'
 import { useState, type ReactNode } from 'react'
-import type { Discount, Offer, OfferKind, Quality } from '../contract.ts'
+import type { Condition, Discount, Offer, OfferKind, Quality } from '../contract.ts'
 import { checkedWhen, money, pct, unitPrice } from './format.ts'
 import {
   anywhere,
@@ -32,6 +32,12 @@ const QUALITY_WORD: Record<Quality, string> = {
   equal: 'Same ingredients',
   comparable: 'Rated as good',
   unsure: 'Unsure',
+}
+/** A second-hand find's condition (#1431); a new one shows no chip. */
+const CONDITION_WORD: Partial<Record<Condition, string>> = {
+  open_box: 'Open box',
+  refurbished: 'Refurbished',
+  used: 'Used',
 }
 const QUALITY_TONE: Record<Quality, Tone> = {
   same: 'good',
@@ -63,6 +69,8 @@ function deliveryWord(o: Offer): string | null {
 /** One find: where, what it costs today, what it saves, its stack, and why it holds up. */
 export function OfferCard({ offer, children }: { offer: Offer; children?: ReactNode }) {
   const timeZone = useOwner()?.timeZone
+  // An offer from an older core has no condition: it reads as new.
+  const condition = CONDITION_WORD[offer.condition]
   const detail = [unitPrice(offer.unitPrice), offer.size, deliveryWord(offer)]
     .filter((s) => s !== null)
     .join(' · ')
@@ -110,6 +118,7 @@ export function OfferCard({ offer, children }: { offer: Offer; children?: ReactN
       </div>
       <div style={chips}>
         {saves(offer) && <Chip tone="good">{savingsText(offer)}</Chip>}
+        {condition !== undefined && <Chip tone="info">{condition}</Chip>}
         <Chip>{KIND_WORD[offer.kind]}</Chip>
         <Chip tone={QUALITY_TONE[offer.quality]}>{QUALITY_WORD[offer.quality]}</Chip>
       </div>

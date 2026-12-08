@@ -89,7 +89,7 @@ async function cheaper(arg: string, ctx: PluginContext): Promise<CommandReply> {
   return {
     text:
       depth === 'deep'
-        ? `Hunting hard for **${query}**. A deep hunt takes longer; the results come by message.`
+        ? `Hunting hard for **${query}**: everywhere, used, refurbished, open box and odd shops too. It takes a few minutes; the results come by message.`
         : `Hunting for **${query}**. The results come by message in a few minutes.`,
   }
 }

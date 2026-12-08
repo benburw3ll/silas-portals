@@ -265,6 +265,13 @@ function FindForm() {
           {run.isPending ? 'Asking…' : 'Find'}
         </Button>
       </div>
+      {/* What Search hard runs (#1431), only while it is on. */}
+      {deep && (
+        <p data-testid="search-hard" style={{ ...muted, margin: 0 }}>
+          Searches everywhere: bigger packs, used, refurbished and open box, outlets and small
+          shops. It takes a few minutes.
+        </p>
+      )}
       {problem !== null && (
         <p role="alert" style={{ ...plain, ...tone('warn') }}>
           {problem}

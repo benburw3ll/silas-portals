@@ -40,6 +40,7 @@ const offer = (id: string) => ({
   yearly: null,
   checkedAt: null,
   signedIn: false,
+  condition: 'refurbished',
 })
 
 const hunt = (id: string, query: string, status: string) => ({
@@ -63,7 +64,7 @@ const hunt = (id: string, query: string, status: string) => ({
   timing: null,
   cart: null,
   act: null,
-  checks: { coupons: true, pages: 0, amazon: 'none' },
+  checks: { coupons: true, pages: 0, leftOut: 0, amazon: 'none' },
   beatenBy: null,
 })
 
