@@ -158,7 +158,8 @@ export function serveUi(app: Hono, opts: UiOptions): void {
     const found = file === null ? null : await readUiFile(file)
     const nonce = c.req.header(NONCE_HEADER)
     // Signed answers go to the shell's windows only (core_api.rs, ui_file).
-    const signed = opts.key !== null && nonce !== undefined && NONCE.test(nonce)
+    const key = opts.key
+    const signed = key !== null && nonce !== undefined && NONCE.test(nonce)
     let status: 200 | 404 = 404
     let body: Uint8Array = new TextEncoder().encode('{"error":"not_found"}')
     let contentType = 'application/json'
@@ -183,7 +184,7 @@ export function serveUi(app: Hono, opts: UiOptions): void {
     // A HEAD answer has the GET answer's headers and no body; the proof covers what is sent.
     const sent = c.req.method === 'HEAD' ? new Uint8Array() : new Uint8Array(body)
     if (signed) {
-      headers[PROOF_HEADER] = uiProof(opts.key, {
+      headers[PROOF_HEADER] = uiProof(key, {
         nonce,
         path,
         status,
