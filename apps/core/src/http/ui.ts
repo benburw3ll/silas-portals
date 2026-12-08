@@ -45,6 +45,9 @@ const TYPES: Readonly<Record<string, string>> = {
   '.ttf': 'font/ttf',
 }
 
+/** Where Tauri's IPC fetches go on Windows (`convertFileSrc(cmd, 'ipc')`, no HTTPS scheme). */
+export const SHELL_IPC = 'http://ipc.localhost'
+
 /** Vite names these by their content, so they never change under the same name. */
 const IMMUTABLE = 'public, max-age=31536000, immutable'
 
@@ -54,9 +57,14 @@ const IMMUTABLE = 'public, max-age=31536000, immutable'
  * and talk to core at 127.0.0.1:<port>; a browser that loaded the page from core has core's.
  * A page's own <style> blocks are allowed by their hashes and nothing else inline is, as when the
  * shell embedded the UI and Tauri gave those blocks nonces.
+ * A page signed for the shell (`shell`) may also reach the shell's IPC (#1288): Tauri sends each
+ * call as a fetch to its own protocol, which on Windows, the shell's only platform, is
+ * http://ipc.localhost. Without it connect-src refuses the page's first call, Tauri logs the
+ * refusal and falls back to postMessage. A browser never gets it: no shell answers there.
  */
-export function cspFor(port: number, html = ''): string {
+export function cspFor(port: number, html = '', shell = false): string {
   const core = `127.0.0.1:${String(port)}`
+  const ipc = shell ? ` ${SHELL_IPC}` : ''
   // A browser hashes a block's text as parsed, and the HTML parser turns CRLF and lone CR into LF,
   // so a dist built with Windows line endings must be hashed the same way.
   const styles = [...html.matchAll(/<style(?:\s[^>]*)?>([\s\S]*?)<\/style>/gi)].map(
@@ -68,7 +76,7 @@ export function cspFor(port: number, html = ''): string {
   return [
     "default-src 'self'",
     "script-src 'self'",
-    `connect-src 'self' http://${core} ws://${core}`,
+    `connect-src 'self' http://${core} ws://${core}${ipc}`,
     // Object URLs are made by the page's own scripts from bytes it fetched under its token: a
     // glance slot's still and the doorbell portal's event clip (#464).
     "img-src 'self' data: blob:",
@@ -148,6 +156,9 @@ export function serveUi(app: Hono, opts: UiOptions): void {
     if (path === '/v1' || path.startsWith('/v1/')) return c.notFound()
     const file = uiFile(opts.dir, path)
     const found = file === null ? null : await readUiFile(file)
+    const nonce = c.req.header(NONCE_HEADER)
+    // Signed answers go to the shell's windows only (core_api.rs, ui_file).
+    const signed = opts.key !== null && nonce !== undefined && NONCE.test(nonce)
     let status: 200 | 404 = 404
     let body: Uint8Array = new TextEncoder().encode('{"error":"not_found"}')
     let contentType = 'application/json'
@@ -159,7 +170,7 @@ export function serveUi(app: Hono, opts: UiOptions): void {
       const ext = extname(file).toLowerCase()
       contentType = TYPES[ext] ?? 'application/octet-stream'
       if (path.startsWith('/assets/')) cacheControl = IMMUTABLE
-      if (ext === '.html') csp = cspFor(opts.port(), new TextDecoder().decode(found))
+      if (ext === '.html') csp = cspFor(opts.port(), new TextDecoder().decode(found), signed)
     }
     const headers: Record<string, string> = {
       'content-type': contentType,
@@ -171,8 +182,7 @@ export function serveUi(app: Hono, opts: UiOptions): void {
     if (csp !== '') headers['content-security-policy'] = csp
     // A HEAD answer has the GET answer's headers and no body; the proof covers what is sent.
     const sent = c.req.method === 'HEAD' ? new Uint8Array() : new Uint8Array(body)
-    const nonce = c.req.header(NONCE_HEADER)
-    if (opts.key !== null && nonce !== undefined && NONCE.test(nonce)) {
+    if (signed) {
       headers[PROOF_HEADER] = uiProof(opts.key, {
         nonce,
         path,
