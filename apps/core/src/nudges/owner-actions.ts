@@ -9,7 +9,9 @@
 // allow-listed portal's scope or the admin token, before reading the input, and audits every
 // call (plugins/host.ts); they are no tool and no automation's. Each acts on a running portal's
 // nudge with a lock step only, and writes one value of its master in one transaction. Logs hold
-// the nudge's name, never a room, a light or a time.
+// the nudge's name, never a room, a light or a time. Beside them one read, `nudges.list` (#740):
+// the lock rules' goals, times and next starts, which Red Light's own server code may call too
+// (PORTAL_CODE_READS); a read that succeeds is not audited.
 import {
   ActionError,
   defineAction,
@@ -20,6 +22,7 @@ import {
   type PluginDef,
 } from '@silas/sdk'
 import { z } from 'zod'
+import type { NudgeView } from '../http/routes/nudges.ts'
 import type { Logger } from '../log.ts'
 import { BackMinutes, LightId, MasterSettingError, type MasterStore } from '../masters/masters.ts'
 import type { ActionSource } from '../plugins/host.ts'
@@ -38,8 +41,34 @@ export const CLEAR_LIGHT = 'nudges.clearLight'
 export const SET_LIGHT = 'nudges.setLight'
 export const ALLOW_LOCK = 'nudges.allowLock'
 export const SET_BACK = 'nudges.setBack'
+export const LIST = 'nudges.list'
 
 const NudgeName = z.string().regex(QUALIFIED_NAME).max(MAX_NAME_LENGTH)
+
+/**
+ * One lock rule as `nudges.list` answers it (#740): its nudge, its goal's title, its time of day
+ * ("HH:MM", null with none set), its next start as an instant (null with no time or switched
+ * off) and whether it is on (the nudge and its lock). Nothing else: no text, no ladder, no ids.
+ */
+const LockRule = z.strictObject({
+  name: z.string(),
+  goal: z.string(),
+  time: z.string().nullable(),
+  nextStart: z.iso.datetime().nullable(),
+  on: z.boolean(),
+})
+
+const list = defineAction({
+  name: LIST,
+  label: 'List the lock rules',
+  description:
+    "The lock rules (a lock nudge that holds a light or a room): each one's nudge, goal, time, next start and switch, nothing else.",
+  input: z.strictObject({}),
+  output: z.object({ rules: z.array(LockRule) }),
+  mutates: false,
+  tool: false,
+  automatable: false,
+})
 
 const setTime = defineAction({
   name: SET_TIME,
@@ -124,6 +153,8 @@ export class NudgeOwnerActions implements ActionSource {
     lights: () => Promise<readonly { id: string; kind: string }[] | null>
     /** The settings' lock action and why it can't run now (null when it can). */
     lock: LockState
+    /** Every running portal's nudges with their next start, as GET /v1/nudges (`nudgeViews`). */
+    nudges: () => Promise<readonly NudgeView[]>
     log: Logger
   }) {
     const log = deps.log.child({ component: 'nudges' })
@@ -207,6 +238,18 @@ export class NudgeOwnerActions implements ActionSource {
         log.info({ nudge: found.nudge }, "a bulb's come-back time set")
         return { light, minutes }
       }),
+      // A read: no log line, since a glance view asks it every few seconds.
+      implement(list, async () => ({
+        rules: (await deps.nudges())
+          .filter((v) => v.lockStep && (v.lock.lights.length > 0 || v.lock.room !== null))
+          .map((v) => ({
+            name: v.name,
+            goal: v.title,
+            time: v.next?.time ?? null,
+            nextStart: v.nextStart,
+            on: v.on && v.lock.on,
+          })),
+      })),
     ]
   }
 

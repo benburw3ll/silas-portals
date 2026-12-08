@@ -8,6 +8,7 @@ import {
   defineMaster,
   definePlugin,
   implement,
+  ownerOf,
   SDK_API_VERSION,
   type PluginDef,
 } from '@silas/sdk'
@@ -19,11 +20,17 @@ import { openDatabase } from '../src/db/client.ts'
 import { migrate } from '../src/db/migrate.ts'
 import { CORE_MIGRATIONS } from '../src/db/sources.ts'
 import { EventBus } from '../src/events/bus.ts'
+import { nudgeViews } from '../src/http/routes/nudges.ts'
 import { MasterStore } from '../src/masters/masters.ts'
 import { NudgeOwnerActions } from '../src/nudges/owner-actions.ts'
 import type { AuditRow, CallAudit } from '../src/plugins/audit.ts'
 import { ownersDoorCaller, PluginHost, type Caller } from '../src/plugins/host.ts'
-import { PluginRegistry, PORTAL_CORE_ACTIONS, usesTargets } from '../src/plugins/registry.ts'
+import {
+  PluginRegistry,
+  PORTAL_CODE_READS,
+  PORTAL_CORE_ACTIONS,
+  usesTargets,
+} from '../src/plugins/registry.ts'
 import {
   fakeAi,
   MemoryLedger,
@@ -97,6 +104,11 @@ async function setup(
     ai: fakeAi({ ledger: new MemoryLedger() }).ai,
     profile: () => testProfile(),
     audit,
+    // As core wires it: core's action a portal names reads its `may` from that portal's master.
+    ownerMay: async (action, portal) => {
+      await masters.refresh()
+      return masters.values(portal ?? ownerOf(action)).may[action]
+    },
     extraActions: [
       new NudgeOwnerActions({
         plugins: () => registry.plugins,
@@ -104,6 +116,9 @@ async function setup(
         lights,
         // The lock's state as the test sets it; the write itself is the real one.
         lock: () => Promise.resolve({ action: 'zorblamp.lock', why: lock.why }),
+        // The same next start as GET /v1/nudges, in a UTC day.
+        nudges: () =>
+          nudgeViews({ db, plugins: () => registry.plugins, masters, timeZone: () => 'UTC' }),
         log: silentLogger(),
       }),
     ],
@@ -442,6 +457,86 @@ describe('nudges.setTime and nudges.switchOff in the host', () => {
   })
 })
 
+describe('nudges.list (#740)', () => {
+  it("answers Red Light's own code the lock rules only, five fields each, as a read", () =>
+    at('2026-11-19T08:00:00.000Z', async () => {
+      const t = await setup()
+      // A bulb's rule, a room's rule on the lock nudge its code starts (no time), and the plain
+      // nudge switched on: it has no lock step, so it is no rule.
+      const rule = { nudge: LOCK_NUDGE, time: '10:00', light: '11' }
+      expect(await t.host.call('nudges.setLight', rule, { caller: door })).toMatchObject({
+        ok: true,
+      })
+      await t.masters.update(goal, {
+        nudges: {
+          [CODE_NUDGE]: { on: true, lock: { on: true, room: '7' } },
+          [PLAIN_NUDGE]: { on: true },
+        },
+      })
+      const rows = t.rows.length
+      const code = t.host.context('red-light', new AbortController().signal)
+      expect(await code.call('nudges.list', {})).toEqual({
+        rules: [
+          {
+            name: LOCK_NUDGE,
+            goal: 'Example Goal',
+            time: '10:00',
+            nextStart: '2026-11-19T10:00:00.000Z',
+            on: true,
+          },
+          { name: CODE_NUDGE, goal: 'Example From Code', time: null, nextStart: null, on: true },
+        ],
+      })
+      // Its window reads it too; a read that succeeds leaves no audit row.
+      expect(await t.host.call('nudges.list', {}, { caller: door })).toMatchObject({ ok: true })
+      expect(t.rows).toHaveLength(rows)
+      // The owner's Never in Red Light's master stops it, and the refusal is audited.
+      await t.masters.update(scorePortal(), { may: { 'nudges.list': 'never' } })
+      await expect(code.call('nudges.list', {})).rejects.toThrow(/Never/)
+      expect(t.rows.slice(rows)).toMatchObject([
+        { action: 'nudges.list', callerKind: 'plugin', callerId: 'red-light' },
+      ])
+      t.db.close()
+    }))
+
+  it('is refused to any other portal and every other caller, before reading the input', async () => {
+    const t = await setup()
+    const callers: (Caller | undefined)[] = [
+      undefined,
+      { kind: 'plugin', id: 'zorbgoal' },
+      { kind: 'plugin', id: 'zorblamp' },
+      { kind: 'automation', id: 'zorbgoal.auto' },
+      { kind: 'nudge', id: LOCK_NUDGE },
+      { kind: 'assistant', id: 'loop' },
+      { kind: 'telegram', id: 'terminal' },
+      { kind: 'core', id: 'shell' },
+      // Red Light's id, but not a caller the door made.
+      { kind: 'http', id: 'red-light' },
+    ]
+    for (const caller of callers) {
+      let read = false
+      const input = {
+        get any() {
+          read = true
+          return 1
+        },
+      }
+      const outcome = await t.host.call(
+        'nudges.list',
+        input,
+        caller === undefined ? {} : { caller },
+      )
+      expect(outcome, `${caller?.kind ?? 'none'} ${caller?.id ?? ''}`).toMatchObject({
+        ok: false,
+        error: 'not_allowed',
+      })
+      expect(read).toBe(false)
+    }
+    expect(t.rows.map((r) => r.outcome)).toEqual(callers.map(() => 'not_allowed'))
+    t.db.close()
+  })
+})
+
 describe('the allow-list', () => {
   const portal = (id: string, uses: string[]): PluginDef =>
     definePlugin({
@@ -455,7 +550,10 @@ describe('the allow-list', () => {
       }),
     })
 
-  it('is these eleven pairs, and grows only with an ADR (ADR-0037, ADR-0068)', () => {
+  // Twelve since #740: `nudges.list`, a read for Red Light's due view (ADR-0037's note), the one
+  // pair its portal's own code may call too.
+  it('is these twelve pairs, and grows only with an ADR (ADR-0037, ADR-0068)', () => {
+    expect([...PORTAL_CODE_READS]).toEqual(['nudges.list'])
     expect([...PORTAL_CORE_ACTIONS].map(([n, p]) => [n, [...p]])).toEqual([
       ['nudges.setTime', ['red-light']],
       ['nudges.switchOff', ['red-light']],
@@ -463,6 +561,7 @@ describe('the allow-list', () => {
       ['nudges.setLight', ['red-light']],
       ['nudges.allowLock', ['red-light']],
       ['nudges.setBack', ['red-light']],
+      ['nudges.list', ['red-light']],
       ['automations.checkOwn', ['hue']],
       ['automations.saveOwn', ['hue']],
       ['automations.switchOwn', ['hue']],
@@ -476,6 +575,7 @@ describe('the allow-list', () => {
     expect(usesTargets([scorePortal()])).toEqual([])
     expect(() => new PluginRegistry([scorePortal(['nudges.setTimeX'])])).toThrow(/core's/)
     expect(() => new PluginRegistry([portal('zorbulon', ['nudges.setTime'])])).toThrow(/core's/)
+    expect(() => new PluginRegistry([portal('zorbulon', ['nudges.list'])])).toThrow(/core's/)
     expect(() => portal('zorbulon', ['nudges.*'])).toThrow(/exact/)
     expect(() => new PluginRegistry([portal('nudges', [])])).toThrow(/reserved/)
     expect(usesTargets([portal('zorbulon', ['nudges.setTime'])])).toHaveLength(1)

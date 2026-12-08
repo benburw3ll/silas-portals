@@ -22,6 +22,8 @@ export const manifest = defineManifest({
     'nudges.setLight',
     'nudges.allowLock',
     'nudges.setBack',
+    // A read its server makes for the due view's next deadline (#740).
+    'nudges.list',
   ],
   noNamedEvents:
     'It keeps the score of other portals’ nudges, so nothing happens in it that another portal would wait for.',

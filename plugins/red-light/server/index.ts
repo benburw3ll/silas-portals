@@ -55,6 +55,21 @@ const Ended = Nudge.extend({
   lockedSeconds: z.int().min(0).optional(),
 })
 const LockChanged = z.object({ roomId: EventId, locked: z.boolean(), at: z.iso.datetime() })
+/**
+ * Core's `nudges.list` (#740): the lock rules only, five fields each. A rule with no time set,
+ * or switched off, has no next start.
+ */
+const LockRules = z.object({
+  rules: z.array(
+    z.object({
+      name: z.string(),
+      goal: z.string(),
+      time: z.string().nullable(),
+      nextStart: z.iso.datetime().nullable(),
+      on: z.boolean(),
+    }),
+  ),
+})
 
 /** A fresh Red Light, with its own memory of which rooms are locked. */
 export function redLightPlugin() {
@@ -210,16 +225,38 @@ export function redLightPlugin() {
   }
 
   /**
+   * The nearest deadline among the lock rules that are on (#740), from core's `nudges.list`: the
+   * goal's name and its next start, which the strip counts down to (T-). Null with no such rule,
+   * or when core doesn't answer the action (an older core).
+   */
+  const nextDeadline = async (ctx: PluginContext) => {
+    let rules: z.infer<typeof LockRules>['rules']
+    try {
+      rules = (await ctx.call('nudges.list', {}, { output: LockRules })).rules
+    } catch {
+      return null
+    }
+    const now = ctx.now().getTime()
+    const armed = rules
+      .flatMap((r) => (r.on && r.nextStart !== null ? [{ goal: r.goal, at: r.nextStart }] : []))
+      .filter((r) => Date.parse(r.at) > now)
+      .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))[0]
+    return armed === undefined ? null : { title: armed.goal, at: armed.at, state: 'Armed' }
+  }
+
+  /**
    * The line: nothing until a lock nudge has counted once or a light is red, as it ships with
    * nothing on. The due view `next` (#701): while a light is red, what is red, since when (the
-   * strip counts T+ from it) and "Red"; nothing otherwise. A rule's next deadline isn't here: core
-   * gives a portal's server no read of its nudges' times.
+   * strip counts T+ from it) and "Red"; else the nearest armed rule's deadline (#740); nothing
+   * with neither.
    */
   const glance: GlanceHook = async (viewId, ctx) => {
     if (viewId !== 'line' && viewId !== 'next') return null
     const s = await scoreOf(ctx)
     if (viewId === 'next') {
-      return s.red === null ? null : { title: redTitle(), at: s.red.since, state: 'Red' }
+      return s.red === null
+        ? await nextDeadline(ctx)
+        : { title: redTitle(), at: s.red.since, state: 'Red' }
     }
     return s.anyRuns || s.red !== null || s.overdue.length > 0 ? scoreLine(s, ctx.now()) : null
   }

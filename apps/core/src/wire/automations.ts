@@ -11,6 +11,7 @@ import { AutomationOwnActions, lightRuleLocks } from '../automations/own-actions
 import { QuietCheck, QuietSwitch } from '../coach/quiet.ts'
 import type { CoreBase } from '../core.ts'
 import type { Delivery } from '../events/delivery.ts'
+import { nudgeViews } from '../http/routes/nudges.ts'
 import { NudgeEngine, nudgeAlerts } from '../nudges/engine.ts'
 import type { LockState } from '../nudges/light-rule.ts'
 import { NudgeOwnerActions } from '../nudges/owner-actions.ts'
@@ -143,6 +144,14 @@ export function wireAutomations(
     // The same read the approval makes.
     lights: lights.lights,
     lock,
+    // `nudges.list` (#740): the same next start as GET /v1/nudges.
+    nudges: () =>
+      nudgeViews({
+        db,
+        plugins: () => registry.plugins,
+        masters: { refresh: () => masters.refresh(), values: (id) => masters.values(id) },
+        timeZone,
+      }),
     log,
   })
   // The engine is made by `engines` below, after the host: read at call time.
