@@ -216,6 +216,43 @@ describe('ranking', () => {
     ])
   })
 
+  it('keeps a new find with unknown fees ahead of a used one that is not past its margin (#1431)', () => {
+    const offers = rankOffers(
+      'h7',
+      { price: usd(12000), store: null, size: null },
+      [
+        draft({ title: 'new', price: usd(10000), size: null }),
+        draft({ title: 'used', price: usd(9000), shipping: usd(0), size: null, condition: 'used' }),
+      ],
+      at,
+      newId,
+    )
+    // 90.00 is 10% under new: the unknown-fees guard must not put it first.
+    expect(offers.map((o) => o.title)).toEqual(['new', 'used'])
+    expect(bestOffer(offers)?.title).toBe('new')
+  })
+
+  it('ranks one product with no pack size and no price to beat by what it costs, the sure finds first (#1431)', () => {
+    const one = (title: string, minor: number, over: Partial<OfferDraft> = {}) =>
+      draft({ title, price: usd(minor), shipping: usd(0), size: null, ...over })
+    const rank = (used: number) =>
+      rankOffers(
+        'h8',
+        { price: null, store: null, size: null },
+        [
+          one('new', 20000, { confidence: 90 }),
+          one('used', used, { condition: 'used' }),
+          one('unsure bargain', 5000, { condition: 'used', confidence: 45 }),
+        ],
+        at,
+        newId,
+      ).map((o) => o.title)
+    // Far under new: the used find leads, and the one the hunt is not sure of never does.
+    expect(rank(11000)).toEqual(['used', 'new', 'unsure bargain'])
+    // 5% under new is not past the used margin: new leads.
+    expect(rank(19000)).toEqual(['new', 'used', 'unsure bargain'])
+  })
+
   it('passes over a second-hand find in bestOffer() when it saves less than its margin (#1431)', () => {
     const baseline: Baseline = { price: usd(1000), store: null, size: '24 oz' }
     const one = (minor: number, condition: Condition) =>

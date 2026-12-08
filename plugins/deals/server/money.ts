@@ -423,8 +423,10 @@ export const rankOffers = (
       if (o.savingsPct !== null) return o.savingsPct > 0 ? 0 : o.savingsPct < 0 ? 3 : 1
       return o.landed.currency === base.currency ? 1 : 2
     }
-    return knownFirst(
-      newFirst(
+    // The condition guard last: the unknown-fees guard may move a new find under a second-hand
+    // one, and a second-hand find never leads a new one it doesn't beat by its margin.
+    return newFirst(
+      knownFirst(
         offers.sort(
           (a, b) =>
             group(a) - group(b) ||
@@ -445,9 +447,10 @@ export const rankOffers = (
   }
   let lead: string | null = null
   for (const [k, n] of tally) if (lead === null || n > (tally.get(lead) ?? 0)) lead = k
-  const priced = (o: Offer): boolean => lead !== null && keyOf(o) === lead
-  return knownFirst(
-    newFirst(
+  if (lead === null) return newFirst(knownFirst(byPackPrice(offers)))
+  const priced = (o: Offer): boolean => keyOf(o) === lead
+  return newFirst(
+    knownFirst(
       offers.sort(
         (a, b) =>
           Number(priced(b)) - Number(priced(a)) ||
@@ -455,6 +458,37 @@ export const rankOffers = (
           byQuality(a, b),
       ),
     ),
+  )
+}
+
+/** From this confidence on, the hunt is sure enough of a find to lead with it. */
+const SURE_CONFIDENCE = 70
+
+/**
+ * The ranking when no offer has a size to compare by and there is no price to beat (#1431): one
+ * thing, not a pack, as most of what is bought second-hand is. The very product's offers (same,
+ * coupon) in the commonest currency go by what they cost, the ones the hunt is sure of first (its
+ * own page confirmed it, or it is at least 70% sure), so the cheapest sound find leads and never
+ * only the one the notes were surest of; the rest follow by quality.
+ */
+const byPackPrice = (offers: Offer[]): Offer[] => {
+  const tally = new Map<string, number>()
+  for (const o of offers) {
+    if (SAME_PRODUCT.has(o.kind))
+      tally.set(o.landed.currency, (tally.get(o.landed.currency) ?? 0) + 1)
+  }
+  let currency: string | null = null
+  for (const [c, n] of tally) if (currency === null || n > (tally.get(currency) ?? 0)) currency = c
+  const priced = (o: Offer): boolean => SAME_PRODUCT.has(o.kind) && o.landed.currency === currency
+  const sure = (o: Offer): boolean =>
+    o.checkedAt !== null || o.signedIn || o.confidence >= SURE_CONFIDENCE
+  return offers.sort(
+    (a, b) =>
+      Number(priced(b)) - Number(priced(a)) ||
+      (priced(a) && priced(b)
+        ? Number(sure(b)) - Number(sure(a)) || a.landed.minor - b.landed.minor
+        : 0) ||
+      byQuality(a, b),
   )
 }
 
