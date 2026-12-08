@@ -16,7 +16,12 @@ export const manifest = defineManifest({
     glance: [
       { id: 'today', label: 'Notes today', shape: 'line' },
       { id: 'picture', label: 'An invented picture', shape: 'still' },
-      { id: 'week', label: 'Notes this week', shape: 'graph' },
+      {
+        id: 'week',
+        label: 'Notes this week',
+        shape: 'graph',
+        empty: 'Add a note to start the week',
+      },
       { id: 'next', label: 'Next chore', shape: 'due' },
       { id: 'tally', label: 'Tally', shape: 'card' },
     ],

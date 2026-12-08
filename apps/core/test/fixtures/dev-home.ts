@@ -13,7 +13,7 @@ import { pino } from 'pino'
 import { history, state } from '../../../../plugins/meal/server/schema.ts'
 import { habits } from '../../../../plugins/quit-that/server/schema.ts'
 import { entries as weighIns } from '../../../../plugins/weight/server/schema.ts'
-import { DAYS, seedBrainHome, TOUCHED } from './brain-home.ts'
+import { DAYS, type SeedClock, seedBrainHome, TOUCHED } from './brain-home.ts'
 import type { Config } from '../../src/config.ts'
 import { openDatabase, type Db } from '../../src/db/client.ts'
 import { migrate } from '../../src/db/migrate.ts'
@@ -47,12 +47,17 @@ async function taken(db: Db): Promise<boolean> {
 export interface FixtureLoaded {
   /** The home's today, which the fixture's today became. */
   today: string
+  /** When it was written, in the hub's time zone: nothing of today's is later (#1400). */
+  clock: SeedClock
   /** The past days the daily summary was built for. */
   built: string[]
 }
 
 /** Loads the fixture into `config.home`, a dev home; see the top of this file for the rules. */
-export async function loadFixtureHome(config: Config): Promise<FixtureLoaded> {
+export async function loadFixtureHome(
+  config: Config,
+  now: Date = new Date(),
+): Promise<FixtureLoaded> {
   assertDevHome(config.home, config.localAppData)
   if (config.keyProvider !== 'file') {
     throw new CliError(
@@ -71,6 +76,7 @@ export async function loadFixtureHome(config: Config): Promise<FixtureLoaded> {
   await fileProvider(paths.devMasterKey).loadOrCreateKey()
   const db = openDatabase(paths.db)
   let today: string
+  let clock: SeedClock
   try {
     await migrate(db.sqlite, [CORE_MIGRATIONS])
     const on = await new PortalSwitches(db, PLUGINS, config.devPlugins).on()
@@ -89,11 +95,12 @@ export async function loadFixtureHome(config: Config): Promise<FixtureLoaded> {
       )
     }
     const profile = await ProfileStore.open(db, pino({ level: 'silent' }))
-    today = dayKey(new Date(), profile.timeZone())
-    await seedBrainHome(db.plugins, today)
+    clock = { now, timeZone: profile.timeZone() }
+    today = dayKey(now, clock.timeZone)
+    await seedBrainHome(db.plugins, today, clock)
   } finally {
     db.close()
   }
   const built = await backfillDaily(config, DAYS.length - 1)
-  return { today, built }
+  return { today, clock, built }
 }

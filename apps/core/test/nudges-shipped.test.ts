@@ -11,7 +11,7 @@ import { cue, lock, unlock, unlockAll } from '../../../plugins/hue/contract.ts'
 import { mealPlugin } from '../../../plugins/meal/server/index.ts'
 import { weightPlugin } from '../../../plugins/weight/server/index.ts'
 import { startCore } from '../src/core.ts'
-import { nudges } from '../src/db/schema/core.ts'
+import { nudgeOutcomes, nudges } from '../src/db/schema/core.ts'
 import {
   NudgeSettingsStore,
   releaseActionFits,
@@ -121,13 +121,16 @@ describe('the weigh-in nudge', () => {
 })
 
 describe('the meal reminder', () => {
+  /** The reminder's tracked outcome row for the day (#146): what the outcome stats count. */
+  const outcomeOf = async (t: { db: { orm: Awaited<ReturnType<typeof testApp>>['db']['orm'] } }) =>
+    (await t.db.orm.select().from(nudgeOutcomes).where(eq(nudgeOutcomes.name, 'meal.unticked')))[0]
   const FOODS = ['oats (80 g)', 'eggs (3)', 'rice (200 g)', 'chicken (150 g)']
-  const setup = async () => {
+  const setup = async (remindAt = '20:00') => {
     const meal = mealPlugin()
     const t = await testApp({ plugins: [examplePlugin, meal], nudges: true, now: () => clock })
     await t.telegramStore.update({ mode: 'on', chatId: 7 })
     await t.masters.update(meal, {
-      wants: { remindAt: '20:00' },
+      wants: { remindAt },
       nudges: { 'meal.unticked': { on: true } },
     })
     // A synthetic plan: four foods in two meals and a pin due every day.
@@ -180,6 +183,11 @@ describe('the meal reminder', () => {
     await vi.waitFor(async () => {
       expect(await row()).toMatchObject({ state: 'ended', outcome: 'acted', endedBy: 'event' })
     })
+    // Ending the complete day after leaves it acted (#1216).
+    at('20:20')
+    expect((await t.host.call('meal.end_day', {})).ok).toBe(true)
+    expect(await row()).toMatchObject({ state: 'ended', outcome: 'acted', endedBy: 'event' })
+    expect(await outcomeOf(t)).toMatchObject({ day: DAY, outcome: 'acted' })
   })
 
   it('is dodged on a complete day, and the repeat is skipped once the day was ended', async () => {
@@ -199,14 +207,33 @@ describe('the meal reminder', () => {
     expect(sent()).toHaveLength(1)
     at('20:30')
     expect((await t.host.call('meal.end_day', {})).ok).toBe(true)
+    // End day ends the open run at once (#1216): dismissed by its portal, never left to its
+    // window to count as ignored.
+    expect(await row()).toMatchObject({ state: 'ended', outcome: 'dismissed', endedBy: 'portal' })
+    expect(await outcomeOf(t)).toMatchObject({ day: DAY, outcome: 'dismissed' })
     at('21:30')
     await t.nudges?.tick()
     expect(sent()).toHaveLength(1)
-    expect(await row()).toMatchObject({ state: 'open', step: 2 })
     at('22:00')
     await t.nudges?.tick()
-    expect(await row()).toMatchObject({ state: 'ended', outcome: 'expired', endedBy: 'window' })
+    expect(await row()).toMatchObject({ state: 'ended', outcome: 'dismissed', endedBy: 'portal' })
+    expect(await outcomeOf(t)).toMatchObject({ outcome: 'dismissed' })
     expect(sent()).toHaveLength(1)
+  })
+
+  it('ends a run set before the day turns, keyed the calendar day after, when that day ends (#1216)', async () => {
+    const { t, check, row, sent } = await setup('00:30')
+    await check('oats')
+    const after = '2030-01-03'
+    clock = new Date(`${after}T00:30:00.000Z`)
+    await t.nudges?.tick()
+    // The meal day is still DAY until 04:00; the run is keyed by the calendar day it started on.
+    expect(await row()).toMatchObject({ day: after, state: 'open' })
+    expect(sent()).toHaveLength(1)
+    clock = new Date(`${after}T01:00:00.000Z`)
+    expect((await t.host.call('meal.end_day', {})).ok).toBe(true)
+    expect(await row()).toMatchObject({ state: 'ended', outcome: 'dismissed', endedBy: 'portal' })
+    expect(await outcomeOf(t)).toMatchObject({ outcome: 'dismissed' })
   })
 
   it('sends the message at its time, with no hour holding it', async () => {

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { refusalByRule } from './judge.ts'
-import { answeredSince, finalReply, toolCheck, type ScenarioResult } from './pass.ts'
+import { answeredSince, finalReply, shown, toolCheck, type ScenarioResult } from './pass.ts'
 import { flaky, passRates, renderReport } from './report.ts'
 import { FEATURES, pick, SCENARIOS, type Scenario } from './scenarios.ts'
 
@@ -91,6 +91,24 @@ describe('the reply as the owner saw it', () => {
     expect(finalReply(['◂ Working…', '◂ ✎ (edited) Logged 80.1 kg.', '◂ [1] Undo (u:1)'])).toBe(
       'Logged 80.1 kg.\n[1] Undo (u:1)',
     )
+  })
+})
+
+describe("a portal's state as the judge reads it", () => {
+  it("keeps a board's short summary ahead of its long list, inside the cut (#1400)", () => {
+    const tasks = Array.from({ length: 40 }, (_, k) => ({
+      id: `task-${String(k)}`,
+      title: 'An invented task',
+    }))
+    const text = shown({
+      day: '2030-03-15',
+      tasks,
+      today: { done: 2, focusMinutes: 15 },
+      running: null,
+    })
+    expect(text.endsWith('…')).toBe(true)
+    expect(text).toContain('"today":{"done":2,"focusMinutes":15}')
+    expect(text.indexOf('"tasks"')).toBeGreaterThan(text.indexOf('"today"'))
   })
 })
 

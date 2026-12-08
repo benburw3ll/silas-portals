@@ -185,6 +185,29 @@ describe('ctx.nudges.start', () => {
   })
 })
 
+describe('ctx.nudges.end', () => {
+  it('ends its own open run as dismissed, at once; no open run answers false', async () => {
+    const t = await setup()
+    const { nudges: own } = ctxOf(t)
+    expect(await own.start('zorbulon.stand', 'zorb-1')).toEqual({ started: true })
+    await tick(t)
+    expect(sent(t)).toHaveLength(1)
+    expect(await own.end('zorbulon.stand', 'zorb-2')).toBe(false)
+    expect(await own.end('zorbulon.stand', 'zorb-1')).toBe(true)
+    expect(await runs(t)).toMatchObject([
+      { key: 'zorb-1', state: 'ended', outcome: 'dismissed', endedBy: 'portal' },
+    ])
+    const [tracked] = await t.db.orm.select().from(nudgeOutcomes)
+    expect(tracked).toMatchObject({ name: 'zorbulon.stand', outcome: 'dismissed' })
+    expect(await own.end('zorbulon.stand', 'zorb-1')).toBe(false)
+  })
+
+  it("refuses another portal's nudge", async () => {
+    const t = await setup()
+    await expect(ctxOf(t).nudges.end('glim.blink', 'zorb-1')).rejects.toThrow(/its own nudges/)
+  })
+})
+
 describe("an automation's nudge action", () => {
   it('starts a switched-on nudge once a day, and fails the run for one that is off', async () => {
     const t = await setup({}, { automations: true })

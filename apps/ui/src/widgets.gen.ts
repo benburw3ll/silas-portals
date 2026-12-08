@@ -29,23 +29,29 @@ export const WIDGETS: Readonly<Record<string, () => Promise<WidgetModule>>> = {
 
 /** Each widget's orb glyph and glance views (#388), from its manifest's `scene` field. */
 export const SCENES: Readonly<
-  Record<string, { glyph: string; glance: readonly { id: string; label: string; shape: string }[] }>
+  Record<
+    string,
+    {
+      glyph: string
+      glance: readonly { id: string; label: string; shape: string; empty?: string }[]
+    }
+  >
 > = {
   'deals': {"glyph":"tag","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
   'echo': {"glyph":"speaker","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
-  'example': {"glyph":"generic","glance":[{"id":"today","label":"Notes today","shape":"line"},{"id":"picture","label":"An invented picture","shape":"still"},{"id":"week","label":"Notes this week","shape":"graph"},{"id":"next","label":"Next chore","shape":"due"},{"id":"tally","label":"Tally","shape":"card"}]},
+  'example': {"glyph":"generic","glance":[{"id":"today","label":"Notes today","shape":"line"},{"id":"picture","label":"An invented picture","shape":"still"},{"id":"week","label":"Notes this week","shape":"graph","empty":"Add a note to start the week"},{"id":"next","label":"Next chore","shape":"due"},{"id":"tally","label":"Tally","shape":"card"}]},
   'github': {"glyph":"branch","glance":[{"id":"pulls","label":"Pull requests","shape":"line"}]},
   'hue': {"glyph":"lamp","glance":[{"id":"line","label":"At a glance","shape":"line"},{"id":"rooms","label":"Room switches","shape":"card"}]},
-  'meal': {"glyph":"dish","glance":[{"id":"line","label":"At a glance","shape":"line"},{"id":"next","label":"Next check","shape":"due"},{"id":"fails","label":"Fail days","shape":"card"}]},
-  'people': {"glyph":"people","glance":[{"id":"line","label":"At a glance","shape":"line"},{"id":"next","label":"Next birthday","shape":"due"},{"id":"coming","label":"Coming up","shape":"card"}]},
+  'meal': {"glyph":"dish","glance":[{"id":"line","label":"At a glance","shape":"line"},{"id":"next","label":"Next check","shape":"due","empty":"Add your plan in Meal"},{"id":"fails","label":"Fail days","shape":"card"}]},
+  'people': {"glyph":"people","glance":[{"id":"line","label":"At a glance","shape":"line"},{"id":"next","label":"Next birthday","shape":"due","empty":"Add a birthday in People"},{"id":"coming","label":"Coming up","shape":"card"}]},
   'photos': {"glyph":"frame","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
   'physique': {"glyph":"figure","glance":[{"id":"line","label":"Body trend","shape":"line"}]},
   'presence': {"glyph":"house","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
   'quit-that': {"glyph":"chain","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
   'red-light': {"glyph":"bulb","glance":[{"id":"line","label":"Red lights","shape":"line"},{"id":"next","label":"Red since","shape":"due"}]},
   'ring': {"glyph":"door","glance":[{"id":"line","label":"At a glance","shape":"line"},{"id":"still","label":"Latest still","shape":"still"}]},
-  'todo': {"glyph":"hourglass","glance":[{"id":"card","label":"Overview","shape":"card"},{"id":"line","label":"At a glance","shape":"line"},{"id":"now","label":"Now","shape":"due"}]},
-  'weight': {"glyph":"scale","glance":[{"id":"line","label":"At a glance","shape":"line"},{"id":"trend","label":"30-day trend","shape":"graph"},{"id":"goal","label":"Weigh-in and goal","shape":"card"}]},
+  'todo': {"glyph":"hourglass","glance":[{"id":"card","label":"Overview","shape":"card"},{"id":"line","label":"At a glance","shape":"line","empty":"Add a task in To-do"},{"id":"now","label":"Now","shape":"due","empty":"Add a task in To-do"}]},
+  'weight': {"glyph":"scale","glance":[{"id":"line","label":"At a glance","shape":"line"},{"id":"trend","label":"30-day trend","shape":"graph","empty":"Log a weigh-in to start the trend"},{"id":"goal","label":"Weigh-in and goal","shape":"card"}]},
   'whoop': {"glyph":"band","glance":[{"id":"line","label":"At a glance","shape":"line"},{"id":"rings","label":"Sleep, recovery and strain","shape":"rings"}]},
 }
 

@@ -560,7 +560,7 @@ export const proposalEvents = sqliteTable(
  */
 export const NUDGE_STATES = ['open', 'ended'] as const
 export const NUDGE_OUTCOMES = ['acted', 'dismissed', 'expired', 'dodged'] as const
-export const NUDGE_ENDS = ['event', 'button', 'window', 'quiet', 'off'] as const
+export const NUDGE_ENDS = ['event', 'button', 'window', 'quiet', 'off', 'portal'] as const
 
 export const nudges = sqliteTable(
   'nudges',

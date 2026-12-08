@@ -33,11 +33,7 @@ const MOST_EMPTY = 1 / 3
  * Portals measured and reported but not held to the rule, each with why. An entry goes when the
  * reason does: the lead removes each one as its fix lands.
  */
-const SKIP: Readonly<Record<string, string>> = {
-  // Photos arrive only through a door (a Telegram photo), and no action makes one, so the dev
-  // home has none and the body shows its empty line: held once the fixtures can seed a photo.
-  photos: 'no photo can be seeded in the e2e home yet',
-}
+const SKIP: Readonly<Record<string, string>> = {}
 
 /**
  * Portals whose grown layout is held to the height as well: no more than a third of the room it

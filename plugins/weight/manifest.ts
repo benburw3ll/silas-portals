@@ -15,7 +15,12 @@ export const manifest = defineManifest({
   scene: {
     glyph: 'scale',
     glance: [
-      { id: 'trend', label: '30-day trend', shape: 'graph' },
+      {
+        id: 'trend',
+        label: '30-day trend',
+        shape: 'graph',
+        empty: 'Log a weigh-in to start the trend',
+      },
       { id: 'goal', label: 'Weigh-in and goal', shape: 'card' },
     ],
   },

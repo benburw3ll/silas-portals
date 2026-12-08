@@ -529,7 +529,9 @@ function RepoBoard(props: {
     issuesOver !== null && issuesOver.card === cardNo
       ? issuesOver.open
       : (issues?.issues.filter((i) => i.open) ?? [])
-  const closed = issues?.issues.filter((i) => !i.open) ?? []
+  const closed = issues?.issues.filter((i) => !i.open && i.dropped !== true) ?? []
+  // Closed as not planned (#1317): listed apart, after the closed ones.
+  const droppedIssues = issues?.issues.filter((i) => i.dropped === true) ?? []
   // The keys on the issues with none picked yet (Enter): the first one, once they are read.
   const issueNo = !panel
     ? null
@@ -943,6 +945,7 @@ function RepoBoard(props: {
               colour={laneColour(board.lanes, groupOf(groups, card.number)?.lane ?? null)}
               open={open}
               closed={closed}
+              dropped={droppedIssues}
               more={(issues?.openIssues ?? 0) - (issues?.issues.filter((i) => i.open).length ?? 0)}
               closedIssues={issues?.closedIssues ?? 0}
               pending={issuesQ.isPending}
@@ -1734,6 +1737,8 @@ function Panel(props: {
   colour: string
   open: readonly BoardIssue[]
   closed: readonly BoardIssue[]
+  /** Its issues closed as not planned (#1317): counted nowhere, folded apart under Dropped. */
+  dropped: readonly BoardIssue[]
   /** Open issues past the ones listed (the read gives at most 50). */
   more: number
   closedIssues: number
@@ -1764,6 +1769,7 @@ function Panel(props: {
 }) {
   const { repo, card, group, open, now, formats } = props
   const [closedOpen, setClosedOpen] = useState(false)
+  const [droppedOpen, setDroppedOpen] = useState(false)
   const ref = useRef<HTMLElement>(null)
   useSlideIn(ref)
   const summaries = useSummaries(repo, card.number, props.pending ? [] : open)
@@ -1974,6 +1980,34 @@ function Panel(props: {
               {closedOpen && (
                 <ul style={list} aria-label="Closed issues">
                   {props.closed.map((i, at) => (
+                    <ClosedRow
+                      key={i.number}
+                      issue={i}
+                      repo={repo}
+                      first={at === 0}
+                      now={now}
+                      formats={formats}
+                    />
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+          {props.dropped.length > 0 && (
+            <div data-dropped="">
+              <Button
+                style={quiet}
+                aria-expanded={droppedOpen}
+                onClick={() => {
+                  setDroppedOpen(!droppedOpen)
+                }}
+              >
+                <span aria-hidden>{droppedOpen ? '▾' : '▸'}</span> Dropped{' '}
+                <Num>{props.dropped.length}</Num>
+              </Button>
+              {droppedOpen && (
+                <ul style={{ ...list, opacity: 0.6 }} aria-label="Dropped issues">
+                  {props.dropped.map((i, at) => (
                     <ClosedRow
                       key={i.number}
                       issue={i}

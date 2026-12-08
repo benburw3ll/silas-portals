@@ -1,0 +1,1 @@
+ALTER TABLE `github_board_issues` ADD `dropped` integer DEFAULT false NOT NULL;

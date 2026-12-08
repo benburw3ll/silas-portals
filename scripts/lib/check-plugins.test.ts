@@ -533,6 +533,14 @@ describe('scenePresenceProblems', () => {
     expect(scenePresenceProblems(def({ glyph: 'door' }, hook))).toEqual([
       expect.stringMatching(/has a `glance` hook, but .* declares no view/),
     ])
+    // A view's own empty line is one line of up to 80 characters (#838).
+    const empty = (line: unknown) => [{ id: 'week', label: 'Week', shape: 'graph', empty: line }]
+    expect(
+      scenePresenceProblems(def({ glyph: 'door', glance: empty('Log a zorb') }, hook)),
+    ).toEqual([])
+    expect(
+      scenePresenceProblems(def({ glyph: 'door', glance: empty('Two\nlines') }, hook)),
+    ).toEqual([expect.stringMatching(/view "week" has an empty line that isn't one line/)])
   })
 })
 

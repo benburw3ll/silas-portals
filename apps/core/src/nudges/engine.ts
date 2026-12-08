@@ -48,7 +48,7 @@ import { NudgeTracking, type Tx } from './tracking.ts'
 type Row = typeof nudges.$inferSelect
 type Outcome = 'acted' | 'dismissed' | 'expired'
 // `quiet` stays in the columns' lists for rows from before ADR-0066; nothing writes it now.
-type EndedBy = 'event' | 'button' | 'window' | 'off'
+type EndedBy = 'event' | 'button' | 'window' | 'off' | 'portal'
 type Hold = 'budget'
 
 /** Ended rows are kept this long, then pruned (tracking, #146, keeps its own). */
@@ -377,6 +377,30 @@ export class NudgeEngine {
     const result = answer.started ? (answer.held ?? 'started') : answer.reason
     this.#log.info({ nudge: name, ...who, keyLength: key.length, result }, 'nudge start asked')
     return answer
+  }
+
+  /**
+   * A portal ends the open run of one of its own nudges with this key (#1216): `dismissed`, by
+   * `portal`, so a day the owner closed is neither acted nor ignored. False when no run with the
+   * key is open. Another portal's nudge throws, as a start's does.
+   */
+  async endRun(name: string, key: string, portal: string): Promise<boolean> {
+    const d = this.#declared().get(name)
+    if (d === undefined) return false
+    const owner = d.plugin.manifest.id
+    if (portal !== owner) {
+      this.#log.warn({ portal, owner }, "a portal tried to end another portal's nudge")
+      throw new Error(`"${portal}" can't end "${name}": it is the "${owner}" portal's nudge.`)
+    }
+    const open = await this.#db.orm
+      .select()
+      .from(nudges)
+      .where(and(eq(nudges.name, name), eq(nudges.key, key), eq(nudges.state, 'open')))
+    let ended = false
+    for (const row of open)
+      ended = (await this.#end(row, 'dismissed', 'portal', this.#now())) || ended
+    this.#log.info({ nudge: name, portal, keyLength: key.length, ended }, 'nudge end asked')
+    return ended
   }
 
   /** What a start answers for a key that has a run: one open on any day, or one ended today. */

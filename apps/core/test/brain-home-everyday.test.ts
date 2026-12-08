@@ -2,9 +2,14 @@
 // portal's own actions, so a row in the wrong shape fails here and not in a paid eval run. The
 // proof of the brain (brain-proof.test.ts) never seeds these.
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { entries as habitLog } from '../../../plugins/quit-that/server/schema.ts'
+import { tasks } from '../../../plugins/todo/server/schema.ts'
+import { entries as weighIns } from '../../../plugins/weight/server/schema.ts'
 import { PLUGINS } from '../src/plugins/plugins.gen.ts'
+import { dayKey } from '../src/time.ts'
 import {
   CHECKIN,
+  DAYS,
   DEALS,
   EVERYDAY_PORTALS,
   LIGHT_RULE,
@@ -12,6 +17,7 @@ import {
   NOW,
   OUTSIDE_TEXT,
   PEOPLE,
+  type SeedClock,
   seedBrainHome,
   seedEverydayPortals,
   TODAY,
@@ -115,5 +121,89 @@ describe("the fixture home's everyday portals (#1149)", () => {
       outcome: 'failed',
       redSeconds: LIGHT_RULE.redMinutes * 60,
     })
+  })
+})
+
+describe('the fixture seeded at a time of the hub’s day (#1400)', () => {
+  // A hub behind UTC, so at 01:00 there the fixture's UTC hours of today are all still ahead.
+  const zone = 'America/Chicago'
+  const clockAt = (iso: string): SeedClock => ({ now: new Date(iso), timeZone: zone })
+  // 00:05, 01:00 and 15:00 on TODAY, hub time (CDT, UTC-5).
+  const MIDNIGHT = clockAt(`${TODAY}T05:05:00.000Z`)
+  const NIGHT = clockAt(`${TODAY}T06:00:00.000Z`)
+  const AFTERNOON = clockAt(`${TODAY}T20:00:00.000Z`)
+  const fixtureToday = DAYS.find((d) => d.day === TODAY)
+
+  /** What habit-week and habit-undo grade against, read as a pass at `clock` would. */
+  const seededAt = async (clock: SeedClock) => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(clock.now)
+    const t = await testApp({ plugins: PLUGINS.filter((p) => IDS.has(p.manifest.id)) })
+    await t.profile.update({ timeZone: zone })
+    await seedBrainHome(t.db.plugins, TODAY, clock)
+    await seedEverydayPortals(t.db.plugins, TODAY, clock)
+    const read = async <T>(action: string, input: unknown = {}): Promise<T> => {
+      const out = await t.host.call(action, input)
+      if (!out.ok) throw new Error(`${action}: ${out.error}`)
+      return out.output as T
+    }
+    const history = await read<{
+      habits: {
+        had: number
+        waited: number
+        days: { day: string; had: number; waited: number }[]
+      }[]
+    }>('quit-that.history', { from: '2030-03-09', to: TODAY })
+    const dashboard = await read<{
+      habits: { status: { count: number; waited: number }; last14: number[] }[]
+    }>('quit-that.dashboard')
+    const stamps = [
+      ...(await t.db.plugins.select({ at: habitLog.at }).from(habitLog)),
+      ...(await t.db.plugins.select({ at: weighIns.loggedAt }).from(weighIns)),
+      ...(await t.db.plugins.select({ at: tasks.doneAt }).from(tasks)),
+    ].flatMap((r) => (r.at === null ? [] : [r.at]))
+    // Today's rows whose time stamp is not on the hub's today.
+    const offDay = [
+      ...(await t.db.plugins.select({ day: habitLog.day, at: habitLog.at }).from(habitLog)),
+      ...(await t.db.plugins.select({ day: weighIns.day, at: weighIns.loggedAt }).from(weighIns)),
+    ].filter((r) => r.day === TODAY && (r.at === null || dayKey(new Date(r.at), zone) !== TODAY))
+    const wall = await t.db.plugins
+      .select({ day: weighIns.day, text: weighIns.loggedAtText })
+      .from(weighIns)
+    vi.useRealTimers()
+    const habit = history.habits[0]
+    const board = dashboard.habits[0]
+    return {
+      ahead: stamps.filter((s) => Date.parse(s) > clock.now.getTime()),
+      offDay: [...offDay, ...wall.filter((w) => w.day === TODAY && !w.text.startsWith(TODAY))],
+      week: { had: habit?.had, waited: habit?.waited },
+      today: habit?.days.find((d) => d.day === TODAY),
+      dashboard: {
+        had: board?.status.count,
+        waited: board?.status.waited,
+        last: board?.last14.at(-1),
+      },
+    }
+  }
+
+  it('holds nothing later than the pass or off its day, and counts today the same at 00:05, 01:00 and 15:00', async () => {
+    const midnight = await seededAt(MIDNIGHT)
+    const night = await seededAt(NIGHT)
+    const afternoon = await seededAt(AFTERNOON)
+    for (const seen of [midnight, night, afternoon]) {
+      expect(seen.ahead).toEqual([])
+      // A moved stamp stays on the hub's today, even five minutes after its midnight.
+      expect(seen.offDay).toEqual([])
+      // The history and the dashboard agree on today, and both are the fixture's today.
+      expect(seen.today).toMatchObject({ had: fixtureToday?.had, waited: fixtureToday?.waited })
+      expect(seen.dashboard).toEqual({
+        had: fixtureToday?.had,
+        waited: fixtureToday?.waited,
+        last: fixtureToday?.had,
+      })
+    }
+    expect(night.week).toEqual(afternoon.week)
+    expect(night.today).toEqual(afternoon.today)
+    expect(midnight.today).toEqual(afternoon.today)
   })
 })

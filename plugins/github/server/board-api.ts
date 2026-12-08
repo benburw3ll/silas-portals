@@ -325,6 +325,11 @@ export const StoredSubIssue = z.object({
   bug: z.boolean(),
   /** GitHub's own stamp of its last change. */
   updatedAt: z.string(),
+  /**
+   * Closed as not planned (#1317): left out of its card's counts and listed apart. Required, so a
+   * body cached before it is asked for again in full.
+   */
+  dropped: z.boolean(),
 })
 export type StoredSubIssue = z.infer<typeof StoredSubIssue>
 /** A label as GitHub lists it on an issue: an object with its name, or the bare name. */
@@ -353,19 +358,21 @@ const storedSubIssue = (i: RawSubIssueFields): StoredSubIssue => ({
     (l) => (typeof l === 'string' ? l : (l.name ?? '')).toLowerCase() === BUG,
   ),
   updatedAt: iso(i.updated_at ?? i.created_at),
+  dropped: dropped(i),
 })
 
 /** The path of a card's sub-issues: the cache key the board read keeps for each card it read. */
 export const subIssuesPath = (repo: string, card: number): string =>
   `/repos/${repoPath(repo)}/issues/${n(card)}/sub_issues?per_page=100`
 
-/** A card's issues in the card's order (one page of 100), those closed as not planned left out. */
+/**
+ * A card's issues in the card's order (one page of 100), those closed as not planned marked
+ * `dropped` (#1317): a delete takes one off its card; one closed so on github.com stays under it.
+ */
 export async function subIssuesOf(client: GitHubClient, repo: string, card: number) {
   return await client.read(
     subIssuesPath(repo, card),
-    z
-      .array(RawSubIssueFields)
-      .transform((list) => list.filter((i) => !dropped(i)).map(storedSubIssue)),
+    z.array(RawSubIssueFields).transform((list) => list.map(storedSubIssue)),
     z.array(StoredSubIssue),
   )
 }

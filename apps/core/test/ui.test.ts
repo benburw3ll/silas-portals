@@ -50,6 +50,25 @@ describe('core serves the UI', () => {
     expect(await res.text()).toContain('<title>hub</title>')
   })
 
+  it('lets a page signed for the shell reach its IPC, and nothing else more (#1288)', async () => {
+    const shell = await get('/hub.html', { [NONCE_HEADER]: 'n'.repeat(32) })
+    const policy = shell.headers.get('content-security-policy') ?? ''
+    const browser = cspFor(PORT)
+    const connect = (p: string) => p.split('; ').find((d) => d.startsWith('connect-src')) ?? ''
+    // Tauri's IPC on Windows is a fetch to http://ipc.localhost/<cmd>, refused by connect-src.
+    expect(connect(policy)).toBe(
+      `connect-src 'self' http://127.0.0.1:${String(PORT)} ws://127.0.0.1:${String(PORT)} http://ipc.localhost`,
+    )
+    // Every other directive is the browser's, word for word; no wildcard and no unsafe-*.
+    expect(policy.split('; ').filter((d) => !d.startsWith('connect-src'))).toEqual(
+      browser.split('; ').filter((d) => !d.startsWith('connect-src')),
+    )
+    expect(policy).not.toMatch(/\*|unsafe-|\bipc:/)
+    // A page without the shell's nonce is for a browser, where no shell answers.
+    expect((await get('/hub.html')).headers.get('content-security-policy')).toBe(browser)
+    expect(browser).not.toContain('ipc.localhost')
+  })
+
   it('allows a page’s own style blocks by their hashes, and nothing else inline', () => {
     const css = 'body{margin:0}'
     const hash = createHash('sha256').update(css).digest('base64')
@@ -116,7 +135,7 @@ describe('core serves the UI', () => {
       '200',
       'text/html; charset=utf-8',
       'no-cache',
-      cspFor(PORT),
+      cspFor(PORT, '', true),
       '',
     ].join('\n')
     const expected = createHmac('sha256', KEY).update(head).update(body).digest('hex')

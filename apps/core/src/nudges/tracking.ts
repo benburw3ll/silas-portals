@@ -191,7 +191,7 @@ export class NudgeTracking {
     tx: Tx,
     run: number,
     outcome: 'acted' | 'dismissed' | 'expired',
-    by: 'event' | 'button' | 'window' | 'quiet' | 'off',
+    by: 'event' | 'button' | 'window' | 'quiet' | 'off' | 'portal',
     at: Date,
   ): Recorded | null {
     const [row] = tx.select().from(nudgeOutcomes).where(eq(nudgeOutcomes.run, run)).all()

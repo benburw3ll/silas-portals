@@ -29,7 +29,7 @@ export const manifest = defineManifest({
     glyph: 'people',
     glance: [
       { id: 'line', label: 'At a glance', shape: 'line' },
-      { id: 'next', label: 'Next birthday', shape: 'due' },
+      { id: 'next', label: 'Next birthday', shape: 'due', empty: 'Add a birthday in People' },
       { id: 'coming', label: 'Coming up', shape: 'card' },
     ],
   },
