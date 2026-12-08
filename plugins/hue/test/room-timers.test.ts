@@ -100,6 +100,21 @@ describe("a room's own timer (#1240)", () => {
     expect(s.autoOffs()).toHaveLength(1)
   })
 
+  it('counts a timer set on a room long on from when it was set, warning first', async () => {
+    const s = setup()
+    s.on('53')
+    await s.poll(at(0))
+    await s.run('hue.setRoomTimer', { room: '8', offAfterMinutes: 60, warnMinutes: 10 }, at(120))
+    await s.poll(at(121))
+    expect(s.isOn('53')).toBe(true)
+    expect(s.autoOffs()).toEqual([])
+    await s.poll(at(170))
+    expect(s.autoOffs().map((r) => r.text)).toEqual(['💡 **Room B** turns off in 10 min.'])
+    expect(s.isOn('53')).toBe(true)
+    await s.poll(at(180))
+    expect(s.isOn('53')).toBe(false)
+  })
+
   it('Keep stops the off and warnings until the room is seen off; the next time on starts afresh', async () => {
     const s = setup()
     await s.run('hue.setRoomTimer', { room: '7', offAfterMinutes: 60, warnMinutes: 10 })

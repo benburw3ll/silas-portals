@@ -299,6 +299,7 @@ export function RuleChips(props: { target: RuleTarget; room?: Room; light?: Ligh
           target={target}
           name={name}
           isRoom={room?.type === 'Room'}
+          timer={timer}
           rule={builder.rule}
           onClose={() => {
             setBuilding(null)

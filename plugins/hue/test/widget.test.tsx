@@ -464,6 +464,8 @@ describe('the Lights widget', () => {
     fireEvent.change(within(den).getByRole('combobox', { name: 'Den warning' }), {
       target: { value: '5' },
     })
+    // A new length keeps the warning the room has.
+    fireEvent.change(after, { target: { value: '90' } })
     fireEvent.change(after, { target: { value: '' } })
     const studio = screen.getByRole('region', { name: 'Studio' })
     fireEvent.click(within(studio).getByRole('button', { name: 'Studio' }))
@@ -476,6 +478,7 @@ describe('the Lights widget', () => {
       expect(mock.calls.filter((c) => c.action === 'hue.setRoomTimer').map((c) => c.input)).toEqual(
         [
           { room: '1', offAfterMinutes: 60, warnMinutes: 5 },
+          { room: '1', offAfterMinutes: 90, warnMinutes: 10 },
           { room: '1', offAfterMinutes: null },
           { room: '2', offAfterMinutes: 30 },
         ],

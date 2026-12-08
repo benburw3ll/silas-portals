@@ -38,6 +38,7 @@ import {
 } from './rule-spec.ts'
 import { muted, plain, rgb, useFocusRing, warn } from './shared.tsx'
 import { useThemes } from './themes.tsx'
+import { keptWarning } from './timer.tsx'
 
 /** An event a rule's When may name, as core's automations.eventsFor lists it. */
 export const RuleEvent = z.object({
@@ -154,6 +155,8 @@ export function RuleBuilder(props: {
   name: string
   /** A Room (not a zone): its own timer is a starting point. */
   isRoom: boolean
+  /** The room's own timer, if it has one: a new length keeps its warning as the owner set it. */
+  timer?: { warnMinutes: number } | null | undefined
   rule: BuilderRule | null
   onClose: () => void
   onSaved: () => void
@@ -253,7 +256,11 @@ export function RuleBuilder(props: {
     setError(null)
     if (parts.act.kind === 'timer') {
       timer.mutate(
-        { room: target.id, offAfterMinutes: parts.act.minutes },
+        {
+          room: target.id,
+          offAfterMinutes: parts.act.minutes,
+          ...keptWarning(props.timer, parts.act.minutes),
+        },
         {
           onSuccess: () => {
             props.onSaved()

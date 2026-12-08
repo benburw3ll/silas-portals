@@ -46,6 +46,13 @@ export function createRoomTimers(deps: TimerDeps) {
     new Map((await ctx.db.select().from(roomTimers)).map((t) => [t.room, t]))
 
   /**
+   * When a room turns off: its timer counts from when it came on, or from when the timer was set
+   * or changed if that is later, so a timer set on a room that has long been on still warns first.
+   */
+  const offAtOf = (row: { since: string }, t: { offAfterMinutes: number; updatedAt: string }) =>
+    Math.max(Date.parse(row.since), Date.parse(t.updatedAt)) + t.offAfterMinutes * 60_000
+
+  /**
    * Turns a room off, as hue.onTooLong's Turn off does, deletes its on-since row and says so.
    * Answers false when the bridge refused or didn't answer: the row stays for the next poll.
    */
@@ -96,7 +103,7 @@ export function createRoomTimers(deps: TimerDeps) {
         if (t === undefined || g?.type !== 'Room' || row.keptAt !== null) continue
         // A room under a lock (#489) is meant to stay on: never turned off by its timer.
         if (locked(row.room, g.lights)) continue
-        const offAt = Date.parse(row.since) + t.offAfterMinutes * 60_000
+        const offAt = offAtOf(row, t)
         if (now >= offAt) {
           if (await turnOff(ctx, bridge, row)) {
             await ctx.alerts.resolve(alert(), row.room)
@@ -208,10 +215,7 @@ export function createRoomTimers(deps: TimerDeps) {
           if (t === undefined || r.type !== 'Room') return r
           const row = r.anyOn ? rows.get(r.id) : undefined
           const kept = row?.keptAt !== null && row?.keptAt !== undefined
-          const offAt =
-            row === undefined || kept
-              ? null
-              : new Date(Date.parse(row.since) + t.offAfterMinutes * 60_000).toISOString()
+          const offAt = row === undefined || kept ? null : new Date(offAtOf(row, t)).toISOString()
           return {
             ...r,
             timer: { offAfterMinutes: t.offAfterMinutes, warnMinutes: t.warnMinutes, offAt, kept },

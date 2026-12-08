@@ -34,6 +34,19 @@ const select: CSSProperties = {
 }
 
 /** The end of a timed room's state line: " · off in 12m", " · kept on", or nothing. */
+/**
+ * The warning to send with a new length, so changing the length never brings back a warning the
+ * owner turned off: "No warning" stays off, a warning that still fits stays, and one that no
+ * longer fits is left for the action to pick.
+ */
+export function keptWarning(
+  t: { warnMinutes: number } | null | undefined,
+  minutes: number,
+): { warnMinutes?: number } {
+  if (t === null || t === undefined) return {}
+  return t.warnMinutes === 0 || t.warnMinutes < minutes ? { warnMinutes: t.warnMinutes } : {}
+}
+
 export function timerNote(r: Room, now: Date): ReactNode {
   if (r.timer === null || !r.anyOn) return null
   if (r.timer.kept) return ' · kept on'
@@ -75,7 +88,7 @@ export function RoomTimerControl({ room }: { room: Room }) {
             save.mutate(
               v === ''
                 ? { room: room.id, offAfterMinutes: null }
-                : { room: room.id, offAfterMinutes: Number(v) },
+                : { room: room.id, offAfterMinutes: Number(v), ...keptWarning(t, Number(v)) },
             )
           }}
           style={select}
