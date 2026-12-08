@@ -20,6 +20,7 @@ import {
   type DashboardProduct,
 } from '../contract.ts'
 import Widget from '../ui/index.tsx'
+import { openRow } from './open-row.ts'
 
 let client: CoreClient | undefined
 afterEach(() => {
@@ -229,7 +230,7 @@ const callsOf = (mock: MockCore, action: string) =>
 
 /** Opens Habit A's check-in. */
 async function checkInPanel() {
-  await userEvent.click(await screen.findByRole('button', { name: /^Habit A: / }))
+  await openRow('Habit A')
   await userEvent.click(screen.getByRole('button', { name: 'I want one' }))
   const panel = await screen.findByRole('region', { name: 'Check-in for Habit A' })
   await within(panel).findByText(/^Tracking only:/)
@@ -335,10 +336,9 @@ describe('the check-in of a habit with products', () => {
 describe('what waits on the card', () => {
   it('shows a figure found with its source, "1 to confirm" on the row, and ✅ answers once', async () => {
     const mock = show(PRODUCTS, [waiting(1, 'Product E')])
-    const rowButton = await screen.findByRole('button', { name: /^Habit A: / })
+    const rowButton = await openRow('Habit A')
     expect(rowButton.getAttribute('aria-label')).toMatch(/· 1 to confirm$/)
     expect(within(rowButton).getByText('1 to confirm').dataset.tone).toBe('warn')
-    await userEvent.click(rowButton)
     const block = screen.getByRole('group', { name: 'Waiting: Product E' })
     expect(within(block).getByText(/^Product E 16 oz, at .+: 150 mg$/)).toBeTruthy()
     expect(within(block).getByRole('link', { name: 'source ↗' }).getAttribute('href')).toBe(
@@ -356,7 +356,8 @@ describe('what waits on the card', () => {
       waiting(3, 'Product F', { status: 'failed', dose: null, source: null, reason: 'not_found' }),
       waiting(4, 'Product H', { status: 'running', dose: null, source: null }),
     ])
-    await userEvent.click(await screen.findByRole('button', { name: /^Habit A: .*2 to confirm$/ }))
+    const row = await openRow('Habit A')
+    expect(row.getAttribute('aria-label')).toMatch(/2 to confirm$/)
     expect(screen.getByText('Looking up Product H…')).toBeTruthy()
     const g = screen.getByRole('group', { name: 'Waiting: Product G' })
     await userEvent.click(within(g).getByRole('button', { name: '✏ Change' }))
@@ -382,7 +383,7 @@ describe('what waits on the card', () => {
       waiting(2, 'Product G', { dose: 90 }),
       waiting(3, 'Product F', { status: 'failed', dose: null, source: null, reason: 'bad_reply' }),
     ])
-    await userEvent.click(await screen.findByRole('button', { name: /^Habit A: / }))
+    await openRow('Habit A')
     expect(screen.getByText('The lookup for Product F stopped.')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Look again' }))
     await vi.waitFor(() => {

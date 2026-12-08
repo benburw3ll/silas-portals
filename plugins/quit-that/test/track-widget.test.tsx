@@ -11,6 +11,7 @@ import type { z } from 'zod'
 import { checkIn, dashboard, history, updateHabit, type Habit, type Status } from '../contract.ts'
 import { addDays } from '../server/days.ts'
 import Widget from '../ui/index.tsx'
+import { openRow } from './open-row.ts'
 
 let client: CoreClient | undefined
 afterEach(() => {
@@ -185,7 +186,7 @@ describe('a habit tracked only', () => {
       freshAi: false,
     }))
     show(habits, mock)
-    await userEvent.click(await screen.findByRole('button', { name: /^Habit A: / }))
+    await openRow('Habit A')
     const card = screen.getByRole('region', { name: 'Habit A' })
     expect(within(card).getByText('Today')).toBeTruthy()
     expect(within(card).getByText('415')).toBeTruthy()
@@ -210,7 +211,7 @@ describe('a habit tracked only', () => {
       [entry(habit('aaaa0001', 'Habit A', { plan }), status('aaaa0001', 'Habit A'))],
       new MockCore().handle(updateHabit, () => habit('aaaa0001', 'Habit A')),
     )
-    await userEvent.click(await screen.findByRole('button', { name: /^Habit A: / }))
+    await openRow('Habit A')
     await userEvent.click(screen.getByRole('button', { name: 'Settings for Habit A' }))
     expect(screen.getByLabelText('Step size')).toBeTruthy()
     await userEvent.click(screen.getByLabelText('Just track it: no limit and no plan'))
@@ -244,7 +245,7 @@ describe('a habit tracked only', () => {
       ],
       new MockCore().handle(updateHabit, () => habit('aaaa0001', 'Habit A')),
     )
-    await userEvent.click(await screen.findByRole('button', { name: /^Habit A: / }))
+    await openRow('Habit A')
     await userEvent.click(screen.getByRole('button', { name: 'Settings for Habit A' }))
     expect(screen.getByLabelText<HTMLInputElement>('Half-life in hours').value).toBe('5')
     await userEvent.click(screen.getByLabelText('Just track it: no limit and no plan'))

@@ -96,12 +96,12 @@ describe('the compare chart and the streak chip (#1278)', () => {
   it('draws no chip at 0 days, and says what the chip counts when there is a streak', async () => {
     show(<Widget />, [0, 0])
     await screen.findByText('Habit A · Habit B')
-    expect(screen.queryByText('0 days')).toBeNull()
+    expect(screen.queryByText(/days? on track/)).toBeNull()
     cleanup()
     client?.close()
 
     show(<Widget />, [1, 3])
-    const chip = await screen.findByText('3 days')
+    const chip = await screen.findByText('Habit B · 3 days on track')
     expect(chip.closest('[title]')?.getAttribute('title')).toBe(
       'The longest streak: days in a row at or under the limit',
     )

@@ -1,18 +1,20 @@
 // Quit That's widget: a row per habit with its name and limit, the last 14 days as small bars,
 // today's count and its change against today's limit. A click on a row opens today's card under
-// it: the verdict, the progress bar, the plan, the last use (ticking), "In you now" with a
+// it (a lone habit's stands open at first, #1438): the verdict, the progress bar, the plan, the last use (ticking), "In you now" with a
 // half-life, "I want one" and the gear. A habit tracked only (#1364) reads as a count and a dose
 // total ("3 · 415 mg") with its 7-day average under its name, and its card has two Stats in the
 // progress bar's place, with no verdict, tone or plan.
-// "I want one" opens the check-in: where things stand, the pacing line, the approved research, a
-// line from the owner's own numbers or the benefits of waiting (or a fresh AI take), then "Having
-// one" or "I'll wait", with an undo for a while. A habit with products (#1365) offers them as
+// "I want one" opens the check-in: one verdict line (the pacing line, else the verdict and its
+// numbers), then "Having one" or "I'll wait", with an undo for a while; the rest (the verdict's
+// numbers, easing, urges waited out, the approved research, a line from the owner's own numbers or
+// the benefits of waiting, or a fresh AI take) waits under a closed "Why" (#1438). A habit with products (#1365) offers them as
 // buttons, and "Something else…" (./doses.tsx); what waits for the owner's OK shows on the card,
 // and "· 1 to confirm" on the row. The gear edits a habit: name, Telegram aliases,
 // plan, amounts, its products (./products.tsx, saved on their own), the waking day pacing spreads
 // uses across, benefits, the fresh AI switch, and archiving.
-// The last row adds a habit, and has Claude draft its benefits. The header's chip and the compact line show the longest
-// streak of days at or under the limit. In the grown console (ADR-0069, #1303) the picked habit's
+// The last row adds a habit, and has Claude draft its benefits. The header's chip and the compact
+// line show the longest streak of days at or under the limit and the habit it is of: the chip in
+// words ("4 days on track", "Habit A · 4 days on track" with several). In the grown console (ADR-0069, #1303) the picked habit's
 // graphs stand open beside the rows (./board.tsx), the first habit picked to start; a row's click
 // picks it as well as opening its card. In the pane a card shows its last 30 days as a chart, and
 // the chart is the way into the rest of the graphs; there is no "Graphs" button.
@@ -372,21 +374,32 @@ export default function Widget() {
   const days = useQuery(history, {}, { refreshOn: [updated] })
   const offline = useConnection() === 'offline'
   const [adding, setAdding] = useState(false)
-  const [open, setOpen] = useState<string | null>(null)
+  // Undefined until the owner opens or closes a row: then a lone habit stands open (#1438).
+  const [open, setOpen] = useState<string | null | undefined>(undefined)
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set())
   const [picked, setPicked] = useState<string | null>(null)
   const data = query.data
   const rows = data?.habits ?? []
-  const streak = Math.max(0, ...rows.map((r) => r.status.streakDays))
-  const first = rows[0]
-  // The compact line (#295): the longest streak, and the first habit's count today.
+  // One habit opens its card at first, so "I want one" is one press away; several start closed.
+  const lone = rows.length === 1 ? (rows[0]?.habit.id ?? null) : null
+  const shown = open === undefined ? lone : open
+  // The habit with the longest run of days on track, the first among equals (#1438): the chip and
+  // the compact line both come from it.
+  const best = rows.reduce<Row | undefined>(
+    (b, r) => (b === undefined || r.status.streakDays > b.status.streakDays ? r : b),
+    undefined,
+  )
+  const streak = best?.status.streakDays ?? 0
+  const onTrack = `${daysText(streak)} on track`
+  const chip = rows.length > 1 && best !== undefined ? `${best.habit.name} · ${onTrack}` : onTrack
+  // The compact line (#295): that habit's streak, and its count today.
   const compact: CompactLine = offline
     ? { value: '--', state: COMPACT_STATE_TEXT.offline, tone: COMPACT_STATE_TONE.offline }
-    : first === undefined
+    : best === undefined
       ? { value: '--', state: COMPACT_STATE_TEXT.empty, tone: COMPACT_STATE_TONE.empty }
       : {
           value: daysText(streak),
-          state: `${first.habit.name} · ${String(first.status.count)} today`,
+          state: `${best.habit.name} · ${String(best.status.count)} today`,
           tone: streak > 0 ? 'good' : 'neutral',
         }
   const daysOf = (id: string) => days.data?.habits.find((h) => h.habitId === id)?.days ?? []
@@ -412,7 +425,7 @@ export default function Widget() {
           {/* No streak, no chip: "0 days" says nothing (#1278), as in Meals (#1076). */}
           {streak > 0 && (
             <span title="The longest streak: days in a row at or under the limit">
-              <Chip tone="good">{daysText(streak)}</Chip>
+              <Chip tone="good">{chip}</Chip>
             </span>
           )}
           <StaleBadge
@@ -446,18 +459,18 @@ export default function Widget() {
                   <HabitRow
                     data={r}
                     days={daysOf(r.habit.id)}
-                    open={open === r.habit.id}
+                    open={shown === r.habit.id}
                     picked={page && pick?.habit.id === r.habit.id}
                     onToggle={() => {
-                      setOpen((o) => (o === r.habit.id ? null : r.habit.id))
+                      setOpen(shown === r.habit.id ? null : r.habit.id)
                       setOpened((ids) => new Set([...ids, r.habit.id]))
                       setPicked(r.habit.id)
                     }}
                   />
                   {/* A card stays mounted once opened, so a check-in, its undo or unsaved
                   settings survive opening another row; only the open one shows. */}
-                  {opened.has(r.habit.id) && (
-                    <div hidden={open !== r.habit.id} style={{ padding: '0 6px 6px' }}>
+                  {(opened.has(r.habit.id) || shown === r.habit.id) && (
+                    <div hidden={shown !== r.habit.id} style={{ padding: '0 6px 6px' }}>
                       <HabitCard data={r} readAt={data?.updatedAt ?? null} />
                     </div>
                   )}
@@ -853,6 +866,8 @@ function CheckInPanel({
   )
   const [message, setMessage] = useState<string | null>(null)
   const [other, setOther] = useState(false)
+  // The reasoning under the verdict line, closed until asked for (#1438).
+  const [why, setWhy] = useState(false)
   const unit = habit.amountUnit
   // Most used first; the owner's order among equals.
   const offered = [...products]
@@ -920,6 +935,8 @@ function CheckInPanel({
         <Button
           onClick={() => {
             askFresh({ habit: habit.id })
+            // The take lands under "Why": asked for, it is shown.
+            setWhy(true)
           }}
         >
           ✨ Fresh take
@@ -929,16 +946,27 @@ function CheckInPanel({
     </>
   )
 
+  // One verdict line, read at the moment of a craving (#1438): the pacing line where there is one
+  // ("✅ On pace: one now keeps today at 2 of 2."), else the verdict with its numbers. The rest
+  // waits under "Why", in the same words.
   let body: ReactNode
+  let reasons: ReactNode = null
   if (start.error !== null) body = <p role="alert">{start.error.message}</p>
   else if (s === undefined) body = <p style={muted}>Checking in…</p>
   else {
-    body = (
+    const verdict = (
       <>
-        <p style={{ margin: '6px 0 2px' }}>
-          {s.verdict !== null && <b>{VERDICT_LABEL[s.verdict]}:</b>} {s.reason}
-        </p>
-        {s.pacing !== null && <p style={{ margin: '2px 0' }}>{pacingLine(s.pacing)}</p>}
+        {s.verdict !== null && <b>{VERDICT_LABEL[s.verdict]}:</b>} {s.reason}
+      </>
+    )
+    body = (
+      <p data-testid="check-in-verdict" style={{ margin: '6px 0 2px' }}>
+        {s.pacing === null ? verdict : pacingLine(s.pacing)}
+      </p>
+    )
+    reasons = (
+      <>
+        {s.pacing !== null && <p style={{ margin: '2px 0' }}>{verdict}</p>}
         {habit.easingLine && s.easing !== null && (
           <p style={{ margin: '2px 0' }}>{easingLine(s.easing, { unit: unitOf(s) })}</p>
         )}
@@ -1057,6 +1085,19 @@ function CheckInPanel({
             </Button>
           ))}
         </div>
+      )}
+      {reasons !== null && (
+        <details
+          data-testid="check-in-why"
+          open={why}
+          onToggle={(e) => {
+            setWhy(e.currentTarget.open)
+          }}
+          style={{ marginTop: 6 }}
+        >
+          <summary style={muted}>Why</summary>
+          {reasons}
+        </details>
       )}
     </section>
   )

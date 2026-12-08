@@ -10,6 +10,7 @@ import type { z } from 'zod'
 import { dashboard, history, series, type Series } from '../contract.ts'
 import { addDays } from '../server/days.ts'
 import Widget from '../ui/index.tsx'
+import { openRow } from './open-row.ts'
 
 let client: CoreClient | undefined
 afterEach(() => {
@@ -88,7 +89,7 @@ function show() {
 }
 
 const openGraphs = async (name: string) => {
-  await userEvent.click(await screen.findByRole('button', { name: new RegExp(`^${name}: `) }))
+  await openRow(name)
   await userEvent.click(await screen.findByRole('button', { name: `Graphs for ${name}` }))
   return await screen.findByRole('region', { name: `Graphs for ${name}` })
 }

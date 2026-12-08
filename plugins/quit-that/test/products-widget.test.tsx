@@ -20,6 +20,7 @@ import {
   type Habit,
 } from '../contract.ts'
 import Widget from '../ui/index.tsx'
+import { openRow } from './open-row.ts'
 
 let client: CoreClient | undefined
 afterEach(() => {
@@ -173,7 +174,7 @@ function show(list: Item[]) {
 
 /** Opens Habit A's settings and gives its Products section. */
 async function openProducts() {
-  await userEvent.click(await screen.findByRole('button', { name: /^Habit A: / }))
+  await openRow('Habit A')
   await userEvent.click(await screen.findByRole('button', { name: 'Settings for Habit A' }))
   const section = await screen.findByRole('region', { name: 'Products' })
   await within(section).findByRole('list', { name: 'Your products' })

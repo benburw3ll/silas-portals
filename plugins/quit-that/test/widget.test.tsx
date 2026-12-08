@@ -20,6 +20,7 @@ import {
   type Status,
 } from '../contract.ts'
 import Widget from '../ui/index.tsx'
+import { openRow } from './open-row.ts'
 
 let client: CoreClient | undefined
 afterEach(() => {
@@ -141,11 +142,6 @@ function show(mock: MockCore) {
   render(widget)
 }
 
-/** Opens a habit's row, as a click does. */
-const openRow = async (name: string) => {
-  await userEvent.click(await screen.findByRole('button', { name: new RegExp(`^${name}: `) }))
-}
-
 describe('the Quit That widget', () => {
   it('renders a row per habit: 14 bar slots, today’s count and its change in its tone', async () => {
     const two = board()
@@ -157,7 +153,8 @@ describe('the Quit That widget', () => {
     )
     const rows = within(await screen.findByRole('list', { name: 'Habits' }))
     expect(screen.getByText('Habit A · Habit B')).toBeTruthy()
-    expect(screen.getByText('28 days')).toBeTruthy()
+    // The chip says what it counts, and whose (#1438).
+    expect(screen.getByText('Habit A · 28 days on track')).toBeTruthy()
     const a = rows.getByRole('button', { name: 'Habit A: 2 today, 3 under; ≤ 5 a day' })
     const b = rows.getByRole('button', { name: 'Habit B: 6 today, 1 over; ≤ 5 a day' })
     expect(within(a).getByText('≤ 5 a day')).toBeTruthy()
@@ -215,6 +212,9 @@ describe('the Quit That widget', () => {
     const two = board()
     two.habits.push(...more(1))
     show(new MockCore().handle(dashboard, () => two))
+    // With two habits the rows open closed (#1438).
+    await screen.findByRole('list', { name: 'Habits' })
+    expect(screen.queryByRole('button', { name: 'I want one' })).toBeNull()
     await openRow('Habit A')
     expect(screen.getByText('2 of 5')).toBeTruthy()
     expect(screen.getByText('Drops to 4 on Sun, Mar 8')).toBeTruthy()
@@ -226,6 +226,33 @@ describe('the Quit That widget', () => {
     expect(screen.getAllByRole('button', { name: 'I want one' })).toHaveLength(1)
     expect(screen.getByRole('button', { name: 'Settings for Habit B' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Settings for Habit A' })).toBeNull()
+  })
+
+  it('opens a lone habit’s card at first, and leads its check-in with one line, the rest under "Why" (#1438)', async () => {
+    const mock = new MockCore()
+      .handle(dashboard, () => board())
+      .handle(checkIn, () => ({ ...status(), checkInId: 'ci-9', freshAi: false }))
+    show(mock)
+    // One habit: "I want one" is on screen with no press.
+    await userEvent.click(await screen.findByRole('button', { name: 'I want one' }))
+    const panel = await screen.findByRole('region', { name: 'Check-in for Habit A' })
+    const verdict = await within(panel).findByTestId('check-in-verdict')
+    expect(verdict.textContent).toBe(
+      '⏳ Wait 1h to stay on pace: 3 left today across 7h 30m of your day.',
+    )
+    expect(within(panel).getByRole('button', { name: 'Having one' })).toBeTruthy()
+    // The verdict's numbers, the urges waited out and the benefits wait in a closed "Why".
+    const why = within(panel).getByTestId<HTMLDetailsElement>('check-in-why')
+    expect(why.open).toBe(false)
+    for (const line of [
+      /your daily average is down to 3/,
+      /^Urges waited out today: 1$/,
+      '✓ Already (30 min): Calmer.',
+    ]) {
+      expect(why.contains(within(panel).getByText(line))).toBe(true)
+    }
+    await userEvent.click(within(why).getByText('Why'))
+    expect(why.open).toBe(true)
   })
 
   it('says what to do when nothing is tracked yet', async () => {
