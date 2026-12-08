@@ -736,6 +736,8 @@ describe('chat memory and limits', () => {
       portals: [],
       allPortals: false,
       portalReason: null,
+      // A door may add what still works (#1439).
+      limited: true,
     })
     expect(t.fakeAi.requests).toHaveLength(before)
   })

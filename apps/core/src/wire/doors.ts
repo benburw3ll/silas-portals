@@ -58,6 +58,8 @@ export interface DoorsWiring {
   telegram: (made: {
     host: PluginHost
     daily: DailySummary
+    /** The owner's portal order on the desktop (#1439), which /day follows. */
+    portalOrder: () => Promise<readonly string[]>
     automations: AutomationEngine
     brain: Pick<AssistantWiring, 'proposals' | 'confirms' | 'findings' | 'memory'>
     silas: Silas
@@ -128,6 +130,7 @@ export function wireDoors(
         store: telegramStore,
         alerts,
         daily: made.daily,
+        portalOrder: made.portalOrder,
         proposals: brain.proposals,
         confirms: brain.confirms,
         automations: { door: made.automations, timeZone },

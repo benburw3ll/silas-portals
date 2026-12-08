@@ -39,6 +39,17 @@ export interface BudgetOptions {
 
 export const formatUsd = (usd: number): string => `$${usd.toFixed(usd > 0 && usd < 0.01 ? 4 : 2)}`
 
+/**
+ * Which cap a refusal from `reserve` names (#1439): the month's, the total, else a day's (the
+ * home's or a caller's). Read from the sentence below, which only this file writes, so a door can
+ * say it in plain words with no figure or caller name.
+ */
+export function capWindow(message: string): 'day' | 'month' | 'total' {
+  if (message.includes('monthly AI cap')) return 'month'
+  if (message.includes('total AI cap')) return 'total'
+  return 'day'
+}
+
 export class Budget {
   readonly #ledger: Ledger
   readonly #log: Logger
@@ -69,7 +80,10 @@ export class Budget {
     return this.#ledger.kind
   }
 
-  /** Holds `usd` for `source`, or throws a 429 ActionError naming the cap it would pass. */
+  /**
+   * Holds `usd` for `source`, or throws a 429 ActionError naming the cap it would pass (capWindow
+   * reads which, for a door that says it in plain words).
+   */
   reserve(source: string, usd: number): Promise<Reservation> {
     return this.#lock.run(async () => {
       const { spend, caps } = await this.#state()

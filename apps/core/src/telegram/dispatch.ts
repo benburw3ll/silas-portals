@@ -27,8 +27,11 @@
 // Nothing old acts unasked (#86). A message sent more than 5 minutes before it is handled, or a
 // press made while core was away, is "late": a question to Silas runs with every call that would
 // change something held for a Run button, and a command, a claimed message or a button press is
-// asked about first ("This came in 3 h ago: /x. Run it now?"). Core's read-only commands (/help,
-// /start, /rules, /memory, /day) and "forget …", which only asks, just answer.
+// asked about first ("This came in 3 h ago: /x. Run it now?"), except a quick log a portal claims
+// from a message sent on the owner's day it still is (#1439), which only sets today's value and
+// runs. Core's read-only commands (/help, /start, /rules, /memory, /day) and "forget …", which
+// only asks, just answer. Claude's failure or a fault answers in plain words, with what still
+// works and Try again; a cap with no figure (#1439).
 //
 // Outside content is data (#306). A voice note's words, a reply's quote, a forwarded message and
 // a photo are text the owner didn't type: the turn is told so (`outside`), the words go to Silas
@@ -66,7 +69,7 @@ import {
   type PlanResult,
   type Plans,
 } from '../confirm/plan.ts'
-import { CANCEL, CONFIRM_CALLBACK, type ConfirmService } from '../confirm/service.ts'
+import { CANCEL, CONFIRM_CALLBACK, RUN, type ConfirmService } from '../confirm/service.ts'
 import type { DailySummary } from '../daily/summary.ts'
 import { findingText, MAX_FINDING_CHARS, type FindingsStore } from '../findings/store.ts'
 import type { Logger } from '../log.ts'
@@ -114,6 +117,7 @@ import {
   MAX_FILE_BYTES,
   type SentFile,
 } from './files.ts'
+import { capWindow } from '../ai/budget.ts'
 import { MAX_VOICE_BYTES, type VoiceSettings } from '../ai/transcribe.ts'
 import {
   forClaims,
@@ -154,6 +158,29 @@ export function findingOf(text: string): string | null {
 
 /** What /day shows for a line whose class the owner keeps off Telegram (#112). */
 export const DAY_KEPT = 'kept in the hub'
+
+/** A weekday as /day takes it (#1439): its first three letters, or more of its name. */
+const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const
+const WEEKDAY_NAMES = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
+
+/**
+ * The day /day's words ask for (#1439), or null when they name none: nothing or "today" is today,
+ * "yesterday" the day before, a weekday ("mon", "Monday") the last one before today, and a day
+ * key itself.
+ */
+export function dayAsked(arg: string, today: string): string | null {
+  const words = arg.trim().toLowerCase()
+  if (words === '' || words === 'today') return today
+  if (words === 'yesterday') return addDays(today, -1)
+  const weekday = WEEKDAYS.findIndex(
+    (d, i) => words.length >= 3 && d === words.slice(0, 3) && WEEKDAY_NAMES[i]?.startsWith(words),
+  )
+  if (weekday !== -1) {
+    const now = new Date(`${today}T12:00:00Z`).getUTCDay()
+    return addDays(today, -(((now - weekday + 6) % 7) + 1))
+  }
+  return isDayKey(words) ? words : null
+}
 
 const SAVED = 'Saved as a finding.'
 const FINDING_USAGE =
@@ -301,28 +328,57 @@ const confirmReply = (c: TurnConfirm): Reply => ({
   buttons: c.buttons,
 })
 
+/** What still works when Claude doesn't (#1439): the portals' quick logs and /day need no AI. */
+export const STILL_WORKS = 'Quick logs and /day still work.'
+/** A fault's line (#1439): plain words a phone can act on, and what still works. */
+export const FAULT_LINE = `⚠️ Something went wrong on my side. ${STILL_WORKS}`
+/** Claude's own failures, which pass (#1439): the line offers Try again. */
+const AI_DOWN = new Set(['ai_unavailable', 'ai_rate_limited'])
+
+/**
+ * A cap's line (#1439): which budget is used up and when it starts again, in plain words, then
+ * what still works. The figures and the caller stay on the hub's Usage page.
+ */
+export function capLine(message: string): string {
+  const window = capWindow(message)
+  const used =
+    window === 'month'
+      ? "This month's AI budget is used up; it starts again on the 1st."
+      : window === 'total'
+        ? 'The AI budget is used up.'
+        : "Today's AI budget is used up; it starts again at midnight."
+  return `⛔ ${used} ${STILL_WORKS}`
+}
+
 const UNKNOWN_COMMAND = 'Unknown command. /help lists what I can do.'
 const UNKNOWN_BUTTON = 'That button no longer works. /help lists what I can do.'
 
-/** /help and /start, headed with the assistant's name from its settings. */
-const help = (name: string) => `<b>${esc(name)}</b>, your coach for focus, routines and habits
+/**
+ * /help and /start, headed with the assistant's name from its settings: /day first, then the
+ * portals' log commands (`portals`, when any run), then the rest (#1439).
+ */
+const help = (
+  name: string,
+  portals: string | null,
+) => `<b>${esc(name)}</b>, your coach for focus, routines and habits
 Just type what you want; I'll work out which portal it's for. For example:
 • turn off the lights · make the living room cozy
 • how much has my weight changed this month
 • what's left to eat today · did anyone come to the door
 • I'm stuck: help me pick one small next step
-Commands:
-/ask &lt;question&gt; — same as just typing
+/day [yesterday, a weekday or YYYY-MM-DD] — how a day went, a line from each portal${portals === null ? '' : `\n\n${portals}`}
+
+<b>More</b>
 /think &lt;question&gt; — ask with the larger model
 /hold &lt;your day&gt; — I list what I would save first; you save it with one press
 /rules — the rules I follow. Say "from now on …" to teach me a new one
 /memory [portal] — what I keep about you. Say "remember …" to keep a fact
 forget &lt;words&gt; — find a fact to forget; it goes only when you press Forget
 /proposals — what I suggest, waiting for your yes
-/day [YYYY-MM-DD] — how a day went, a line from each portal
 /automations — see your automations and switch them
 /finding &lt;text&gt; — save a finding about the app (or start with "Clunky:")
 /reset — clear our conversation memory, and cancel a list waiting for Save
+/ask &lt;question&gt; — same as just typing
 /help — this list`
 
 /** The command's name for the log, never its text: "/plan <change>" is "/plan", text is "ask". */
@@ -351,6 +407,17 @@ const AlertPressPayload = z.object({
 const PHOTO_KIND = 'photo'
 /** Questions about an update a stop or a crash cut off (#202). */
 const RERUN_KIND = 'rerun'
+/**
+ * Questions that run a message again after a fault or Claude's failure (#1439): its words, as it
+ * came. One button, Try again; the question expires like any other.
+ */
+const RETRY_KIND = 'retry'
+const RetryPayload = z.object({
+  text: z.string(),
+  quoted: z.string().optional(),
+  from: z.enum(['text', 'button', 'forward']),
+})
+const RETRY_BUTTONS = [{ id: RUN, text: '↻ Try again' }] as const
 const RerunPayload = z.union([
   // First: the text variant would read a photo's payload as a message with no words. A photo of
   // an album (#678) is never run again alone: its portal was its first photo's caption's.
@@ -441,6 +508,11 @@ export interface DispatchDeps {
   confirms?: ConfirmService | null
   /** The daily summary (#108), which /day prints; without it, /day is unknown. */
   daily?: DailySummary | null
+  /**
+   * The owner's portal order on the desktop (#1439), which /day's lines follow; without it, the
+   * stored order. Read at each /day, so a change on the desktop shows at once.
+   */
+  portalOrder?: () => Promise<readonly string[]>
   /** The pace of an answer's drafts (#210); tests make it quicker. */
   drafts?: DraftOptions
   /** The proposals inbox's messages and buttons (#148); without it, /proposals is unknown. */
@@ -466,6 +538,7 @@ export class TelegramDispatch {
   readonly #alerts: AlertButtons | null
   readonly #confirms: ConfirmService | null
   readonly #daily: DailySummary | null
+  readonly #portalOrder: (() => Promise<readonly string[]>) | null
   readonly #drafts: DraftOptions
   readonly #proposals: ProposalTelegram | null
   readonly #automations: { door: AutomationsDoor; timeZone: () => string } | null
@@ -496,6 +569,7 @@ export class TelegramDispatch {
     this.#alerts = deps.alerts ?? null
     this.#confirms = deps.confirms ?? null
     this.#daily = deps.daily ?? null
+    this.#portalOrder = deps.portalOrder ?? null
     this.#drafts = deps.drafts ?? {}
     this.#proposals = deps.proposals ?? null
     // A proposal's Approve, Edit and Decline (#148) are questions of their own kind.
@@ -587,6 +661,16 @@ export class TelegramDispatch {
       }
       return '▶ Ran it again. The answer is below.'
     })
+    // Try again after a fault or Claude's failure (#1439): the message, now, as if just sent.
+    this.#confirms?.on(
+      RETRY_KIND,
+      async (payload, _button, { chat, signal }) => {
+        const { text, quoted, from } = RetryPayload.parse(payload)
+        await this.message(chat, text, signal, from, quoted)
+        return '↻ Tried again. The answer is below.'
+      },
+      RETRY_BUTTONS,
+    )
   }
 
   /**
@@ -753,7 +837,11 @@ export class TelegramDispatch {
         )
       }
     } catch (err) {
-      await this.#failed(chat, name, err, t0, signal)
+      await this.#failed(chat, name, err, t0, signal, {
+        text,
+        from,
+        ...(quoted === undefined ? {} : { quoted }),
+      })
       return
     }
     // Whatever the send comes to, the command ran: a reply that can't go out is never a reason to
@@ -1200,7 +1288,7 @@ export class TelegramDispatch {
         name.command = `/${claimed.command.def.command}`
         name.via = 'claim'
         reply =
-          late === null
+          late === null || this.#sentToday(late)
             ? await commands.run(claimed.command, claimed.arg, signal)
             : await this.#askFirst(`/${claimed.command.def.command}`, claimed.arg, said, late)
       } else {
@@ -1323,7 +1411,7 @@ export class TelegramDispatch {
       if (commands !== null && claimed !== null) {
         name.command = `/${claimed.command.def.command}`
         name.via = 'claim'
-        if (late !== null) {
+        if (late !== null && !this.#sentToday(late)) {
           return await this.#askFirst(`/${claimed.command.def.command}`, claimed.arg, trimmed, late)
         }
         return await commands.run(claimed.command, claimed.arg, signal)
@@ -1350,9 +1438,7 @@ export class TelegramDispatch {
     switch (cmd) {
       case '/start':
       case '/help': {
-        const plugins = commands?.help() ?? null
-        const text = help(this.assistantName())
-        return { text: plugins === null ? text : `${text}\n\n${plugins}` }
+        return { text: help(this.assistantName(), commands?.help() ?? null) }
       }
       case '/ask':
       case '/think':
@@ -1501,6 +1587,18 @@ export class TelegramDispatch {
   }
 
   /** The question for a late command: "This came in 3 h ago: /x. Run it now?" (#86). */
+  /**
+   * Whether a late message was sent on the owner's day it is now (#1439). A quick log a portal
+   * claims from it (a weight, a meal ticked) only sets today's value, so it runs with no question;
+   * one from an earlier day, a slash command or a press still asks. Needs the daily summary's
+   * clock: without it, every late message asks, as before.
+   */
+  #sentToday(late: Late): boolean {
+    const daily = this.#daily
+    if (late.sentAt === null || daily === null) return false
+    return daily.dayOf(late.sentAt) === daily.todayKey()
+  }
+
   async #askFirst(command: string, arg: string, shown: string, late: Late): Promise<Reply> {
     const what = `${lateLead(late)}: <code>${esc(clip(shown))}</code>.`
     if (this.#confirms === null) return { text: `${what} Send it again to run it.` }
@@ -1608,7 +1706,15 @@ export class TelegramDispatch {
       }
       // A rule's edit or removal waits for Confirm (#290): its preview, with the buttons.
       for (const c of result.confirms ?? []) after.push(confirmReply(c))
-      const answer: Reply = { text: md2html(result.text) }
+      // A cap or the questions limit in plain words, with what still works (#1439): the cap's
+      // figures stay on the hub's Usage page.
+      const words =
+        result.stop === 'cap'
+          ? result.text.replace(/^⛔ [^\n]*/, () => capLine(result.text))
+          : result.limited === true
+            ? `${result.text} ${STILL_WORKS}`
+            : result.text
+      const answer: Reply = { text: md2html(words) }
       // Silas's own answer, with no outside text in its turn or in the chat's memory (#306): once
       // sent, a reply to it is not outside text by itself.
       if (result.outside !== true && result.afterOutside !== true) this.#ownAnswers.add(answer)
@@ -1738,26 +1844,51 @@ export class TelegramDispatch {
   }
 
   /**
-   * /day [YYYY-MM-DD] (#108): a day's lines from the daily summary, today's so far by default.
-   * No AI. A line whose class the owner keeps off Telegram (#112) says it is kept in the hub.
+   * /day [yesterday | a weekday | YYYY-MM-DD] (#108, #1439): a day's lines from the daily summary,
+   * today's so far by default. No AI. The lines follow the owner's portal order on the desktop,
+   * the rest after in the stored order; a portal that had nothing (no line, or its empty line) is
+   * left out and counted in one last line. A line whose class the owner keeps off Telegram (#112)
+   * says it is kept in the hub. Today's answer has a Yesterday button.
    */
   async #day(daily: DailySummary, arg: string): Promise<Reply> {
     const today = daily.todayKey()
-    const day = arg.trim() === '' ? today : arg.trim()
-    if (!isDayKey(day)) {
-      return { text: `Usage: /day [YYYY-MM-DD], such as /day ${addDays(today, -1)}` }
+    const day = dayAsked(arg, today)
+    if (day === null) {
+      return { text: `Usage: /day, /day yesterday, /day mon or /day ${addDays(today, -2)}` }
     }
     if (day > today) return { text: `${day} hasn't come yet.` }
     const row = await daily.day(day)
     const when = `${dayName(day)} ${day}`
     if (row === null) return { text: `Nothing was stored for ${when}.` }
     const names = daily.names()
-    const lines = Object.entries(row.lines).map(
+    const order = (await this.#portalOrder?.()) ?? []
+    const rank = (id: string) => {
+      const at = order.indexOf(id)
+      return at === -1 ? order.length : at
+    }
+    // A stable sort: the portals off the desktop keep the stored order among themselves.
+    const said = Object.entries(row.lines)
+      .filter(([id, l]) => !daily.isEmptyLine(id, l.line))
+      .sort(([a], [b]) => rank(a) - rank(b))
+    const lines = said.map(
       ([id, l]) =>
         `• <b>${esc(names.get(id) ?? id)}</b>: ${daily.mayGoTo(id, l, 'telegram') ? esc(l.line) : DAY_KEPT}`,
     )
+    const shown = new Set(said.map(([id]) => id))
+    const nothing = new Set(
+      [...daily.lineOwners(), ...Object.keys(row.lines)].filter((id) => !shown.has(id)),
+    ).size
+    if (nothing > 0) {
+      lines.push(`${String(nothing)} ${nothing === 1 ? 'portal' : 'portals'} had nothing.`)
+    }
     const title = day === today ? `<b>Today, ${when}</b>, so far` : `<b>${when}</b>`
-    return { text: [title, ...(lines.length > 0 ? lines : ['No portal had a line.'])].join('\n') }
+    return {
+      text: [title, ...(lines.length > 0 ? lines : ['No portal had a line.'])].join('\n'),
+      // One press to the day before (#1439), as /day yesterday.
+      ...(day === today
+        ? { buttons: [[{ text: 'Yesterday', callback_data: `${CORE_CALLBACK}/day yesterday` }]] }
+        : {}),
+    }
   }
 
   #rules(): Reply {
@@ -1898,18 +2029,29 @@ export class TelegramDispatch {
     }
   }
 
+  /**
+   * A message that failed (#1439): a portal's own refusal as it says it; Claude's failure or a
+   * fault in plain words, what still works and a Try again button that runs `again` anew; a cap
+   * in plain words with no figure; a stop as the stop says.
+   */
   async #failed(
     chat: number,
     name: LogName,
     err: unknown,
     t0: number,
     signal: AbortSignal,
+    again?: z.input<typeof RetryPayload>,
   ): Promise<void> {
     const ms = Math.round(performance.now() - t0)
     let text: string
+    let retry = false
     if (err instanceof ActionError) {
       this.#log.info({ ...name, ok: false, code: err.code, ms }, 'telegram message')
-      text = `⚠️ ${esc(err.message)}`
+      if (err.code === 'ai_cap_reached') text = esc(capLine(err.message))
+      else if (AI_DOWN.has(err.code)) {
+        text = `⚠️ ${esc(err.message)} ${STILL_WORKS}`
+        retry = true
+      } else text = `⚠️ ${esc(err.message)}`
     } else if (signal.aborted) {
       // The turn's deadline, or core stopping, ended it outside the assistant's own loop (which
       // answers for itself), such as while a plugin looked at the message.
@@ -1918,8 +2060,18 @@ export class TelegramDispatch {
       text = esc(cancelText(signal))
     } else {
       this.#log.error({ err, ...name, ms }, 'telegram message failed')
-      text = "⚠️ Something went wrong. The details are in core's log."
+      text = esc(FAULT_LINE)
+      retry = true
     }
-    await deliver(this.#client, chat, { text }, this.#log)
+    const buttons =
+      retry && again !== undefined && this.#confirms !== null
+        ? await this.#confirms.ask(RETRY_KIND, again).catch(() => undefined)
+        : undefined
+    await deliver(
+      this.#client,
+      chat,
+      { text, ...(buttons === undefined ? {} : { buttons }) },
+      this.#log,
+    )
   }
 }

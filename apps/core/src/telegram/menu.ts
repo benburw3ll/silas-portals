@@ -16,15 +16,20 @@ const MAX_SHORT_DESCRIPTION = 120
 const MAX_COMMAND_DESCRIPTION = 256
 const MAX_COMMANDS = 100
 
-/** Core's own commands for the menu (telegram/dispatch.ts answers them); /start stays out of it. */
-const CORE_MENU: readonly BotCommand[] = [
-  { command: 'ask', description: 'Ask me anything (or just type it)' },
+/**
+ * Core's own commands for the menu (telegram/dispatch.ts answers them), around the portals' own
+ * (#1439): /day first, then the portals' log commands, then the rest. /start stays out of it, and
+ * so does /ask, which is the same as typing: it still works.
+ */
+const CORE_FIRST: readonly BotCommand[] = [
+  { command: 'day', description: 'How a day went: a line from each portal' },
+]
+const CORE_REST: readonly BotCommand[] = [
   { command: 'think', description: 'Ask with the larger model' },
   { command: 'hold', description: 'Tell me your day: I list what I would save first' },
   { command: 'rules', description: 'The rules I follow' },
   { command: 'memory', description: 'What I keep about you, and forgetting it' },
   { command: 'proposals', description: 'What I suggest, waiting for your yes' },
-  { command: 'day', description: 'How a day went: a line from each portal' },
   { command: 'automations', description: 'Your automations: see and switch them' },
   { command: 'finding', description: 'Save a finding about the app' },
   { command: 'reset', description: 'Clear our conversation memory and any list waiting for Save' },
@@ -80,7 +85,7 @@ export function fitMenu(commands: readonly BotCommand[], log: Logger | null): Bo
   return fitted
 }
 
-/** The bot's profile for the assistant's name: core's commands, then every running portal's. */
+/** The bot's profile for the assistant's name: /day, every running portal's commands, the rest. */
 export function botProfile(
   name: string,
   plugins: readonly PluginDef[],
@@ -96,7 +101,10 @@ export function botProfile(
       `${name}, a coach for focus, routines and habits.`,
       MAX_SHORT_DESCRIPTION,
     ),
-    commands: fitMenu([...CORE_MENU, ...portalMenus(plugins).flatMap((p) => p.commands)], log),
+    commands: fitMenu(
+      [...CORE_FIRST, ...portalMenus(plugins).flatMap((p) => p.commands), ...CORE_REST],
+      log,
+    ),
   }
 }
 

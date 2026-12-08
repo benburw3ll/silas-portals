@@ -168,6 +168,8 @@ export interface AskResult extends TurnResult {
    * carry, which the answer names too; absent when none.
    */
   leftOut?: string[]
+  /** The daily questions limit answered this turn, with no AI (#1439: a door may add its tail). */
+  limited?: true
   /**
    * A turn that plans (ADR-0050): the chat's waiting plan as it stands after the turn, null when
    * none waits; absent for a turn that held nothing by plan.
@@ -916,6 +918,7 @@ export class Assistant {
     if ((await this.#memory.asked(day)) >= cap) {
       const limited: AskResult = {
         text: `Daily limit of ${String(cap)} questions reached. Resets at midnight.`,
+        limited: true,
         tools: [],
         rounds: 0,
         usd: 0,

@@ -12,6 +12,7 @@ import { EventBus } from '../src/events/bus.ts'
 import { PluginHost } from '../src/plugins/host.ts'
 import { PluginRegistry } from '../src/plugins/registry.ts'
 import { ConfirmService } from '../src/confirm/service.ts'
+import { DailySummary } from '../src/daily/summary.ts'
 import type { TgUpdate } from '../src/telegram/client.ts'
 import { PluginCommands } from '../src/telegram/commands.ts'
 import { TelegramDispatch } from '../src/telegram/dispatch.ts'
@@ -64,6 +65,8 @@ const lights = definePlugin({
     defineCommand({
       command: 'lamp',
       description: 'Switches the lamp.',
+      // A quick log's claim (#1439): these exact words, typed, switch it on.
+      claim: (text) => (text === 'lamp please' ? 'on' : null),
       run: (arg) => {
         lamps.push(arg)
         return { text: 'Lamp switched.' }
@@ -155,6 +158,8 @@ async function door(
       log,
       commands: new PluginCommands(t.host, log),
       confirms,
+      // The owner's day, on the door's clock: a quick log from today runs late (#1439).
+      daily: new DailySummary({ db: t.db, host: t.host, log, timeZone: () => 'Asia/Tokyo', now }),
     }),
     journal: new TelegramJournal(t.db),
     log,
@@ -322,6 +327,18 @@ describe('old messages (#86)', () => {
       'That already ran.',
       'That was cancelled.',
     ])
+  })
+
+  it('runs a quick log sent earlier today, and asks about one from an earlier day (#1439)', async () => {
+    const d = await door()
+    // 18:40 in the owner's zone: three hours ago was today.
+    await d.send(message('lamp please', d.clock.ms - 3 * 60 * MINUTE))
+    expect(lamps).toEqual(['on'])
+    expect(d.client.delivered.at(-1)?.text).toBe('Lamp switched.')
+    // Twenty hours ago was the day before: that one still asks.
+    await d.send(message('lamp please', d.clock.ms - 20 * 60 * MINUTE))
+    expect(lamps).toEqual(['on'])
+    expect(d.client.delivered.at(-1)?.text).toMatch(/<code>lamp please<\/code>\. Run it now\?$/)
   })
 
   it('asks again about a press made while core was away; a later press runs', async () => {

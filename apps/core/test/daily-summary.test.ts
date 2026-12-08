@@ -12,7 +12,7 @@ import { coreJobs } from '../src/jobs/core-jobs.ts'
 import { Scheduler } from '../src/jobs/scheduler.ts'
 import type { Logger } from '../src/log.ts'
 import { Scrubber } from '../src/secrets/scrubber.ts'
-import { TelegramDispatch } from '../src/telegram/dispatch.ts'
+import { dayAsked, TelegramDispatch } from '../src/telegram/dispatch.ts'
 import { silentLogger, testApp } from './helpers.ts'
 
 const portal = (id: string, line: (day: string) => unknown): PluginDef =>
@@ -219,6 +219,59 @@ describe('reading the summary', () => {
       '<b>Sun 2030-03-03</b>\n• <b>Lights</b>: Lights line for 2030-03-03.\n• <b>Meals</b>: Meals line for 2030-03-03.',
     )
     expect(app.fakeAi.requests).toHaveLength(asks)
+  })
+
+  it("/day puts the desktop's order first, folds the empty lines into a count and reads day words", async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    // A Wednesday.
+    vi.setSystemTime(new Date('2030-03-06T10:00:00Z'))
+    const app = await testApp({
+      plugins: [
+        portal('lights', () => 'Two rooms on.'),
+        portal('meals', () => 'No data yet'),
+        portal('plants', () => null),
+        portal('steps', () => 'A walk.'),
+      ],
+    })
+    await app.daily.backfill(2)
+    const dispatch = new TelegramDispatch({
+      client: app.fakeTelegram,
+      assistant: app.assistant,
+      log: silentLogger(),
+      daily: app.daily,
+      portalOrder: () => Promise.resolve(['steps', 'lights']),
+    })
+    const day = async (words: string) => {
+      await dispatch.message(4242, `/day ${words}`.trim(), AbortSignal.timeout(5_000))
+      const sent = app.fakeTelegram.sent.at(-1)
+      const markup = sent?.reply_markup as
+        { inline_keyboard?: { text: string; callback_data: string }[][] } | undefined
+      return { text: sent?.text, buttons: markup?.inline_keyboard?.flat() ?? [] }
+    }
+
+    const today = await day('')
+    expect(today.text).toBe(
+      '<b>Today, Wed 2030-03-06</b>, so far\n• <b>Steps</b>: A walk.\n• <b>Lights</b>: Two rooms on.\n2 portals had nothing.',
+    )
+    expect(today.buttons).toEqual([{ text: 'Yesterday', callback_data: 'wb:/day yesterday' }])
+
+    const yesterday = await day('yesterday')
+    expect(yesterday.text).toMatch(/^<b>Tue 2030-03-05<\/b>\n• <b>Steps<\/b>/)
+    expect(yesterday.buttons).toEqual([])
+    expect((await day('mon')).text).toMatch(/^<b>Mon 2030-03-04<\/b>/)
+    expect((await day('someday')).text).toBe(
+      'Usage: /day, /day yesterday, /day mon or /day 2030-03-04',
+    )
+  })
+
+  it('reads a weekday as the last one before today, never today itself', () => {
+    // 2030-03-06 is a Wednesday.
+    expect(dayAsked('wed', '2030-03-06')).toBe('2030-02-27')
+    expect(dayAsked('Tuesday', '2030-03-06')).toBe('2030-03-05')
+    expect(dayAsked('thu', '2030-03-06')).toBe('2030-02-28')
+    expect(dayAsked('today', '2030-03-06')).toBe('2030-03-06')
+    expect(dayAsked('2030-01-02', '2030-03-06')).toBe('2030-01-02')
+    expect(dayAsked('mo', '2030-03-06')).toBeNull()
   })
 
   it('lets only admins read /v1/daily, and refuses a range that is no range', async () => {
