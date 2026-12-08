@@ -2344,7 +2344,8 @@ pub fn enter(app: &AppHandle, page: Option<&str>, keyboard: bool) -> Result<(), 
     // Clicking the desktop (or any other app) leaves once the hub has the activation: the owner
     // clicked into it, or it came forward from outside the console, where a loss is acted on
     // after a beat (outside_loss). Not when the hotkey hid the desktop: hiding the hub takes its
-    // activation, and it comes back with the rest when the desktop shows again.
+    // activation, and it comes back with the rest when the desktop shows again (one that came
+    // forward from outside leaves instead, leave_if_came_forward).
     let a = app.clone();
     w.on_window_event(move |e| {
         if let WindowEvent::Focused(false) = e
@@ -2571,6 +2572,21 @@ pub fn came_forward(app: &AppHandle) {
     }
 }
 
+/// The desktop hid (windows.rs, toggle_widgets): a hub that came forward from outside the console
+/// leaves rather than coming back with the desktop. Shown again without the activation, it would
+/// sit on top of every window, where no click away reaches it (#1453). This hub only (#479); the
+/// hub the console opened hides and comes back as before. Takes no lock past its own read.
+pub fn leave_if_came_forward(app: &AppHandle) {
+    let instance = {
+        let s = state(app);
+        (s.hub && s.hub_forward.is_some()).then_some(s.hub_instance)
+    };
+    if let Some(instance) = instance {
+        let a = app.clone();
+        thread::spawn(move || leave_in_turn(&a, Some(instance)));
+    }
+}
+
 /// What the hub that came forward from outside the console does a beat (HUB_BEAT) after it lost
 /// the activation, `lost_after` its coming forward (#1453).
 #[derive(Debug, PartialEq, Eq)]
@@ -2596,9 +2612,11 @@ fn after_loss(lost_after: Duration, has_it: bool) -> AfterLoss {
 
 /// The hub that came forward from outside lost the activation `lost_after` its coming forward:
 /// a beat later it stays, takes the activation back, or leaves (after_loss). This hub only
-/// (#479), and nothing while the hotkey hides the desktop. One that can't take the activation
-/// back leaves, so it is never left on top of every window without it, where a click away
-/// would not close it. Not on the main thread.
+/// (#479), and nothing while the hotkey hides the desktop. It takes the activation back once per
+/// coming forward: the next loss leaves, so an owner clicking back into their app twice is never
+/// pulled into the hub twice. One that can't take the activation back leaves, so it is never left
+/// on top of every window without it, where a click away would not close it. Not on the main
+/// thread.
 fn outside_loss(app: &AppHandle, instance: u64, lost_after: Duration) {
     thread::sleep(HUB_BEAT);
     if !hub_open(app) || state(app).hub_instance != instance || windows::hidden(app) {
@@ -2607,10 +2625,20 @@ fn outside_loss(app: &AppHandle, instance: u64, lost_after: Duration) {
     let Some(h) = app.get_webview_window(HUB).map(|w| hwnd(&w)) else {
         return;
     };
-    match after_loss(lost_after, win::focus::foreground() == h) {
+    // Read on the main thread, behind a lift a tray click's release queued there (windows.rs,
+    // lift_hub_screen), so a busy main thread never makes a hub brought forward again leave.
+    let has_it = on_main(app, move || win::focus::foreground() == h).unwrap_or(false);
+    match after_loss(lost_after, has_it) {
         AfterLoss::Stays => info!("scene: the hub has the activation again; it stays"),
         AfterLoss::TakesBack => {
             if on_main(app, move || win::focus::force_foreground(h)) == Some(true) {
+                {
+                    // Settled from now on: the next loss leaves.
+                    let mut s = state(app);
+                    if s.hub && s.hub_instance == instance {
+                        s.hub_forward = Instant::now().checked_sub(HUB_SETTLE);
+                    }
+                }
                 info!("scene: the hub took the activation back");
             } else {
                 warn!("scene: the hub could not take the activation back; leaving");

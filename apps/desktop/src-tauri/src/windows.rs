@@ -955,6 +955,10 @@ pub fn toggle_widgets(app: &AppHandle) {
         s.hidden = !s.hidden;
         s.hidden
     };
+    // A hub that came forward from outside the console leaves with the desktop (#1453).
+    if hidden {
+        scene::leave_if_came_forward(app);
+    }
     for w in widget_windows(app) {
         // A kept body (#700) shows with the scene's windows below, and only where it has room; a
         // window the scene has no place for never shows.

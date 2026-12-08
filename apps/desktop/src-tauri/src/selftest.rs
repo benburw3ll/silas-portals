@@ -2863,13 +2863,15 @@ fn hub_leaves_check(app: &AppHandle, user_app: Hwnd) -> Value {
 
 /// hubFromOutside (#1453): the owner's "open the hub" from outside the console (the tray, a second
 /// launch: windows::open_hub) while another window has the foreground. The scene's hub comes on
-/// top of every window, above that window, with the activation, and two seconds later it is the
-/// same window, still on top with the activation. A tray click while it is open (its press takes
-/// the activation, its release opens the hub) keeps that window in front; the activation taken
-/// right after it came forward (the taskbar, the Start menu, an ending second launch) is taken
-/// back; a click away once it settled leaves, its token revoked, with no window of the shell left
-/// on top. The other window is the owner's app when the stage can put it in front, else the scene
-/// window, which also stands in for the taskbar and for the click away (as in hubLeaves).
+/// top of every window, above that window, with the activation, out of Alt+Tab, and two seconds
+/// later it is the same window, still on top with the activation. A tray click while it is open
+/// (its press takes the activation, its release opens the hub) keeps that window in front; the
+/// activation taken right after it came forward (the taskbar, the Start menu, an ending second
+/// launch) is taken back; a click away once it settled leaves, its token revoked, with no window of
+/// the shell left on top; and it leaves when the hotkey hides the desktop, so showing it again
+/// brings nothing back on top. The other window is the owner's app when the stage can put it in
+/// front, else the scene window, which also stands in for the taskbar and for the click away (as
+/// in hubLeaves).
 fn hub_outside_check(app: &AppHandle, user_app: Hwnd) -> Value {
     scene::leave(app);
     let since = Instant::now();
@@ -2893,6 +2895,8 @@ fn hub_outside_check(app: &AppHandle, user_app: Hwnd) -> Value {
     let (hub, _) = wait_hub_in_front(app, 0, Duration::from_secs(8));
     let on_top = hub != 0 && probe::is_topmost(hub) && probe::is_above(hub, other);
     let came = outside_word(hub != 0 && focus::foreground() == hub, since, other);
+    // Lifted, it is owned by no window, and still a tool window out of Alt+Tab.
+    let out_of_alt_tab = hub != 0 && !probe::in_alt_tab(hub);
 
     // Two seconds later, with nothing clicked: the same window, on top, with the activation.
     sleep(Duration::from_secs(2));
@@ -2942,6 +2946,26 @@ fn hub_outside_check(app: &AppHandle, user_app: Hwnd) -> Value {
     sleep(Duration::from_millis(1200));
     let taken_back = outside_word(in_front && hub_in_front(app, again), since, other);
 
+    // The hotkey hides the desktop and shows it again: that hub leaves with it, never coming back
+    // on top of every window without the activation, where no click away reaches it.
+    let open_before_hide = again != 0 && scene::hub_open(app);
+    windows::toggle_widgets(app);
+    sleep(Duration::from_millis(400));
+    windows::toggle_widgets(app);
+    let t = Instant::now();
+    while (scene::hub_open(app) || app.get_webview_window(HUB).is_some())
+        && t.elapsed() < Duration::from_secs(2)
+    {
+        sleep(Duration::from_millis(20));
+    }
+    sleep(Duration::from_millis(300));
+    let gone_on_hide = open_before_hide
+        && !scene::hub_open(app)
+        && app.get_webview_window(HUB).is_none()
+        && scene::windows(app)
+            .iter()
+            .all(|w| !probe::is_topmost(hwnd(w)));
+
     // Whatever happened, nothing of the hub stays for the stages after this one.
     scene::leave(app);
     if user_app != 0 {
@@ -2949,11 +2973,13 @@ fn hub_outside_check(app: &AppHandle, user_app: Hwnd) -> Value {
         sleep(Duration::from_millis(300));
     }
     json!({
-        "ok": on_top && focus_ok(&came) && focus_ok(&stayed) && focus_ok(&tray_kept)
-            && focus_ok(&taken_back) && left && token_gone && none_on_top,
+        "ok": on_top && out_of_alt_tab && focus_ok(&came) && focus_ok(&stayed)
+            && focus_ok(&tray_kept) && focus_ok(&taken_back) && left && token_gone && none_on_top
+            && gone_on_hide,
         "otherWindow": if app_in_front { "the owner's app" } else { "the scene window" },
         "otherHadTheForeground": other_had_it,
         "onTopAboveTheOther": on_top,
+        "outOfAltTab": out_of_alt_tab,
         "cameWithTheActivation": came,
         "stillInFrontAfter2s": stayed,
         "foregroundAfter2s": in_front_after,
@@ -2963,6 +2989,7 @@ fn hub_outside_check(app: &AppHandle, user_app: Hwnd) -> Value {
         "msToLeave": left_ms,
         "hubTokenRevoked": token_gone,
         "noneLeftOnTop": none_on_top,
+        "leftWhenTheDesktopHid": gone_on_hide,
     })
 }
 
