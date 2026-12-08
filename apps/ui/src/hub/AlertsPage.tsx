@@ -1,7 +1,8 @@
 // The hub's Alerts page (#937; docs/design/v1-screens.md, section 7): what Silas sends on Telegram
-// and when (ADR-0015). Delivery for all of them at the top (#209), then the owner's own alerts,
-// then each portal's as a compact row that opens to its options, with an × that removes it and a
-// fold that restores it. Every change saves at once, as `cli alerts` does.
+// and when (ADR-0015). The owner's own alerts, then each portal's as a compact row that opens to
+// its options, with an × that removes it and a fold that restores it; then the nudges, the weekly
+// brief and the quiet check (#1440); delivery's limits for all of them in a closed fold below
+// (#209, #1441). Every change saves at once, as `cli alerts` does.
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { CoreError } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
@@ -12,7 +13,10 @@ import { AlertDelivery, AlertsView, AlertView, coreKey, Plugins, useCoreGet } fr
 import own from './AlertsPage.module.css'
 import rows from './AutomationsPage.module.css'
 import styles from './Hub.module.css'
+import { NudgesCard } from './NudgesCard.tsx'
+import { QuietCheckCard } from './QuietCheckCard.tsx'
 import { useRefusals } from './refusals.ts'
+import { WeeklyBriefCard } from './WeeklyBriefCard.tsx'
 import { YourAlerts } from './YourAlerts.tsx'
 
 const ALERTS = '/v1/alerts'
@@ -117,18 +121,7 @@ export function AlertsPage() {
       </p>
       {alerts.isPending && <p className={styles.muted}>Loading…</p>}
       {alerts.error !== null && <p className={styles.error}>{alerts.error.message}</p>}
-      {data !== undefined && (
-        <DeliveryFields
-          telegram={data.telegram}
-          delivery={data.delivery}
-          tries={tries}
-          disabled={pending}
-          onSave={(body) => {
-            setUndo(null)
-            saveDelivery.mutate(body)
-          }}
-        />
-      )}
+      {data !== undefined && <TelegramLine telegram={data.telegram} />}
       {refusal !== null && (
         <p className={styles.error} role="alert">
           Not saved: {refusal.message}
@@ -233,7 +226,50 @@ export function AlertsPage() {
           </ul>
         </details>
       )}
+      {/* What else Silas sends on Telegram, each under its own heading (#1440): the nudges, the
+          weekly brief and the quiet check moved here from the Silas page, unchanged. */}
+      <section aria-label="From Silas" className={own.section}>
+        <h2 className={styles.section}>From Silas</h2>
+        <NudgesCard />
+        <WeeklyBriefCard />
+        <QuietCheckCard />
+      </section>
+      {/* The limits for every alert, under the lists in a closed fold (#1441): the page opens on
+          the alerts, which are what the owner comes to change. */}
+      {data !== undefined && (
+        <details className={own.removed} data-limits>
+          <summary>Limits</summary>
+          <DeliveryFields
+            delivery={data.delivery}
+            tries={tries}
+            disabled={pending}
+            onSave={(body) => {
+              setUndo(null)
+              saveDelivery.mutate(body)
+            }}
+          />
+        </details>
+      )}
     </div>
+  )
+}
+
+/**
+ * Whether Telegram can send (#209), at the top only when it can't: with the bot on and a chat
+ * paired it says nothing, and the page opens on the alerts (#1441).
+ */
+function TelegramLine({ telegram }: { telegram: Alerts['telegram'] }) {
+  const { on, chatSet } = telegram
+  if (on && chatSet) return null
+  return (
+    <p className={own.telegram} role="status">
+      <Chip tone="warn">{on ? 'No Telegram chat' : 'Telegram off'}</Chip>
+      <span className={styles.hint}>
+        {on
+          ? 'No chat is paired yet, so no alert can be sent.'
+          : 'The bot is off, so no alert can be sent yet.'}
+      </span>
+    </p>
   )
 }
 
@@ -344,12 +380,11 @@ function AlertRow(props: {
 }
 
 /**
- * Delivery, for every alert (#209): whether Telegram can send, the hourly limit and how long a
- * failed send is retried. Each change sends only what PATCH /v1/alerts takes: `perHour` (a
- * number or null) or `expiryMinutes`.
+ * Delivery's limits, for every alert (#209): the hourly limit and how long a failed send is
+ * retried. Each change sends only what PATCH /v1/alerts takes: `perHour` (a number or null) or
+ * `expiryMinutes`.
  */
 function DeliveryFields(props: {
-  telegram: Alerts['telegram']
   delivery: AlertDelivery
   /** A field's refusals (refusals.ts), by its key in the PATCH: a new count starts it over. */
   tries: (field: string) => string
@@ -357,23 +392,8 @@ function DeliveryFields(props: {
   onSave: (body: object) => void
 }) {
   const { perHour, expiryMinutes } = props.delivery
-  const { on, chatSet } = props.telegram
   return (
     <section aria-label="Delivery" className={own.strip}>
-      <div className={own.telegram}>
-        {on && chatSet ? (
-          <Chip>Telegram on</Chip>
-        ) : (
-          <>
-            <Chip tone="warn">{on ? 'No Telegram chat' : 'Telegram off'}</Chip>
-            <span className={styles.hint}>
-              {on
-                ? 'No chat is paired yet, so no alert can be sent.'
-                : 'The bot is off, so no alert can be sent yet.'}
-            </span>
-          </>
-        )}
-      </div>
       <div className={own.fields}>
         <PerHourField
           key={`${String(perHour)}:${props.tries('perHour')}`}

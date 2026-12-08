@@ -57,6 +57,8 @@ export function createTelegram(deps: {
   alerts?: AlertButtons
   /** The daily summary, which /day prints (#108). */
   daily?: DailySummary
+  /** The owner's portal order on the desktop (#1439), which /day follows. */
+  portalOrder?: () => Promise<readonly string[]>
   /** The proposals inbox (#148): its messages, buttons and /proposals. */
   proposals?: ProposalService
   /** The questions' and proposals' clock; the real one unless a test says. */
@@ -126,6 +128,7 @@ export function createTelegram(deps: {
       commands: deps.commands,
       ...(deps.alerts === undefined ? {} : { alerts: deps.alerts }),
       ...(deps.daily === undefined ? {} : { daily: deps.daily }),
+      ...(deps.portalOrder === undefined ? {} : { portalOrder: deps.portalOrder }),
       ...(deps.automations === undefined ? {} : { automations: deps.automations }),
       ...(deps.findings === undefined ? {} : { findings: deps.findings }),
       confirms,

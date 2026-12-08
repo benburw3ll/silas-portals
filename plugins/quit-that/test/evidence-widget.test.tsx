@@ -17,6 +17,7 @@ import {
   type EvidenceItem,
 } from '../contract.ts'
 import Widget from '../ui/index.tsx'
+import { openRow } from './open-row.ts'
 
 let client: CoreClient | undefined
 afterEach(() => {
@@ -64,7 +65,7 @@ function show(mock: MockCore) {
 }
 
 const openSettings = async () => {
-  await userEvent.click(await screen.findByRole('button', { name: /^Habit A: / }))
+  await openRow('Habit A')
   await userEvent.click(screen.getByRole('button', { name: 'Settings for Habit A' }))
   return await screen.findByRole('region', { name: 'Research' })
 }
@@ -183,7 +184,7 @@ describe('research in the widget', () => {
         freshAi: false,
       })),
     )
-    await userEvent.click(await screen.findByRole('button', { name: /^Habit A: / }))
+    await openRow('Habit A')
     await userEvent.click(screen.getByRole('button', { name: 'I want one' }))
     const line = await screen.findByTestId('check-in-evidence')
     expect(within(line).getByText('In 30 min: Example claim 3.')).toBeTruthy()
@@ -205,7 +206,7 @@ describe('research in the widget', () => {
         freshAi: false,
       })),
     )
-    await userEvent.click(await screen.findByRole('button', { name: /^Habit A: / }))
+    await openRow('Habit A')
     await userEvent.click(screen.getByRole('button', { name: 'I want one' }))
     const line = await screen.findByTestId('check-in-inspiration')
     expect(within(line).getByText(inspiration.text)).toBeTruthy()

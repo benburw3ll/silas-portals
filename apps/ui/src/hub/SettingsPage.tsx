@@ -6,10 +6,12 @@ import { invoke, isTauri } from '@tauri-apps/api/core'
 import { Button, Card } from '@silas/ui'
 import { useState, type SyntheticEvent } from 'react'
 import { z } from 'zod'
+import { ABOUT_ME_FACTS, ABOUT_ME_LINE } from './aboutMe.ts'
 import { coreKey, Hotkeys, Layout, Profile, useCoreGet } from './api.ts'
 import styles from './Hub.module.css'
 import { ConsentCard } from './ConsentCard.tsx'
 import { LoadLine } from './LoadLine.tsx'
+import { useAboutMeConverted } from './memoryApi.ts'
 
 const TIME_ZONES = Intl.supportedValuesOf('timeZone')
 const HotkeysSaved = z.object({ hotkeys: Hotkeys })
@@ -261,6 +263,7 @@ function ProfileForm({
   const client = useCore()
   const queryClient = useQueryClient()
   const [form, setForm] = useState(initial)
+  const converted = useAboutMeConverted()
   const [folders, setFolders] = useState((initial.exportFolders ?? []).join('\n'))
   const [lat, setLat] = useState(initial.location === null ? '' : String(initial.location.lat))
   const [lon, setLon] = useState(initial.location === null ? '' : String(initial.location.lon))
@@ -354,16 +357,31 @@ function ProfileForm({
             }}
           />
         </div>
-        <label className={styles.field}>
-          About me, for the AI (sent only when a feature asks for it)
-          <textarea
-            value={form.aboutMe}
-            maxLength={4000}
-            onChange={(e) => {
-              set('aboutMe', e.currentTarget.value)
-            }}
-          />
-        </label>
+        {/* Memory owns "About me" (#1440): the same sentence as there, and once the text has
+            become facts, a line pointing there in place of the box. */}
+        {converted.data === true ? (
+          <p className={styles.field}>
+            About me
+            <span className={styles.hint}>
+              {ABOUT_ME_FACTS} <a href="#/memory">Open Memory</a>
+            </span>
+          </p>
+        ) : (
+          <label className={styles.field}>
+            About me
+            <textarea
+              value={form.aboutMe}
+              maxLength={4000}
+              aria-describedby="wb-about-me-hint"
+              onChange={(e) => {
+                set('aboutMe', e.currentTarget.value)
+              }}
+            />
+            <span id="wb-about-me-hint" className={styles.hint}>
+              {ABOUT_ME_LINE}
+            </span>
+          </label>
+        )}
         <label className={styles.field}>
           Export folders (optional), one per line
           <textarea

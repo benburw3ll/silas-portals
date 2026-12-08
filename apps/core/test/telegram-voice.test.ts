@@ -139,8 +139,9 @@ describe('a voice note (#212)', () => {
     const { t, client, say } = await setup()
     await new CapsStore(t.db).update({ callerDailyUsd: 0 })
     await say('Remind me to water the ferns.')
+    // In plain words, with what still works: no figure, no caller (#1439).
     expect(client.delivered.map((m) => m.text)).toEqual([
-      expect.stringContaining('daily AI cap for core:voice'),
+      "⛔ Today's AI budget is used up; it starts again at midnight. Quick logs and /day still work.",
     ])
     expect(t.fakeVoice.heard).toEqual([])
     expect(t.fakeAi.requests).toHaveLength(0)

@@ -6,7 +6,7 @@
 // doesn't touch. `missing()` names whatever is short, so the second case shows the check fails
 // when one portal's daily line is gone.
 import type Anthropic from '@anthropic-ai/sdk'
-import type { PluginDef } from '@silas/sdk'
+import { dayWords, type PluginDef } from '@silas/sdk'
 import { pino } from 'pino'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mealPlugin } from '../../../plugins/meal/server/index.ts'
@@ -90,7 +90,8 @@ function lineOf(name: (typeof TOUCHED)[number]['name'], d: FixtureDay): string {
     return `Logged: ${HABIT.name} ${said.join(', ')}.`
   }
   const last = DAYS.filter((x) => x.day < d.day && x.lbs !== null).at(-1)?.day ?? ''
-  return d.lbs === null ? `No weigh-in; the last was on ${last}.` : 'Weighed in.'
+  // A past day is a stored one: its last weigh-in by weekday and date, never an ISO date (#1442).
+  return d.lbs === null ? `No weigh-in; the last was on ${dayWords(last)}.` : 'Weighed in.'
 }
 
 /**

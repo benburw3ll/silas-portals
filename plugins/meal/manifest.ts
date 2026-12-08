@@ -135,6 +135,7 @@ export const manifest = defineManifest({
             'meal.today',
             'meal.train',
             'meal.end_day',
+            'meal.undo_end_day',
             'meal.clear_week',
             'meal.dashboard',
             'meal.today_check',
@@ -160,7 +161,14 @@ export const manifest = defineManifest({
           about: 'One record per ended meal day: what was ticked, the training, perfect or failed',
           granularity: 'day',
           class: 'health',
-          readBy: ['meal.history', 'meal.end_day', 'meal.ask', 'meal.recent', 'meal.today_check'],
+          readBy: [
+            'meal.history',
+            'meal.end_day',
+            'meal.undo_end_day',
+            'meal.ask',
+            'meal.recent',
+            'meal.today_check',
+          ],
         },
         {
           name: 'meal_perfect',

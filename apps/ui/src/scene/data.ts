@@ -100,6 +100,8 @@ export interface PortalState {
   tone: GlanceTone
   /** Off: shown, never opened. */
   off: boolean
+  /** Its `warn` is only that it needs setup (#1433): listed as wanting, never counted on the chip. */
+  setup?: true
 }
 
 export interface Portal {
@@ -128,10 +130,13 @@ export function stateOf(
   if (!online) return { word: STATE_WORDS.offline, tone: 'neutral', off: false }
   if (line === undefined) return LOADING
   if (line.state === 'needs-setup')
-    return { word: STATE_WORDS.needsSetup, tone: 'warn', off: false }
+    return { word: STATE_WORDS.needsSetup, tone: 'warn', off: false, setup: true }
   if (line.state === 'failing') return { word: STATE_WORDS.failing, tone: 'bad', off: false }
   const tone = GLANCE_TONES.find((t) => t === line.payload?.tone) ?? 'good'
-  return { word: line.payload?.state ?? '', tone, off: false }
+  const word = line.payload?.state ?? ''
+  // A portal's own line that says it needs setup is the same: not about today.
+  const setup = word === STATE_WORDS.needsSetup ? { setup: true as const } : {}
+  return { word, tone, off: false, ...setup }
 }
 
 /** Calls `onEvent` with each payload of `topic`, the retained one first. */

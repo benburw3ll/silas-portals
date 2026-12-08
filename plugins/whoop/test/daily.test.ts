@@ -70,7 +70,8 @@ describe('the whoop master', () => {
     expect(await line()).toBe('Sleep 88%, recovery 64%, strain 9.1.')
     await ctx.db.delete(snapshots)
     await save(data(null, null, null), '2026-03-04T08:00:00.000Z')
-    expect(await line()).toBe('WHOOP last synced on 2026-03-04.')
+    // In words, never a day key (#1442): the day before today's line is yesterday.
+    expect(await line()).toBe('WHOOP last synced yesterday.')
     // A day before the snapshot gets no line, never a later refresh's (#108).
     expect(await plugin.knows?.dailyLine('2026-03-03', ctx)).toBeNull()
   })
@@ -108,10 +109,10 @@ describe('the whoop master', () => {
     // The day it last synced is the last good data's, not the failing fetch's.
     const older = { ...data(null, null, null), updated_at: '2026-03-02T08:00:00.000Z' }
     expect(await again(failing('error', older))).toBe(
-      "WHOOP couldn't sync; it last synced on 2026-03-02.",
+      "WHOOP couldn't sync; it last synced on Mon, Mar 2.",
     )
     expect(await again(failing('reauth_needed', older), '2026-03-04T08:00:00.000Z')).toBe(
-      'WHOOP needs signing in again; it last synced on 2026-03-02.',
+      'WHOOP needs signing in again; it last synced on Mon, Mar 2.',
     )
   })
 })

@@ -236,6 +236,30 @@ describe('the Automations page', () => {
     expect(screen.queryByRole('region', { name: 'Body' })).toBeNull()
   })
 
+  it("lists the owner's alerts on Alerts only, with one line pointing there (#1440)", async () => {
+    show([
+      auto({ n: 2, id: 'core.mine', owner: 'core', source: 'owner', title: 'My zorb' }),
+      auto({
+        n: 3,
+        id: 'core.ping',
+        owner: 'core',
+        source: 'owner',
+        title: 'Ping me at dusk',
+        spec: {
+          trigger: { sun: 'sunset' },
+          conditions: [],
+          actions: [{ alert: { text: 'An invented line.' } }],
+          params: {},
+        },
+      }),
+    ])
+    const yours = await screen.findByRole('region', { name: 'Yours' })
+    expect(within(yours).getByText('My zorb')).toBeTruthy()
+    expect(screen.queryByText('Ping me at dusk')).toBeNull()
+    const line = screen.getByText(/^Your alert is on the/)
+    expect(within(line).getByRole('link', { name: 'Alerts' }).getAttribute('href')).toBe('#/alerts')
+  })
+
   it('switches one at once, and keeps an unavailable one off with its reason', async () => {
     const core = show([
       auto({}),
@@ -250,7 +274,16 @@ describe('the Automations page', () => {
     ])
     const dusk = await screen.findByRole('switch', { name: 'Zorbulon dusk' })
     expect((dusk as HTMLButtonElement).disabled).toBe(true)
-    expect(screen.getByText('Unavailable')).toBeTruthy()
+    // Off and waiting on a value, it sits in one closed fold under the rest, with no warning chip,
+    // its portal named (#1441).
+    const fold = dusk.closest('details')
+    expect(fold?.open).toBe(false)
+    expect(fold?.querySelector('summary')?.textContent).toBe('1 more can be set up')
+    expect(fold === null ? null : within(fold).getByText('Example Portal')).toBeTruthy()
+    expect(screen.queryByText('Unavailable')).toBeNull()
+    expect(
+      within(screen.getByRole('region', { name: 'Home' })).queryByText('Zorbulon dusk'),
+    ).toBeNull()
     expect(screen.getAllByRole('link', { name: 'Settings' }).length).toBeGreaterThan(0)
     expect(screen.getByText(/A sun automation needs a location/)).toBeTruthy()
     fireEvent.click(dusk)
@@ -383,7 +416,10 @@ describe('the Automations page', () => {
     await waitFor(() => {
       expect(core.sent('DELETE').map((c) => c.path)).toEqual(['/v1/automations/core.mine'])
     })
-    expect(await screen.findByText('No contraptions running yet.')).toBeTruthy()
+    expect(
+      await screen.findByText('No automations yet. Ask the assistant: when this happens, do that.'),
+    ).toBeTruthy()
+    expect(screen.queryByText(/contraption/i)).toBeNull()
   })
 
   it("offers no Delete for a portal's default", async () => {

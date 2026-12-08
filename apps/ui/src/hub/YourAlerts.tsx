@@ -14,8 +14,11 @@ import own from './AutomationsPage.module.css'
 import styles from './Hub.module.css'
 import mine from './YourAlerts.module.css'
 
-/** Made by the owner, and every action (at least one) an alert. */
-const isOwnAlert = (a: AutomationView): boolean => {
+/**
+ * Made by the owner, and every action (at least one) an alert. Listed here only: the Automations
+ * page leaves these out of "Yours" (#1440).
+ */
+export const isOwnAlert = (a: AutomationView): boolean => {
   const actions = a.spec?.actions ?? []
   return ownerMade(a) && actions.length > 0 && actions.every((x) => 'alert' in x)
 }

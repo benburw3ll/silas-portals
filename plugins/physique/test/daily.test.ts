@@ -24,11 +24,14 @@ describe('the physique master', () => {
     const { plugin, ctx, line } = setup()
     expect(await line()).toBeNull()
     await ctx.db.insert(checkins).values({ ord: 0, data: JSON.stringify({ date: '2026-03-01' }) })
-    expect(await line()).toBe('Last check-in on 2026-03-01.')
+    // In words, never a day key (#1442).
+    expect(await line()).toBe('Last check-in on Sun, Mar 1.')
     await ctx.db.insert(checkins).values({ ord: 1, data: JSON.stringify({ date: DAY }) })
     expect(await line()).toBe('Checked in.')
-    // A past day reads the check-in on or before it, never a later one (#108).
-    expect(await plugin.knows?.dailyLine('2026-03-03', ctx)).toBe('Last check-in on 2026-03-01.')
+    // A past day reads the check-in on or before it, never a later one (#108); a line kept past
+    // its day never says "yesterday".
+    expect(await plugin.knows?.dailyLine('2026-03-03', ctx)).toBe('Last check-in on Sun, Mar 1.')
+    expect(await plugin.knows?.dailyLine('2026-03-02', ctx)).toBe('Last check-in on Sun, Mar 1.')
     expect(await plugin.knows?.dailyLine('2026-02-28', ctx)).toBeNull()
   })
 })

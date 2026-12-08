@@ -1,5 +1,5 @@
 // The hub's Desktop page (docs/design/desktop-console.md, section 14; ADR-0040): "On the
-// desktop", one table of every portal, each Off, at a Glance or Full, and the console's screen
+// desktop", one table of every portal, each Hidden, at a Glance or Full, and the console's screen
 // under it; nothing else (ADR-0039). A portal's cluster and "Keep open on the desktop" are on its
 // portal's page (#616, #700).
 import { useMutation, useQueryClient } from '@tanstack/react-query'

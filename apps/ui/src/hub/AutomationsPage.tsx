@@ -34,6 +34,7 @@ import {
 import own from './AutomationsPage.module.css'
 import styles from './Hub.module.css'
 import { InboxCard } from './Inbox.tsx'
+import { isOwnAlert } from './YourAlerts.tsx'
 
 /** The column headings: the widgets' clusters (section 2), then the owner's own. */
 const CLUSTER_TITLE: Record<Cluster, string> = { home: 'Home', body: 'Body', mind: 'Mind & tools' }
@@ -56,7 +57,14 @@ export function AutomationsPage() {
   const clusterOf = (id: string): Cluster =>
     saved.get(id) ?? layout.data?.defaultClusters[id] ?? 'body'
   const all = list.data?.automations ?? []
-  const portals = all.filter((a) => !ownerMade(a))
+  // A portal's rule that can't run until a value is set, and is off, waits in one closed fold
+  // under the rest (#1441): shipped and never set up, it is not something gone wrong.
+  const waiting = (a: AutomationView) => !ownerMade(a) && !a.available && !a.on
+  const later = all.filter(waiting)
+  const portals = all.filter((a) => !ownerMade(a) && !waiting(a))
+  // The owner's alerts are listed on Alerts only, each with its switch there (#1440).
+  const alerts = all.filter(isOwnAlert).length
+  const yours = all.filter((a) => ownerMade(a) && !isOwnAlert(a))
   const columns = [
     ...CLUSTERS.map((c) => {
       const inCluster = portals.filter((a) => clusterOf(a.owner) === c)
@@ -76,7 +84,7 @@ export function AutomationsPage() {
     {
       key: 'yours',
       title: 'Yours',
-      groups: [{ key: 'yours', name: null, items: all.filter(ownerMade) }],
+      groups: [{ key: 'yours', name: null, items: yours }],
     },
   ].filter((col) => col.groups.some((g) => g.items.length > 0))
   const needsLocation = profile.data?.profile.location === null && all.some(usesSun)
@@ -100,14 +108,17 @@ export function AutomationsPage() {
           A sun automation needs a location. Set it in <a href="#/settings">Settings</a>.
         </p>
       )}
-      {list.data !== undefined && all.length === 0 && (
-        <div>
-          <p>No contraptions running yet.</p>
-          <p className={styles.muted}>
-            Portals ship their automations switched off. The ones that can run appear here as the
-            portals are set up.
-          </p>
-        </div>
+      {list.data !== undefined && columns.length === 0 && (
+        <p>
+          No automations yet. Ask {name === '' ? 'the assistant' : name}: when this happens, do
+          that.
+        </p>
+      )}
+      {alerts > 0 && (
+        <p className={styles.muted}>
+          {alerts === 1 ? 'Your alert is' : `Your ${String(alerts)} alerts are`} on the{' '}
+          <a href="#/alerts">Alerts</a> page.
+        </p>
       )}
       <div className={own.columns}>
         {columns.map((col) => (
@@ -133,6 +144,24 @@ export function AutomationsPage() {
           </section>
         ))}
       </div>
+      {later.length > 0 && (
+        <details className={own.later} data-later>
+          <summary>{later.length} more can be set up</summary>
+          <ul className={own.rows}>
+            {later.map((a) => (
+              <AutomationRow
+                key={a.id}
+                a={a}
+                portal={names.get(a.owner) ?? a.owner}
+                open={open === a.id}
+                onToggle={() => {
+                  toggle(a.id)
+                }}
+              />
+            ))}
+          </ul>
+        </details>
+      )}
     </div>
   )
 }
@@ -177,10 +206,13 @@ export function AutomationRow({
   a,
   open,
   onToggle,
+  portal,
 }: {
   a: AutomationView
   open: boolean
   onToggle: () => void
+  /** Its portal's name, for a row shown outside its portal's group (the set-up fold, #1441). */
+  portal?: string
 }) {
   const client = useCore()
   const queryClient = useQueryClient()
@@ -210,13 +242,15 @@ export function AutomationRow({
             >
               {a.title}
             </button>
-            {!a.available && <Chip tone="warn">Unavailable</Chip>}
+            {portal !== undefined && <span className={own.meta}>{portal}</span>}
+            {/* In the set-up fold a rule waiting on a value is no warning: it says what it needs. */}
+            {!a.available && portal === undefined && <Chip tone="warn">Unavailable</Chip>}
           </span>
           <span className={own.summary}>{a.summary}</span>
           {a.available || a.reason === null ? (
             <LastRun a={a} />
           ) : (
-            <p className={own.warn}>
+            <p className={portal === undefined ? own.warn : own.meta}>
               <Reason text={a.reason} />
             </p>
           )}

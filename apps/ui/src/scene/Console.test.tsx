@@ -121,14 +121,14 @@ describe('the console (#697)', () => {
   })
 
   it('says 1 WAITING, 1 RED with the time since its due time, or ALL CLEAR with the next item', async () => {
-    renderConsole()
+    renderConsole({ tones: { 'portal-d': 'warn' } })
     await waitFor(() => {
       expect(chip().textContent).toBe('1 WAITING')
     })
     // Its count, and the Overview's counts, in the number face, in spans of their own (section 3).
     const face = chip().querySelectorAll(':scope > [data-level] > span > span')
     expect([...face].map((n) => n.textContent)).toEqual(['1'])
-    const states = screen.getByRole('region', { name: 'Overview' }).querySelector('h3')
+    const states = screen.getByRole('region', { name: 'Overview' }).querySelector('[data-states]')
     expect(states?.querySelectorAll('span').length).toBeGreaterThan(0)
     cleanup()
     renderConsole({
@@ -148,6 +148,47 @@ describe('the console (#697)', () => {
     await waitFor(() => {
       expect(strip().textContent).toContain('ALL CLEARNext: Zorbulon by 13:00 · T− 01:00:00')
     })
+  })
+
+  it('leads the Overview with today, and a portal never connected holds no chip amber (#1433)', async () => {
+    // Portal C needs setup, and two portals have an untimed due item: one done, one open. A
+    // third has nothing left, a line with no time and no state word.
+    renderConsole({
+      dues: {
+        'portal-a': { title: 'Everything checked', at: null, state: 'Done' },
+        'portal-b': { title: 'Lunch: Example soup', at: null, state: '2 of 6' },
+        'portal-d': { title: 'Nothing left today', at: null, state: '' },
+      },
+    })
+    await waitFor(() => {
+      expect(chip().textContent).toBe('ALL CLEAR')
+    })
+    const overview = screen.getByRole('region', { name: 'Overview' })
+    // The ticker names the open one with no count; the Overview's "Next" says the same.
+    await waitFor(() => {
+      expect(strip().textContent).toContain('Next: Lunch: Example soup')
+    })
+    expect(strip().textContent).not.toContain('T−')
+    // Today comes first, one line per due view; the setup portal still wants something.
+    const caps = [...overview.querySelectorAll('[class*="cap"]')].map((n) => n.textContent)
+    expect(caps.slice(0, 2)).toEqual(['Today', 'Wants something'])
+    const today = [...overview.querySelectorAll('li')].map((n) => n.textContent)
+    expect(today.some((t) => t.includes('Lunch: Example soup'))).toBe(true)
+    // A portal's nothing is no item: it never reads as if the whole day were done.
+    expect(today.some((t) => t.includes('Nothing left today'))).toBe(false)
+    expect(overview.querySelectorAll('li [aria-label="done"]')).toHaveLength(1)
+    expect(overview.textContent).toContain('Portal C')
+    // A portal needs setup, so the states line shows under Today.
+    expect(overview.querySelector('[data-states]')?.textContent).toContain('1 to set up')
+    cleanup()
+    // All ready: no states line.
+    renderConsole({ setup: [] })
+    await waitFor(() => {
+      expect(chip().textContent).toBe('ALL CLEAR')
+    })
+    expect(
+      screen.getByRole('region', { name: 'Overview' }).querySelector('[data-states]'),
+    ).toBeNull()
   })
 
   it('names an unread weekly brief while all is clear, opens the chat on its press, and never before a red portal (#147)', async () => {

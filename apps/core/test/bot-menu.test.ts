@@ -13,8 +13,9 @@ import { TelegramStore } from '../src/telegram/store.ts'
 import { examplePlugin, tempHome, testConfig } from './helpers.ts'
 
 const CHAT = 4242
-const CORE_MENU = [
-  'ask',
+/** /day leads the menu, then the portals' log commands, then core's rest; /ask is left out (#1439). */
+const CORE_FIRST = ['day']
+const CORE_REST = [
   'think',
   // The list first, then one Save (#1002).
   'hold',
@@ -23,12 +24,12 @@ const CORE_MENU = [
   'memory',
   // In /help's order, so the inbox is a tap away on the phone (#1077).
   'proposals',
-  'day',
   'automations',
   'finding',
   'reset',
   'help',
 ]
+const CORE_MENU = [...CORE_FIRST, ...CORE_REST]
 
 /** The example portal, as one that isn't devOnly: on until the owner switches it off. */
 const regular: PluginDef = {
@@ -95,12 +96,12 @@ describe("The bot's menu follows the portals", { timeout: 30_000 }, () => {
     expect(await start(config, [regular])).toMatchObject({
       sync: 'set',
       sets: ['setMyCommands'],
-      menu: [[...CORE_MENU, 'echo']],
+      menu: [[...CORE_FIRST, 'echo', ...CORE_REST]],
     })
     expect(await start(config, [newer])).toMatchObject({
       sync: 'set',
       sets: ['setMyCommands'],
-      menu: [[...CORE_MENU, 'echo', 'echo_twice']],
+      menu: [[...CORE_FIRST, 'echo', 'echo_twice', ...CORE_REST]],
     })
   })
 

@@ -34,6 +34,7 @@ import {
   day as dayAction,
   editPlan,
   endDay,
+  undoEndDay,
   FAIL_WINDOW_DAYS,
   failDay,
   failDaysRead,
@@ -83,7 +84,6 @@ import {
   TEXT,
   WARN,
   WEEKDAY,
-  days,
 } from './styles.tsx'
 
 type Change = z.input<typeof changePlan.input>['changes'][number]
@@ -113,7 +113,7 @@ export function compactLine(
   }
   return {
     value: `${String(n.done)} of ${String(n.due)}`,
-    state: `${WEEKDAY[data.cur]} · ${days(data.streak)}`,
+    state: `${WEEKDAY[data.cur]} · ${String(data.streak)} perfect ${data.streak === 1 ? 'day' : 'days'}`,
     tone: n.done === n.due ? 'good' : 'neutral',
   }
 }
@@ -170,7 +170,7 @@ export default function Widget() {
           {data !== undefined && data.streak > 0 && (
             <span title="Perfect days in a row (everything checked, optional foods skipped)">
               <Chip tone="good">
-                <Num>{data.streak}</Num> {data.streak === 1 ? 'day' : 'days'}
+                <Num>{data.streak}</Num> perfect {data.streak === 1 ? 'day' : 'days'}
               </Chip>
             </span>
           )}
@@ -1118,11 +1118,14 @@ function Training({ view, split }: { view: DayShown; split: readonly string[] })
  */
 function DayActions({ view, failDays }: { view: DayShown; failDays: number }) {
   const end = useAction(endDay, { invalidates: [dashboard, recent] })
+  // A stray End day is one press to take back (#1435): no confirm before it, Undo after it.
+  const undo = useAction(undoEndDay, { invalidates: [dashboard, recent, dayAction] })
   const fail = useAction(failDay, {
     invalidates: [dashboard, recent, failDaysRead, dayAction],
   })
   const { failed } = view
-  const error = end.error ?? fail.error
+  const error = end.error ?? undo.error ?? fail.error
+  const said = undo.data?.result ?? end.data?.result
   return (
     <div style={{ ...card, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
       {view.today && (
@@ -1131,6 +1134,7 @@ function DayActions({ view, failDays }: { view: DayShown; failDays: number }) {
           title="Log today now and move on to tomorrow"
           disabled={end.isPending}
           onClick={() => {
+            undo.reset()
             end.mutate({})
           }}
           style={pill()}
@@ -1172,6 +1176,34 @@ function DayActions({ view, failDays }: { view: DayShown; failDays: number }) {
       <p style={{ ...label, margin: '4px 2px 0', width: '100%' }}>
         {failDaysWords(failDays)} in the last {FAIL_WINDOW_DAYS} days
       </p>
+      {view.today && said !== undefined && (
+        <p role="status" style={{ ...label, margin: '4px 2px 0', width: '100%' }}>
+          {said}
+          {undo.data === undefined && (
+            <>
+              {' '}
+              <button
+                type="button"
+                title="Take back End day: the day before is in progress again, with its ticks"
+                disabled={undo.isPending}
+                onClick={() => {
+                  undo.mutate(
+                    {},
+                    {
+                      onSuccess: () => {
+                        end.reset()
+                      },
+                    },
+                  )
+                }}
+                style={{ ...pill(), marginLeft: 4 }}
+              >
+                Undo
+              </button>
+            </>
+          )}
+        </p>
+      )}
       {error !== null && (
         <p role="alert" style={{ ...label, color: WARN, margin: '4px 2px 0', width: '100%' }}>
           {error.message}

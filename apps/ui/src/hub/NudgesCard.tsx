@@ -2,7 +2,8 @@
 // nudge settings, whether the lock may run, and the kill switch that ends every lock. A change
 // saves at once, as `cli masters set` and `cli nudges` do. The card never sets a `may`: a lock
 // runs only once the owner makes its action Auto on its portal's page, where a want's time is set.
-// The rows are each portal's own page's (#616); the Silas page keeps the settings for every portal.
+// The rows are each portal's own page's (#616); the Alerts page keeps the settings for every
+// portal (#1440), beside what else Silas sends on Telegram.
 // Each tracked nudge shows its last 14 days (#146): its outcomes and its held days, counts only.
 // A nudge with a voice step (#495) picks a saying from the say action's portal, by id, and says
 // "Voice off" with the one step that turns it on.

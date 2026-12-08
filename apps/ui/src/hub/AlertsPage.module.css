@@ -130,7 +130,8 @@
   outline: none;
 }
 
-.removed > ul {
+.removed > ul,
+.removed > section {
   margin-top: 8px;
 }
 

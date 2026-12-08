@@ -246,8 +246,10 @@ test('the hub shows AI spend against the caps from core', async ({ page }) => {
 
 test('the hub lists what core loaded', async ({ page }) => {
   await page.goto('/hub.html#/system')
-  await expect(page.getByRole('region', { name: 'Loaded' })).toContainText('example')
-  await expect(page.getByRole('region', { name: 'Scheduled jobs' })).toContainText('core.backup')
+  // The Loaded card is gone (#1441): what core loaded shows as its jobs, a portal's beside core's.
+  const jobs = page.getByRole('region', { name: 'Scheduled jobs' })
+  await expect(jobs).toContainText('core.backup')
+  await expect(jobs).toContainText('example.heartbeat')
   // Core runs from source here, so its build is "dev"; a staged build shows its commit.
   await expect(page.getByRole('banner')).toContainText('build dev')
   await page.goto('/hub.html#/desktop')
@@ -356,7 +358,7 @@ test('the Silas page shows the exact prompt, and “Try it” answers through co
     .getByRole('link', { name: /^Automations/ })
     .click()
   await expect(page.getByRole('region', { name: 'Waiting for your yes' })).toContainText(
-    'No experiments waiting for your yes.',
+    'No proposals waiting for your OK.',
   )
 })
 
@@ -366,11 +368,17 @@ test('the Alerts page reads core’s delivery settings and lists the alerts by p
   await page.goto('/hub.html#/alerts')
   const nav = page.getByRole('navigation', { name: 'Hub pages' })
   await expect(nav.getByRole('link', { name: 'Alerts' })).toHaveAttribute('aria-current', 'page')
-  // The delivery strip read core's settings (#209), so its fields are there.
+  // The page opens on the alerts, the limits in a closed fold below (#1441); the delivery strip
+  // read core's settings (#209), so its fields are there once it opens.
+  await expect(page.getByLabel('Most alerts an hour')).toBeHidden()
+  await page.getByText('Limits', { exact: true }).click()
   await expect(page.getByLabel('Most alerts an hour')).toBeVisible()
   await expect(page.getByLabel(/^Retry a failed send for/)).toBeVisible()
-  // Nothing holds an alert for the hour (ADR-0066): no quiet switch.
-  await expect(page.getByRole('switch', { name: /quiet/i })).toHaveCount(0)
+  // Nothing holds an alert for the hour (ADR-0066): no quiet-hours switch. The one switch with
+  // "quiet" in its name asks about a portal gone quiet, which lives here since #1440.
+  const quiet = page.getByRole('switch', { name: /quiet/i })
+  await expect(quiet).toHaveCount(1)
+  await expect(quiet).toHaveAccessibleName(/when a portal goes quiet/i)
   await expect(page.getByRole('region', { name: 'From portals' })).toBeVisible()
   // The Silas page has no Alerts card any more (#937).
   await nav.getByRole('link', { name: 'Silas' }).click()

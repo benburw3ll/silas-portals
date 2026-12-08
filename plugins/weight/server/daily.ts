@@ -1,6 +1,6 @@
 // The weight portal's daily line and `met` (ADR-0025): whether the owner weighed in on the day,
 // from its own table only.
-import type { PluginContext, PortalKnows } from '@silas/sdk'
+import { dayWords, type PluginContext, type PortalKnows } from '@silas/sdk'
 import { desc, eq, lte } from 'drizzle-orm'
 import { entries } from './schema.ts'
 
@@ -28,8 +28,11 @@ export async function dailyLine(day: string, ctx: PluginContext): Promise<string
   if (last === undefined) return null
   if (last.day === day) return 'Weighed in.'
   // "Yet" only while the day is still going: a past day is over (#108).
-  const none = day === ctx.dayOf() ? 'No weigh-in yet' : 'No weigh-in'
-  return `${none}; the last was on ${last.day}.`
+  const live = day === ctx.dayOf()
+  const none = live ? 'No weigh-in yet' : 'No weigh-in'
+  // In words, never a day key (#1442): "yesterday" on today's line, else "Mon, Dec 1".
+  const when = dayWords(last.day, live ? day : undefined)
+  return `${none}; the last was ${when === 'yesterday' ? when : `on ${when}`}.`
 }
 
 /** Whether the owner used the portal on `day` (#513): a weigh-in that day. */

@@ -55,8 +55,9 @@ export function beltSummary(belt: Portal[]): { head: string; parts: string[] } {
 }
 
 /**
- * The portals that want the owner (#823): the ones the chip counts, a `bad` tone first, then
- * `warn`, each in rail order. A portal that only says "No data yet" or "Offline" wants nothing.
+ * The portals that want the owner (#823): a `bad` tone first, then `warn`, each in rail order. A
+ * portal that only needs setup is listed, though the chip no longer counts it (#1433). A portal
+ * that only says "No data yet" or "Offline" wants nothing.
  */
 export function wanting(portals: Portal[]): Portal[] {
   const on = portals.filter((p) => !p.state.off)
@@ -86,6 +87,24 @@ export function nextDue<T extends Due>(dues: T[], now: Date): (T & { at: Date })
     .sort((a, b) => a.at.getTime() - b.at.getTime())[0]
 }
 
+/** A due item finished for today: its state word starts with "done" (#1433). */
+export const isDone = (d: Due): boolean => /^done\b/i.test(d.state)
+
+/**
+ * What is next (#1433): the nearest timed item still to come, else the first untimed item still
+ * open, in rail order (a food or a task has no clock time). An untimed item is open while it has a
+ * state word that is not a done one; "No data yet" and "Nothing left today" have none.
+ */
+export function nextItem<T extends Due>(dues: T[], now: Date): T | undefined {
+  return nextDue(dues, now) ?? dues.find((d) => d.at === null && d.state !== '' && !isDone(d))
+}
+
+/**
+ * A portal waiting on the owner today: a `warn` tone that is not only about setup (#1433). A
+ * portal never connected still shows under "Wants something", but never holds the chip amber.
+ */
+const waits = (p: Portal) => p.state.tone === 'warn' && p.state.setup !== true
+
 export interface ConsoleStatus {
   level: 'red' | 'waiting' | 'clear' | 'offline'
   /** The chip: `<n> RED`, `<n> WAITING`, `ALL CLEAR` or `OFFLINE`. */
@@ -113,8 +132,9 @@ export const BRIEF_TICKER = 'Weekly brief from Silas'
 /**
  * The strip's status from the portals in rail order, their `due` views, whether core is reached
  * and the time now: red for a `bad` tone (a failing portal has it), else waiting for a `warn` tone
- * (one that needs setup has it), else all clear with the unread weekly brief (#147), else with the
- * nearest due item still to come. The brief never changes the chip.
+ * that is about today (one that only needs setup is not, #1433), else all clear with the unread
+ * weekly brief (#147), else with what is next (`nextItem`): a timed item with its count, an untimed
+ * one with its state and no count. The brief never changes the chip.
  */
 export function consoleStatus(
   portals: Portal[],
@@ -126,7 +146,7 @@ export function consoleStatus(
   if (!online) return { ...QUIET, level: 'offline', chip: 'OFFLINE' }
   const on = portals.filter((p) => !p.state.off)
   const red = on.filter((p) => p.state.tone === 'bad')
-  const waiting = on.filter((p) => p.state.tone === 'warn')
+  const waiting = on.filter(waits)
   const first = red[0] ?? waiting[0]
   if (first !== undefined) {
     const named = { portal: first, name: first.name, words: first.state.word, time: null }
@@ -138,9 +158,10 @@ export function consoleStatus(
     const count = late === null ? null : { sign: '+' as const, at: late }
     return { ...named, level: 'red', chip: `${String(red.length)} RED`, counted: red, count }
   }
-  const next = nextDue(dues, now)
+  const next = nextItem(dues, now)
   const clear = { level: 'clear', chip: 'ALL CLEAR' } as const
   if (brief) return { ...QUIET, ...clear, name: BRIEF_TICKER, brief: true }
   if (next === undefined) return { ...QUIET, ...clear }
+  if (next.at === null) return { ...QUIET, ...clear, name: next.title, words: next.state }
   return { ...QUIET, ...clear, name: next.title, time: next.at, count: { sign: '−', at: next.at } }
 }

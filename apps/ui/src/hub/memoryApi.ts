@@ -1,7 +1,7 @@
 // Every call the hub's Memory page makes (#152): core's /v1/memory routes (admins only,
 // apps/core/src/http/routes/memory.ts) and the one assistant setting the page sets,
 // `aboutMeConverted`, once "about me" has been turned into facts (ADR-0076, decision 8).
-import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { CoreError } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
 import { z } from 'zod'
@@ -90,7 +90,10 @@ export function useMemoryFacts(filter: MemoryFilter) {
  * under the page's own key, since the hub's `AssistantView` drops keys it does not name.
  */
 const AboutMeSetting = z.object({
-  settings: z.looseObject({ aboutMeConverted: z.boolean().optional() }),
+  settings: z.looseObject({
+    aboutMeConverted: z.boolean().optional(),
+    aboutMe: z.boolean().optional(),
+  }),
 })
 
 export function useAboutMeConverted() {
@@ -101,6 +104,31 @@ export function useAboutMeConverted() {
       (await client.request('GET', '/v1/assistant', AboutMeSetting, { signal })).settings
         .aboutMeConverted === true,
   })
+}
+
+/**
+ * The assistant setting `aboutMe`: send the "about me" text with every message. Its switch sits
+ * on Memory beside the text (#1440), and saves at once.
+ */
+export function useAboutMeSend() {
+  const client = useCore()
+  const queryClient = useQueryClient()
+  const read = useQuery<boolean, CoreError>({
+    queryKey: [...MEMORY_KEY, 'aboutMe'],
+    queryFn: async ({ signal }) =>
+      (await client.request('GET', '/v1/assistant', AboutMeSetting, { signal })).settings
+        .aboutMe === true,
+  })
+  const save = useMutation<unknown, CoreError, boolean>({
+    mutationFn: (aboutMe) =>
+      client.request('PATCH', '/v1/assistant', z.unknown(), { body: { aboutMe } }),
+    onSuccess: async () => {
+      // The Silas page reads the same settings under the hub's own key.
+      await queryClient.invalidateQueries({ queryKey: coreKey('/v1/assistant') })
+      await queryClient.invalidateQueries({ queryKey: [...MEMORY_KEY, 'aboutMe'] })
+    },
+  })
+  return { read, save }
 }
 
 /** A new fact from the hub: core makes it the owner's, at full confidence. */

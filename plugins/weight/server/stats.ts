@@ -93,14 +93,15 @@ export function goalOf(
 ): z.input<typeof Goal> | null {
   if (goal === null) return null
   const weight = toUnit(goal.lbs, unit)
+  const toward = goal.fromLbs === null ? null : goal.fromLbs >= goal.lbs ? 'down' : 'up'
   const last = rows.at(-1)
   const measured =
     average7(rows, today, unit)?.weight ?? (last === undefined ? null : toUnit(last.lbs, unit))
-  if (measured === null) return { weight, toGo: null, reached: false }
+  if (measured === null) return { weight, toGo: null, reached: false, toward }
   const diff = r1(measured - weight)
   const reached =
     goal.fromLbs === null ? diff === 0 : goal.fromLbs >= goal.lbs ? diff <= 0 : diff >= 0
-  return { weight, toGo: reached ? 0 : Math.abs(diff), reached }
+  return { weight, toGo: reached ? 0 : Math.abs(diff), reached, toward }
 }
 
 /** weight.history: the hub's weightHistory(), with the owner's unit for its lbs. */
@@ -192,6 +193,16 @@ export function trailingAverage(rows: readonly WeightRow[]): number[] {
 const atOrBefore = (rows: readonly WeightRow[], day: string) =>
   rows.filter((r) => r.day <= day).at(-1)
 
+/**
+ * A change's base (#1434): the last weigh-in on or before `days` before the latest, unless it is
+ * more than `most` days before it. After a gap the change would compare across weeks, so there is
+ * none, and its tile says it needs more days.
+ */
+const baseOf = (rows: readonly WeightRow[], last: WeightRow, days: number, most: number) => {
+  const base = atOrBefore(rows, addDays(last.day, -days))
+  return base !== undefined && daysBetween(base.day, last.day) <= most ? base : undefined
+}
+
 type DashboardData = Omit<z.input<typeof Dashboard>, 'updatedAt'>
 
 /** Everything the widget draws; the plugin adds updatedAt. */
@@ -235,8 +246,8 @@ export function dashboard(
     current: last === undefined ? null : point(last, unit),
     avg7: average7(rows, today, unit),
     goal: goalOf(opts.goal ?? null, rows, today, unit),
-    change7: last === undefined ? null : delta(atOrBefore(rows, addDays(last.day, -7))),
-    change30: last === undefined ? null : delta(atOrBefore(rows, addDays(last.day, -30))),
+    change7: last === undefined ? null : delta(baseOf(rows, last, 7, 10)),
+    change30: last === undefined ? null : delta(baseOf(rows, last, 30, 37)),
     sinceStart: delta(rows[0]),
     weeks,
     streak: streakOf(rows, today),

@@ -32,12 +32,66 @@ describe('the console status rule (#697)', () => {
     expect(consoleStatus([portal('b', 'bad')], [], true, NOW).count).toBeNull()
   })
 
-  it('a portal that needs setup is 1 WAITING, named with its words', () => {
-    const s = consoleStatus([portal('a', 'good'), portal('c', 'warn', 'Set up')], [], true, NOW)
+  it('a warn about today is 1 WAITING, named with its words', () => {
+    const s = consoleStatus(
+      [portal('a', 'good'), portal('c', 'warn', 'Not logged today')],
+      [],
+      true,
+      NOW,
+    )
     expect(s).toMatchObject({ level: 'waiting', chip: '1 WAITING', name: 'Example c' })
-    expect(s.words).toBe('Set up')
+    expect(s.words).toBe('Not logged today')
     expect(s.portal?.id).toBe('c')
     expect(s.counted.map((p) => p.id)).toEqual(['c'])
+  })
+
+  it('a portal that only needs setup holds no chip amber, and is still listed as wanting (#1433)', () => {
+    const setup: Portal = {
+      ...portal('c', 'warn', 'Set up in the hub'),
+      state: { word: 'Set up in the hub', tone: 'warn', off: false, setup: true },
+    }
+    const s = consoleStatus([portal('a', 'good'), setup], [], true, NOW)
+    expect(s).toMatchObject({ level: 'clear', chip: 'ALL CLEAR', counted: [] })
+    expect(wanting([portal('a', 'good'), setup]).map((p) => p.id)).toEqual(['c'])
+    // Beside a warn that is about today, only that one is counted.
+    const both = consoleStatus([setup, portal('d', 'warn', 'Not logged today')], [], true, NOW)
+    expect(both).toMatchObject({ chip: '1 WAITING', name: 'Example d' })
+    expect(both.counted.map((p) => p.id)).toEqual(['d'])
+  })
+
+  it('with nothing timed still to come, names the first open untimed item, with no count (#1433)', () => {
+    const untimed = (p: string, title: string, state: string) => ({
+      portal: p,
+      title,
+      state,
+      at: null,
+    })
+    const dues = [
+      due('a', 'Past one', at(11, 0)),
+      untimed('a', 'Everything checked', 'Done'),
+      untimed('b', 'Nothing left today', ''),
+      untimed('c', 'Lunch: Example soup', '2 of 6'),
+      untimed('d', 'Example task', 'next'),
+    ]
+    const s = consoleStatus([portal('a', 'good')], dues, true, NOW)
+    expect(s).toMatchObject({
+      level: 'clear',
+      chip: 'ALL CLEAR',
+      name: 'Lunch: Example soup',
+      words: '2 of 6',
+      time: null,
+      count: null,
+    })
+    // A timed item still to come wins, with its count.
+    const timed = consoleStatus(
+      [portal('a', 'good')],
+      [...dues, due('e', 'Timed', at(13, 0))],
+      true,
+      NOW,
+    )
+    expect(timed).toMatchObject({ name: 'Timed', count: { sign: '−' } })
+    // All done or empty: nothing is named.
+    expect(consoleStatus([portal('a', 'good')], dues.slice(0, 3), true, NOW).name).toBe('')
   })
 
   it('neither is ALL CLEAR with the nearest due item still to come', () => {
@@ -77,7 +131,7 @@ describe('the console status rule (#697)', () => {
     expect(red).toMatchObject({ level: 'red', chip: '1 RED', name: 'Example b' })
     expect(red.brief).toBeUndefined()
     expect(
-      consoleStatus([portal('c', 'warn', 'Set up')], [], true, NOW, true).brief,
+      consoleStatus([portal('c', 'warn', 'Not logged today')], [], true, NOW, true).brief,
     ).toBeUndefined()
     expect(consoleStatus([portal('a', 'good')], [], false, NOW, true)).toMatchObject({ name: '' })
   })

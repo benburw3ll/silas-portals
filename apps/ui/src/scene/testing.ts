@@ -34,8 +34,8 @@ export interface SceneCoreOptions {
   /** Portals whose line view says failing, and those that need setup (C). */
   failing?: string[]
   setup?: string[]
-  /** A `due` view per portal, by id: declared as "next" and answered ready. */
-  dues?: Record<string, { title: string; at: string | null }>
+  /** A `due` view per portal, by id: declared as "next" and answered ready, its state '' unless given. */
+  dues?: Record<string, { title: string; at: string | null; state?: string }>
   /** Portals kept open beside the console (#700). */
   kept?: string[]
   /** The command bar's keys and the shell's report of them, as core's scene answer sends them. */
@@ -132,7 +132,7 @@ export function sceneCore(opts: SceneCoreOptions = {}): {
     const payload = due === undefined ? undefined : dues[due]
     if (payload !== undefined) {
       const updatedAt = '2000-01-01T00:00:00.000Z'
-      const answer = { shape: 'due', state: 'ready', updatedAt, payload: { ...payload, state: '' } }
+      const answer = { shape: 'due', state: 'ready', updatedAt, payload: { state: '', ...payload } }
       return Promise.resolve(Response.json(answer))
     }
     return mock.fetch(input, init)

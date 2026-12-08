@@ -18,6 +18,8 @@ export const Goal = z.object({
   weight: z.number(),
   toGo: z.number().nullable(),
   reached: z.boolean(),
+  /** The way toward it (#1434): down from a higher weight, up from a lower one; null with no side. */
+  toward: z.enum(['down', 'up']).nullable().optional(),
 })
 
 export const History = z.object({

@@ -1,26 +1,32 @@
-// The hub's System page (docs/design/v1-screens.md, section 7): what core has loaded and when its
-// jobs run next, read only, and the findings (#613: from the Widgets and Settings pages, as they
-// were). Each card keeps its own column, so none jumps when another's list arrives (#821).
+// The hub's System page (docs/design/v1-screens.md, section 7): when core's jobs ran and run next,
+// read only, and the findings (#613: from the Widgets and Settings pages, as they were). Each card
+// keeps its own column, so none jumps when another's list arrives (#821). What core loaded is
+// `cli doctor`'s to list, not a card here (#1441).
 import { Card } from '@silas/ui'
-import { Actions, Jobs, Plugins, useCoreGet } from './api.ts'
+import { Jobs, useCoreGet } from './api.ts'
 import { FindingsCard } from './FindingsCard.tsx'
 import styles from './Hub.module.css'
 import { LoadLine } from './LoadLine.tsx'
 
 const dayOf = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
 
-/**
- * A job's next run, short (#821): the time alone today, "tomorrow" and the time for the next day,
- * else the date and the time; never seconds.
- */
-export function nextRun(iso: string | null, now = new Date()): string {
-  if (iso === null) return 'not scheduled'
+/** A time, short: the time alone today, a word for the day either side, else the date. */
+function short(iso: string, now: Date): string {
   const at = new Date(iso)
   const time = at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
   const days = Math.round((dayOf(at) - dayOf(now)) / 86_400_000)
   if (days === 0) return time
   if (days === 1) return `tomorrow ${time}`
+  if (days === -1) return `yesterday ${time}`
   return `${at.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${time}`
+}
+
+/**
+ * A job's next run, short (#821): the time alone today, "tomorrow" and the time for the next day,
+ * else the date and the time; never seconds.
+ */
+export function nextRun(iso: string | null, now = new Date()): string {
+  return iso === null ? 'not scheduled' : short(iso, now)
 }
 
 /**
@@ -33,69 +39,53 @@ export function lastRunLine(status: string | null): string | null {
   return null
 }
 
+/**
+ * When a job last ran, in words (#1441): "last ran 10:42", or "failed 10:42" and "timed out
+ * 10:42" for a run that went wrong (#866); null for a job that never ran.
+ */
+export function lastRan(
+  status: string | null,
+  finishedAt: string | null,
+  now = new Date(),
+): { text: string; failed: boolean } | null {
+  if (finishedAt === null) return null
+  const at = short(finishedAt, now)
+  if (status === 'error') return { text: `failed ${at}`, failed: true }
+  if (status === 'timeout') return { text: `timed out ${at}`, failed: true }
+  return { text: `last ran ${at}`, failed: false }
+}
+
 export function SystemPage() {
-  const actions = useCoreGet('/v1/actions', Actions)
   const jobs = useCoreGet('/v1/jobs', Jobs)
-  const loaded = useCoreGet('/v1/plugins', Plugins)
-  const portals = new Map((loaded.data?.plugins ?? []).map((p) => [p.id, p]))
-  const counts = new Map<string, number>()
-  for (const a of actions.data?.actions ?? []) {
-    const id = a.name.slice(0, a.name.indexOf('.'))
-    counts.set(id, (counts.get(id) ?? 0) + 1)
-  }
+  const now = new Date()
   return (
     <>
       <h1>System</h1>
-      <p className={styles.lead}>
-        What core has loaded, when its jobs run next, and your findings.
-      </p>
+      <p className={styles.lead}>When core's jobs ran and run next, and your findings.</p>
       <div className={styles.columns}>
-        <Card title="Loaded">
-          <LoadLine read={actions} />
+        <Card title="Scheduled jobs" aside="next run">
+          <LoadLine read={jobs} />
           <ul className={styles.list}>
-            {[...counts].map(([id, count]) => {
-              const portal = portals.get(id)
+            {(jobs.data?.jobs ?? []).map((j) => {
+              const last = lastRan(j.lastStatus, j.lastFinishedAt, now)
               return (
-                <li key={id}>
+                <li key={j.name}>
+                  {/* What it does first, its id muted after it, then when it last ran. */}
                   <span>
-                    {/* A portal by its name, with its id after it; core's own parts by their id. */}
-                    {portal === undefined ? (
-                      <span className={styles.num}>{id}</span>
-                    ) : (
-                      <>
-                        {portal.name} <span className={styles.id}>{id}</span>
-                      </>
-                    )}
-                    {portal?.experimental !== undefined && (
-                      <small className={styles.experimental}>
-                        experimental: {portal.experimental}
+                    {j.description === '' ? j.name : j.description}{' '}
+                    {j.description !== '' && <span className={styles.id}>{j.name}</span>}
+                    {last !== null && (
+                      <small className={last.failed ? styles.failed : styles.ran}>
+                        {last.text}
                       </small>
                     )}
                   </span>
                   <span className={styles.count}>
-                    {count} action{count === 1 ? '' : 's'}
+                    {j.running ? 'running now' : nextRun(j.nextRunAt, now)}
                   </span>
                 </li>
               )
             })}
-          </ul>
-        </Card>
-        <Card title="Scheduled jobs" aside="next run">
-          <LoadLine read={jobs} />
-          <ul className={styles.list}>
-            {(jobs.data?.jobs ?? []).map((j) => (
-              <li key={j.name} title={j.description}>
-                <span>
-                  {j.name}
-                  {lastRunLine(j.lastStatus) !== null && (
-                    <small className={styles.failed}>{lastRunLine(j.lastStatus)}</small>
-                  )}
-                </span>
-                <span className={styles.count}>
-                  {j.running ? 'running now' : nextRun(j.nextRunAt)}
-                </span>
-              </li>
-            ))}
           </ul>
         </Card>
         <FindingsCard />

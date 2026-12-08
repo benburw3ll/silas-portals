@@ -4,7 +4,7 @@ import { CoreProvider } from '@silas/sdk/react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { AssistantSettings, AssistantView } from './api.ts'
-import { BRIEF_SWITCH, SilasPage } from './AssistantPage.tsx'
+import { SilasPage } from './AssistantPage.tsx'
 
 const SETTINGS: AssistantSettings = {
   name: 'Silas',
@@ -75,7 +75,7 @@ const viewFor = (s: AssistantSettings): AssistantView => ({
 })
 
 /** core's routes the page uses, in memory. */
-function fakeCore(initial: AssistantSettings = SETTINGS) {
+function fakeCore(initial: AssistantSettings = SETTINGS, callerDailyUsd = 0.5) {
   let settings = structuredClone(initial)
   const patches: unknown[] = []
   const asks: unknown[] = []
@@ -148,6 +148,11 @@ function fakeCore(initial: AssistantSettings = SETTINGS) {
     if (url.pathname === '/v1/telegram/pair' && method === 'POST') {
       const expires = new Date(Date.now() + 5 * 60_000).toISOString()
       return Promise.resolve(json({ code: 'ZORBUL', expires }, 201))
+    }
+    if (url.pathname === '/v1/ai/caps') {
+      // The home's caps (ADR-0023), invented figures; the page reads only the per-caller one.
+      const caps = { dailyUsd: 3, monthlyUsd: 40, totalUsd: null, warnPct: 80 }
+      return Promise.resolve(json({ ...caps, callerDailyUsd }))
     }
     if (url.pathname === '/v1/telegram') {
       return Promise.resolve(
@@ -230,8 +235,8 @@ afterEach(() => {
   cleanup()
 })
 
-function show(initial?: AssistantSettings) {
-  const core = fakeCore(initial)
+function show(initial?: AssistantSettings, callerDailyUsd?: number) {
+  const core = fakeCore(initial, callerDailyUsd)
   render(
     <CoreProvider client={core.client}>
       <SilasPage />
@@ -250,10 +255,10 @@ const SECTIONS = [
   'Exact prompt',
   'Limits and model',
   'Telegram',
-  'Nudges, for every portal',
-  'A portal gone quiet',
-  'Weekly brief',
 ]
+
+/** The sections that moved to the Alerts page (#1440): what Silas sends on Telegram. */
+const MOVED = ['Nudges, for every portal', 'A portal gone quiet', 'Weekly brief']
 
 /** Opens a section by its tile or its button, and gives its region. */
 async function open(name: string) {
@@ -294,8 +299,10 @@ describe('the Silas page', () => {
     expect(screen.getByRole('region', { name: 'Telegram' })).toBeTruthy()
     fireEvent.click(telegram)
     expect(screen.queryByRole('region', { name: 'Telegram' })).toBeNull()
-    // Nothing the page had is lost: every section still opens.
+    // Nothing the page had is lost: every section still opens, but what Silas sends on Telegram,
+    // which is on the Alerts page now (#1440).
     for (const name of SECTIONS) expect(await open(name)).toBeTruthy()
+    for (const name of MOVED) expect(screen.queryByRole('button', { name })).toBeNull()
   })
 
   it('counts the rules that are on in its tile, a pip each, and follows a switch', async () => {
@@ -413,22 +420,22 @@ describe('the Assistant tab', () => {
     expect(screen.queryByRole('region', { name: 'Unsaved changes' })).toBeNull()
   })
 
-  it('turns the weekly brief on at a day and time, off until then, and saves it with the settings (#147)', async () => {
-    const core = show()
-    const card = await open('Weekly brief')
-    const toggle = within(card).getByRole('switch', { name: BRIEF_SWITCH })
-    expect(toggle.getAttribute('aria-checked')).toBe('false')
-    expect(within(card).getByLabelText<HTMLSelectElement>('Day').value).toBe('sun')
-    expect(within(card).getByLabelText<HTMLInputElement>('Time').value).toBe('18:00')
-    fireEvent.click(toggle)
-    fireEvent.change(within(card).getByLabelText('Day'), { target: { value: 'mon' } })
-    fireEvent.change(within(card).getByLabelText('Time'), { target: { value: '08:30' } })
-    const bar = screen.getByRole('region', { name: 'Unsaved changes' })
-    fireEvent.click(within(bar).getByRole('button', { name: 'Save' }))
+  it("prints the home's own per-caller cap in the limits card, never a fixed figure (#1440)", async () => {
+    show(SETTINGS, 0.75)
+    const limits = await open('Limits and model')
     await waitFor(() => {
-      expect(core.patches).toEqual([{ ...SETTINGS, brief: { on: true, day: 'mon', at: '08:30' } }])
+      expect(limits.textContent).toContain('up to $0.75 a day for Silas')
     })
-    expect(screen.queryByRole('region', { name: 'Unsaved changes' })).toBeNull()
+    expect(limits.textContent).not.toContain('$0.50')
+    // The About me switch moved to Memory, beside its text.
+    expect(within(limits).queryByRole('switch', { name: /About me/ })).toBeNull()
+    cleanup()
+    // The owner changed the cap on Usage: the card follows.
+    show(SETTINGS, 1.25)
+    const again = await open('Limits and model')
+    await waitFor(() => {
+      expect(again.textContent).toContain('up to $1.25 a day for Silas')
+    })
   })
 
   it('renames the assistant, picks its tone and gives it a voice on one line', async () => {

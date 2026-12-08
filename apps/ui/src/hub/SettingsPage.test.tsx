@@ -6,6 +6,7 @@ import { CoreProvider } from '@silas/sdk/react'
 import { QueryClient } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
+import { ABOUT_ME_FACTS, ABOUT_ME_LINE } from './aboutMe.ts'
 import { coreKey } from './api.ts'
 import { chordOf, HotkeysCard, profileRefusal, SettingsPage } from './SettingsPage.tsx'
 
@@ -223,5 +224,46 @@ describe('the Settings page profile', () => {
       true,
       true,
     ])
+  })
+
+  it('says the one About me sentence by its box, and points at Memory once it became facts (#1440)', async () => {
+    const units = { weight: 'kg', length: 'cm', temperature: 'c' }
+    const profile = {
+      name: 'Zorb',
+      timeZone: 'UTC',
+      units,
+      aboutMe: 'Likes zorbs.',
+      location: null,
+    }
+    for (const converted of [false, true]) {
+      const fetch: typeof globalThis.fetch = (input) => {
+        const path = new URL(input instanceof Request ? input.url : String(input)).pathname
+        const json = (body: unknown) =>
+          new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } })
+        if (path === '/v1/profile') return Promise.resolve(json({ profile, updatedAt: null }))
+        if (path === '/v1/assistant') {
+          return Promise.resolve(json({ settings: { aboutMe: true, aboutMeConverted: converted } }))
+        }
+        return Promise.resolve(json({ widgets: [], monitors: null, defaultClusters: {} }))
+      }
+      render(
+        <CoreProvider client={new CoreClient({ baseUrl: 'http://core.test', token: 't', fetch })}>
+          <SettingsPage />
+        </CoreProvider>,
+      )
+      if (converted) {
+        expect(await screen.findByText(ABOUT_ME_FACTS)).toBeTruthy()
+        expect(screen.getByRole('link', { name: 'Open Memory' }).getAttribute('href')).toBe(
+          '#/memory',
+        )
+        expect(screen.queryByLabelText(/^About me/)).toBeNull()
+      } else {
+        const box = await screen.findByLabelText(/^About me/)
+        expect((box as HTMLTextAreaElement).value).toBe('Likes zorbs.')
+        expect(screen.getByText(ABOUT_ME_LINE)).toBeTruthy()
+        expect(screen.queryByText(/sent only when a feature asks/)).toBeNull()
+      }
+      cleanup()
+    }
   })
 })

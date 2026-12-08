@@ -1,6 +1,7 @@
 // A task's row, the same on a day and in the Backlog (ADR-0055): its category's 3 px bar, a tick
 // box, the title and "more", which opens the row's moves under it, the timer wheel and its Start
-// among them (ui/wheel.tsx). No row carries a start of its own: a start on every row was clutter.
+// among them (ui/wheel.tsx). Only the next pick carries a start of its own, with its length (#1437):
+// a start on every row was clutter. Every open row on Today shows its length.
 // Also the folds that keep the body short, and the segmented tabs. Skip counts and the block log
 // are never shown.
 import { Button, Num } from '@silas/ui'
@@ -49,7 +50,7 @@ import {
   quiet,
 } from './styles.ts'
 import { SplitReview } from './split.tsx'
-import { addDays } from './time.ts'
+import { addDays, durationWords } from './time.ts'
 import { TimerWheel, useSettledLength, wheelMinutes } from './wheel.tsx'
 
 /** A select in the body's look: its size and shape; its colours come from the one select rule. */
@@ -146,9 +147,13 @@ export function TaskRow({
   const [more, setMore] = useState(false)
   const [naming, setNaming] = useState(false)
   const renaming = useChange(update)
+  const starting = useChange(start)
   const isDone = t.status === 'done'
   const running = b.running?.taskId === t.id
-  const calls = [finishing, reopening, renaming]
+  // The task To-do picks next, on Today with no timer running, carries its own Start (#1437).
+  const picked =
+    place === 'today' && !isDone && !compact && b.running === null && b.next[0] === t.id
+  const calls = [finishing, reopening, renaming, starting]
   const busy = calls.some((c) => c.isPending)
   const failed = calls.find((c) => c.error !== null)?.error ?? null
   const ring = useFocusRing()
@@ -260,12 +265,35 @@ export function TaskRow({
               : {}),
           }}
         >
+          {/* Its length, before when (#1437): the timer it starts with, the task's own. */}
+          {place === 'today' && !isDone && !running && (
+            <span
+              data-length=""
+              style={{ ...muted, fontSize: 11, whiteSpace: 'nowrap', marginRight: 4 }}
+            >
+              {durationWords(t.blockMinutes)}
+            </span>
+          )}
           {when !== undefined && (
             <span style={{ ...muted, fontSize: 11, whiteSpace: 'nowrap', marginRight: 4 }}>
               {when}
             </span>
           )}
           {running && <span style={muted}>on the timer</span>}
+          {/* The next pick alone starts in one press (#1437): one thing at a time. */}
+          {picked && (
+            <Button
+              style={quiet}
+              disabled={busy || starting.isPending}
+              aria-label={`Start ${t.title}, ${durationWords(t.blockMinutes)}`}
+              title={`Start a ${String(t.blockMinutes)}-minute timer`}
+              onClick={() => {
+                starting.mutate({ id: t.id, minutes: t.blockMinutes })
+              }}
+            >
+              Start · {durationWords(t.blockMinutes)}
+            </Button>
+          )}
           {!isDone && (
             <Button
               style={{ ...quiet, ...iconButton }}

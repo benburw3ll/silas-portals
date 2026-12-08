@@ -1,7 +1,7 @@
 // WHOOP's widget in the glass family (#360, docs/design/v1-screens.md section 2): the status line,
 // the recovery, strain and sleep dials with one sub each, the recovery bars of the last 7 days,
 // and "More": resting heart rate, SpO2, skin temperature and Refresh now. The compact line is the
-// recovery, with strain and sleep. Without a WHOOP sign-in it shows Connect. The dials are one row
+// recovery, with strain and sleep named (#1442). Without a WHOOP sign-in it shows Connect. The dials are one row
 // of three equal columns, each dial centred in its own, and the bars are drawn at the row's
 // measured width, so both share their left and right edges at any width (#1302). Wherever the
 // body has the room (ROOMY: the console's pane, a kept body at full size) it shows everything at
@@ -107,8 +107,11 @@ const statusLine = (
   }
 }
 
-/** The one line (#295): the recovery, then strain and sleep, or the state when there is none. */
-function compactLine(view: View | undefined, offline: boolean): CompactLine {
+/**
+ * The one line (#295): the recovery, then strain and sleep, each named ("Strain 11.4 · Sleep 7 h
+ * 10 min", #1442, as Meal's facts line writes them), or the state when there is none.
+ */
+export function compactLine(view: View | undefined, offline: boolean): CompactLine {
   const state = (key: keyof typeof COMPACT_STATE_TEXT): CompactLine => ({
     value: '--',
     state: COMPACT_STATE_TEXT[key],
@@ -122,7 +125,7 @@ function compactLine(view: View | undefined, offline: boolean): CompactLine {
   const r = data.recovery.score
   return {
     value: pct(r),
-    state: `${n(data.strain.day_strain, 1)} · ${hoursText(data.sleep.hours_slept)}`,
+    state: `Strain ${n(data.strain.day_strain, 1)} · Sleep ${hoursText(data.sleep.hours_slept)}`,
     tone: recoveryTone(r),
   }
 }

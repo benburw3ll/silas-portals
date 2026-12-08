@@ -227,7 +227,7 @@ describe('the hub pages', () => {
   it.each([
     ['#/portals', ['Portals']],
     ['#/desktop', ['Screen']],
-    ['#/system', ['Loaded', 'Scheduled jobs', 'Findings']],
+    ['#/system', ['Scheduled jobs', 'Findings']],
     ['#/automations', ['Waiting for your yes']],
   ])('%s has its cards', async (hash, cards) => {
     await renderHub(hash)
@@ -243,6 +243,10 @@ describe('the hub pages', () => {
     expect(screen.queryByRole('region', { name: 'Connections' })).toBeNull()
     cleanup()
     await renderHub('#/portals')
+    expect(screen.queryByRole('region', { name: 'Loaded' })).toBeNull()
+    cleanup()
+    // The System page's Loaded card went (#1441): `cli doctor` lists what loaded.
+    await renderHub('#/system')
     expect(screen.queryByRole('region', { name: 'Loaded' })).toBeNull()
     expect(screen.queryByRole('region', { name: 'Screen' })).toBeNull()
   })

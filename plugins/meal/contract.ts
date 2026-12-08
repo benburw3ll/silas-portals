@@ -435,6 +435,18 @@ export const endDay = defineAction({
   mutates: true,
 })
 
+export const undoEndDay = defineAction({
+  name: 'meal.undo_end_day',
+  label: 'Undo End day',
+  description:
+    'Meal plan: take back the last End day while the calendar is still on the day it ended, so that day is in progress again with its ticks and its log entry is gone. Only when the owner asks to undo or take back ending the day ("I ended the day by mistake", "undo end day").',
+  input: z.object({}),
+  output: Result,
+  mutates: true,
+  // It deletes the ended day's log entry (#515): Silas never runs it without asking.
+  risk: 'delete',
+})
+
 /** The fail days' window the widget, the tile and meal.fail_day count: today and the 6 before. */
 export const FAIL_WINDOW_DAYS = 7
 /** The longest window meal.fail_days looks back over. */

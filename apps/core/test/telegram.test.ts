@@ -7,8 +7,10 @@ import {
   SDK_API_VERSION,
   type PluginDef,
 } from '@silas/sdk'
+import Anthropic from '@anthropic-ai/sdk'
 import { randomBytes } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ConfirmService } from '../src/confirm/service.ts'
 import { Scrubber } from '../src/secrets/scrubber.ts'
 import { SecretStore } from '../src/secrets/store.ts'
 import type { TgUpdate } from '../src/telegram/client.ts'
@@ -21,7 +23,13 @@ import {
 } from '../src/telegram/client.ts'
 import { EDITED_LINE, FAILED_LINE, QUOTE_CHARS, quotedOf } from '../src/telegram/kinds.ts'
 import { PluginCommands, toTelegram } from '../src/telegram/commands.ts'
-import { commandName, TelegramDispatch } from '../src/telegram/dispatch.ts'
+import {
+  capLine,
+  commandName,
+  FAULT_LINE,
+  STILL_WORKS,
+  TelegramDispatch,
+} from '../src/telegram/dispatch.ts'
 import { FakeTelegramClient } from '../src/telegram/fake-client.ts'
 import { md2html, PART_CHARS, plain, sendReply, split } from '../src/telegram/format.ts'
 import { TelegramJournal } from '../src/telegram/journal.ts'
@@ -409,7 +417,68 @@ describe('Telegram commands', () => {
       assistant: failing.assistant,
       log: silentLogger(),
     }).message(CHAT, 'hi', new AbortController().signal)
-    expect(client.sent.at(-1)?.text).toBe("⚠️ Something went wrong. The details are in core's log.")
+    expect(client.sent.at(-1)?.text).toBe(FAULT_LINE)
+  })
+
+  it('says plainly when the AI is down or something broke, and Try again asks once more (#1439)', async () => {
+    let fail: Error | null = new Anthropic.APIConnectionError({ message: 'offline' })
+    const app = await testApp({
+      respond: () => {
+        if (fail !== null) throw fail
+        return { text: 'Back now.' }
+      },
+    })
+    const log = silentLogger()
+    const confirms = new ConfirmService({ db: app.db, client, log })
+    const d = new TelegramDispatch({ client, assistant: app.assistant, log, confirms })
+    const signal = new AbortController().signal
+    const retry = (n: number) => [[{ text: '↻ Try again', callback_data: `wc:${String(n)}:run` }]]
+
+    await d.message(CHAT, 'how was the week?', signal)
+    expect(client.sent.at(-1)?.text).toBe(`⚠️ Could not reach Claude. ${STILL_WORKS}`)
+    expect(client.sent.at(-1)?.reply_markup?.inline_keyboard).toEqual(retry(1))
+    fail = new Error('internal detail')
+    await d.message(CHAT, 'and now?', signal)
+    expect(client.sent.at(-1)?.text).toBe(FAULT_LINE)
+    expect(client.sent.at(-1)?.reply_markup?.inline_keyboard).toEqual(retry(2))
+
+    // A late message that fails gets the plain line and no Try again: it would run as if just
+    // sent, with nothing held (#86).
+    const late = { sentAt: new Date(Date.now() - 3 * 3_600_000), ageMs: 3 * 3_600_000 }
+    await d.message(CHAT, 'switch the den off', signal, 'text', undefined, late)
+    expect(client.sent.at(-1)?.text).toBe(FAULT_LINE)
+    expect(client.sent.at(-1)?.reply_markup).toBeUndefined()
+
+    fail = null
+    await d.callback(CHAT, press('wc:1:run'), 'wc:1:run', signal)
+    expect(client.sent.at(-1)?.text).toBe('Back now.')
+    expect(JSON.stringify(app.fakeAi.requests.at(-1)?.messages.at(-1))).toContain(
+      'how was the week?',
+    )
+    const edits = client.calls.flatMap((c) => (c.method === 'editMessage' ? [c.body.text] : []))
+    expect(edits.at(-1)).toBe('↻ Tried again. The answer is below.')
+  })
+
+  it('names the AI budget and the question limit without a figure, and says what still works', async () => {
+    const cap = (what: string, after = '') =>
+      `This would pass the ${what} of $1.00: $0.99 is spent or in progress today, and this call could cost up to $0.05.${after}`
+    expect(capLine(cap('daily AI cap', ' It resets at midnight.'))).toBe(
+      `⛔ Today's AI budget is used up; it starts again at midnight. ${STILL_WORKS}`,
+    )
+    expect(capLine(cap('daily AI cap for telegram'))).toMatch(/^⛔ Today's AI budget/)
+    expect(capLine(cap('monthly AI cap'))).toBe(
+      `⛔ This month's AI budget is used up; it starts again on the 1st. ${STILL_WORKS}`,
+    )
+    expect(capLine(cap('total AI cap'))).toBe(`⛔ The AI budget is used up. ${STILL_WORKS}`)
+
+    const app = await testApp({ respond: () => ({ text: 'Fine.' }) })
+    await app.assistant.store.update({ limits: { asksPerDay: 1 } })
+    const d = new TelegramDispatch({ client, assistant: app.assistant, log: silentLogger() })
+    await d.message(CHAT, 'one', new AbortController().signal)
+    await d.message(CHAT, 'two', new AbortController().signal)
+    expect(client.sent.at(-1)?.text).toBe(
+      `Daily limit of 1 questions reached. Resets at midnight. ${STILL_WORKS}`,
+    )
   })
 
   it('names commands for the log without their text', () => {
@@ -512,12 +581,8 @@ describe('Plugin commands (ADR-0014)', () => {
     expect(t.fakeAi.requests).toHaveLength(1)
     expect((await say('/broken refuse'))?.text).toBe('⚠️ Not like &lt;that&gt;.')
     expect((await say('/broken slow'))?.text).toBe('⚠️ /broken took too long to answer.')
-    expect((await say('/broken long'))?.text).toBe(
-      "⚠️ Something went wrong. The details are in core's log.",
-    )
-    expect((await say('/broken'))?.text).toBe(
-      "⚠️ Something went wrong. The details are in core's log.",
-    )
+    expect((await say('/broken long'))?.text).toBe(FAULT_LINE)
+    expect((await say('/broken'))?.text).toBe(FAULT_LINE)
   })
 })
 
@@ -748,19 +813,19 @@ describe('Telegram in a running core', () => {
       shortDescription: 'Ada, a coach for focus, routines and habits.',
     })
     const menu = client.calls[3]?.method === 'setMyCommands' ? client.calls[3].commands : []
+    // /day first, then the portals' commands, then the rest; /ask is left out (#1439).
     expect(menu.map((c) => c.command)).toEqual([
-      'ask',
+      'day',
+      'echo',
       'think',
       'hold',
       'rules',
       'memory',
       'proposals',
-      'day',
       'automations',
       'finding',
       'reset',
       'help',
-      'echo',
     ])
   })
 })

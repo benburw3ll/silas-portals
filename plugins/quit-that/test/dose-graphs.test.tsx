@@ -14,6 +14,7 @@ import { dashboard, history, Series, series } from '../contract.ts'
 import { addDays } from '../server/days.ts'
 import { summary, trendLine } from '../ui/graphs.tsx'
 import Widget from '../ui/index.tsx'
+import { openRow } from './open-row.ts'
 
 let client: CoreClient | undefined
 afterEach(() => {
@@ -161,7 +162,7 @@ function show(names: string[], page: WidgetPage = { page: false }) {
 }
 
 const openGraphs = async (name: string) => {
-  await userEvent.click(await screen.findByRole('button', { name: new RegExp(`^${name}: `) }))
+  await openRow(name)
   await userEvent.click(await screen.findByRole('button', { name: `Graphs for ${name}` }))
   const view = await screen.findByRole('region', { name: `Graphs for ${name}` })
   await within(view).findByTestId('graph-bars')
@@ -194,7 +195,9 @@ describe('the graphs of a habit with a unit', () => {
 
     // The grown console's panel says the average in the unit.
     show(['Habit A'], { page: true, popIn: () => undefined })
-    const panel = await screen.findByRole('region', { name: 'Habit A' })
+    // The habit's card stands open too (#1438): the panel is the one in the graphs board.
+    const board = await screen.findByTestId('graphs-board')
+    const panel = await within(board).findByRole('region', { name: 'Habit A' })
     expect((await within(panel).findByTestId('graph-average-words')).textContent).toBe(
       '7-day average 340 mg a day',
     )

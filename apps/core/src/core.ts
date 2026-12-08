@@ -17,6 +17,7 @@ import { openDatabase, type Db } from './db/client.ts'
 import { EventBus } from './events/bus.ts'
 import { lockHome, type HomeLock } from './home-lock.ts'
 import type { Scheduler } from './jobs/scheduler.ts'
+import { scenePortals } from './layout/scene.ts'
 import { createLogger, flushLogger, type Logger } from './log.ts'
 import type { NudgeEngine } from './nudges/engine.ts'
 import { adoptLegacyHome, legacyLines, type Keyring } from './ops/legacy-home.ts'
@@ -216,7 +217,16 @@ async function wireAll(base: CoreBase, compiled: readonly PluginDef[]) {
   late.nudges = engines.nudges
   const silas = await brain.finish({ host, daily, automations: engines.automations })
   late.assistant = silas.assistant
-  const tg = doors.telegram({ host, daily, automations: engines.automations, brain, silas })
+  const tg = doors.telegram({
+    host,
+    daily,
+    // /day follows the desktop's portal order (#1439), read at each /day.
+    portalOrder: async () =>
+      (await stores.layout.scene(scenePortals(registry.plugins, portals.widgets))).belt.order,
+    automations: engines.automations,
+    brain,
+    silas,
+  })
   const scheduler = await portals.jobs({
     host,
     daily,

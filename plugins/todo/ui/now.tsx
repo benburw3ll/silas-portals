@@ -1,6 +1,7 @@
 // The timer strip, under the add line: while a timer runs, one compact line with the task, the
 // countdown and its end, and the moves (Done, Pause or Resume, +5 min, Stop here). Paused, the
-// clock stands still in grey. Time's up turns it amber, never red. Once a block ends here it offers the pause (Break 5 min, Done for today); a closed or full
+// clock stands still in grey. Time's up turns it amber, never red. Once a block ends here it offers the
+// next pick with its own Start (#1437), the pause (Break 5 min) and Done for today; a closed or full
 // day is one quiet line. Nothing runs and nothing to say: no strip. Also today's trail, one dot
 // per block, for the Numbers fold.
 import { Button, Num } from '@silas/ui'
@@ -10,6 +11,7 @@ import {
   extend,
   pause,
   resume,
+  start,
   stop,
   takeBreak,
   type Board,
@@ -150,7 +152,10 @@ export function TimerStrip({ b, timeZone }: { b: Board; timeZone: string | undef
   const resuming = useChange(resume)
   const resting = useChange(takeBreak)
   const closing = useChange(closeDay)
-  const calls = [stopping, extending, pausing, resuming, resting, closing]
+  const starting = useChange(start)
+  const calls = [stopping, extending, pausing, resuming, resting, closing, starting]
+  // The task To-do picks next, offered once a block ends here; nothing starts without a press.
+  const pick = b.tasks.find((t) => t.id === b.next[0])
   const busy = calls.some((c) => c.isPending)
   const failed = calls.find((c) => c.error !== null)?.error ?? null
   // What the last press here did ("Done."), with the pause it offers, until another block starts.
@@ -245,10 +250,28 @@ export function TimerStrip({ b, timeZone }: { b: Board; timeZone: string | undef
     main = (
       <span role="status" data-said="" style={secondary}>
         {said}
+        {pick !== undefined && (
+          <>
+            {' '}
+            Next: <span title={pick.title}>{pick.title}</span>
+          </>
+        )}
       </span>
     )
     moves = (
       <>
+        {pick !== undefined && (
+          <Button
+            variant="primary"
+            disabled={busy}
+            aria-label={`Start ${pick.title}, ${durationWords(pick.blockMinutes)}`}
+            onClick={() => {
+              starting.mutate({ id: pick.id, minutes: pick.blockMinutes })
+            }}
+          >
+            Start · <Dur minutes={pick.blockMinutes} />
+          </Button>
+        )}
         <Button
           style={quiet}
           disabled={busy}

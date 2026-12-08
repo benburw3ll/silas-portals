@@ -23,7 +23,10 @@ describe('the weight master', () => {
     const { ctx, line } = setup()
     expect(await line()).toBeNull()
     await ctx.db.insert(entries).values({ day: '2026-03-01', lbs: 150, loggedAtText: 'x' })
-    expect(await line()).toBe('No weigh-in yet; the last was on 2026-03-01.')
+    // In words, never a day key (#1442): the date, then "yesterday" on today's line.
+    expect(await line()).toBe('No weigh-in yet; the last was on Sun, Mar 1.')
+    await ctx.db.insert(entries).values({ day: '2026-03-04', lbs: 150, loggedAtText: 'x' })
+    expect(await line()).toBe('No weigh-in yet; the last was yesterday.')
     await ctx.db.insert(entries).values({ day: DAY, lbs: 151, loggedAtText: 'x' })
     expect(await line()).toBe('Weighed in.')
   })

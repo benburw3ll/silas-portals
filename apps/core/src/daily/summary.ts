@@ -3,7 +3,7 @@
 // read rows instead of calling each portal's tools. Lines are deterministic: each portal's own
 // tables, no AI. Today is never stored: `today()` asks the portals and keeps each answer for 5
 // minutes. Logs carry days, counts and timings, never a line.
-import { MASTER_HOOK_TIMEOUT_MS, type PluginDef } from '@silas/sdk'
+import { COMPACT_STATE_TEXT, MASTER_HOOK_TIMEOUT_MS, type PluginDef } from '@silas/sdk'
 import { and, asc, gte, lte } from 'drizzle-orm'
 import { abortable } from '../abort.ts'
 import type { Consent } from '../consent/consent.ts'
@@ -193,6 +193,32 @@ export class DailySummary {
       ...this.#host.registry.plugins.map((p) => [p.manifest.id, p.manifest.name] as const),
       ...this.#sources.map((s) => [s.id, s.name] as const),
     ])
+  }
+
+  /**
+   * Every running portal that gives a daily line, in the plugins' order (core's own sources, such
+   * as the nudges' line, are no portal): the ones /day counts as having had nothing when they gave
+   * no line (#1439).
+   */
+  lineOwners(): string[] {
+    return this.#host.registry.plugins
+      .filter((p) => p.knows !== null && p.manifest.master !== undefined)
+      .map((p) => p.manifest.id)
+  }
+
+  /**
+   * Whether `line` is portal `id`'s empty line (#1439): the words its `line` glance shows for
+   * nothing, else core's "No data yet". /day folds such a line into its count.
+   */
+  isEmptyLine(id: string, line: string): boolean {
+    const plugin = this.#host.registry.plugins.find((p) => p.manifest.id === id)
+    const view = plugin?.manifest.scene?.glance?.find((v) => v.shape === 'line')
+    return line.trim() === (view?.empty ?? COMPACT_STATE_TEXT.empty)
+  }
+
+  /** The owner's day of a time (#1439: whether a late message came on the day it is now). */
+  dayOf(at: Date): string {
+    return dayKey(at, this.#timeZone())
   }
 
   /** The owner's day now. */

@@ -207,6 +207,15 @@ describe("To-do's console card", () => {
     const none = { ...COUNTS, backlog: 0, todayDone: 0, todayPlanned: 0 }
     expect(cardNow(Board.parse(boardOf(none)), 0).title).toBe('Nothing on today')
     expect(doneShare(none)).toBe(0)
+    // A closed day reads as closed, ahead of the Backlog's pick (#1437).
+    const closed = Board.parse(
+      boardOf(COUNTS, {
+        tasks: [NEXT, OLDEST],
+        next: ['t1'],
+        today: { blocks: [], done: 0, focusMinutes: 0, closed: true, full: false },
+      }),
+    )
+    expect(cardNow(closed, 0)).toEqual({ title: 'Done for today', detail: '', waits: false })
   })
 
   it('is the first view To-do declares, by the name the hub shows', () => {

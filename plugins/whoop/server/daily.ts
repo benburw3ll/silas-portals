@@ -4,7 +4,7 @@
 // and a day after it says when WHOOP last synced. Only an `ok` snapshot is a sync (#1143): a
 // `not_connected` one gives no line, since WHOOP's setup state already reaches Silas, and a
 // failing fetch says it couldn't sync unless it kept the last good scores.
-import type { PluginContext } from '@silas/sdk'
+import { dayWords, type PluginContext } from '@silas/sdk'
 import { desc } from 'drizzle-orm'
 import { Snapshot } from '../contract.ts'
 import { dataOf, scoresLine } from '../scores.ts'
@@ -22,8 +22,14 @@ export async function dailyLine(day: string, ctx: PluginContext): Promise<string
   const snap = read(last.json)
   // A row that doesn't read proves no sync, so it says nothing.
   if (snap === null || snap.status === 'not_connected') return null
+  // In words, never a day key (#1442): "yesterday" on today's line, else "on Mon, Dec 1".
+  const today = day === ctx.dayOf() ? day : undefined
+  const on = (d: string) => {
+    const when = dayWords(d, today)
+    return when === 'yesterday' ? when : `on ${when}`
+  }
   if (snap.status === 'ok') {
-    if (saved < day) return `WHOOP last synced on ${saved}.`
+    if (saved < day) return `WHOOP last synced ${on(saved)}.`
     return scoresLine(snap) ?? 'WHOOP synced, no scores yet.'
   }
   if (saved === day) {
@@ -33,7 +39,7 @@ export async function dailyLine(day: string, ctx: PluginContext): Promise<string
   const failed =
     snap.status === 'reauth_needed' ? 'WHOOP needs signing in again' : "WHOOP couldn't sync"
   const synced = snap.last_good === undefined ? null : dayOf(snap.last_good.updated_at, ctx)
-  return synced === null ? `${failed}.` : `${failed}; it last synced on ${synced}.`
+  return synced === null ? `${failed}.` : `${failed}; it last synced ${on(synced)}.`
 }
 
 function read(json: string): Snapshot | null {

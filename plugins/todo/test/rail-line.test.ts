@@ -6,7 +6,7 @@ import { COMPACT_STATE_TEXT, freeLine, LinePayload, sceneOf, type PluginContext 
 import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it, vi } from 'vitest'
-import { add, start, stop } from '../contract.ts'
+import { add, closeDay, start, stop } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import plugin from '../server/index.ts'
 
@@ -105,5 +105,27 @@ describe("To-do's rail line", () => {
     // A running timer wins while it runs.
     await action(start).run({ minutes: 20 }, twoDays)
     expect(await railLine(twoDays)).toMatchObject({ value: 'example task one', state: 'running' })
+  })
+
+  it('reads "Done for today" on a closed day, ahead of the Backlog’s pick (#1437)', async () => {
+    const db = testDb(plugin.migrations)
+    const at = (min: number) => fakeContext({ now: new Date(T0 + min * 60_000), db }).ctx
+    await action(add).run({ title: 'example task one' }, at(0))
+    await action(add).run({ title: 'example task two', day: null }, at(0))
+    await action(start).run({ minutes: 20 }, at(1))
+    await action(stop).run({ outcome: 'done' }, at(21))
+    await action(closeDay).run({}, at(22))
+    expect(await railLine(at(23))).toEqual({
+      value: 'Done for today',
+      state: '1 done',
+      tone: 'neutral',
+    })
+    expect(await plugin.glance?.('now', at(23))).toEqual({
+      title: 'Done for today',
+      at: null,
+      state: 'done for today',
+    })
+    // The next morning the day is open again, and the Backlog's pick is back.
+    expect(await railLine(at(24 * 60))).toMatchObject({ value: 'example task two' })
   })
 })
