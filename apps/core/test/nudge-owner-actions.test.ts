@@ -550,9 +550,9 @@ describe('the allow-list', () => {
       }),
     })
 
-  // Twelve since #740: `nudges.list`, a read for Red Light's due view (ADR-0037's note), the one
+  // Thirteen since #1262 (`automations.eventsFor`, a read); twelve since #740: `nudges.list`, a read for Red Light's due view (ADR-0037's note), the one
   // pair its portal's own code may call too.
-  it('is these twelve pairs, and grows only with an ADR (ADR-0037, ADR-0068)', () => {
+  it('is these thirteen pairs, and grows only with an ADR (ADR-0037, ADR-0068)', () => {
     expect([...PORTAL_CODE_READS]).toEqual(['nudges.list'])
     expect([...PORTAL_CORE_ACTIONS].map(([n, p]) => [n, [...p]])).toEqual([
       ['nudges.setTime', ['red-light']],
