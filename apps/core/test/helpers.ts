@@ -56,7 +56,7 @@ import {
   AUTOMATION_STOPPED,
   AutomationEngine,
 } from '../src/automations/engine.ts'
-import { createApp, type AppDeps } from '../src/http/app.ts'
+import { createApp } from '../src/http/app.ts'
 import { QuietSwitch } from '../src/coach/quiet.ts'
 import { BriefMark } from '../src/coach/brief.ts'
 import { memoryOn } from '../src/masters/masters.ts'
@@ -72,7 +72,6 @@ import { Scheduler } from '../src/jobs/scheduler.ts'
 import type { Logger } from '../src/log.ts'
 import { CallAudit } from '../src/plugins/audit.ts'
 import { BlobService } from '../src/plugins/blobs.ts'
-import type { BrowserSource } from '../src/plugins/browser.ts'
 import { FindingsStore } from '../src/findings/store.ts'
 import { PluginHost } from '../src/plugins/host.ts'
 import { PluginRegistry } from '../src/plugins/registry.ts'
@@ -136,10 +135,6 @@ export function testConfig(home: string, overrides: Partial<Config> = {}): Confi
     telegramKey: 'dev',
     switchSettleMs: 3_000,
     syntheticPortals: 0,
-    // The real service: with no link and no extension connected, it reaches no browser.
-    browserClient: 'extension',
-    browserPages: null,
-    browserStepMs: 0,
     ...overrides,
   }
 }
@@ -305,10 +300,6 @@ export async function testApp(
     standIns?: readonly StandIn[]
     /** Where plugins keep their blobs (ctx.blobs); without it, a plugin that asks gets an error. */
     blobsDir?: string
-    /** The browser link's routes (ADR-0051, ADR-0053), on fakes the test gives; none otherwise. */
-    browser?: AppDeps['browser']
-    /** The portals' ctx.browser (ADR-0051): the dev fake a test holds; none otherwise. */
-    browserSource?: BrowserSource
   } = {},
 ): Promise<TestApp> {
   const log = opts.log ?? silentLogger()
@@ -465,7 +456,6 @@ export async function testApp(
       ),
     ...(opts.nudges === true ? { nudges: () => nudges } : {}),
     ...(opts.blobsDir === undefined ? {} : { blobs: new BlobService({ dir: opts.blobsDir, log }) }),
-    ...(opts.browserSource === undefined ? {} : { browser: opts.browserSource }),
     extraActions: [
       new AssistantActions({
         store: assistantStore,
@@ -711,7 +701,6 @@ export async function testApp(
     allowedOrigins: [...APP_ORIGINS, ...(opts.extraOrigins ?? [])],
     port: () => TEST_PORT,
     startedAt: Date.now(),
-    ...(opts.browser === undefined ? {} : { browser: opts.browser }),
   })
   const call: TestApp['call'] = async (method, path, opts = {}) =>
     await app.request(`http://${opts.host ?? TEST_HOST}${path}`, {

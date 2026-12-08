@@ -39,7 +39,6 @@ import { API_VERSION, APP_VERSION, BUILD, type BuildInfo } from './version.ts'
 import { wireAi } from './wire/ai.ts'
 import { wireAssistant } from './wire/assistant.ts'
 import { wireAutomations } from './wire/automations.ts'
-import { wireBrowser } from './wire/browser.ts'
 import { wireDoors } from './wire/doors.ts'
 import { wireHttp } from './wire/http.ts'
 import { wirePlugins } from './wire/plugins.ts'
@@ -163,7 +162,6 @@ async function wireAll(base: CoreBase, compiled: readonly PluginDef[]) {
   const portals = await wirePlugins(base, compiled)
   const { registry, pluginIds, audit } = portals
   const stores = await wireStorage(base, registry)
-  const browser = await wireBrowser(base, { tokens: stores.tokens, registry, audit })
   const ai = wireAi(base, stores)
   const auto = wireAutomations(base, {
     registry,
@@ -196,7 +194,6 @@ async function wireAll(base: CoreBase, compiled: readonly PluginDef[]) {
   const { host, daily, timeline, backfill } = portals.host({
     stores,
     ai,
-    browser: browser.source,
     alerts,
     proposals,
     // ctx.memory (#151): a portal's own facts, read-only.
@@ -234,7 +231,6 @@ async function wireAll(base: CoreBase, compiled: readonly PluginDef[]) {
   return {
     portals,
     stores,
-    browser,
     ai,
     auto,
     doors,
@@ -284,7 +280,7 @@ async function startLocked(
     db.close()
     throw err
   })
-  const { portals, stores, browser, host, engines, tg, scheduler } = parts
+  const { portals, stores, host, engines, tg, scheduler } = parts
   // Listeners get other portals' events after emit returns (ADR-0026, #156); the nudges and the
   // automations follow them once delivery runs.
   const delivery = portals.deliver(host)
@@ -313,14 +309,12 @@ async function startLocked(
     apiVersion: API_VERSION,
     version: APP_VERSION,
     startedAt: new Date(http.startedAt).toISOString(),
-    proofKey: http.proofKey,
   })
   log.info({ port, version: APP_VERSION, apiVersion: API_VERSION }, 'core listening')
 
-  // What changed outside this core while it runs: a portal switched on or off and a browser link
-  // made or undone ask for a restart; the desktop scene is published again.
+  // What changed outside this core while it runs: a portal switched on or off asks for a restart;
+  // the desktop scene is published again.
   const unwatch = portals.watch()
-  const unwatchLink = browser.watch()
   const unwatchScene = http.watchScene()
 
   // Portal services (ADR-0034), once core is up: only for a running portal the home's own switch
@@ -342,7 +336,6 @@ async function startLocked(
     stopping ??= (async () => {
       log.info({ reason }, 'core stopping')
       unwatch()
-      unwatchLink()
       unwatchScene()
       engines.automations.stop()
       // A clean stop ends no nudge and no lock: the rows stay and the next start picks them up.

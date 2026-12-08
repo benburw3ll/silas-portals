@@ -85,7 +85,6 @@ import {
   telegramStatus,
   type TelegramReport,
 } from './ops/telegram.ts'
-import { browserLinkCommand, formatLinkStatus } from './ops/browser-link.ts'
 import { PLUGINS } from './plugins/plugins.gen.ts'
 
 const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bundle)
@@ -212,9 +211,6 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
                                        what ran. Read-only.
   assistant marks done <id> fixed|filed|fine [<ref>]
                                        The owner closes a mark, with an issue or PR as <ref>.
-  browser link | unlink | status       Link this home to the owner's own browser (Chrome and Edge,
-                                       ADR-0051), so a portal can read the signed-in pages it
-                                       declares; unlink removes the keys, files and token again.
   telegram status                      Whether core runs the Telegram bot, and with which bot.
   telegram enable | disable            Switch core's bot on or off (restart the shell after).
                                        Enabling needs the bot's token stored.
@@ -545,17 +541,6 @@ async function run(args: readonly string[]): Promise<number> {
       `Rewrote ${id}'s timeline: ${String(held.metrics)} metric rows and ` +
         `${String(held.events)} events.`,
     )
-    return 0
-  }
-
-  if (
-    command === 'browser' &&
-    (sub === 'link' || sub === 'unlink' || sub === 'status') &&
-    rest.length === 0
-  ) {
-    const s = await browserLinkCommand(config, sub)
-    if (sub === 'unlink') console.log('Unlinked: remove the Silas extension from the browser too.')
-    for (const line of formatLinkStatus(s)) console.log(line)
     return 0
   }
 

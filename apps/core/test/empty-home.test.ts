@@ -288,8 +288,8 @@ describe('an empty data home', () => {
     const code = await new Promise<number | null>((resolve) => doctor.once('exit', resolve))
     expect(out).not.toContain('✗')
     expect(code, out).toBe(0)
-    // No browser is linked until the owner links one (ADR-0051).
-    expect(out).toMatch(/Browser link\s+not linked/)
+    // The browser link left the build (ADR-0091): the doctor has no line for it.
+    expect(out).not.toContain('Browser link')
   }, 30_000)
 
   it('answers every read-only action without input cleanly, never with a 500', async () => {

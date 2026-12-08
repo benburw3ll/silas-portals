@@ -1,22 +1,17 @@
 // Builds core into one folder a plain node.exe can run with nothing else installed:
 //   core.mjs, cli.mjs  the service and the command line, each one ESM file
-//   browser-host.mjs   the native messaging host the owner's browser starts for the Silas
-//                      extension (src/tools/browser-host.ts, ADR-0051)
 //   claude-statusline.mjs
 //                      Claude Code's statusline, which saves Claude's plan limits to the data
 //                      home (src/tools/claude-statusline.ts); Node built-ins only, so it's quick
 //   assets/           files the code finds through new URL(..., import.meta.url): migrations,
 //                      and the built UI (apps/ui/dist), which core serves to the shell's windows
-//                      (src/http/ui.ts, #204), so a UI change installs as a core-only change,
-//                      and the built Silas extension (apps/extension/dist), which linking a
-//                      browser copies into the data home (ops/browser-link.ts)
+//                      (src/http/ui.ts, #204), so a UI change installs as a core-only change
 //   node_modules/      only the keyring, whose native module can't be bundled
 //   licences.json      every third-party package in the bundle and its licence, the UI's included
 //   build.json         which commit this is (lib/build-stamp.ts); core reads it at start
 // It fails, leaving no bundle, if any of those packages isn't permissively licensed (see
 // lib/licences.ts) and isn't a reviewed exception in scripts/licences-allowed.json.
 // Usage: node scripts/bundle-core.ts [outDir]   (default apps/core/dist)
-import { spawnSync } from 'node:child_process'
 import { cp, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
@@ -47,12 +42,6 @@ for (const output of Array.isArray(ui) ? ui : [ui]) {
     if (file.type === 'chunk') for (const id of file.moduleIds) bundled.add(id)
   }
 }
-
-// The extension next: ops/browser-link.ts points at apps/extension/dist, which assets/ copies.
-const extension = spawnSync(process.execPath, [join(repo, 'apps', 'extension', 'build.ts')], {
-  stdio: 'inherit',
-})
-if (extension.status !== 0) throw new Error('the extension build did not finish')
 
 /** Loaded at runtime, not bundled: the keyring's native module, and ws's optional speed-ups. */
 const KEYRING = '@napi-rs/keyring'
@@ -96,7 +85,6 @@ const bunOnly: Plugin = {
 const ENTRIES = [
   ['main.ts', 'core.mjs'],
   ['cli.ts', 'cli.mjs'],
-  ['tools/browser-host.ts', 'browser-host.mjs'],
   ['tools/claude-statusline.ts', 'claude-statusline.mjs'],
 ] as const
 
