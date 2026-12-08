@@ -432,8 +432,11 @@
   text-align: right;
 }
 
+/* The heading takes the row. Its floor keeps a mark beside it from squeezing it to a letter a
+   line: the chat's overflow-wrap lets text break anywhere, so its own minimum is one letter. */
 .itemLabel {
   flex: 1;
+  min-width: min(12em, 100%);
   font-weight: 600;
 }
 
@@ -444,11 +447,21 @@
   overflow-wrap: anywhere;
 }
 
-.itemResult[data-tone='bad'] {
+/* A result too long to sit beside the heading (Plan.tsx, BESIDE_CHARS): its own line under it,
+   in from the left as the item's words are. */
+.plan .itemSaid {
+  margin: 2px 0 0 21px;
+  color: var(--wb-text-secondary);
+  font-size: 12px;
+}
+
+.itemResult[data-tone='bad'],
+.plan .itemSaid[data-tone='bad'] {
   color: var(--wb-tone-bad);
 }
 
-.itemResult[data-tone='left'] {
+.itemResult[data-tone='left'],
+.plan .itemSaid[data-tone='left'] {
   color: var(--wb-text-muted);
 }
 

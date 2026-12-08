@@ -261,6 +261,13 @@ export function savedLine(done: number, failed: number, left: number): string {
 /** The mark that stands where an item's box was once the plan is saved, by how it went. */
 export const RESULT_MARKS = { done: '✓', bad: '✕', left: '–' } as const
 
+/**
+ * The longest result that sits beside an item's heading ("Done", "Left out", "Already saved").
+ * A longer one, the action's own line or a failure in core's words, gets a line of its own under
+ * the heading: beside it, it took the row and squeezed the heading to a letter a line.
+ */
+export const BESIDE_CHARS = 24
+
 export const cost = (n: number) => `$${n.toFixed(n > 0 && n < 0.01 ? 4 : 2)}`
 
 /** "14:05", in this machine's zone and its own way of writing a time. */
@@ -319,6 +326,15 @@ export function PlanView({
               const ticked = ran || plan.ticked.includes(item.n)
               const went =
                 ran || result?.ok === true ? 'done' : result === undefined ? 'left' : 'bad'
+              // How it went in words: beside the heading when short, under it when long.
+              const said = ran
+                ? RAN_BEFORE
+                : results === null
+                  ? null
+                  : result === undefined
+                    ? LEFT_OUT
+                    : result.message
+              const beside = said !== null && said.length <= BESIDE_CHARS
               return (
                 <div key={item.n} className={styles.item} data-ticked={ticked}>
                   <label className={styles.itemHead}>
@@ -345,21 +361,17 @@ export function PlanView({
                     {item.outside === true && !ran && results === null && (
                       <span className={`${styles.itemResult} ${styles.waits}`}>{OUTSIDE_MARK}</span>
                     )}
-                    {ran ? (
-                      <span className={styles.itemResult} data-tone="done">
-                        {RAN_BEFORE}
+                    {beside && (
+                      <span className={styles.itemResult} data-tone={went}>
+                        {said}
                       </span>
-                    ) : (
-                      results !== null && (
-                        <span
-                          className={styles.itemResult}
-                          data-tone={result === undefined ? 'left' : result.ok ? 'done' : 'bad'}
-                        >
-                          {result === undefined ? LEFT_OUT : result.message}
-                        </span>
-                      )
                     )}
                   </label>
+                  {said !== null && !beside && (
+                    <p className={styles.itemSaid} data-tone={went}>
+                      {said}
+                    </p>
+                  )}
                   <ItemInput
                     item={item}
                     // Only while it can still be saved: a tick is the owner's, and only theirs.
