@@ -19,7 +19,11 @@
 // bad signature is; each ends in core's page again and the console opening the hub; no portal
 // skips the focus stages), hubScreen (ADR-0031: the scene's hub at the hub screen's rect with no
 // region, above the scene, below the owner's app, over no tile; closed on leaving; the tray's hub
-// the plain window), sceneFallback, reported as coreSwap too (the fallback page while core is
+// the plain window), hubFromOutside (#1453: the owner's "open the hub" from outside the console
+// while another window is in front brings the scene's hub on top with the activation, still there
+// two seconds later; a tray click while it is open keeps it, an activation taken right after it
+// came forward is taken back, a click away leaves), sceneFallback, reported as coreSwap too (the
+// fallback page while core is
 // held, no hub then, the page back after and the scene's hub following with core's page), and
 // fallBack last (ADR-0039, decision 5: the renderer failing twice falls back, and the plain hub
 // opens with `desktop=renderer` in its address and no widget window). slotOpen (#472): a tile
@@ -70,7 +74,7 @@ use crate::layout::{Monitor, Rect};
 use crate::log::{error, info};
 use crate::scene::{self, SCENE};
 use crate::ui::{self, Served};
-use crate::win::{Hwnd, capture, focus, monitors, probe, region};
+use crate::win::{Hwnd, capture, focus, idle, monitors, probe, region};
 use crate::windows::{self, HUB, WIDGET_PREFIX, hwnd, on_main, widget_windows};
 
 /// How long core may take to come back after a crash (the desktop checklist's bar).
@@ -584,7 +588,9 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
 
     let hub_screen = hub_screen_check(app, user_app);
     let hub_leaves = hub_leaves_check(app, user_app);
-    let entry_ok = hub_screen["ok"] == true && hub_leaves["ok"] == true;
+    let hub_outside = hub_outside_check(app, user_app);
+    let entry_ok =
+        hub_screen["ok"] == true && hub_leaves["ok"] == true && hub_outside["ok"] == true;
     let fallback = scene_fallback(app);
     let fallback_ok = fallback["ok"] == true;
     let mut s = scene_snapshot("after the fallback page", app);
@@ -609,6 +615,7 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         "sceneKept": scene_kept,
         "hubScreen": hub_screen,
         "hubLeaves": hub_leaves,
+        "hubFromOutside": hub_outside,
         "sceneFallback": fallback_ok,
         "coreSwap": fallback_ok,
         "windowsOk": windows_ok,
@@ -2852,6 +2859,172 @@ fn hub_leaves_check(app: &AppHandle, user_app: Hwnd) -> Value {
         "msToLeave": left_ms,
         "hubTokenRevoked": token_gone,
     })
+}
+
+/// hubFromOutside (#1453): the owner's "open the hub" from outside the console (the tray, a second
+/// launch: windows::open_hub) while another window has the foreground. The scene's hub comes on
+/// top of every window, above that window, with the activation, out of Alt+Tab, and two seconds
+/// later it is the same window, still on top with the activation. A tray click while it is open
+/// (its press takes the activation, its release opens the hub) keeps that window in front; the
+/// activation taken right after it came forward (the taskbar, the Start menu, an ending second
+/// launch) is taken back; a click away once it settled leaves, its token revoked, with no window of
+/// the shell left on top; and it leaves when the hotkey hides the desktop, so showing it again
+/// brings nothing back on top. The other window is the owner's app when the stage can put it in
+/// front, else the scene window, which also stands in for the taskbar and for the click away (as
+/// in hubLeaves).
+fn hub_outside_check(app: &AppHandle, user_app: Hwnd) -> Value {
+    scene::leave(app);
+    let since = Instant::now();
+    let scene_h = scene_hwnd(app);
+    let app_in_front = user_app != 0 && {
+        let _ = on_main(app, move || focus::force_foreground(user_app));
+        has_focus(user_app)
+    };
+    let other = if app_in_front { user_app } else { scene_h };
+    if !app_in_front {
+        let _ = on_main(app, move || focus::force_foreground(scene_h));
+    }
+    let other_had_it = wait_foreground(|fg| fg == other);
+    let take = |h: Hwnd| {
+        let _ = on_main(app, move || focus::force_foreground(h));
+    };
+
+    // Opened from outside: on top of every window, above the other one, with the activation.
+    ui::forget(HUB);
+    windows::open_hub(app);
+    let (hub, _) = wait_hub_in_front(app, 0, Duration::from_secs(8));
+    let on_top = hub != 0 && probe::is_topmost(hub) && probe::is_above(hub, other);
+    let came = outside_word(hub != 0 && focus::foreground() == hub, since, other);
+    // Lifted, it is owned by no window, and still a tool window out of Alt+Tab.
+    let out_of_alt_tab = hub != 0 && !probe::in_alt_tab(hub);
+
+    // Two seconds later, with nothing clicked: the same window, on top, with the activation.
+    sleep(Duration::from_secs(2));
+    let stayed = outside_word(hub_in_front(app, hub), since, other);
+    let in_front_after = foreground_named();
+
+    // A tray click while it is open: the press takes the activation, the release opens the hub.
+    take(scene_h);
+    windows::open_hub(app);
+    sleep(Duration::from_millis(1000));
+    let tray_kept = outside_word(hub_in_front(app, hub), since, other);
+
+    // Settled, a click away leaves: the window gone, its token revoked, nothing left on top.
+    sleep(Duration::from_millis(1600));
+    take(scene_h);
+    let t = Instant::now();
+    while (scene::hub_open(app) || app.get_webview_window(HUB).is_some())
+        && t.elapsed() < Duration::from_secs(2)
+    {
+        sleep(Duration::from_millis(20));
+    }
+    let left = !scene::hub_open(app) && app.get_webview_window(HUB).is_none();
+    let left_ms = t.elapsed().as_millis();
+    let mut token_gone = false;
+    for _ in 0..20 {
+        if let Some(Ok(names)) = windows::core(app).map(|c| c.token_names())
+            && !names.is_empty()
+            && !names.iter().any(|n| n == "window:hub")
+        {
+            token_gone = true;
+            break;
+        }
+        sleep(Duration::from_millis(50));
+    }
+    let none_on_top = scene::windows(app)
+        .iter()
+        .all(|w| !probe::is_topmost(hwnd(w)));
+
+    // Opened again from outside, then the taskbar (or the ending second launch) takes the
+    // activation at once: a beat later the hub has taken it back, nothing having brought it
+    // forward meanwhile.
+    take(other);
+    ui::forget(HUB);
+    windows::open_hub(app);
+    let (again, in_front) = wait_hub_in_front(app, 0, Duration::from_secs(8));
+    take(scene_h);
+    sleep(Duration::from_millis(1200));
+    let taken_back = outside_word(in_front && hub_in_front(app, again), since, other);
+
+    // The hotkey hides the desktop and shows it again: that hub leaves with it, never coming back
+    // on top of every window without the activation, where no click away reaches it.
+    let open_before_hide = again != 0 && scene::hub_open(app);
+    windows::toggle_widgets(app);
+    sleep(Duration::from_millis(400));
+    windows::toggle_widgets(app);
+    let t = Instant::now();
+    while (scene::hub_open(app) || app.get_webview_window(HUB).is_some())
+        && t.elapsed() < Duration::from_secs(2)
+    {
+        sleep(Duration::from_millis(20));
+    }
+    sleep(Duration::from_millis(300));
+    let gone_on_hide = open_before_hide
+        && !scene::hub_open(app)
+        && app.get_webview_window(HUB).is_none()
+        && scene::windows(app)
+            .iter()
+            .all(|w| !probe::is_topmost(hwnd(w)));
+
+    // Whatever happened, nothing of the hub stays for the stages after this one.
+    scene::leave(app);
+    if user_app != 0 {
+        take(user_app);
+        sleep(Duration::from_millis(300));
+    }
+    json!({
+        "ok": on_top && out_of_alt_tab && focus_ok(&came) && focus_ok(&stayed)
+            && focus_ok(&tray_kept) && focus_ok(&taken_back) && left && token_gone && none_on_top
+            && gone_on_hide,
+        "otherWindow": if app_in_front { "the owner's app" } else { "the scene window" },
+        "otherHadTheForeground": other_had_it,
+        "onTopAboveTheOther": on_top,
+        "outOfAltTab": out_of_alt_tab,
+        "cameWithTheActivation": came,
+        "stillInFrontAfter2s": stayed,
+        "foregroundAfter2s": in_front_after,
+        "trayClickKeptIt": tray_kept,
+        "earlyLossTakenBack": taken_back,
+        "leftOnClickAway": left,
+        "msToLeave": left_ms,
+        "hubTokenRevoked": token_gone,
+        "noneLeftOnTop": none_on_top,
+        "leftWhenTheDesktopHid": gone_on_hide,
+    })
+}
+
+/// Waits up to `limit` for the scene's hub (that window, unless `was` is 0) to be open, on top of
+/// every window and in front: its handle (0: none) and whether it got there.
+fn wait_hub_in_front(app: &AppHandle, was: Hwnd, limit: Duration) -> (Hwnd, bool) {
+    let t = Instant::now();
+    loop {
+        let hub = app.get_webview_window(HUB).map_or(0, |w| hwnd(&w));
+        let ok = (was == 0 || hub == was) && hub_in_front(app, hub);
+        if ok || t.elapsed() >= limit {
+            return (hub, ok);
+        }
+        sleep(Duration::from_millis(20));
+    }
+}
+
+/// Whether `hub` is still the scene's open hub, shown on top of every window, with the activation.
+fn hub_in_front(app: &AppHandle, hub: Hwnd) -> bool {
+    hub != 0
+        && scene::hub_open(app)
+        && app.get_webview_window(HUB).map_or(0, |w| hwnd(&w)) == hub
+        && probe::is_visible(hub)
+        && probe::is_topmost(hub)
+        && focus::foreground() == hub
+}
+
+/// A read of hubFromOutside (#997): true; else false, unless the owner used the desktop since the
+/// stage began (their last input is newer than `since`) or a program the stage never put in front
+/// (not the shell's, not `other`) has the foreground: then not run.
+fn outside_word(ok: bool, since: Instant, other: Hwnd) -> Value {
+    let fg = focus::foreground();
+    let foreign = fg != 0 && fg != other && !focus::is_ours(fg);
+    let used = idle::idle_millis().is_some_and(|ms| u128::from(ms) < since.elapsed().as_millis());
+    kept_word(ok, true, !foreign && !used)
 }
 
 /// The scene's windows (the scene, the focus view, the scene's hub), as snapshot() reads widgets.

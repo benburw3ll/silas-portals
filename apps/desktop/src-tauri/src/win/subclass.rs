@@ -7,8 +7,9 @@
 // themselves the one sent to the bottom last is lowest. While the scene's hub is open, each time
 // it goes to the bottom the scene's other pinned windows go after it, so no tile, kept body or
 // the console covers the hub screen (#748). One pinned window may be lifted on top of every
-// window for a while (lift): the prompt while it has the focus (#974, #991); it stays a tool
-// window, and goes back to the bottom when it is let down. One pinned window may be held over the
+// window for a while (lift): the prompt while it has the focus (#974, #991), the hub opened from
+// outside the console (#1453); it stays a tool window, owned by no window from then on, and goes
+// back to the bottom when it is let down. One pinned window may be held over the
 // others the way the hub is (hold_over): the prompt grown without the focus (#991). One pinned
 // window may have its activation heard (watch_activation): the prompt's rule hears when it gains
 // or loses the focus, and a foreground hook remembers the window it took the focus from (#990).
@@ -20,12 +21,12 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EVENT_SYSTEM_FOREGROUND, GWL_EXSTYLE, GetWindowLongPtrW, HWND_BOTTOM, HWND_TOPMOST,
-    PostMessageW, SPI_SETWORKAREA, STYLESTRUCT, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, ShowWindow, WA_INACTIVE,
-    WINDOWPOS, WINEVENT_OUTOFCONTEXT, WM_ACTIVATE, WM_APP, WM_DISPLAYCHANGE, WM_NCDESTROY,
-    WM_SETTINGCHANGE, WM_STYLECHANGING, WM_WINDOWPOSCHANGED, WM_WINDOWPOSCHANGING, WS_EX_APPWINDOW,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    EVENT_SYSTEM_FOREGROUND, GWL_EXSTYLE, GWLP_HWNDPARENT, GetWindowLongPtrW, HWND_BOTTOM,
+    HWND_TOPMOST, PostMessageW, SPI_SETWORKAREA, STYLESTRUCT, SW_HIDE, SW_SHOWNOACTIVATE,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, WA_INACTIVE, WINDOWPOS, WINEVENT_OUTOFCONTEXT, WM_ACTIVATE, WM_APP,
+    WM_DISPLAYCHANGE, WM_NCDESTROY, WM_SETTINGCHANGE, WM_STYLECHANGING, WM_WINDOWPOSCHANGED,
+    WM_WINDOWPOSCHANGING, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
 use super::{Hwnd, h};
@@ -138,12 +139,17 @@ fn lifted(hwnd: Hwnd) -> bool {
 
 /// Lifts a pinned window on top of every window (`on`), out of the subclass's hold on the
 /// bottom, or lets it down to the bottom again, which drops its topmost flag. Still a tool window
-/// either way, and never activated. Main thread only. Whether it took.
+/// either way, and never activated. Lifting drops the window's owner for good: Windows moves an
+/// owned window's owner in the same change, and an owner pinned here (the scene window, which
+/// owns the scene's hub) is sent back to the bottom, so Windows moves neither and the window never
+/// went on top (#1453). Main thread only. Whether it took.
 pub fn lift(hwnd: Hwnd, on: bool) -> bool {
     // Lifted or let down, it is held over nothing any more.
     let _ = HELD.compare_exchange(hwnd, 0, Ordering::Relaxed, Ordering::Relaxed);
     unsafe {
         if on {
+            // Owned by no window, so the move below is this window's alone.
+            SetWindowLongPtrW(h(hwnd), GWLP_HWNDPARENT, 0);
             LIFTED.store(hwnd, Ordering::Relaxed);
             SetWindowPos(
                 h(hwnd),
