@@ -254,7 +254,6 @@ export type OfferExtras = Pick<
   | 'discounts'
   | 'yearly'
   | 'checkedAt'
-  | 'signedIn'
   | 'condition'
 >
 
@@ -271,7 +270,6 @@ export const plainExtras = (price: Money, shipping: Money | null): OfferExtras =
   discounts: [],
   yearly: null,
   checkedAt: null,
-  signedIn: false,
   condition: 'new',
 })
 
@@ -412,7 +410,6 @@ export const rankOffers = (
       discounts: d.discounts ?? [],
       yearly: yearlyOf(baseline, end, d.size, everyDays),
       checkedAt: d.checkedAt ?? null,
-      signedIn: d.signedIn ?? false,
       condition: d.condition ?? 'new',
     }
   })
@@ -480,8 +477,7 @@ const byPackPrice = (offers: Offer[]): Offer[] => {
   let currency: string | null = null
   for (const [c, n] of tally) if (currency === null || n > (tally.get(currency) ?? 0)) currency = c
   const priced = (o: Offer): boolean => SAME_PRODUCT.has(o.kind) && o.landed.currency === currency
-  const sure = (o: Offer): boolean =>
-    o.checkedAt !== null || o.signedIn || o.confidence >= SURE_CONFIDENCE
+  const sure = (o: Offer): boolean => o.checkedAt !== null || o.confidence >= SURE_CONFIDENCE
   return offers.sort(
     (a, b) =>
       Number(priced(b)) - Number(priced(a)) ||

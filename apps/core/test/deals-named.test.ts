@@ -1,11 +1,10 @@
-// #1159: the ways people ask for a lower price name Deals, also beside Amazon, which "buy" and
-// "order" name. Synthetic messages only.
+// #1159: the ways people ask for a lower price name Deals; a plain order does not. Amazon's portal
+// is gone (ADR-0091), so Deals is read alone. Synthetic messages only.
 import { describe, expect, it } from 'vitest'
 import { namedPortals } from '../src/assistant/select.ts'
-import { manifest as amazon } from '../../../plugins/amazon/manifest.ts'
 import { manifest as deals } from '../../../plugins/deals/manifest.ts'
 
-const real = [amazon, deals].map((m) => ({
+const real = [deals].map((m) => ({
   id: m.id,
   name: m.name,
   about: m.description,
@@ -25,7 +24,7 @@ describe('asking where something is cheapest', () => {
     expect(namedPortals(text, real, new Map())).toContain('deals')
   })
 
-  it('leaves a plain order to Amazon', () => {
-    expect(namedPortals('order more Example Kibble', real, new Map())).toEqual(['amazon'])
+  it('leaves a plain order alone', () => {
+    expect(namedPortals('order more Example Kibble', real, new Map())).not.toContain('deals')
   })
 })

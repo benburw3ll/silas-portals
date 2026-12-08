@@ -7,19 +7,23 @@ import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import { Item } from '../contract.ts'
 import plugin from '../server/index.ts'
-import { hunts, purchases } from '../server/schema.ts'
+import { hunts, items, purchases } from '../server/schema.ts'
 import {
   cadence,
   dueForHunt,
+  findItem,
   forgetItem,
   itemCounts,
   itemKey,
+  listItems,
   markHunted,
   notePurchase,
+  relearn,
   setWatch,
 } from '../server/staples.ts'
 
 const T0 = new Date('2026-03-02T12:00:00.000Z')
+const usd = (minor: number) => ({ minor, currency: 'USD' })
 const day = (n: number) => new Date(T0.getTime() + n * 86_400_000)
 const ctxAt = (db: PluginDb, n = 0) => fakeContext({ now: day(n), db }).ctx
 
@@ -131,5 +135,73 @@ describe('learning what the owner buys', () => {
     const [hunt] = await db.select().from(hunts).where(eq(hunts.id, 'hunt-1'))
     expect(hunt?.itemId).toBeNull()
     expect(await itemCounts(ctx)).toEqual({ items: 0, watching: 0 })
+  })
+
+  it("keeps what Amazon's orders noted but never reads it (ADR-0091)", async () => {
+    const db = testDb(plugin.migrations)
+    const ctx = ctxAt(db, 0)
+    const at = (n: number) => day(n).toISOString()
+    const amazonLine = (itemId: string, n: number, minor: number) =>
+      db.insert(purchases).values({
+        id: `amazon-${itemId}-${String(n)}`,
+        itemId,
+        store: 'Amazon',
+        priceMinor: minor,
+        currency: 'USD',
+        boughtAt: at(n),
+        day: at(n).slice(0, 10),
+        source: 'amazon',
+        createdAt: at(n),
+        updatedAt: at(n),
+      })
+    // Only Amazon's orders taught this one.
+    await db.insert(items).values({
+      id: 'oats',
+      name: 'Example Oats',
+      key: itemKey('Example Oats'),
+      store: 'Amazon',
+      lastPriceMinor: 500,
+      currency: 'USD',
+      bought: 2,
+      lastBoughtAt: at(-10),
+      everyDays: 30,
+      source: 'amazon',
+      createdAt: at(-40),
+      updatedAt: at(-10),
+    })
+    await amazonLine('oats', -40, 500)
+    await amazonLine('oats', -10, 500)
+    // A receipt taught this one; an Amazon order then set its store, price and count.
+    const tea = await notePurchase(
+      { name: 'Example Tea', store: 'Store A', price: usd(399), source: 'receipt' },
+      ctxAt(db, -20),
+    )
+    await amazonLine(tea.id, -5, 299)
+    await db
+      .update(items)
+      .set({ store: 'Amazon', lastPriceMinor: 299, bought: 2, lastBoughtAt: at(-5) })
+      .where(eq(items.id, tea.id))
+
+    expect((await listItems({ limit: 10 }, ctx)).map((i) => i.name)).toEqual(['Example Tea'])
+    expect(await itemCounts(ctx)).toEqual({ items: 1, watching: 0 })
+    expect(await findItem('Example Oats', ctx)).toBeNull()
+    // Both items learn again without Amazon's purchases; a second pass changes nothing.
+    expect(await relearn(ctx)).toBe(2)
+    expect(await relearn(ctx)).toBe(0)
+    expect(await findItem('Example Tea', ctx)).toMatchObject({
+      store: 'Store A',
+      lastPrice: usd(399),
+      bought: 1,
+      lastBoughtAt: at(-20),
+    })
+    // Bought again, the oats are read again, from that purchase alone.
+    const oats = await notePurchase(
+      { name: 'Example Oats', store: 'Store C', price: usd(450), source: 'receipt' },
+      ctx,
+    )
+    expect(oats).toMatchObject({ id: 'oats', store: 'Store C', lastPrice: usd(450), bought: 1 })
+    expect(await itemCounts(ctx)).toEqual({ items: 2, watching: 0 })
+    // Nothing was deleted.
+    expect(await db.select().from(purchases).where(eq(purchases.source, 'amazon'))).toHaveLength(3)
   })
 })

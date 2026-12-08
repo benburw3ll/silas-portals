@@ -230,10 +230,10 @@ describe('/todo', () => {
           {
             name: first?.name,
             cheapest: {
-              store: 'Amazon',
+              store: 'Store A',
               landed: { minor: 279, currency: 'USD' },
               url: null,
-              source: 'amazon',
+              source: 'purchase',
               seenAt: NOW.toISOString(),
             },
             fresh: true,
@@ -247,7 +247,7 @@ describe('/todo', () => {
     }
     const { ctx } = fakeContext({ now: NOW, db, calls: { 'deals.compare': compared } })
     const reply = await command?.run('shop', ctx)
-    expect(reply?.text).toMatch(/- oat milk ×2 · Amazon .*5\.58\n- jam$/)
+    expect(reply?.text).toMatch(/- oat milk ×2 · Store A .*5\.58\n- jam$/)
     expect(reply?.buttons?.flat().at(-1)).toEqual({
       text: 'Look up prices',
       command: '/todo shop lookup',
