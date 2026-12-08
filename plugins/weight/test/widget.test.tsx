@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
 import { Dashboard, dashboard, log, setGoal } from '../contract.ts'
 import { weightTrend } from '../glance.ts'
-import Widget, { cards } from '../ui/index.tsx'
+import Widget, { cards, compactLine } from '../ui/index.tsx'
 
 let client: CoreClient | undefined
 afterEach(() => {
@@ -60,38 +60,39 @@ function show(mock: MockCore, { grown = false }: { grown?: boolean } = {}) {
 }
 
 describe('the Weight widget', () => {
-  it('draws six stats over one sparkline in glass at the column width', async () => {
+  it('draws its stats over one sparkline in glass at the column width', async () => {
     const { container } = show(new MockCore().handle(dashboard, () => data()))
-    await screen.findByText('No weigh-in today')
+    // Not weighed yet today: how old the last weigh-in is, in no tone (#1434).
+    const line = await screen.findByText('Last weighed yesterday')
+    expect(line.getAttribute('style')).toBeNull()
     expect(container.querySelector('[data-wb-family="glass"]')).not.toBeNull()
     expect(
       container.querySelector('[data-wb-family="glass"] > * > [style="width: 340px;"]'),
     ).not.toBeNull()
-    const regions = ['Current', '7-day average', 'Goal', 'Change 7d', 'Change 30d', 'Since start']
+    const regions = ['Current', '7-day average', 'Goal', 'Change 7d', 'Since start']
     for (const name of regions) expect(screen.getByRole('region', { name })).toBeTruthy()
+    // A stat with no value yet is not drawn (#1434): no 30-day change here.
+    expect(screen.queryByRole('region', { name: 'Change 30d' })).toBeNull()
     expect(screen.getByRole('region', { name: 'Current' }).textContent).toContain('179.2')
     expect(screen.getByRole('region', { name: '7-day average' }).textContent).toBe(
       '7-day average179.6lbsof 2 weigh-ins',
     )
     expect(screen.getByRole('region', { name: 'Goal' }).textContent).toBe('GoalSet--no goal yet')
-    // A change below zero is good news: the value is in the good tone.
-    const down = screen.getByText('−0.8')
-    expect(down.getAttribute('style')).toContain('--wb-tone-good-to')
-    expect(screen.getByRole('region', { name: 'Change 30d' }).textContent).toContain(
-      'need 30+ days',
-    )
+    // With no goal, a change is no news either way: no tone.
+    expect(screen.getByText('−0.8').getAttribute('style') ?? '').not.toContain('--wb-tone')
     // The captions' dates and numbers are in the number face (#751), their words are not.
     const nums = (name: string) =>
       [...screen.getByRole('region', { name }).querySelectorAll('[class*="_num_"]')].map(
         (n) => n.textContent,
       )
-    expect(screen.getByRole('region', { name: 'Current' }).textContent).toContain('as of Wed 3/4')
+    expect(screen.getByRole('region', { name: 'Current' }).textContent).toContain(
+      'last weighed Wed 3/4',
+    )
     expect(nums('Current')).toEqual(['3/4'])
     expect(screen.getByRole('region', { name: 'Change 7d' }).textContent).toContain(
       'vs 180.0 on 2/28',
     )
     expect(nums('Change 7d')).toEqual(['180.0', '2/28'])
-    expect(nums('Change 30d')).toEqual(['30+'])
     expect(screen.getAllByRole('img', { name: /^Weight, last 30 days/ })).toHaveLength(1)
     // The high over the low at the line's left, its first and last days under it.
     const axis = [...(container.querySelector('figure > div > div')?.children ?? [])]
@@ -107,8 +108,16 @@ describe('the Weight widget', () => {
         { at: '2026-03-04', value: 179.2 },
       ],
       value: '179.2 lb',
-      change: '',
+      // Yesterday's weight is never read as today's (#1434).
+      change: 'last weighed yesterday',
     })
+    // Weighed today, the 30-day change; none across a gap.
+    const weighed = {
+      current: { date: TODAY, weight: 178.8 },
+      change30: { delta: -2.2, from: { date: '2026-02-03', weight: 181 } },
+    }
+    expect(weightTrend(Dashboard.parse(data(weighed))).change).toBe('−2.2 lb in 30 days')
+    expect(weightTrend(Dashboard.parse(data({ ...weighed, change30: null }))).change).toBe('')
     const spark = screen.getByRole('img', { name: /^Weight, last 30 days/ })
     expect(spark.getAttribute('aria-label')).toBe('Weight, last 30 days, from 181.0 to 179.2 lbs')
     // The old panel's charts are folded under "More", closed by default.
@@ -118,7 +127,7 @@ describe('the Weight widget', () => {
     expect(screen.getByRole('img', { name: 'Daily weight over 90d', hidden: true })).toBeTruthy()
   })
 
-  it('shows "--" with the reasons and an empty line when there are no weigh-ins', async () => {
+  it('shows only the goal and an empty line when there are no weigh-ins', async () => {
     const empty = data({
       series: [],
       current: null,
@@ -131,11 +140,11 @@ describe('the Weight widget', () => {
     })
     const { container } = show(new MockCore().handle(dashboard, () => empty))
     await screen.findByText('Log your first weigh-in below')
+    // No stat has a value yet, so none is drawn but the goal's, which holds Set (#1434).
     for (const name of ['Current', '7-day average', 'Change 7d', 'Change 30d', 'Since start']) {
-      const tile = screen.getByRole('region', { name }).textContent
-      expect(tile).toContain('--')
-      expect(tile).toContain('no data yet')
+      expect(screen.queryByRole('region', { name })).toBeNull()
     }
+    expect(screen.getByRole('region', { name: 'Goal' }).textContent).toBe('GoalSet--no goal yet')
     const spark = screen.getByRole('img', { name: /^Weight, last 30 days: not enough/ })
     expect(spark.querySelector('line')).not.toBeNull()
     expect(spark.querySelector('polyline')).toBeNull()
@@ -154,7 +163,7 @@ describe('the Weight widget', () => {
 
   it('sets no width wider than the column', async () => {
     const { container } = show(new MockCore().handle(dashboard, () => data()))
-    await screen.findByText('No weigh-in today')
+    await screen.findByText('Last weighed yesterday')
     // jsdom has no layout, so the check is on the widths the widget sets itself.
     const widths = [...container.querySelectorAll<HTMLElement | SVGElement>('*')].flatMap((el) => {
       const own = el.getAttribute('width')
@@ -185,7 +194,7 @@ describe('the Weight widget', () => {
     }
     vi.stubGlobal('ResizeObserver', PaneWide)
     show(new MockCore().handle(dashboard, () => data()))
-    await screen.findByText('No weigh-in today')
+    await screen.findByText('Last weighed yesterday')
     const spark = screen.getByRole('img', { name: /^Weight, last 30 days/ })
     expect(spark.getAttribute('width')).toBe('600')
     expect(spark.getAttribute('viewBox')).toBe('0 0 600 56')
@@ -201,18 +210,11 @@ describe('the Weight widget', () => {
       new MockCore().handle(dashboard, () => data()),
       { grown: true },
     )
-    await screen.findByText('No weigh-in today')
+    await screen.findByText('Last weighed yesterday')
     expect(container.querySelector('[data-wb-page="wide"]')).not.toBeNull()
     const stats = container.querySelector<HTMLElement>('[data-weight-tiles]')
     expect(stats?.style.gridTemplateColumns).toBe('repeat(3, minmax(0, 1fr))')
-    for (const name of [
-      'Current',
-      '7-day average',
-      'Goal',
-      'Change 7d',
-      'Change 30d',
-      'Since start',
-    ]) {
+    for (const name of ['Current', '7-day average', 'Goal', 'Change 7d', 'Since start']) {
       expect(stats?.contains(screen.getByRole('region', { name }))).toBe(true)
     }
     // Nothing folded: the daily chart is the chart, taller than More's, and no sparkline.
@@ -341,5 +343,43 @@ describe('the Weight widget', () => {
     )
     const weighed = await screen.findByRole('button', { name: /Today/ })
     expect(weighed.textContent).toBe('175.0Today--7-day avg175.0Goal0.0At goal')
+  })
+
+  it('colours a change by the goal, never warns for a direction, and says how old a weight is (#1434)', async () => {
+    const todayEntry = { weight: 179.2, loggedAt: null }
+    const up = { delta: 0.8, from: { date: '2026-02-28', weight: 178.4 } }
+    const down = { delta: -0.8, from: { date: '2026-02-28', weight: 180 } }
+    const goal = (toward: 'up' | 'down') => ({ weight: 185, toGo: 5, reached: false, toward })
+    const line = (o: Partial<z.input<typeof Dashboard>>) =>
+      compactLine(Dashboard.parse(data({ todayEntry, ...o })), false, false)
+    // A gain toward a goal set from below, a loss toward one set from above: good.
+    expect(line({ change7: up, goal: goal('up') })).toEqual({
+      value: '179.2 lb',
+      state: '+0.8 lb in 7 days',
+      tone: 'good',
+    })
+    expect(line({ change7: down, goal: goal('down') }).tone).toBe('good')
+    // Away from the goal, or with none: neutral, never a warning.
+    expect(line({ change7: up, goal: goal('down') }).tone).toBe('neutral')
+    expect(line({ change7: up, goal: null }).tone).toBe('neutral')
+    expect(line({ change7: down, goal: null }).tone).toBe('neutral')
+    // A gap leaves no change, and nothing says "in 7 days".
+    expect(line({ change7: null }).state).toBe('Need 7+ days for a change')
+    // Not weighed today: the last weight and its age, in no tone.
+    const old = { todayEntry: null, current: { date: '2026-02-24', weight: 180.2 } }
+    expect(line(old)).toEqual({
+      value: '180.2 lb',
+      state: 'last weighed 9 days ago',
+      tone: 'neutral',
+    })
+    expect(line({ todayEntry: null }).state).toBe('last weighed yesterday')
+    expect(line({ todayEntry: null, current: { date: '2026-03-02', weight: 180 } }).state).toBe(
+      'last weighed Mon',
+    )
+
+    // The same rule on the body's change tile.
+    show(new MockCore().handle(dashboard, () => data({ change7: up, goal: goal('up') })))
+    const gain = await screen.findByText('+0.8')
+    expect(gain.getAttribute('style')).toContain('--wb-tone-good-to')
   })
 })

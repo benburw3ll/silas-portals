@@ -214,7 +214,7 @@ describe('the weight plugin', () => {
     const d = await board()
     expect([d.avg7, d.goal]).toEqual([
       { weight: 190, n: 1 },
-      { weight: 180, toGo: 10, reached: false },
+      { weight: 180, toGo: 10, reached: false, toward: 'down' },
     ])
     expect(History.parse(await t.action('weight.history').run({}, f.ctx)).goal?.toGo).toBe(10)
 
@@ -227,7 +227,7 @@ describe('the weight plugin', () => {
     await t.action('weight.log').run({ weight: 191, date: day(4) }, f.ctx)
     await t.action('weight.log').run({ weight: 189 }, f.ctx)
     await a.run({ weight: 190 }, f.ctx)
-    expect((await board()).goal).toEqual({ weight: 190, toGo: 1, reached: false })
+    expect((await board()).goal).toEqual({ weight: 190, toGo: 1, reached: false, toward: 'down' })
     await a.run({ weight: 175 }, f.ctx)
     expect(await line(null)).toBe('Clear the goal weight (175 lb)')
     expect(await a.run({ weight: null }, f.ctx)).toEqual({ unit: 'lb', goal: null, replaced: 175 })

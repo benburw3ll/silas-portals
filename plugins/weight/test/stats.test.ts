@@ -94,7 +94,9 @@ describe('the dashboard', () => {
     expect(d.current).toEqual({ date: '2026-04-30', weight: 184 })
     expect(d.todayEntry).toEqual({ weight: 184, loggedAt: null })
     expect(d.change7).toEqual({ delta: -1.6, from: { date: '2026-04-23', weight: 185.6 } })
-    expect(d.change30).toEqual({ delta: -16, from: { date: '2026-01-01', weight: 200 } })
+    // 30 days back is 3/31, and the weigh-in before it is 1/1, far more than 37 days before the
+    // latest: comparing across months, so no 30-day change (#1434).
+    expect(d.change30).toBeNull()
     expect(d.sinceStart).toEqual({ delta: -16, from: { date: '2026-01-01', weight: 200 } })
     expect(d.weeks).toHaveLength(12)
     expect(d.weeks.at(-1)).toEqual({ start: '2026-04-27', avg: 184.5, n: 3 })
@@ -118,17 +120,18 @@ describe('the dashboard', () => {
     const at = (lbs: number, fromLbs: number | null) => goalOf({ lbs, fromLbs }, rows, today, 'lb')
     expect(goalOf(null, rows, today, 'lb')).toBeNull()
     // Down from 190: 5 to go at 180, reached at the average and once past it.
-    expect(at(180, 190)).toEqual({ weight: 180, toGo: 5, reached: false })
-    expect(at(185, 190)).toEqual({ weight: 185, toGo: 0, reached: true })
-    expect(at(186, 190)).toEqual({ weight: 186, toGo: 0, reached: true })
+    expect(at(180, 190)).toEqual({ weight: 180, toGo: 5, reached: false, toward: 'down' })
+    expect(at(185, 190)).toEqual({ weight: 185, toGo: 0, reached: true, toward: 'down' })
+    expect(at(186, 190)).toEqual({ weight: 186, toGo: 0, reached: true, toward: 'down' })
     // Up from 180, the same average is still 1 short of 186.
-    expect(at(186, 180)).toEqual({ weight: 186, toGo: 1, reached: false })
+    expect(at(186, 180)).toEqual({ weight: 186, toGo: 1, reached: false, toward: 'up' })
     // No weigh-in in the last 7 days: the latest one stands in. None at all: nothing to say.
     expect(goalOf({ lbs: 180, fromLbs: 190 }, rows, '2026-05-08', 'lb')?.toGo).toBe(4)
     expect(goalOf({ lbs: 180, fromLbs: null }, [], today, 'lb')).toEqual({
       weight: 180,
       toGo: null,
       reached: false,
+      toward: null,
     })
     const d = dashboard(rows, {
       today,
@@ -137,9 +140,24 @@ describe('the dashboard', () => {
       goal: { lbs: 176.4, fromLbs: 190 },
     })
     expect(d.avg7).toEqual({ weight: 83.9, n: 3 })
-    expect(d.goal).toEqual({ weight: 80, toGo: 3.9, reached: false })
+    expect(d.goal).toEqual({ weight: 80, toGo: 3.9, reached: false, toward: 'down' })
     const h = history(rows, { today, unit: 'lb', goal: { lbs: 180, fromLbs: 190 } })
-    expect([h.avg7, h.goal]).toEqual([185, { weight: 180, toGo: 5, reached: false }])
+    expect([h.avg7, h.goal]).toEqual([
+      185,
+      { weight: 180, toGo: 5, reached: false, toward: 'down' },
+    ])
+  })
+
+  it('has no 7- or 30-day change across a gap, only since the start (#1434)', () => {
+    const at = (rows: WeightRow[]) =>
+      dashboard(rows, { today: '2026-04-30', unit: 'lb', loggedAtUtc: () => null })
+    const gap = at([row('2026-03-21', 190), row('2026-04-30', 186)])
+    expect([gap.change7, gap.change30]).toEqual([null, null])
+    expect(gap.sinceStart).toEqual({ delta: -4, from: { date: '2026-03-21', weight: 190 } })
+    // A base up to 10 and 37 days back still counts.
+    const near = at([row('2026-03-24', 190), row('2026-04-20', 188), row('2026-04-30', 186)])
+    expect(near.change7).toEqual({ delta: -2, from: { date: '2026-04-20', weight: 188 } })
+    expect(near.change30).toEqual({ delta: -4, from: { date: '2026-03-24', weight: 190 } })
   })
 
   it('counts the streak from yesterday until today is logged, and needs two entries', () => {

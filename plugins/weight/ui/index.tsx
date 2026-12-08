@@ -43,7 +43,7 @@ import {
 } from 'react'
 import type { z } from 'zod'
 import { dashboard, log, setGoal, updated, type Dashboard } from '../contract.ts'
-import { TREND_DAYS, WEIGHT_GOAL_VIEW, weightTrend } from '../glance.ts'
+import { daysAgo, TREND_DAYS, WEIGHT_GOAL_VIEW, weightTrend } from '../glance.ts'
 
 type Data = z.output<typeof Dashboard>
 type Delta = Data['change7']
@@ -63,6 +63,9 @@ const AXIS_W = 36
 const AXIS_GAP = 4
 /** The charts' widths in the column, until their boxes are measured (`ChartBox`). */
 const SPARK_W = WIDTH - AXIS_W - AXIS_GAP
+/** The sparkline's height with no room to spare, and the most it grows to fill the pane (#1434). */
+const SPARK_H = 56
+const SPARK_MAX_H = 320
 
 const f1 = (v: number) => v.toFixed(1)
 /** A change with its sign: "+1.7", "−0.8", "0.0" when flat. */
@@ -115,12 +118,6 @@ function DayLabel({ day }: { day: string }) {
     </>
   )
 }
-/** "need 7+ days" under a change tile with too few weigh-ins, its count in the number face. */
-const need = (n: number, what: string) => (
-  <>
-    need <Num>{n}+</Num> {what}
-  </>
-)
 
 export default function Widget() {
   const query = useQuery(dashboard, {}, { refreshOn: [updated] })
@@ -157,7 +154,11 @@ export default function Widget() {
  * The compact line (#295, docs/design/v1-screens.md): today's weight, and the 7-day change or a
  * nudge to weigh in, coloured as the change tile is.
  */
-function compactLine(data: Data | undefined, failed: boolean, offline: boolean): CompactLine {
+export function compactLine(
+  data: Data | undefined,
+  failed: boolean,
+  offline: boolean,
+): CompactLine {
   if (offline) {
     return { value: '--', state: COMPACT_STATE_TEXT.offline, tone: COMPACT_STATE_TONE.offline }
   }
@@ -170,29 +171,47 @@ function compactLine(data: Data | undefined, failed: boolean, offline: boolean):
     return { value: '--', state: COMPACT_STATE_TEXT.empty, tone: COMPACT_STATE_TONE.empty }
   }
   const entry = data.todayEntry
-  if (entry === null) return { value: '--', state: 'No weigh-in today', tone: 'warn' }
+  if (entry === null) {
+    // Not weighed yet today: the last weight and how old it is, in no tone (#1434).
+    return {
+      value: `${f1(data.current.weight)} ${data.unit}`,
+      state: `last weighed ${daysAgo(data.current.date, data.today)}`,
+      tone: 'neutral',
+    }
+  }
   const value = `${f1(entry.weight)} ${data.unit}`
   const change = data.change7
   if (change === null) return { value, state: 'Need 7+ days for a change', tone: 'neutral' }
-  const d = change.delta
-  const sign = d > 0.05 ? '+' : d < -0.05 ? '−' : ''
   return {
     value,
-    state: `${sign}${f1(Math.abs(d))} ${data.unit} in 7 days`,
-    tone: d < -0.05 ? 'good' : d > 0.05 ? 'warn' : 'neutral',
+    state: `${signed(change.delta)} ${data.unit} in 7 days`,
+    tone: changeTone(change.delta, data.goal),
   }
 }
 
 /**
- * The status line: when today's weigh-in was logged, or a nudge to log one; on a home with no
- * weigh-ins yet, the one next step instead of the nudge for a missed day (#832).
+ * A change's tone (#1434): good when it moves toward the goal, from whichever side the goal was
+ * set; neutral with no goal, away from it or flat. A direction alone is never a warning.
+ */
+function changeTone(delta: number, goal: Data['goal']): Tone {
+  const way = goal?.toward
+  if (way === undefined || way === null) return 'neutral'
+  if (way === 'down') return delta < -0.05 ? 'good' : 'neutral'
+  return delta > 0.05 ? 'good' : 'neutral'
+}
+
+/**
+ * The status line: when today's weigh-in was logged, or when the last one was; on a home with no
+ * weigh-ins yet, the one next step (#832). A missed day is no warning (#1434).
  */
 function TodayLine({ data }: { data: Data }) {
   // The time on the owner's clock, as "today" is the owner's day, not this screen's.
   const timeZone = useOwner()?.timeZone
   const entry = data.todayEntry
   if (data.current === null) return <span>Log your first weigh-in below</span>
-  if (entry === null) return <span style={tone('warn')}>No weigh-in today</span>
+  if (entry === null) {
+    return <span>Last weighed {daysAgo(data.current.date, data.today)}</span>
+  }
   if (entry.loggedAt === null) return <span>Weighed today</span>
   const at = new Date(entry.loggedAt).toLocaleTimeString('en-US', {
     hour: 'numeric',
@@ -236,41 +255,41 @@ function Body({ data }: { data: Data }) {
 }
 
 /**
- * The six stats: the latest weight, the 7-day average and the goal, then the changes over 7
- * days, 30 days and since the start.
+ * Up to six stats: the latest weight, the 7-day average and the goal, then the changes over 7
+ * days, 30 days and since the start. A stat with no value yet is left out (#1434); the goal's
+ * tile always stays, as it holds Set.
  */
 function Tiles({ data, columns }: { data: Data; columns: 2 | 3 }) {
   const unit = unitWord(data.unit)
-  const none = data.current === null
   return (
     <div data-weight-tiles={columns} style={tiles(columns)}>
-      <div>
-        <Card title="Current">
-          {data.current === null ? (
-            <Stat value="--" sub="no data yet" />
-          ) : (
+      {data.current !== null && (
+        <div>
+          <Card title="Current">
             <Stat
               value={f1(data.current.weight)}
               unit={unit}
               sub={
-                <>
-                  as of{' '}
-                  {data.current.date === data.today ? (
-                    'today'
-                  ) : (
-                    <DayLabel day={data.current.date} />
-                  )}
-                </>
+                data.current.date === data.today ? (
+                  'as of today'
+                ) : (
+                  <>
+                    last weighed{' '}
+                    {data.current.date < addDays(data.today, -6) ? (
+                      daysAgo(data.current.date, data.today)
+                    ) : (
+                      <DayLabel day={data.current.date} />
+                    )}
+                  </>
+                )
               }
             />
-          )}
-        </Card>
-      </div>
-      <div>
-        <Card title="7-day average">
-          {data.avg7 === null ? (
-            <Stat value="--" sub={none ? 'no data yet' : 'no weigh-in in 7 days'} />
-          ) : (
+          </Card>
+        </div>
+      )}
+      {data.avg7 !== null && (
+        <div>
+          <Card title="7-day average">
             <Stat
               value={f1(data.avg7.weight)}
               unit={unit}
@@ -280,28 +299,13 @@ function Tiles({ data, columns }: { data: Data; columns: 2 | 3 }) {
                 </>
               }
             />
-          )}
-        </Card>
-      </div>
+          </Card>
+        </div>
+      )}
       <GoalTile data={data} />
-      <DeltaTile
-        title="Change 7d"
-        delta={data.change7}
-        unit={unit}
-        empty={none ? 'no data yet' : need(7, 'days')}
-      />
-      <DeltaTile
-        title="Change 30d"
-        delta={data.change30}
-        unit={unit}
-        empty={none ? 'no data yet' : need(30, 'days')}
-      />
-      <DeltaTile
-        title="Since start"
-        delta={data.sinceStart}
-        unit={unit}
-        empty={none ? 'no data yet' : need(2, 'entries')}
-      />
+      <DeltaTile title="Change 7d" delta={data.change7} unit={unit} goal={data.goal} />
+      <DeltaTile title="Change 30d" delta={data.change30} unit={unit} goal={data.goal} />
+      <DeltaTile title="Since start" delta={data.sinceStart} unit={unit} goal={data.goal} />
     </div>
   )
 }
@@ -455,6 +459,7 @@ function Trend({ data }: { data: Data }) {
   const lastDay = shown.at(-1)?.at ?? data.today
   const start = values[0]
   const end = values.at(-1)
+  const [grow, height] = useFreeHeight(SPARK_H, SPARK_MAX_H)
   return (
     <figure style={{ margin: '8px 0' }}>
       <div style={{ display: 'flex', gap: AXIS_GAP, alignItems: 'stretch' }}>
@@ -474,17 +479,19 @@ function Trend({ data }: { data: Data }) {
         </div>
         <ChartBox fallback={SPARK_W} style={{ flex: 1 }}>
           {(width) => (
-            <Sparkline
-              values={values}
-              label={
-                values.length < 2 || start === undefined || end === undefined
-                  ? 'Weight, last 30 days: not enough weigh-ins for a line yet'
-                  : `Weight, last 30 days, from ${f1(start)} to ${f1(end)} ${unitWord(data.unit)}`
-              }
-              area
-              width={width}
-              height={56}
-            />
+            <div ref={grow} style={{ display: 'flex' }}>
+              <Sparkline
+                values={values}
+                label={
+                  values.length < 2 || start === undefined || end === undefined
+                    ? 'Weight, last 30 days: not enough weigh-ins for a line yet'
+                    : `Weight, last 30 days, from ${f1(start)} to ${f1(end)} ${unitWord(data.unit)}`
+                }
+                area
+                width={width}
+                height={height}
+              />
+            </div>
           )}
         </ChartBox>
       </div>
@@ -501,6 +508,52 @@ function Trend({ data }: { data: Data }) {
       </figcaption>
     </figure>
   )
+}
+
+/** The nearest box that scrolls `el`: the console's pane, or the widget page's own box. */
+function paneOf(el: HTMLElement): HTMLElement | null {
+  for (let p = el.parentElement; p !== null; p = p.parentElement) {
+    if (/^(?:auto|scroll)$/.test(getComputedStyle(p).overflowY)) return p
+  }
+  return null
+}
+
+/**
+ * The sparkline's height (#1434): `min`, and as much more as the pane has free under what it
+ * holds, up to `max`, so the chart takes the pane's free height rather than leaving half of it
+ * empty. Measured from the chart's own drawn height, so it settles in one step and gives the room
+ * back when More opens. Without layout (a test) or a pane that scrolls, it stays at `min`.
+ */
+function useFreeHeight(min: number, max: number): [(el: HTMLDivElement | null) => void, number] {
+  const [height, setHeight] = useState(min)
+  const observer = useRef<ResizeObserver | null>(null)
+  const watch = useCallback(
+    (el: HTMLDivElement | null) => {
+      observer.current?.disconnect()
+      observer.current = null
+      if (el === null || typeof ResizeObserver === 'undefined') return
+      const pane = paneOf(el)
+      if (pane === null) return
+      const fit = () => {
+        const box = pane.getBoundingClientRect()
+        const held = [...pane.children].reduce(
+          (bottom, child) => Math.max(bottom, child.getBoundingClientRect().bottom),
+          box.top,
+        )
+        if (held <= box.top) return
+        const pad = parseFloat(getComputedStyle(pane).paddingBottom) || 0
+        const free = box.top + pane.clientTop + pane.clientHeight - pad - held
+        const drawn = el.getBoundingClientRect().height
+        setHeight(Math.min(max, Math.max(min, Math.floor(drawn + free))))
+      }
+      const o = new ResizeObserver(fit)
+      o.observe(pane)
+      for (const child of pane.children) o.observe(child)
+      observer.current = o
+    },
+    [min, max],
+  )
+  return [watch, height]
 }
 
 /**
@@ -735,29 +788,25 @@ function HistoryTable({ data, range }: { data: Data; range: Range }) {
   )
 }
 
-/** A change tile: `good` when down, `warn` when up, plain when flat, "--" with the reason when none. */
+/**
+ * A change tile, `good` when it moves toward the goal and plain otherwise (#1434). None without a
+ * change: a tile with no value is not drawn.
+ */
 function DeltaTile({
   title,
   delta,
   unit,
-  empty,
+  goal,
 }: {
   title: string
   delta: Delta
   unit: string
-  empty: ReactNode
+  goal: Data['goal']
 }) {
-  if (delta === null) {
-    return (
-      <div>
-        <Card title={title}>
-          <Stat value="--" sub={empty} />
-        </Card>
-      </div>
-    )
-  }
+  if (delta === null) return null
   const d = delta.delta
-  const t: Tone | undefined = d < -0.05 ? 'good' : d > 0.05 ? 'warn' : undefined
+  const toned = changeTone(d, goal)
+  const t: Tone | undefined = toned === 'neutral' ? undefined : toned
   return (
     <div>
       <Card title={title}>

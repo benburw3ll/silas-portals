@@ -9,8 +9,9 @@
 //   Silas's own question. The claim reads no table.
 // - No date: another day still goes through the widget or Silas.
 import { ActionError, defineCommand, type PluginContext } from '@silas/sdk'
-import { dashboardOf, saveWeighIn, unitOf } from './save.ts'
-import { toLbs, toUnit, type Unit } from './stats.ts'
+import { daysAgo } from '../glance.ts'
+import { dashboardOf, readRows, saveWeighIn, unitOf } from './save.ts'
+import { average7Change, toLbs, toUnit, type Unit } from './stats.ts'
 
 /** A unit as the owner may type it after the number. */
 const UNIT = String.raw`lbs?|pounds?|kgs?|kilos?|kilograms?`
@@ -27,33 +28,45 @@ const CLAIM = new RegExp(String.raw`^\s*weight\s+(\d{1,4}(?:[.,]\d{1,2})?)\s*(${
 const unitOfWord = (word: string): Unit => (/^(?:lb|pound)/i.test(word) ? 'lb' : 'kg')
 
 const one = (v: number) => v.toFixed(1)
-/** The sign from the rounded value, so -0.04 reads "0.0". */
-const signed = (v: number) => {
-  const r = one(Math.abs(v))
-  return `${Number(r) === 0 ? '' : v > 0 ? '+' : '-'}${r}`
-}
 
 function usage(ctx: PluginContext): string {
   return `Send /weight and today's weigh-in in ${unitOf(ctx)}, like /weight 80.0.`
 }
 
-type Dash = Awaited<ReturnType<typeof dashboardOf>>
-
-function changeLine(d: Dash): string {
-  return d.change7 === null
-    ? 'no weigh-in 7 days back'
-    : `7-day change ${signed(d.change7.delta)} ${d.unit} (since ${d.change7.from.date})`
+/**
+ * The trend after a weigh-in (#1434), led by the 7-day average, not the change from one single
+ * weigh-in to the next: "7-day average 80.4, down 0.3 from the week before. 5 days in a row."
+ * Each part is left out when its days have no weigh-in; a run of one day is no run.
+ */
+function trendLine(t: { avg7?: number; avg7Change?: number; streak: number }): string {
+  const parts: string[] = []
+  if (t.avg7 !== undefined) {
+    const c = t.avg7Change
+    const moved =
+      c === undefined
+        ? ''
+        : Math.abs(c) < 0.05
+          ? ', the same as the week before'
+          : `, ${c < 0 ? 'down' : 'up'} ${one(Math.abs(c))} from the week before`
+    parts.push(`7-day average ${one(t.avg7)}${moved}.`)
+  }
+  if (t.streak > 1) parts.push(`${String(t.streak)} days in a row.`)
+  return parts.join(' ')
 }
 
-/** "/weight" alone: today's weigh-in and its 7-day change, or the last day there was one. */
+/** "/weight" alone: today's weigh-in and its trend, or when the last one was. */
 async function today(ctx: PluginContext): Promise<string> {
   const d = await dashboardOf(ctx)
   if (d.todayEntry !== null) {
-    return `Today's weigh-in: ${one(d.todayEntry.weight)} ${d.unit}, ${changeLine(d)}.`
+    const trend = trendLine({
+      ...average7Change(await readRows(ctx), d.today, d.unit),
+      streak: d.streak,
+    })
+    return `Today's weigh-in: ${one(d.todayEntry.weight)} ${d.unit}.${trend === '' ? '' : ` ${trend}`}`
   }
   return d.current === null
     ? 'No weigh-in yet today, and none before it.'
-    : `No weigh-in yet today. The last was on ${d.current.date}.`
+    : `No weigh-in yet today. Last weighed ${daysAgo(d.current.date, d.today)}: ${one(d.current.weight)} ${d.unit}.`
 }
 
 export function weightCommand() {
@@ -85,14 +98,10 @@ export function weightCommand() {
       }
       const from = said === unit ? '' : ` (${one(value)} ${said})`
       const was = done.replaced === undefined ? '' : `, replacing ${one(done.replaced)}`
-      const saved = `Saved ${one(done.saved.weight)} ${done.unit}${from} for ${done.saved.date}${was}`
-      // Saved already: a failed read for the change still says so, so it isn't sent twice.
-      try {
-        return { text: `${saved}; ${changeLine(await dashboardOf(ctx))}.` }
-      } catch (err) {
-        ctx.log.warn({ err }, 'weigh-in saved, its 7-day change unread')
-        return { text: `${saved}.` }
-      }
+      // The trend comes back with the save, so a saved weigh-in is never answered as a failure.
+      const trend = trendLine(done)
+      const saved = `Saved ${one(done.saved.weight)} ${done.unit}${from}${was}.`
+      return { text: trend === '' ? saved : `${saved} ${trend}` }
     },
   })
 }
