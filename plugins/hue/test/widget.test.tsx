@@ -7,7 +7,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
-import { apply, dashboard, mood, setRoomTimer, updated } from '../contract.ts'
+import { apply, clearSignal, dashboard, mood, setRoomTimer, updated } from '../contract.ts'
 import { SET_UP_STEP } from '../steps.ts'
 import Widget from '../ui/index.tsx'
 
@@ -288,6 +288,141 @@ describe('the Lights widget', () => {
         .replace(/^\s*\/\/.*$/gm, '')
       expect(code.match(/#[0-9a-fA-F]{3,8}\b|rgba?\(\s*\d|hsla?\(\s*\d/g), file).toBeNull()
     }
+  })
+
+  it('shows each row its light rules as chips, and calls nothing until a click', async () => {
+    const d = data()
+    const [den, studio] = d.rooms
+    if (den === undefined || studio === undefined) throw new Error('fixture')
+    den.lights = [
+      light('1', 'Desk lamp', true, { heldBy: 'signal' }),
+      light('2', 'Shelf strip', true, { heldBy: 'game' }),
+    ]
+    d.signals = [
+      {
+        key: 'example-signal',
+        target: { kind: 'light', id: '1' },
+        colour: { hue: 43690, sat: 254 },
+        show: 'steady',
+        until: null,
+        showing: ['1'],
+        waiting: [],
+      },
+    ]
+    const rules = [
+      {
+        id: 'core.lights1',
+        title: 'Sunset → on 40%',
+        summary: 'At sunset: turn Den on at 40%',
+        on: true,
+        reason: null,
+        next: new Date(NOW.getTime() + 6 * 3_600_000).toISOString(),
+        spec: {
+          trigger: { sun: 'sunset' },
+          actions: [{ call: 'hue.apply', input: { kind: 'room', id: '1', on: true, bri: 102 } }],
+        },
+      },
+      {
+        id: 'core.lights2',
+        title: 'Timer ends → blue until cleared',
+        summary: 'When a timer ends: show blue on Floor light until cleared',
+        on: false,
+        reason: 'Its light action is set to Ask.',
+        next: null,
+        spec: {
+          trigger: { event: 'example.timerEnded' },
+          actions: [
+            {
+              call: 'hue.signal',
+              input: {
+                target: { kind: 'light', id: '3' },
+                colour: { hue: 43690, sat: 254 },
+                key: 'example',
+              },
+            },
+          ],
+        },
+      },
+      {
+        id: 'core.lights3',
+        title: 'Late → all off',
+        summary: 'At 23:30: turn every light off',
+        on: true,
+        reason: null,
+        next: null,
+        spec: {
+          trigger: { at: '23:30' },
+          actions: [{ call: 'hue.switchAll', input: { on: false } }],
+        },
+      },
+    ]
+    const mock = new MockCore()
+      .handle(dashboard, () => d)
+      .handle(clearSignal, () => ({ cleared: 1 }))
+      .route('POST', '/v1/actions/automations.ownFor', () => ({ output: { rules } }))
+      .route('POST', '/v1/actions/automations.switchOwn', () => ({
+        output: { id: 'core.lights1', on: false },
+      }))
+      .route('POST', '/v1/actions/automations.removeOwn', () => ({
+        output: { id: 'core.lights1', removed: true },
+      }))
+    client = mock.client({ plugin: 'hue' })
+    render(
+      <CoreProvider client={client}>
+        <Widget />
+      </CoreProvider>,
+    )
+    const row = await screen.findByRole('region', { name: 'Den' })
+    const chip = await within(row).findByRole('button', { name: 'Sunset → on 40%' })
+    expect(screen.getByRole('group', { name: 'Every light rules' }).textContent).toBe(
+      'Late → all off',
+    )
+    // Mounting the body reads the list and nothing else.
+    const sent = () => mock.requests.map((r) => [r.path, r.body])
+    expect(sent()).toEqual([['/v1/actions/automations.ownFor', {}]])
+    expect(mock.calls.map((c) => c.action)).toEqual(['hue.dashboard'])
+
+    fireEvent.click(chip)
+    const detail = within(row).getByRole('group', { name: 'Rule: Sunset → on 40%' })
+    expect(detail.textContent).toContain('At sunset: turn Den on at 40%')
+    expect(detail.textContent).toContain('Next: ')
+    fireEvent.click(within(detail).getByRole('button', { name: 'Switch off' }))
+    await waitFor(() => {
+      expect(sent()).toContainEqual([
+        '/v1/actions/automations.switchOwn',
+        { id: 'core.lights1', on: false },
+      ])
+    })
+    // Delete asks once more in place.
+    fireEvent.click(within(detail).getByRole('button', { name: 'Delete' }))
+    expect(sent().some(([path]) => path === '/v1/actions/automations.removeOwn')).toBe(false)
+    fireEvent.click(within(detail).getByRole('button', { name: 'Yes, delete' }))
+    await waitFor(() => {
+      expect(sent()).toContainEqual(['/v1/actions/automations.removeOwn', { id: 'core.lights1' }])
+    })
+
+    // Opened, a light the game holds shows Red Light; a signalled one its colour with Clear.
+    fireEvent.click(within(row).getByRole('button', { name: 'Den' }))
+    expect(within(row).getByRole('group', { name: 'Shelf strip rules' }).textContent).toBe(
+      'Red Light',
+    )
+    const lamp = within(row).getByRole('group', { name: 'Desk lamp rules' })
+    expect(mock.calls.some((c) => c.action === 'hue.clearSignal')).toBe(false)
+    fireEvent.click(within(lamp).getByRole('button', { name: 'Clear the signal' }))
+    await waitFor(() => {
+      expect(mock.calls.filter((c) => c.action === 'hue.clearSignal').map((c) => c.input)).toEqual([
+        { key: 'example-signal' },
+      ])
+    })
+    // A rule that is off is a muted chip on its own light.
+    fireEvent.click(
+      within(screen.getByRole('region', { name: 'Studio' })).getByRole('button', {
+        name: 'Studio',
+      }),
+    )
+    expect(
+      screen.getByRole('button', { name: 'Timer ends → blue until cleared (off)' }).style.opacity,
+    ).toBe('0.55')
   })
 
   it("sets and clears a room's own timer from its opened panel, and its row counts down or says kept on (#1240)", async () => {
