@@ -106,7 +106,7 @@ import {
   utcOfLocal,
   type ExtraRow,
 } from './extras.ts'
-import { allTicked, met, nudgeText, REMINDER_NUDGE } from './remind.ts'
+import { allTicked, mealDayOf, met, nudgeText, REMINDER_NUDGE } from './remind.ts'
 import { checks, extras, failDays, history, perfect, state, training } from './schema.ts'
 import { recentFrom, recentOf, weighInsOf, whoopDaysOf } from './recent.ts'
 import { historyStats, MAX_STATS_CHARS } from './stats.ts'
@@ -1031,10 +1031,21 @@ export function mealPlugin() {
     // dismissed, not left to its window to count as ignored. A complete day's run already ended
     // acted on its last tick. The day is logged either way, so a failure here is only logged.
     if (recordWithFail(record, false).perfect !== true) {
-      await ctx.nudges.end(REMINDER_NUDGE, record.date).catch((err: unknown) => {
-        const error = err instanceof Error ? err.name : typeof err
-        ctx.log.warn({ error }, "the reminder's run could not be ended")
-      })
+      // The engine keys a timed run by the calendar day it started on: a reminder set before the
+      // day's turn (04:00) started on the calendar day after the meal day it is about.
+      const today = ctx.dayOf()
+      const keys =
+        today !== record.date && mealDayOf(ctx, today) === record.date
+          ? [record.date, today]
+          : [record.date]
+      for (const key of keys) {
+        try {
+          await ctx.nudges.end(REMINDER_NUDGE, key)
+        } catch (err: unknown) {
+          const error = err instanceof Error ? err.name : typeof err
+          ctx.log.warn({ error }, "the reminder's run could not be ended")
+        }
+      }
     }
     const fail =
       against === 0
