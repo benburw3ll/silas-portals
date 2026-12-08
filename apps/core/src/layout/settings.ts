@@ -47,7 +47,6 @@ export const DEFAULT_CLUSTERS: Readonly<Record<string, Cluster>> = {
   whoop: 'body',
   physique: 'body',
   'quit-that': 'body',
-  amazon: 'mind',
   deals: 'mind',
   github: 'mind',
   people: 'mind',

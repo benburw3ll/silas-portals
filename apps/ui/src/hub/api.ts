@@ -105,6 +105,8 @@ export const PortalSwitches = z.object({
       widget: z.boolean(),
       /** The portal's glyph (#614); an older core sends none. */
       glyph: z.string().default('generic'),
+      /** The portal it sits under as a tab (ADR-0068 decision 7); none from an older core. */
+      tabOf: z.string().optional(),
       on: z.boolean(),
       running: z.boolean(),
     }),

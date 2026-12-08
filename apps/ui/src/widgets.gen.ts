@@ -9,7 +9,6 @@ export interface WidgetModule {
 }
 
 export const WIDGETS: Readonly<Record<string, () => Promise<WidgetModule>>> = {
-  'amazon': () => import('../../../plugins/amazon/ui/index.tsx'),
   'deals': () => import('../../../plugins/deals/ui/index.tsx'),
   'echo': () => import('../../../plugins/echo/ui/index.tsx'),
   'example': () => import('../../../plugins/example/ui/index.tsx'),
@@ -38,7 +37,6 @@ export const SCENES: Readonly<
     }
   >
 > = {
-  'amazon': {"glyph":"parcel","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
   'deals': {"glyph":"tag","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
   'echo': {"glyph":"speaker","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
   'example': {"glyph":"generic","glance":[{"id":"today","label":"Notes today","shape":"line"},{"id":"picture","label":"An invented picture","shape":"still"},{"id":"week","label":"Notes this week","shape":"graph","empty":"Add a note to start the week"},{"id":"next","label":"Next chore","shape":"due"},{"id":"tally","label":"Tally","shape":"card"}]},
@@ -62,7 +60,6 @@ export const SCENES: Readonly<
  * for one larger than the console's pane (apps/ui/src/widget/focus.ts, `expands`).
  */
 export const WIDE: Readonly<Record<string, { width: number; height: number }>> = {
-  'amazon': { width: 732, height: 800 },
   'deals': { width: 784, height: 800 },
   'echo': { width: 656, height: 760 },
   'example': { width: 656, height: 760 },

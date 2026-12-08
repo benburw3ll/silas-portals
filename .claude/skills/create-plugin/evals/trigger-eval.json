@@ -1,5 +1,5 @@
 [
-  {"query":"I want an amazon widget where it sees all my orders and i can add things to my cart through silas","should_trigger":true},
+  {"query":"I want a library widget where it sees the books i have checked out and i can renew them through silas","should_trigger":true},
   {"query":"Can we make a widget thats exactly for that, it saves every picture and i can look at a gallery","should_trigger":true},
   {"query":"I also want a find this item cheaper portal","should_trigger":true},
   {"query":"add a nudge to the weight portal","should_trigger":true},

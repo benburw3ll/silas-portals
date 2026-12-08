@@ -4,17 +4,15 @@
 // was missed (docs/design/todo.md, section 6).
 // Prices (#983), read from Deals at the time (todo.shopPrices): each line's cheapest store and
 // price with a quiet age, "Where to buy" with each store's subtotal, "Look up prices" within
-// today's budget, and the Amazon basket. With Deals off, one quiet line says so.
+// today's budget. With Deals off, one quiet line says so.
 import { Button, Num } from '@silas/ui'
 import { useState, type CSSProperties } from 'react'
 import {
-  isAmazonPrice,
   MAX_TITLE_CHARS,
   shopAdd,
   shopBought,
   shopLookUp,
   shopRemove,
-  shopToAmazon,
   type ShopItem,
   type ShopPriceLine,
   type ShopPrices,
@@ -300,48 +298,27 @@ export function lookUpLabel(need: number, left: number): string {
   return `Look up ${String(fit)} · ${String(need - fit)} wait for tomorrow`
 }
 
-/** "Look up prices" and the Amazon basket: each a press the owner makes, so the press is the OK. */
+/** "Look up prices": a press the owner makes, so the press is the OK. */
 function PriceButtons({ prices }: { prices: ShopPrices }) {
   const looking = useShopChange(shopLookUp)
-  const sending = useShopChange(shopToAmazon)
   const need = prices.lines.filter((l) => !l.fresh && !l.looking).length
-  const onAmazon = prices.lines.filter((l) => isAmazonPrice(l.cheapest?.source)).length
-  const sent = sending.data
-  if (need === 0 && onAmazon === 0 && sent === undefined) return null
+  if (need === 0) return null
   return (
     <div style={stack(6)}>
       <div style={buttons}>
-        {need > 0 && (
-          <Button
-            disabled={looking.isPending || Math.min(need, prices.lookUpsLeft) === 0}
-            onClick={() => {
-              looking.mutate({})
-            }}
-          >
-            {looking.isPending ? 'Looking…' : lookUpLabel(need, prices.lookUpsLeft)}
-          </Button>
-        )}
-        {onAmazon > 0 && (
-          <Button
-            disabled={sending.isPending}
-            onClick={() => {
-              sending.mutate({})
-            }}
-          >
-            {`Add ${String(onAmazon)} to the Amazon basket`}
-          </Button>
-        )}
+        <Button
+          disabled={looking.isPending || Math.min(need, prices.lookUpsLeft) === 0}
+          onClick={() => {
+            looking.mutate({})
+          }}
+        >
+          {looking.isPending ? 'Looking…' : lookUpLabel(need, prices.lookUpsLeft)}
+        </Button>
       </div>
       {looking.data !== undefined && <p style={muted}>{looking.data.note}</p>}
-      {sent !== undefined && sent.added.length > 0 && (
-        <p style={{ ...muted, margin: 0 }}>Confirm in the Amazon cart.</p>
-      )}
-      {sent !== undefined && sent.unmatched.length > 0 && (
-        <p style={muted}>Not on Amazon before: {sent.unmatched.join(', ')}</p>
-      )}
-      {(looking.error ?? sending.error) !== null && (
+      {looking.error !== null && (
         <p role="alert" style={alertLine}>
-          {(looking.error ?? sending.error)?.message}
+          {looking.error.message}
         </p>
       )}
     </div>

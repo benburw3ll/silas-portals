@@ -74,10 +74,8 @@ export function OfferCard({ offer, children }: { offer: Offer; children?: ReactN
   const detail = [unitPrice(offer.unitPrice), offer.size, deliveryWord(offer)]
     .filter((s) => s !== null)
     .join(' · ')
-  const source = [
-    offer.signedIn ? 'Your signed-in price' : null,
-    offer.checkedAt === null ? null : `checked ${checkedWhen(offer.checkedAt, timeZone)}`,
-  ].filter((s) => s !== null)
+  const source =
+    offer.checkedAt === null ? [] : [`checked ${checkedWhen(offer.checkedAt, timeZone)}`]
   return (
     <div
       data-testid="offer"

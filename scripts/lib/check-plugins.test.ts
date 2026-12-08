@@ -7,9 +7,6 @@ import { z } from 'zod'
 import { PORTAL_LOADED_TOOLS } from '../../apps/core/src/assistant/budget.ts'
 import todoPlugin from '../../plugins/todo/server/index.ts'
 import {
-  browserActHostsCheck,
-  browserDrawnHostsCheck,
-  browserHostsCheck,
   checkActionProblems,
   checkDefinition,
   checkFiles,
@@ -33,6 +30,7 @@ import {
   sizesPresenceProblems,
   snapshotChainProblems,
   syncDbCalls,
+  tabOfAcross,
   timelineNameProblems,
   timelineWrites,
   toolProblems,
@@ -228,6 +226,30 @@ describe('internalUses', () => {
       ['blip', '"uses" names "zorb.feed", which only core may call (internal)', true],
       ['blip', '"uses" names "zorb.eat", which only core may call (internal)', true],
     ])
+  })
+})
+
+describe('tabOfAcross (ADR-0068 decision 7)', () => {
+  it('refuses a tabOf naming an unknown portal, itself or a tab, and passes one under a portal', () => {
+    const defs = [
+      { manifest: { id: 'zorb' } },
+      { manifest: { id: 'blip', tabOf: 'zorb' } },
+      { manifest: { id: 'quax', tabOf: 'nowhere' } },
+      { manifest: { id: 'flim', tabOf: 'flim' } },
+      { manifest: { id: 'grue', tabOf: 'blip' } },
+    ]
+    expect(tabOfAcross(defs).map((p) => [p.plugin, p.problem, p.fatal])).toEqual([
+      ['quax', '"tabOf" names "nowhere", which no plugin is', true],
+      ['flim', '"tabOf" names the portal itself', true],
+      ['grue', '"tabOf" names "blip", which is a tab itself', true],
+    ])
+  })
+
+  it("passes the repo's own: Red Light sits under the lights portal", async () => {
+    const { default: redLight } = await import('../../plugins/red-light/server/index.ts')
+    const { default: hue } = await import('../../plugins/hue/server/index.ts')
+    expect(redLight.manifest.tabOf).toBe('hue')
+    expect(tabOfAcross([hue, redLight])).toEqual([])
   })
 })
 
@@ -569,44 +591,6 @@ describe('experimentalProblems', () => {
     )
     expect(experimentalProblems('')).toHaveLength(1)
     expect(experimentalProblems(`${'x'.repeat(300)}.`)).toHaveLength(1)
-  })
-})
-
-describe('browserHosts (ADR-0051)', () => {
-  it('takes exact lower-case hosts and refuses a wildcard, a path, a port or capitals', () => {
-    expect(browserHostsCheck(undefined)).toEqual([])
-    expect(browserHostsCheck(['shop.example.com', 'www.example.co.uk'])).toEqual([])
-    for (const bad of [
-      '*.example.com',
-      'shop.example.com/orders',
-      'shop.example.com:443',
-      'Shop.Example.com',
-      'https://shop.example.com',
-      'localhost',
-    ]) {
-      expect(browserHostsCheck([bad]), bad).toHaveLength(1)
-    }
-    expect(browserHostsCheck(['shop.example.com', 'shop.example.com'])).toHaveLength(1)
-  })
-
-  it('takes a drawn host only when it is one of browserHosts (ADR-0052)', () => {
-    const hosts = ['shop.example.com', 'www.example.co.uk']
-    expect(browserDrawnHostsCheck(undefined, hosts)).toEqual([])
-    expect(browserDrawnHostsCheck(['shop.example.com'], hosts)).toEqual([])
-    expect(browserDrawnHostsCheck(['other.example.com'], hosts)).toHaveLength(1)
-    expect(browserDrawnHostsCheck(['shop.example.com'], undefined)).toHaveLength(1)
-    expect(browserDrawnHostsCheck(['shop.example.com', 'shop.example.com'], hosts)).toHaveLength(1)
-    expect(browserDrawnHostsCheck('shop.example.com', hosts)).toHaveLength(1)
-  })
-
-  it('takes an act host only when it is one of browserDrawnHosts (ADR-0054)', () => {
-    const drawn = ['shop.example.com']
-    expect(browserActHostsCheck(undefined, drawn)).toEqual([])
-    expect(browserActHostsCheck(['shop.example.com'], drawn)).toEqual([])
-    // A host fetched but not drawn can't be acted on.
-    expect(browserActHostsCheck(['www.example.co.uk'], drawn)).toHaveLength(1)
-    expect(browserActHostsCheck(['shop.example.com'], undefined)).toHaveLength(1)
-    expect(browserActHostsCheck('shop.example.com', drawn)).toHaveLength(1)
   })
 })
 

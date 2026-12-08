@@ -6,16 +6,7 @@ import { access, readdir, readFile } from 'node:fs/promises'
 import { join, posix, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { EVENT_LABEL_CHARS, isNamedEvent } from '../../packages/sdk/src/event.ts'
-import {
-  browserActHostsProblems,
-  browserDrawnHostsProblems,
-} from '../../packages/sdk/src/browser.ts'
-import {
-  browserHostsProblems,
-  SIZES_COMPACT,
-  SIZES_WIDE,
-  sizesProblems,
-} from '../../packages/sdk/src/manifest.ts'
+import { SIZES_COMPACT, SIZES_WIDE, sizesProblems } from '../../packages/sdk/src/manifest.ts'
 import { sceneProblems } from '../../packages/sdk/src/glance.ts'
 import { ACTION_RISKS, checkProblem, namesDeletion } from '../../packages/sdk/src/action.ts'
 import { FILE_KEEPERS, PHOTO_KEEPERS } from '../../packages/sdk/src/plugin.ts'
@@ -367,9 +358,6 @@ export interface LoadedPlugin {
     master?: unknown
     noNamedEvents?: unknown
     scene?: unknown
-    browserHosts?: unknown
-    browserDrawnHosts?: unknown
-    browserActHosts?: unknown
     sizes?: unknown
   }
   knows?: { dailyLine?: unknown } | null
@@ -450,44 +438,6 @@ export function toolProblems(pluginName: string, tools: readonly ToolView[]): st
 
 /** The most an `experimental` note may say: one sentence, shown wherever plugins are listed. */
 export const MAX_EXPERIMENTAL_CHARS = 300
-
-/**
- * Problems with a manifest's `browserHosts` (ADR-0051), when it has them: exact lower-case https
- * host names, no wildcard, path or port, so the extension's permissions stay exact.
- */
-export function browserHostsCheck(hosts: unknown): string[] {
-  if (hosts === undefined) return []
-  if (!Array.isArray(hosts) || !hosts.every((h) => typeof h === 'string')) {
-    return ['the manifest\'s "browserHosts" must be a list of host names']
-  }
-  return browserHostsProblems(hosts)
-}
-
-/**
- * Problems with a manifest's `browserDrawnHosts` (ADR-0052), when it has them: each one also in
- * `browserHosts`, so a drawn read is never wider than the fetch the owner allows.
- */
-export function browserDrawnHostsCheck(drawn: unknown, hosts: unknown): string[] {
-  if (drawn === undefined) return []
-  if (!Array.isArray(drawn) || !drawn.every((h) => typeof h === 'string')) {
-    return ['the manifest\'s "browserDrawnHosts" must be a list of host names']
-  }
-  const declared = Array.isArray(hosts) ? hosts.filter((h) => typeof h === 'string') : []
-  return browserDrawnHostsProblems(drawn, declared)
-}
-
-/**
- * Problems with a manifest's `browserActHosts` (ADR-0054), when it has them: each one also in
- * `browserDrawnHosts`, so an act is never wider than the drawn read the owner turned on.
- */
-export function browserActHostsCheck(act: unknown, drawn: unknown): string[] {
-  if (act === undefined) return []
-  if (!Array.isArray(act) || !act.every((h) => typeof h === 'string')) {
-    return ['the manifest\'s "browserActHosts" must be a list of host names']
-  }
-  const declared = Array.isArray(drawn) ? drawn.filter((h) => typeof h === 'string') : []
-  return browserActHostsProblems(act, declared)
-}
 
 /** Problems with a manifest's `experimental` note, when it has one. */
 export const experimentalProblems = (value: unknown): string[] =>
@@ -956,13 +906,6 @@ export async function checkDefinition(dir: string, id: string): Promise<string[]
   }
   problems.push(...experimentalProblems(def.manifest?.experimental))
   problems.push(...keywordProblems(def.manifest?.keywords))
-  problems.push(...browserHostsCheck(def.manifest?.browserHosts))
-  problems.push(
-    ...browserDrawnHostsCheck(def.manifest?.browserDrawnHosts, def.manifest?.browserHosts),
-  )
-  problems.push(
-    ...browserActHostsCheck(def.manifest?.browserActHosts, def.manifest?.browserDrawnHosts),
-  )
   problems.push(...masterPresenceProblems(def))
   problems.push(...statusPresenceProblems(def))
   problems.push(...namedEventPresenceProblems(def))
@@ -1013,7 +956,7 @@ export async function checkDefinition(dir: string, id: string): Promise<string[]
 /**
  * Problems across every plugin together (ADR-0026): each `listens` topic is some plugin's event
  * (or core's), and each `uses` name some plugin's action. An unknown one fails; one named by an
- * old alias is only a warning.
+ * old alias is only a warning. Each `tabOf` names a portal that is not a tab (ADR-0068).
  */
 export async function listensAcross(
   dirs: readonly string[],
@@ -1054,7 +997,34 @@ export async function listensAcross(
         }
       : { plugin, problem: `"uses" names "${action}", which no plugin declares`, fatal: true },
   )
-  return [...listens, ...uses, ...internalUses(defs)]
+  return [...listens, ...uses, ...internalUses(defs), ...tabOfAcross(defs)]
+}
+
+/**
+ * Each `tabOf` (ADR-0068 decision 7) names another portal that is not a tab itself: one level of
+ * tabs, under a portal that has its own row in the console's rail.
+ */
+export function tabOfAcross(
+  defs: readonly unknown[],
+): { plugin: string; problem: string; fatal: boolean }[] {
+  const manifests = (defs as { manifest?: { id?: unknown; tabOf?: unknown } }[]).flatMap(
+    ({ manifest }) => (typeof manifest?.id === 'string' ? [{ ...manifest, id: manifest.id }] : []),
+  )
+  const tabOf = new Map(manifests.map((m) => [m.id, m.tabOf]))
+  return manifests.flatMap(({ id, tabOf: main }) => {
+    if (main === undefined) return []
+    const problem =
+      typeof main !== 'string'
+        ? '"tabOf" must be a portal id'
+        : main === id
+          ? '"tabOf" names the portal itself'
+          : !tabOf.has(main)
+            ? `"tabOf" names "${main}", which no plugin is`
+            : tabOf.get(main) !== undefined
+              ? `"tabOf" names "${main}", which is a tab itself`
+              : null
+    return problem === null ? [] : [{ plugin: id, problem, fatal: true }]
+  })
 }
 
 interface UsesDef {

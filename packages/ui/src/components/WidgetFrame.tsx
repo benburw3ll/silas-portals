@@ -99,6 +99,16 @@ export interface WidgetKeepLock {
 
 export const WidgetKeepContext = createContext<WidgetKeep | null>(null)
 
+/**
+ * Opens another portal's body in the console (ADR-0068 decision 7), as a press on its row would:
+ * a portal under another as a tab (`tabOf`) opens on its tab. The scene's focus view supplies it;
+ * null where nothing shows the body in the console's world.
+ */
+export const WidgetOpenContext = createContext<((portal: string) => void) | null>(null)
+
+/** The way a body opens another portal's body, such as a chip naming it; null with none. */
+export const useOpenPortal = (): ((portal: string) => void) | null => useContext(WidgetOpenContext)
+
 /** A padlock, closed or open (ADR-0046): the kept body's lock. Its own glyph, not the old pin. */
 function PadlockGlyph({ open = false, size = 12 }: { open?: boolean; size?: number }) {
   return (

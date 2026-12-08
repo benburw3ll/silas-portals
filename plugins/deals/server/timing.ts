@@ -1,13 +1,15 @@
 // Buy now or wait (#1168): arithmetic on an item's stored prices, never AI and never a guess.
-// The prices are what the owner paid (purchases), Amazon's price by day (amazon.priceMoved) and
-// earlier hunts' best same-product finds, over the last 90 days. With under three prices, today's
-// among them, a hunt says nothing. A sale the owner named counts; no calendar of sales is guessed.
+// The prices are what the owner paid (the purchases Deals reads: never Amazon's orders, since
+// ADR-0091) and earlier hunts' best same-product finds, over the last 90 days. With under three
+// prices, today's among them, a hunt says nothing. A sale the owner named counts; no calendar of
+// sales is guessed.
 import type { PluginContext } from '@silas/sdk'
 import { and, eq, inArray, isNotNull, ne, or, isNull } from 'drizzle-orm'
 import type { Money, Offer, OfferKind, SaleWeek, Timing } from '../contract.ts'
 import { unitPrice } from './money.ts'
-import { amazonPrices, hunts, items, offers, purchases } from './schema.ts'
+import { hunts, items, offers, purchases } from './schema.ts'
 import { readShopping } from './shopping.ts'
+import { READ_PURCHASE } from './staples.ts'
 
 /** How far back a hunt looks, in days. */
 export const WINDOW_DAYS = 90
@@ -30,7 +32,7 @@ export interface PricePoint {
   day: string
   price: Money
   size: string | null
-  from: 'paid' | 'amazon' | 'hunt'
+  from: 'paid' | 'hunt'
   /** Points of one group (one earlier hunt's finds) count once, at their lowest. */
   group: string | null
 }
@@ -120,7 +122,7 @@ export function timingOf(
 export const todayOf = (ranked: readonly Offer[]): Offer | null =>
   ranked.find((o) => SAME_KINDS.has(o.kind) && o.quality !== 'unsure' && o.landedKnown) ?? null
 
-/** Every price the item had: what the owner paid, Amazon's by day, earlier hunts' finds. */
+/** Every price the item had: what the owner paid, earlier hunts' finds. */
 export async function priceHistory(
   itemId: string,
   huntId: string,
@@ -128,18 +130,18 @@ export async function priceHistory(
 ): Promise<PricePoint[]> {
   const [item] = await ctx.db.select().from(items).where(eq(items.id, itemId)).limit(1)
   if (item === undefined) return []
-  const [paid, amazon, found] = await Promise.all([
+  const [paid, found] = await Promise.all([
     ctx.db
       .select()
       .from(purchases)
       .where(
         and(
           eq(purchases.itemId, itemId),
+          READ_PURCHASE,
           isNotNull(purchases.priceMinor),
           isNotNull(purchases.currency),
         ),
       ),
-    ctx.db.select().from(amazonPrices).where(eq(amazonPrices.itemId, itemId)),
     ctx.db
       .select({
         huntId: offers.huntId,
@@ -167,25 +169,6 @@ export async function priceHistory(
     if (p.priceMinor === null || p.currency === null) continue
     const price = { minor: p.priceMinor, currency: p.currency }
     points.push({ day: p.day, price, size: p.size ?? item.size, from: 'paid', group: null })
-  }
-  for (const a of amazon) {
-    const price = { minor: a.priceMinor, currency: a.currency }
-    points.push({ day: a.day, price, size: item.size, from: 'amazon', group: null })
-  }
-  // Amazon's price now from before the table by day came, when no day row holds it.
-  if (
-    item.amazonNowMinor !== null &&
-    item.amazonNowCurrency !== null &&
-    item.amazonNowAt !== null &&
-    !amazon.some((a) => a.seenAt === item.amazonNowAt)
-  ) {
-    points.push({
-      day: ctx.dayOf(new Date(item.amazonNowAt)),
-      price: { minor: item.amazonNowMinor, currency: item.amazonNowCurrency },
-      size: item.size,
-      from: 'amazon',
-      group: null,
-    })
   }
   for (const o of found) {
     points.push({

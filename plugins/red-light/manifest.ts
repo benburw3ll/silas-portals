@@ -6,6 +6,8 @@ export const manifest = defineManifest({
   version: '0.1.0',
   description: 'Keeps the score of red lights dodged, late and failed, and holds the lock rules.',
   apiVersion: SDK_API_VERSION,
+  // A tab under the lights portal (ADR-0068 decision 7): one console row, a tab each.
+  tabOf: 'hue',
   sizes: { compact: { width: 380 }, wide: { width: 656, height: 760 }, tile: 1 },
   keywords: ['red light', 'red lights', 'dodged'],
   // Core's lock nudge events and the lights portal's lock event (#491): it listens to them.
@@ -22,6 +24,8 @@ export const manifest = defineManifest({
     'nudges.setLight',
     'nudges.allowLock',
     'nudges.setBack',
+    // A read its server makes for the due view's next deadline (#740).
+    'nudges.list',
   ],
   noNamedEvents:
     'It keeps the score of other portals’ nudges, so nothing happens in it that another portal would wait for.',

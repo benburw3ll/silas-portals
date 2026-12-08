@@ -54,13 +54,13 @@ import { dayKey } from '../time.ts'
 import type { Timeline } from '../timeline/timeline.ts'
 import type { AuditRow, CallAudit } from './audit.ts'
 import type { BlobService } from './blobs.ts'
-import type { ActGrant, BrowserSource } from './browser.ts'
 import { ExportService } from './exports.ts'
 import type { LoopbackService } from './loopback.ts'
 import { ADMIN } from '../auth/scopes.ts'
 import {
   mayNameCoreAction,
   portalOffMessage,
+  PORTAL_CODE_READS,
   PORTAL_CORE_ACTIONS,
   RESERVED_IDS,
   type PluginRegistry,
@@ -169,6 +169,17 @@ const ownersDoor = (name: string, caller: Caller | undefined): boolean =>
   caller.kind === 'http' &&
   (caller.id === ADMIN || mayNameCoreAction(name, caller.id))
 
+/**
+ * Whether a call of core's action `name` is the paired portal's own code reading it (#740): a
+ * read on PORTAL_CODE_READS, by `ctx.call` (caller `plugin`, whose id is the context's own) of a
+ * portal PORTAL_CORE_ACTIONS pairs with it. No write ever passes here.
+ */
+const portalsOwnRead = (name: string, mutates: boolean, caller: Caller | undefined): boolean =>
+  !mutates &&
+  caller?.kind === 'plugin' &&
+  PORTAL_CODE_READS.has(name) &&
+  mayNameCoreAction(name, caller.id)
+
 /** The caller of the call each served context belongs to: core's own record, never an input. */
 const SERVED = new WeakMap<PluginContext, Caller>()
 
@@ -208,38 +219,6 @@ const NO_AI_CHAINS: ReadonlySet<CauseKind> = new Set(['assistant', 'mcp', 'autom
 
 /** Chains the owner started: a widget click or a Telegram command may run an `ask` write. */
 const OWNER_CHAINS: ReadonlySet<CauseKind> = new Set(['http', 'command'])
-
-/**
- * Chains an act may run in (ADR-0054): the owner's press in a body, a Telegram command or button,
- * or a message to Silas. Never a job, an automation, a nudge or MCP.
- */
-const ACT_CHAINS: ReadonlySet<CauseKind> = new Set(['http', 'command', 'assistant'])
-
-/**
- * What a context may do in the owner's browser beyond reading (ADR-0054): act in a chain the owner
- * started that no listener or automation passed through; place only for the owner's own press, at
- * the top of its chain: an action call over the owner's HTTP door (a press in a body), or a
- * button under the portal's own alert (its site is the alert's `<name>.button`, and it serves no
- * call and was given no chain). A typed Telegram command, a message to Silas, a plan's Save, a
- * job, a listener and another portal's ctx.call never place.
- */
-export function actGrantOf(
-  hosts: readonly string[],
-  chain: Cause,
-  call: CallSite | undefined,
-  given: Cause | undefined,
-  site: string | undefined,
-): ActGrant {
-  const owners = ACT_CHAINS.has(chain.kind) && chain.chain.length === 0
-  const top = owners && chain.depth === 0
-  const press =
-    (call?.via === 'http' && chain.kind === 'http') ||
-    (call === undefined &&
-      given === undefined &&
-      chain.kind === 'command' &&
-      site?.endsWith('.button') === true)
-  return { hosts: [...hosts], owners, pressed: top && press }
-}
 
 /** An action call that reached its action, as a watcher sees it: never its input. */
 export interface WatchedCall {
@@ -487,7 +466,6 @@ export class PluginHost {
   readonly #secrets: SecretStore | null
   readonly #blobs: BlobService | null
   readonly #loopback: LoopbackService | null
-  readonly #browser: BrowserSource | null
   readonly #alerts: AlertService | null
   readonly #proposals: Pick<ProposalService, 'propose'> | null
   readonly #memory: ((portal: string) => PluginMemory) | null
@@ -532,8 +510,6 @@ export class PluginHost {
       blobs?: BlobService
       /** OAuth callbacks; none when not given, so no test opens a browser by accident. */
       loopback?: LoopbackService
-      /** Signed-in pages from the owner's linked browser (ADR-0051); none when not given. */
-      browser?: BrowserSource
       /** Alerts (ADR-0015); none are sent when not given. */
       alerts?: AlertService
       /** The proposals inbox (#148); ctx.proposals is unavailable when not given. */
@@ -582,7 +558,6 @@ export class PluginHost {
     this.#secrets = deps.secrets ?? null
     this.#blobs = deps.blobs ?? null
     this.#loopback = deps.loopback ?? null
-    this.#browser = deps.browser ?? null
     this.#alerts = deps.alerts ?? null
     this.#proposals = deps.proposals ?? null
     this.#memory = deps.memory ?? null
@@ -747,17 +722,6 @@ export class PluginHost {
         this.#loopback === null
           ? unavailable('loopback callbacks')
           : this.#loopback.forPlugin(pluginId, manifest?.callbackPorts ?? [], signal),
-      browser:
-        this.#browser === null
-          ? unavailable('browser link')
-          : this.#browser.forPlugin(
-              pluginId,
-              manifest?.browserHosts ?? [],
-              signal,
-              chain.origin,
-              manifest?.browserDrawnHosts ?? [],
-              actGrantOf(manifest?.browserActHosts ?? [], chain, call, cause, site),
-            ),
       alerts: this.#alerts?.forOwner(pluginId) ?? NO_ALERTS,
       proposals:
         this.#proposals === null
@@ -847,9 +811,11 @@ export class PluginHost {
     // Core's actions a portal names (ADR-0037 conditions 1 and 2): only the `http` door, as the
     // route passes it for an allow-listed portal's exact scope or the admin token; every other
     // caller (a portal's code, an automation, a nudge, Silas, Telegram, core, the command bar,
-    // none) is refused before the input is read.
+    // none) is refused before the input is read. The one more way in is a read on
+    // PORTAL_CODE_READS by its paired portal's own code (#740).
     if (action !== undefined && PORTAL_CORE_ACTIONS.has(action.contract.name)) {
-      if (!ownersDoor(action.contract.name, caller)) {
+      const { name: core, mutates } = action.contract
+      if (!ownersDoor(core, caller) && !portalsOwnRead(core, mutates, caller)) {
         return {
           ok: false,
           status: 409,
@@ -924,8 +890,11 @@ export class PluginHost {
       error: 'not_allowed',
       message: why,
     })
-    // Core's and Silas's own actions are never a portal's or an automation's to call (ADR-0026).
-    if (RESERVED_IDS.has(ownerOf(name))) return notAllowed(`"${name}" is core's own.`)
+    // Core's and Silas's own actions are never a portal's or an automation's to call (ADR-0026),
+    // but for a read its paired portal's code may make (#740), whose `may` is in that portal's
+    // master (ADR-0037 decision 2).
+    const coreRead = portalsOwnRead(name, mutates, caller)
+    if (RESERVED_IDS.has(ownerOf(name)) && !coreRead) return notAllowed(`"${name}" is core's own.`)
     const needsOk: ActionOutcome = {
       ok: false,
       status: 409,
@@ -934,7 +903,7 @@ export class PluginHost {
     }
     const unattended = caller.kind === 'plugin' && (cause.kind === 'job' || cause.chain.length > 0)
     if (unattended && mutates) return needsOk
-    const may = await this.#may(action)
+    const may = coreRead ? await this.mayForPortal(name, caller.id) : await this.#may(action)
     if (may === 'never') return notAllowed(`The owner set "${name}" to Never in its portal master.`)
     if (unattended) return null
     // An automation's or a nudge's call is never the owner's own click, even when the event it

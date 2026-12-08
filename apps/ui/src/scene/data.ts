@@ -45,6 +45,8 @@ const Plugins = z.object({
           glance: z.array(z.object({ id: z.string(), shape: z.enum(GLANCE_SHAPES) })).optional(),
         })
         .optional(),
+      // The portal it sits under as a tab (ADR-0068 decision 7); an older core sends none.
+      tabOf: z.string().optional(),
     }),
   ),
   // The portals switched off (#617), listed last; an older core sends none.
@@ -111,6 +113,8 @@ export interface Portal {
   loading?: true | undefined
   /** The glance views it declares, in its order. */
   views: { id: string; shape: GlanceShape }[]
+  /** The portal it sits under as a tab (ADR-0068 decision 7): one rail row for the two (tabs.ts). */
+  tabOf?: string | undefined
 }
 
 const LOADING: PortalState = { word: '', tone: 'neutral', off: false }
@@ -209,6 +213,7 @@ export function useSceneData(): SceneData {
     value: valueOf(lines[i]?.data, online),
     ...(lines[i]?.data === undefined ? { loading: true } : {}),
     views: p.scene?.glance ?? [],
+    ...(p.tabOf === undefined ? {} : { tabOf: p.tabOf }),
   }))
   // Off ones last, unlit: their line isn't read (an off portal has none).
   const known = new Set(portals.map((p) => p.id))

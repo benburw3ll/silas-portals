@@ -18,8 +18,7 @@ import {
 import { aiUsage } from '../src/db/schema/core.ts'
 import { PLUGINS } from '../src/plugins/plugins.gen.ts'
 import { silentLogger, testApp } from './helpers.ts'
-import { manifest as amazonManifest } from '../../../plugins/amazon/manifest.ts'
-import { HINT_WORDS } from '../../../plugins/amazon/server/hint-words.ts'
+import { manifest as dealsManifest } from '../../../plugins/deals/manifest.ts'
 import { mealPlugin } from '../../../plugins/meal/server/index.ts'
 import { quitThatPlugin } from '../../../plugins/quit-that/server/index.ts'
 import { manifest as todoManifest } from '../../../plugins/todo/manifest.ts'
@@ -395,18 +394,18 @@ describe("a portal's words match their forms (#1066)", () => {
 })
 
 describe('a hint beside a named portal loads nothing (#1388)', () => {
-  // The real manifests' names and keywords, and the hint words Amazon's terms hook adds, so a
-  // generic word moved back into Amazon's keywords shows up here.
-  const real = [weightPlugin().manifest, todoManifest, amazonManifest].map((m) => ({
+  // The real manifests' names and keywords, so a generic word moved into a portal's keywords
+  // shows up here. Deals reads the web, an outside service, so its terms are hints (#1184).
+  const real = [weightPlugin().manifest, todoManifest, dealsManifest].map((m) => ({
     id: m.id,
     name: m.name,
     about: m.description,
     keywords: m.keywords ?? [],
   }))
-  // Made-up products someone once ordered, as the store's terms hook could give them.
-  const terms = new Map([['amazon', ['zibble crisps', 'zibble', 'frobnut butter', ...HINT_WORDS]]])
+  // Made-up things someone once bought, as Deals' terms hook could give them.
+  const terms = new Map([['deals', ['zibble crisps', 'zibble', 'frobnut butter']]])
   // Both read an outside service: their terms are hints, never names (#1184).
-  const weak = new Set(['amazon', 'todo'])
+  const weak = new Set(['deals', 'todo'])
   const touched = (text: string, recent: readonly string[] | null = null) =>
     touchedPortals({
       text,
@@ -420,9 +419,9 @@ describe('a hint beside a named portal loads nothing (#1388)', () => {
     })
   const hinted = (text: string) => hintedPortals(text, real, terms, weak)
 
-  it('loads Weight alone for a weigh-in that mentions a food someone once ordered', async () => {
+  it('loads Weight alone for a weigh-in that mentions a food someone once bought', async () => {
     const text = 'weighed 81.2 kg after the zibble crisps'
-    expect(hinted(text)).toEqual(['amazon'])
+    expect(hinted(text)).toEqual(['deals'])
     expect(await touched(text)).toMatchObject({
       ids: ['weight'],
       reason: 'named',
@@ -433,40 +432,38 @@ describe('a hint beside a named portal loads nothing (#1388)', () => {
     })
   })
 
-  it('still loads Amazon for its own words: a cart or an order', async () => {
-    expect(await touched('put it in my cart')).toMatchObject({ ids: ['amazon'], reason: 'named' })
-    expect(await touched('where is my order')).toMatchObject({ ids: ['amazon'], reason: 'named' })
+  it('still loads Deals for its own words: a coupon or a cheaper price', async () => {
+    expect(await touched('any coupon for it?')).toMatchObject({ ids: ['deals'], reason: 'named' })
+    expect(await touched('is it cheaper anywhere')).toMatchObject({
+      ids: ['deals'],
+      reason: 'named',
+    })
   })
 
-  it('loads To-do and not Amazon for adding to the shopping list', async () => {
-    expect(amazonManifest.keywords ?? []).not.toContain('shopping')
-    for (const text of [
-      'add oat milk to the shopping list',
-      'add frobnut butter to the shopping list',
-    ]) {
-      // "shopping" is one of Amazon's hint words: it points there, and To-do outweighs it.
-      expect(hinted(text)).toEqual(['amazon'])
-      expect(await touched(text)).toMatchObject({
-        ids: ['todo'],
-        reason: 'named',
-        named: ['todo'],
-        typed: 1,
-        kept: ['todo'],
-      })
-    }
+  it('loads To-do and not Deals for adding a known thing to the shopping list', async () => {
+    const text = 'add frobnut butter to the shopping list'
+    // "frobnut butter" is one of Deals' terms: it points there, and To-do outweighs it.
+    expect(hinted(text)).toEqual(['deals'])
+    expect(await touched(text)).toMatchObject({
+      ids: ['todo'],
+      reason: 'named',
+      named: ['todo'],
+      typed: 1,
+      kept: ['todo'],
+    })
   })
 
-  it('loads Amazon as a hint, with the chat’s recent portals, when "shopping" is all there is', async () => {
-    expect(await touched('any shopping later?')).toMatchObject({
-      ids: ['amazon'],
+  it('loads Deals as a hint, with the chat’s recent portals, when its term is all there is', async () => {
+    expect(await touched('any zibble later?')).toMatchObject({
+      ids: ['deals'],
       reason: 'hint',
-      named: ['amazon'],
+      named: ['deals'],
       typed: 1,
     })
-    expect(await touched('any shopping later?', ['weight'])).toMatchObject({
-      ids: ['weight', 'amazon'],
+    expect(await touched('any zibble later?', ['weight'])).toMatchObject({
+      ids: ['weight', 'deals'],
       reason: 'hint',
-      kept: ['amazon', 'weight'],
+      kept: ['deals', 'weight'],
     })
   })
 })

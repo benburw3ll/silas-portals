@@ -8,7 +8,6 @@ import { useState, type SyntheticEvent } from 'react'
 import { z } from 'zod'
 import { coreKey, Hotkeys, Layout, Profile, useCoreGet } from './api.ts'
 import styles from './Hub.module.css'
-import { BrowserLinkCard } from './BrowserLinkCard.tsx'
 import { ConsentCard } from './ConsentCard.tsx'
 import { LoadLine } from './LoadLine.tsx'
 
@@ -34,7 +33,6 @@ export function SettingsPage() {
         )}
         <HotkeysCard />
         <ConsentCard />
-        <BrowserLinkCard />
       </div>
     </>
   )

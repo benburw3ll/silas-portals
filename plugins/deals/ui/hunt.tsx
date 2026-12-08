@@ -7,7 +7,6 @@ import { useAction, useQuery } from '@silas/sdk/react'
 import { Button, Chip, LineText, type Tone } from '@silas/ui'
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import {
-  basket,
   cancel,
   items,
   overview,
@@ -97,12 +96,11 @@ function watchInput(h: Hunt) {
 }
 
 /**
- * The button a hunt shows to act on its best find (#1170), or null: only a done hunt's, only
- * one with a page to open or a basket to fill, and none once the owner's own find beat it.
+ * The button a hunt shows to act on its best find (#1170), or null: only a done hunt's, only one
+ * with a page to open, and none once the owner's own find beat it.
  */
 export function shownAct(h: Hunt): HuntAct | null {
-  const act = h.status === 'done' && h.beatenBy === null ? h.act : null
-  return act?.kind === 'open' && act.url === null ? null : act
+  return h.status === 'done' && h.beatenBy === null ? h.act : null
 }
 
 /**
@@ -117,7 +115,6 @@ export function HuntRow(props: { hunt: Hunt; first: boolean; lead: boolean }) {
   const { hunt, first } = props
   const stop = useAction(cancel, { invalidates: [overview] })
   const watching = useAction(watchItem, { invalidates: [items, overview] })
-  const basketing = useAction(basket)
   const [open, setOpen] = useState(false)
   const done = hunt.status === 'done'
   const answered = done && hunt.answer.length > 0
@@ -157,16 +154,7 @@ export function HuntRow(props: { hunt: Hunt; first: boolean; lead: boolean }) {
       {found && hunt.summary !== null && <p style={plain}>{hunt.summary}</p>}
       {found && hunt.best !== null && <OfferCard offer={hunt.best} />}
       <div style={actions}>
-        {act !== null && (
-          <Act
-            act={act}
-            primary={props.lead}
-            busy={basketing.isPending}
-            onBasket={() => {
-              basketing.mutate({ huntId: hunt.id })
-            }}
-          />
-        )}
+        {act !== null && <Act act={act} primary={props.lead} />}
         {(hunt.status === 'queued' || hunt.status === 'waiting') && (
           <Button
             disabled={stop.isPending}
@@ -200,20 +188,11 @@ export function HuntRow(props: { hunt: Hunt; first: boolean; lead: boolean }) {
           </Button>
         )}
       </div>
-      {basketing.data !== undefined && (
-        <p
-          role="status"
-          style={{ ...plain, fontSize: 12, ...(basketing.data.added ? {} : tone('warn')) }}
-        >
-          {basketing.data.note}
-        </p>
-      )}
       {watching.isSuccess && (
         <p role="status" style={{ ...plain, fontSize: 12 }}>
           Watching it: Deals hunts for it again by itself and says when it is cheaper.
         </p>
       )}
-      {basketing.error !== null && <Failed message={basketing.error.message} />}
       {stop.error !== null && <Failed message={stop.error.message} />}
       {watching.error !== null && <Failed message={watching.error.message} />}
       {open && <AllFinds huntId={hunt.id} />}
@@ -222,35 +201,20 @@ export function HuntRow(props: { hunt: Hunt; first: boolean; lead: boolean }) {
 }
 
 /**
- * The hunt's button (#1170): "Open <store>", the find's checked page, or "Add to Amazon basket",
- * which puts the Amazon find in the owner's basket on this press and buys nothing. Primary only on
- * the newest answered hunt; quiet on the rest.
+ * The hunt's button (#1170): "Open <store>", the find's page. Primary only on the newest answered
+ * hunt; quiet on the rest.
  */
-function Act(props: { act: HuntAct; primary: boolean; busy: boolean; onBasket: () => void }) {
-  const { act, primary } = props
-  if (act.kind === 'open') {
-    if (act.url === null) return null
-    return (
-      <a
-        href={act.url}
-        target="_blank"
-        rel="noopener noreferrer"
-        data-primary={primary}
-        style={primary ? primaryLink : quietLink}
-      >
-        {act.label}
-      </a>
-    )
-  }
+function Act({ act, primary }: { act: HuntAct; primary: boolean }) {
   return (
-    <Button
-      variant={primary ? 'primary' : 'default'}
+    <a
+      href={act.url}
+      target="_blank"
+      rel="noopener noreferrer"
       data-primary={primary}
-      disabled={props.busy}
-      onClick={props.onBasket}
+      style={primary ? primaryLink : quietLink}
     >
       {act.label}
-    </Button>
+    </a>
   )
 }
 

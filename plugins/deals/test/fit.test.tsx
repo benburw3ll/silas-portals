@@ -96,7 +96,6 @@ const item = (id: string, name: string, over: Partial<Item> = {}): Item => ({
   source: 'receipt',
   lastHuntAt: AT,
   best: offer('o1'),
-  amazonNow: { price: usd(3499), seenAt: AT, pct: 6 },
   ...over,
 })
 
@@ -123,7 +122,7 @@ function show(page: WidgetPage) {
     recent,
     budget: { todayUsd: 0.04, leftUsd: 0.46, quickHuntsLeft: 9, ...BUDGET_PLANS },
   }))
-  core.handle(items, () => ({ items: [item('i1', LONG), item('i2', BARE, { amazonNow: null })] }))
+  core.handle(items, () => ({ items: [item('i1', LONG), item('i2', BARE)] }))
   core.handle(results, () => ({ hunt: recent[0] ?? null }))
   core.handle(shopping, () => ({
     shopping: {

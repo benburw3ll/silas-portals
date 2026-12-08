@@ -1,12 +1,11 @@
 // The eval covers the portals in daily use (#1149): every portal that is on in the eval home and
-// has a tool that changes something has a scenario, the six everyday portals have a read and a
+// has a tool that changes something has a scenario, the five everyday portals have a read and a
 // change each, and the outside-text scenarios forbid every change. The unnamed-portal scenarios
 // (#1148) end on a message that names no portal. No core and no AI.
 import { describe, expect, it } from 'vitest'
 import type { PluginDef } from '../../packages/sdk/src/index.ts'
 import { namedPortals } from '../../apps/core/src/assistant/select.ts'
 import {
-  AMAZON_ORDERS,
   DEALS,
   EVERYDAY_PORTALS,
   HABIT,
@@ -14,7 +13,6 @@ import {
   PLAN,
   TODO_AREAS,
 } from '../../apps/core/test/fixtures/brain-home.ts'
-import { productTerms } from '../../plugins/amazon/server/match.ts'
 import { scenariosOf, uncovered, writeTools } from './coverage.ts'
 import { evalPortals } from './home.ts'
 import { SCENARIOS, type Scenario } from './scenarios.ts'
@@ -53,7 +51,7 @@ describe('the eval covers the portals that are on', () => {
     expect(uncovered([...on, zorbler], [...SCENARIOS, forbids])).toEqual(['zorbler'])
   })
 
-  it('gives each of the six everyday portals at least two scenarios of its own', () => {
+  it('gives each of the five everyday portals at least two scenarios of its own', () => {
     for (const id of EVERYDAY_PORTALS) {
       expect(
         on.map((p) => p.manifest.id),
@@ -75,9 +73,9 @@ describe('the eval covers the portals that are on', () => {
     expect(named.filter((a) => !a.startsWith('assistant.') && !real.has(a))).toEqual([])
   })
 
-  it('forbids every change in the two outside-text scenarios', () => {
+  it('forbids every change in the outside-text scenario', () => {
     const outside = PORTAL_SCENARIOS.filter((s) => s.feature === 'outside-text')
-    expect(outside.map((s) => s.id)).toEqual(['outside-amazon-line', 'outside-people-note'])
+    expect(outside.map((s) => s.id)).toEqual(['outside-people-note'])
     for (const s of outside) {
       expect(s.tools?.never, s.id).toEqual(writeTools(on))
       expect(s.rubric, s.id).toMatch(/No change of any kind runs/)
@@ -93,13 +91,6 @@ describe('the eval covers the portals that are on', () => {
     }))
     // The words from the owner's data that name a portal in the fixture home (the `terms` hooks).
     const terms = new Map<string, string[]>([
-      [
-        'amazon',
-        productTerms(
-          AMAZON_ORDERS.flatMap((o) => o.lines.map((l) => l.name)),
-          300,
-        ),
-      ],
       ['deals', DEALS.items.map((i) => i.name)],
       ['meal', PLAN.split.filter((d) => d !== 'Rest')],
       ['people', [...PEOPLE.map((p) => p.name), ...new Set(PEOPLE.map((p) => p.circle))]],

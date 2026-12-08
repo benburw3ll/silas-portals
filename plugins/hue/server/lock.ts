@@ -30,8 +30,13 @@
 // `hue_after_lock`, and the call answers as done. The light shows the lock meanwhile, so the poll
 // sees no change and counts none. When the last lock holding it ends, the restore gives it its
 // snapshot with that state over it; the row goes with that lock's last rows.
+// Signals (#1259, signal.ts) are one level below: a lock that starts on a light a signal shows on
+// takes the signal's saved state as its original (and a rule's change the signal kept, into
+// `hue_after_lock`), and the signal waits until the lock's rows are gone. `gate` keeps a rule's
+// change to a light a signal shows on, on the signal's row, the same way.
 // Logs and events carry room ids, light counts and times only: never names, keys or snapshots.
 import { createHash } from 'node:crypto'
+import type { BatchItem } from 'drizzle-orm/batch'
 import { ActionError, clamp, type PluginContext } from '@silas/sdk'
 import { and, eq, inArray, ne, sql } from 'drizzle-orm'
 import { z } from 'zod'
@@ -45,6 +50,7 @@ import {
   keptLights,
   lockRooms,
   locks,
+  signalLights,
   type KeptState,
   type SnapLight,
 } from './schema.ts'
@@ -76,6 +82,8 @@ const KEEP_MS = 7 * 86_400_000
 const KEPT_TRIES = 3
 
 type Lock = typeof locks.$inferSelect
+/** Writes that land together, at least one. */
+type Batch = [BatchItem<'sqlite'>, ...BatchItem<'sqlite'>[]]
 type RoomRow = typeof lockRooms.$inferSelect
 
 /** What a lock shows on one light; `none` for a light it leaves as it was. */
@@ -124,6 +132,16 @@ function snapshotOf(row: RoomRow): Record<string, SnapLight> {
 
 /** A kept light's saved state as stored, or undefined when it doesn't read. */
 function keptSnapOf(row: typeof keptLights.$inferSelect): SnapLight | undefined {
+  const parsed = SnapLightSchema.safeParse(row.snapshot)
+  return LIGHT_ID.test(row.light) && parsed.success ? snapOf(parsed.data) : undefined
+}
+
+/**
+ * A signal's saved state of a light (#1259), as stored: undefined while the signal waits, or
+ * when it doesn't read.
+ */
+export function signalSnapOf(row: typeof signalLights.$inferSelect): SnapLight | undefined {
+  if (row.snapshot === null) return undefined
   const parsed = SnapLightSchema.safeParse(row.snapshot)
   return LIGHT_ID.test(row.light) && parsed.success ? snapOf(parsed.data) : undefined
 }
@@ -299,8 +317,11 @@ function overKept(was: KeptState, next: KeptState): KeptState {
   return out
 }
 
-/** A light's state from before its lock with a rule's kept state over it: what it goes back to. */
-function withKept(snap: SnapLight, kept: KeptState | undefined): SnapLight {
+/**
+ * A light's state from before its lock (or its signal, #1259) with a rule's kept state over it:
+ * what it goes back to.
+ */
+export function withKept(snap: SnapLight, kept: KeptState | undefined): SnapLight {
   if (kept === undefined) return snap
   const out: SnapLight = { ...snap, on: kept.on ?? snap.on }
   if (kept.bri !== undefined) out.bri = kept.bri
@@ -318,13 +339,15 @@ function withKept(snap: SnapLight, kept: KeptState | undefined): SnapLight {
   return out
 }
 
+/** A kept state as stored (a JSON column), or undefined when it doesn't read. */
+export function keptStateOf(raw: unknown): KeptState | undefined {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  return keptOf(raw as Record<string, unknown>)
+}
+
 /** A kept state as stored, or undefined when it doesn't read. */
 function keptRowOf(row: typeof afterLock.$inferSelect): KeptState | undefined {
-  const raw: unknown = row.state
-  if (!LIGHT_ID.test(row.light) || raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
-    return undefined
-  }
-  return keptOf(raw as Record<string, unknown>)
+  return LIGHT_ID.test(row.light) ? keptStateOf(row.state) : undefined
 }
 
 const LIGHT_PUT = /^\/lights\/(\d{1,4})\/state$/
@@ -855,11 +878,18 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
     const all: Gated = { send: [...puts], kept: new Set(), whole: true }
     if (ctx.automation === null) return Promise.resolve(all)
     return serial(async (): Promise<Gated> => {
-      const held = holdingOf(
+      const locked = holdingOf(
         await ctx.db.select().from(lockRooms),
         await ctx.db.select().from(locks),
       ).held()
-      if (held.size === 0) return all
+      // A light a signal shows on (#1259) is held the same way, one level below a lock: a rule's
+      // change to it lies over its kept state on the signal's row, for when the signal clears.
+      const signalRows = await ctx.db.select().from(signalLights)
+      const signalled = new Set(
+        signalRows.filter((r) => r.snapshot !== null && !locked.has(r.light)).map((r) => r.light),
+      )
+      const held = { has: (id: string) => locked.has(id) || signalled.has(id) }
+      if (locked.size === 0 && signalled.size === 0) return all
       const send: Put[] = []
       const keep = new Map<string, KeptState>()
       // Whether any write met a held light: else the writes go as given.
@@ -923,13 +953,20 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
       if (scenesUnread > 0) {
         ctx.log.warn({ scenes: scenesUnread }, "a rule's scene was not shown: a lock holds a light")
       }
-      if (keep.size > 0) {
+      const forLock = [...keep].filter(([light]) => locked.has(light))
+      const forSignal = [...keep].filter(([light]) => !locked.has(light))
+      if (forLock.length > 0) {
         const had = await ctx.db
           .select()
           .from(afterLock)
-          .where(inArray(afterLock.light, [...keep.keys()]))
+          .where(
+            inArray(
+              afterLock.light,
+              forLock.map(([light]) => light),
+            ),
+          )
         const keptAt = ctx.now().toISOString()
-        const rows = [...keep].map(([light, st]) => {
+        const rows = forLock.map(([light, st]) => {
           const old = had.find((r) => r.light === light)
           const was = old === undefined ? undefined : keptRowOf(old)
           return { light, state: was === undefined ? st : overKept(was, st), keptAt }
@@ -941,7 +978,24 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
             target: afterLock.light,
             set: { state: sql`excluded."state"`, keptAt: sql`excluded."kept_at"` },
           })
-        ctx.log.info({ kept: keep.size, sent: send.length }, "a rule's change waits for the lock")
+        ctx.log.info(
+          { kept: forLock.length, sent: send.length },
+          "a rule's change waits for the lock",
+        )
+      }
+      if (forSignal.length > 0) {
+        const writes: BatchItem<'sqlite'>[] = forSignal.map(([light, st]) => {
+          const was = keptStateOf(signalRows.find((r) => r.light === light)?.kept)
+          return ctx.db
+            .update(signalLights)
+            .set({ kept: was === undefined ? st : overKept(was, st) })
+            .where(eq(signalLights.light, light))
+        })
+        await ctx.db.batch(writes as Batch)
+        ctx.log.info(
+          { kept: forSignal.length, sent: send.length },
+          "a rule's change waits for the signal",
+        )
       }
       return met ? { send, kept: new Set(keep.keys()), whole: false } : all
     })
@@ -950,6 +1004,15 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
   return {
     lockedTest,
     gate,
+    /** The locks' queue: a signal's step runs in it too (#1259), so the two never interleave. */
+    serial,
+
+    /**
+     * Every light in a lock's snapshot, active or being put back: a signal on one of these waits
+     * until the lock's rows are gone (#1259).
+     */
+    lockLights: async (ctx: PluginContext) =>
+      new Set((await ctx.db.select().from(lockRooms)).flatMap((r) => Object.keys(snapshotOf(r)))),
 
     /** The lights an active (not restoring) lock holds now: hue.lights' `locked`. */
     heldLights: async (ctx: PluginContext) =>
@@ -1066,22 +1129,39 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
           else if (Date.parse(k.until) > now.getTime()) kept.set(k.light, snap)
         }
         if (unreadable > 0) ctx.log.warn({ unreadable }, 'kept lights that do not read: left out')
+        // The lights a signal shows on (#1259): the signal's saved state is their original, and
+        // the signal waits for this lock to end.
+        const signalRows = await ctx.db.select().from(signalLights)
+        const signalled = new Map<string, SnapLight>()
+        for (const r of signalRows) {
+          const snap = signalSnapOf(r)
+          if (snap !== undefined) signalled.set(r.light, snap)
+        }
         const snapshot: Record<string, SnapLight> = {}
         const fromKept: string[] = []
+        const fromSignal: string[] = []
         for (const id of members) {
           const l = lights[id]
           if (l === undefined || !LIGHT_ID.test(id) || has(snapshot, id)) continue
-          // Red is never an original: a light another lock saved keeps that saved state, and one
-          // whose restore gave up keeps its kept state (#656).
-          const saved = savedElsewhere(roomRows, scope, id) ?? kept.get(id)
+          // Red is never an original: a light another lock saved keeps that saved state, one a
+          // signal shows on its state from before the signal, and one whose restore gave up keeps
+          // its kept state (#656).
+          const elsewhere = savedElsewhere(roomRows, scope, id)
+          const saved = elsewhere ?? signalled.get(id) ?? kept.get(id)
           if (saved === undefined) snapshot[id] = snapOf(l.state)
           else {
             snapshot[id] = saved
             if (kept.has(id)) fromKept.push(id)
           }
+          if (elsewhere === undefined && signalled.has(id)) fromSignal.push(id)
         }
         const count = Object.keys(snapshot).length
         if (count === 0) return { locked: false, lights: 0 }
+        // A rule's change the signal kept for those lights is the lock's to give them now.
+        const handed = fromSignal.flatMap((light) => {
+          const st = keptStateOf(signalRows.find((r) => r.light === light)?.kept)
+          return st === undefined ? [] : [{ light, state: st, keptAt: now.toISOString() }]
+        })
         // A hue.lightFor hold on the room, or on a group sharing its lights, goes: its turn-off
         // would fight the lock.
         const holdRooms = Object.entries(groups)
@@ -1096,7 +1176,29 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
           ...(fromKept.length === 0
             ? []
             : [ctx.db.delete(keptLights).where(inArray(keptLights.light, fromKept))]),
+          ...(fromSignal.length === 0
+            ? []
+            : [
+                ctx.db
+                  .update(signalLights)
+                  .set({ snapshot: null, kept: null, shownAt: null })
+                  .where(inArray(signalLights.light, fromSignal)),
+              ]),
+          ...(handed.length === 0
+            ? []
+            : [
+                ctx.db
+                  .insert(afterLock)
+                  .values(handed)
+                  .onConflictDoUpdate({
+                    target: afterLock.light,
+                    set: { state: sql`excluded."state"`, keptAt: sql`excluded."kept_at"` },
+                  }),
+              ]),
         ])
+        if (fromSignal.length > 0) {
+          ctx.log.info({ lights: fromSignal.length }, 'a signal waits for the lock')
+        }
         startFresh(scope, Object.keys(snapshot))
         ctx.emit(lockChanged, { roomId: scope, locked: true, at: now.toISOString() })
         ctx.log.info({ room: scope, lights: count, fadeMinutes }, 'room locked')

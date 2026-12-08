@@ -18,9 +18,8 @@
 // their answers (invented data; nothing reaches Ring, WHOOP or the dev core's portals) and holds
 // their grown layouts with data, and WHOOP's dials in one row at its compact width. Portals that
 // are off in the dev home (a network bridge, an outside account) aren't opened: GitHub, off with
-// no token, is held by github.spec.ts on routed answers, and Amazon's lists, behind its set-up
-// here, by amazon.spec.ts. With SILAS_E2E_SHOTS set, each body is captured in both places for a
-// look.
+// no token, is held by github.spec.ts on routed answers. With SILAS_E2E_SHOTS set, each body is
+// captured in both places for a look.
 import type { Page } from '@playwright/test'
 import { expect, seedRoom, test } from './fixtures.ts'
 

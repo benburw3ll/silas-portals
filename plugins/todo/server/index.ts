@@ -10,8 +10,7 @@
 //   which Silas changes and adds with tools that call no AI.
 // - review.ts looks the list over (no AI): todo.review for Silas and the body, and the weekly line.
 // - shopping.ts is the shopping list (#980): things to buy, in their own table, never tasks;
-//   prices.ts reads each line's cheapest price from Deals and fills the Amazon basket (#983), and
-//   ticks a line an Amazon order holds once the cart sent it (#1019).
+//   prices.ts reads each line's cheapest price from Deals (#983).
 // Everything comes from ctx; logs carry ids and counts, never titles or notes.
 import {
   ActionError,
@@ -72,7 +71,6 @@ import {
   shopping,
   shopPrices,
   shopRemove,
-  shopToAmazon,
   shrink,
   shrinkDraft,
   type SplitStep,
@@ -119,7 +117,7 @@ import { loadHistory } from './history.ts'
 import { askForInsights, latestInsights, shrinkSteps } from './insights.ts'
 import { addNote, listNotes, removeNote } from './notes.ts'
 import { findPatterns } from './patterns.ts'
-import { lookUpPrices, shopPrices as priceTheList, tickOrdered, toAmazon } from './prices.ts'
+import { lookUpPrices, shopPrices as priceTheList } from './prices.ts'
 import { photoToList } from './photo.ts'
 import { listPhotos, photoBytes, placePhoto, removePhoto } from './room-photos.ts'
 import { listReviewAlert, reviewList, weeklyReview } from './review.ts'
@@ -333,7 +331,6 @@ export default definePlugin({
       shopRemoveWords,
     ),
     implement(shopLookUp, async (_input, ctx) => await lookUpPrices(ctx)),
-    implement(shopToAmazon, async (_input, ctx) => await toAmazon(ctx)),
 
     // Areas
     implement(setArea, async (input, ctx) => await saveArea(ctx, input), setAreaWords),
@@ -430,14 +427,6 @@ export default definePlugin({
         "Reads the shopping list's prices again when a Deals look-up ends: it only sends todo.updated.",
       run: (_event, ctx) => {
         changed(ctx)
-      },
-    }),
-    defineListener({
-      topic: 'amazon.ordered',
-      description:
-        'Ticks the open shopping lines an Amazon order holds once the cart sent them: reads the order through amazon.order (the event has ids and counts only).',
-      run: async (event, ctx) => {
-        await tickOrdered(ctx, event.payload)
       },
     }),
   ],

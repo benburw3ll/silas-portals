@@ -328,7 +328,7 @@ async function quickAdd(ctx: PluginContext, line: string): Promise<CommandReply>
 const shopName = (name: string, quantity: number) =>
   quantity > 1 ? `${name} ×${String(quantity)}` : name
 
-/** " · Amazon $5.58" when the line's cheapest price is known (times how many). */
+/** " · Store A $5.58" when the line's cheapest price is known (times how many). */
 const priceText = (line: ShopPriceLine | undefined): string =>
   line?.cheapest == null
     ? ''

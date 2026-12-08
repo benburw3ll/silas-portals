@@ -1,6 +1,6 @@
 # 0080. The owner's own cart ask confirms the cart with no Run press
 
-- Status: Accepted (2026-11-27, in the pull request that builds it)
+- Status: Superseded by [0091](0091-amazon-is-decommissioned.md) (Amazon decommissioned, 2026-12-07); before that: Accepted (2026-11-27, in the pull request that builds it)
 - Date: 2026-11-27
 - Deciders: Benny (owner: "have it done through silas telegram chat as ive been sending with teh item and quantiy x3 type thing then i just look at my phoen and its all in my cart is the end goal", on the O43 milestone); drafted by Claude (#1338)
 - Amends: [0059](0059-outside-content-is-data.md) decision 3 and [0061](0061-outside-hold-ten-minutes.md), and the naming rule of [0056](0056-a-telegram-message-runs-the-changes-it-names.md) decision 1 as [0062](0062-more-of-the-same-change-runs.md) left it, each for one action in one kind of turn. Everything else in all four stands.

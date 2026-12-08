@@ -46,7 +46,7 @@ import {
 } from './helpers.ts'
 
 const ROW_KEYS = ['action', 'at', 'callerId', 'callerKind', 'causeId', 'depth', 'ms', 'outcome']
-const FIVE = ['checkOwn', 'saveOwn', 'switchOwn', 'removeOwn', 'ownFor'].map(
+const OWN = ['checkOwn', 'saveOwn', 'switchOwn', 'removeOwn', 'ownFor', 'eventsFor'].map(
   (n) => `automations.${n}`,
 )
 
@@ -85,7 +85,7 @@ const lights: PluginDef = definePlugin({
     version: '0.0.0',
     description: 'A synthetic lights portal.',
     apiVersion: SDK_API_VERSION,
-    uses: FIVE,
+    uses: OWN,
     master: defineMaster({}),
   }),
   actions: [
@@ -325,7 +325,7 @@ describe('the Lights body’s light rules (ADR-0068 decision 4)', () => {
       { kind: 'http', id: 'hue' },
       { kind: 'http', id: 'admin' },
     ]
-    for (const name of FIVE) {
+    for (const name of OWN) {
       for (const caller of callers) {
         let read = false
         const input = {
@@ -346,7 +346,7 @@ describe('the Lights body’s light rules (ADR-0068 decision 4)', () => {
         expect(read).toBe(false)
       }
     }
-    expect(t.rows).toHaveLength(FIVE.length * callers.length)
+    expect(t.rows).toHaveLength(OWN.length * callers.length)
     expect(t.rows.every((r) => r.outcome === 'not_allowed')).toBe(true)
     // Defence in depth: a context no door served, or one served to a portal's code.
     const ctx = t.host.context('automations', new AbortController().signal)
@@ -426,6 +426,33 @@ describe('the Lights body’s light rules (ADR-0068 decision 4)', () => {
       })
     }
     expect(t.rows).toHaveLength(before)
+    t.close()
+  })
+
+  it('eventsFor lists the events of the portals that are on, in words, with no value and no audit row (#1262)', async () => {
+    const t = await setup()
+    const before = t.rows.length
+    const rang = {
+      topic: 'zorbtimer.rang',
+      portal: 'zorbtimer',
+      portalName: 'Zorbtimer',
+      label: null,
+      description: 'The synthetic timer rang.',
+      fields: ['minutes'],
+    }
+    expect(outputOf(await t.call('eventsFor', {}))).toEqual({ events: [rang] })
+    expect(t.rows).toHaveLength(before)
+    // A portal that is off sends nothing, so it names nothing.
+    const off = new AutomationOwnActions({
+      engine: () => t.engine,
+      registry: new PluginRegistry([lights], [timer]),
+      mayFor: (name) => t.host.mayFor(name),
+      locks: () => Promise.resolve(lightRuleLocks(NUDGE_DEFAULTS)),
+      profile: () => testProfile(),
+      log: silentLogger(),
+    })
+    const ctx = servedBy(t.host.context('automations', new AbortController().signal), door)
+    expect(await off.action('automations.eventsFor')?.run({}, ctx)).toEqual({ events: [] })
     t.close()
   })
 
@@ -585,6 +612,10 @@ describe('POST /v1/actions/automations.saveOwn', () => {
       expect(await api('/actions/automations.saveOwn', widget, reach)).toMatchObject({
         status: 422,
         body: { error: 'invalid_automation' },
+      })
+      expect(await api('/actions/automations.eventsFor', widget, {})).toMatchObject({
+        status: 200,
+        body: { output: { events: [{ topic: 'zorbtimer.rang' }] } },
       })
       expect(await api('/actions/automations.ownFor', widget, {})).toMatchObject({
         status: 200,

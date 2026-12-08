@@ -73,7 +73,7 @@ export class MockCore {
   }
 
   /**
-   * Answers one of core's own routes, such as `GET /v1/browser-link`: the handler gets the JSON
+   * Answers one of core's own routes, such as `GET /v1/profile`: the handler gets the JSON
    * body and its value is the answer; a MockActionError is answered as core's error.
    */
   route(

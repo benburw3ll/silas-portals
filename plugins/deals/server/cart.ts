@@ -1,12 +1,10 @@
 // The cart math and the one button (#1170). When a hunt's winner is under its store's
 // free-delivery minimum, what else the owner buys there and will buy soon would clear it: a
-// suggestion in words, never added by itself. The one button puts the owner's own signed-in
-// Amazon find in their Amazon basket through the Amazon portal (`uses`), on their press only, or
-// opens the store's page. Nothing is bought here, and there is no AI. Logs hold ids, counts and codes only.
-import type { PluginContext } from '@silas/sdk'
-import type { CartMath, Hunt, HuntAct, Item, Offer, OfferKind } from '../contract.ts'
+// suggestion in words, never added by itself. The one button opens the store's page, on the
+// owner's press; its Amazon basket went with Amazon (ADR-0091). Nothing is bought here, and there
+// is no AI.
+import type { CartMath, HuntAct, Item, Offer } from '../contract.ts'
 import { formatMoney } from './money.ts'
-import { asinOfItem } from './staples.ts'
 
 /** An item due within this many days, either side of today, may go in the same order. */
 export const DUE_DAYS = 14
@@ -16,9 +14,6 @@ const MAX_CANDIDATES = 10
 const MAX_LABEL_STORE = 30
 
 const DAY_MS = 86_400_000
-
-/** Kinds that are the item itself, so the item's own Amazon product id is theirs too. */
-const SAME_PRODUCT: ReadonlySet<OfferKind> = new Set(['same', 'coupon'])
 
 type Due = CartMath['add'][number]
 
@@ -76,63 +71,15 @@ export function cartText(c: CartMath): string {
   return `Add ${items} and delivery is free: ${formatMoney(c.total)} in all${saves}`
 }
 
-/** The Amazon product id in an Amazon product link, or null. */
-export const asinOf = (url: string | null): string | null =>
-  url?.match(/\/(?:dp|gp\/product)\/([A-Z0-9]{10})(?=[/?#]|$)/)?.[1] ?? null
-
 /**
- * The Amazon product a find puts in the basket, or null. Only the owner's own signed-in read
- * (#1163) counts: its store, link and sizes came from their Amazon page through the Amazon portal,
- * never from a web page, which could name any store and any product id. The item's own product id
- * goes first for the item itself; a bigger size on their page is its own link's.
+ * The one button under a hunt's answer, pure: a find with a link opens it, whatever the store,
+ * Amazon's listings too. Null with no winner, or no link.
  */
-const basketAsin = (o: Offer, itemAsin: string | null): string | null => {
-  if (!o.signedIn) return null
-  return (SAME_PRODUCT.has(o.kind) ? itemAsin : null) ?? asinOf(o.url)
-}
-
-/**
- * The one button under a hunt's answer, pure: the owner's own Amazon find goes in their Amazon
- * basket; any other find with a link, one a web page calls Amazon too, opens it. Null with no
- * winner, or no way to act on it.
- */
-export function actOf(winner: Offer | null, itemAsin: string | null): HuntAct | null {
-  if (winner === null) return null
-  if (basketAsin(winner, itemAsin) !== null) {
-    return { kind: 'amazon_basket', label: 'Add to Amazon basket', offerId: winner.id, url: null }
-  }
-  if (winner.url === null) return null
+export function actOf(winner: Offer | null): HuntAct | null {
+  if (winner?.url == null) return null
   const store =
     winner.store.length > MAX_LABEL_STORE
       ? `${winner.store.slice(0, MAX_LABEL_STORE - 1).trimEnd()}…`
       : winner.store
   return { kind: 'open', label: `Open ${store}`, offerId: winner.id, url: winner.url }
-}
-
-/**
- * Puts a hunt's Amazon find in the owner's Amazon basket: only ever on their press (the message's
- * button or the body's, through deals.basket). Nothing is bought: the basket waits for their
- * confirm on Amazon.
- */
-export async function addToBasket(
-  hunt: Hunt,
-  ctx: PluginContext,
-): Promise<{ added: boolean; note: string }> {
-  const act = hunt.act
-  const offer =
-    act?.kind === 'amazon_basket' ? hunt.offers.find((o) => o.id === act.offerId) : undefined
-  if (offer === undefined) return { added: false, note: "This hunt's best find isn't on Amazon." }
-  if (!offer.signedIn) return { added: false, note: "This hunt's best find isn't on Amazon." }
-  const itemAsin = hunt.itemId === null ? null : await asinOfItem(hunt.itemId, ctx)
-  const asin = basketAsin(offer, itemAsin)
-  if (asin === null) return { added: false, note: "This find's Amazon product isn't known." }
-  try {
-    await ctx.call('amazon.basketAdd', { items: [{ query: asin, quantity: 1 }] })
-  } catch (err) {
-    const code = err instanceof Error && 'code' in err ? String(err.code) : 'refused'
-    ctx.log.warn({ huntId: hunt.id, code }, 'amazon basket refused')
-    return { added: false, note: "The Amazon portal didn't take it; add it from its page." }
-  }
-  ctx.log.info({ huntId: hunt.id }, 'hunt find put in the amazon basket')
-  return { added: true, note: 'Added to your Amazon basket: confirm it there.' }
 }

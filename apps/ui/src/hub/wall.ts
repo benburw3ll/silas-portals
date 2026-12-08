@@ -66,3 +66,23 @@ export function portalState(
 
 /** The search field appears from this many portals up. */
 export const SEARCH_FROM = 12
+
+/**
+ * The portals in their order with each tab (`tabOf`, ADR-0068 decision 7) right under its main
+ * portal, and that portal's name beside it; a tab whose main portal is not in the list, or is a
+ * tab itself, stands where it is, under no one.
+ */
+export function nestTabs<P extends { id: string; name: string; tabOf?: string | undefined }>(
+  portals: readonly P[],
+): { portal: P; under: string | null }[] {
+  const byId = new Map(portals.map((p) => [p.id, p]))
+  const mainOf = (p: P) => {
+    const main = p.tabOf === undefined || p.tabOf === p.id ? undefined : byId.get(p.tabOf)
+    return main?.tabOf === undefined ? main : undefined
+  }
+  return portals.flatMap((p) => {
+    if (mainOf(p) !== undefined) return []
+    const tabs = portals.filter((t) => mainOf(t) === p)
+    return [{ portal: p, under: null }, ...tabs.map((t) => ({ portal: t, under: p.name }))]
+  })
+}

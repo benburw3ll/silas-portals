@@ -9,6 +9,8 @@
 
 > **Since ADR-0074 (2026-11-27):** the Gratitude portal is retired, and its want `entryBy` and its lock nudge `gratitude.entry` went with it, so the weigh-in is the one goal a rule can use today. The rest stands.
 
+> **Since #740 (2026-12-08), a note on the allow list:** `PORTAL_CORE_ACTIONS` gains a twelfth pair, `nudges.list` for `red-light`, a read, so Red Light's due view can count down to the nearest armed rule before anything is red. It answers the lock rules only (a lock nudge that holds a light or a room), each `{ name, goal, time, nextStart, on }`: no text, no ladder, no light or room id, less than the reduced `GET /v1/nudges` view already gives its widget. It is the one pair the paired portal's own server code may call (`ctx.call`, caller `plugin`) as well as its window: `PORTAL_CODE_READS` in `apps/core/src/plugins/registry.ts`, pinned by the same test, which now holds twelve pairs. Condition 1 stands unchanged for the six writes here and ADR-0068's five, and every other caller (another portal, an automation, a nudge, Silas, Telegram, core) is refused before the input is read. The owner's Never for it lives in Red Light's master, as for the six. As ADR-0068 decision 4 has it, a read that succeeds leaves no audit row; a refusal does.
+
 ## Context
 
 The owner wants to make a lock rule where the score is kept: a box in the Red Light body to type a line such as "Weigh in by 10:00, or the Example Room turns red", and under it the list of the rules that are on, each with a way to delete it and a way to change its time. Today the same rule takes four values set in the hub's portal masters.

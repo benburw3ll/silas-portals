@@ -1,6 +1,6 @@
 # 0052. The browser link may read a page its own tab drew, when the owner grants it
 
-- Status: Accepted
+- Status: Superseded by [0091](0091-amazon-is-decommissioned.md) (Amazon decommissioned, 2026-12-07); before that: Accepted
 - Date: 2026-11-22
 - Deciders: Benny (owner: orders read from Amazon's own pages in the owner's own browser; the grant per site is theirs); drafted by Claude
 - Amends: [0051](0051-amazon-orders-from-the-owners-browser.md), its point 2. Point 5 amended by [0054](0054-the-browser-link-may-act-and-the-owner-presses-buy.md) (acting)

@@ -17,7 +17,6 @@ import { memoryOn, wantsOf } from '../masters/masters.ts'
 import type { NudgeEngine } from '../nudges/engine.ts'
 import { CallAudit } from '../plugins/audit.ts'
 import { BlobService } from '../plugins/blobs.ts'
-import type { BrowserSource } from '../plugins/browser.ts'
 import { ExportService } from '../plugins/exports.ts'
 import { readPortalFolders } from '../plugins/folders.ts'
 import { PluginHost, type ActionSource } from '../plugins/host.ts'
@@ -36,8 +35,6 @@ import type { Stores } from './storage.ts'
 export interface HostDeps {
   stores: Pick<Stores, 'profile' | 'secrets' | 'masters' | 'timeZone' | 'consent'>
   ai: AiService
-  /** ctx.browser's source (wire/browser.ts). */
-  browser: BrowserSource
   alerts: AlertService
   proposals: Pick<ProposalService, 'propose'>
   /** ctx.memory (#151): a portal's own facts, read-only. */
@@ -179,7 +176,6 @@ function wireHost(base: CoreBase, { registry, audit }: Parts, deps: HostDeps): H
     secrets,
     blobs: new BlobService({ dir: paths.blobs, log }),
     loopback: new LoopbackService({ log, open: opts.openUrl ?? openInBrowser }),
-    browser: deps.browser,
     alerts: deps.alerts,
     proposals: deps.proposals,
     memory: deps.memory,

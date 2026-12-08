@@ -47,6 +47,8 @@ export interface SceneCoreOptions {
   lineViews?: Record<string, string>
   /** Whether a weekly brief waits unread (#147), as core's scene answer says; asked at each read. */
   brief?: () => boolean
+  /** The portal each sits under as a tab (ADR-0068 decision 7), by id. */
+  tabOf?: Record<string, string>
 }
 
 /** The client, the mock behind it, and every request it made as "METHOD /path". */
@@ -57,7 +59,7 @@ export function sceneCore(opts: SceneCoreOptions = {}): {
 } {
   const { belt = IDS.length, names = {}, views = false, values = {}, off = [], dues = {} } = opts
   const { count = IDS.length, style, slots = 0, failing = [], setup = ['portal-c'] } = opts
-  const { lineViews = {}, tones = {} } = opts
+  const { lineViews = {}, tones = {}, tabOf = {} } = opts
   const mock = new MockCore()
   const calls: string[] = []
   const fetch: typeof globalThis.fetch = (input, init) => {
@@ -81,6 +83,7 @@ export function sceneCore(opts: SceneCoreOptions = {}): {
                 ...(dues[id] === undefined ? [] : [{ id: 'next', shape: 'due' }]),
               ],
             },
+            ...(tabOf[id] === undefined ? {} : { tabOf: tabOf[id] }),
           })),
           off,
         }),

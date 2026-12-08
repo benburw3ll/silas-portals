@@ -1,5 +1,7 @@
 // What the owner buys (habits lane): items, purchases, how often, and which watched items are due
-// for a hunt. Learning is deterministic: no AI.
+// for a hunt. Learning is deterministic: no AI. The purchases noted from Amazon's orders stay in
+// the table, unread since Amazon was decommissioned (ADR-0091): nothing shown, priced, learned or
+// answered comes from them.
 import type { PluginContext } from '@silas/sdk'
 import {
   and,
@@ -11,7 +13,7 @@ import {
   isNotNull,
   isNull,
   lt,
-  notInArray,
+  ne,
   or,
   sql,
   type SQL,
@@ -26,6 +28,18 @@ import type { OwnFind, PurchaseInput } from './types.ts'
 
 type Batch = [BatchItem<'sqlite'>, ...BatchItem<'sqlite'>[]]
 type ItemRow = typeof items.$inferSelect
+
+/** The source of the purchases and items Amazon's orders made, kept unread (ADR-0091). */
+const AMAZON = 'amazon'
+
+/** A purchase Deals reads: any but one noted from Amazon's orders. */
+export const READ_PURCHASE: SQL = ne(purchases.source, AMAZON)
+
+/**
+ * An item Deals reads: any but one only Amazon's orders taught it (ADR-0091). Such an item comes
+ * back once the owner watches it or a purchase Deals reads lands on it.
+ */
+export const READ_ITEM: SQL = sql`(${items.source} <> ${AMAZON} or ${items.watch} = 1 or exists (select 1 from ${purchases} where ${purchases.itemId} = ${items.id} and ${purchases.source} <> ${AMAZON}))`
 
 const DAY_MS = 86_400_000
 /** A watched item is hunted again at most this often. */
@@ -217,48 +231,21 @@ function toItem(row: ItemRow): Item {
     source: ItemSource.safeParse(row.source).data ?? 'manual',
     lastHuntAt: row.lastHuntAt,
     best: null,
-    amazonNow: amazonNowOf(row),
   }
 }
 
-/** Amazon's price now, when the Amazon portal said it moved (#1020). */
-function amazonNowOf(row: ItemRow): Item['amazonNow'] {
-  if (
-    row.amazonNowMinor === null ||
-    row.amazonNowCurrency?.length !== 3 ||
-    row.amazonNowAt === null ||
-    row.amazonNowPct === null
-  ) {
-    return null
-  }
-  return {
-    price: { minor: row.amazonNowMinor, currency: row.amazonNowCurrency },
-    seenAt: row.amazonNowAt,
-    pct: row.amazonNowPct,
-  }
-}
-
-/** The item row a name (or an Amazon product id) matches: the product id, the key, then words. */
-async function matchRow(
-  name: string,
-  asin: string | null,
-  ctx: PluginContext,
-): Promise<ItemRow | null> {
-  if (asin !== null) {
-    const [byAsin] = await ctx.db
-      .select()
-      .from(items)
-      .where(eq(items.asin, asin))
-      .orderBy(asc(items.createdAt))
-      .limit(1)
-    if (byAsin !== undefined) return byAsin
-  }
+/**
+ * The item row a name matches: the key, then words. A purchase or a watch matches any item, so an
+ * item only Amazon's orders taught is read again once one lands on it; a read (`only`) matches
+ * among the items Deals reads.
+ */
+async function matchRow(name: string, ctx: PluginContext, only?: SQL): Promise<ItemRow | null> {
   const key = itemKey(name)
   if (key === '') return null
   const [exact] = await ctx.db
     .select()
     .from(items)
-    .where(eq(items.key, key))
+    .where(and(eq(items.key, key), only))
     .orderBy(asc(items.createdAt))
     .limit(1)
   if (exact !== undefined) return exact
@@ -266,6 +253,7 @@ async function matchRow(
   const all = await ctx.db
     .select({ id: items.id, key: items.key, bought: items.bought })
     .from(items)
+    .where(only)
   let best: { id: string; score: number; bought: number } | null = null
   for (const row of all) {
     if (twoBrands(key, row.key)) continue
@@ -317,7 +305,6 @@ export const notePurchase = async (p: PurchaseInput, ctx: PluginContext): Promis
   }
 
   const name = p.name.trim()
-  const asin = blank(p.asin)
   const at =
     p.boughtAt !== undefined && Number.isFinite(Date.parse(p.boughtAt)) ? new Date(p.boughtAt) : now
   const boughtAt = at.toISOString()
@@ -325,14 +312,14 @@ export const notePurchase = async (p: PurchaseInput, ctx: PluginContext): Promis
   const size = blank(p.size)
   const price = p.price ?? null
 
-  const found = await matchRow(name, asin, ctx)
+  const found = await matchRow(name, ctx)
   const id = found?.id ?? randomUUIDv7()
   const before =
     found !== null
       ? await ctx.db
           .select({ store: purchases.store, boughtAt: purchases.boughtAt })
           .from(purchases)
-          .where(eq(purchases.itemId, id))
+          .where(and(eq(purchases.itemId, id), READ_PURCHASE))
       : []
   const seen = [...before, { store, boughtAt }]
   const lastBoughtAt = seen.reduce((a, b) => (b.boughtAt > a ? b.boughtAt : a), boughtAt)
@@ -346,7 +333,6 @@ export const notePurchase = async (p: PurchaseInput, ctx: PluginContext): Promis
     brand: found?.brand ?? blank(p.brand),
     size: found?.size ?? size,
     url: found?.url ?? webUrl(p.url),
-    asin: found?.asin ?? asin,
     everyDays: cadence(seen.map((s) => s.boughtAt)),
     updatedAt: iso,
   }
@@ -399,18 +385,42 @@ export const boughtAt = async (store: string, ctx: PluginContext): Promise<Item[
   const rows = await ctx.db
     .select()
     .from(items)
-    .where(and(isNotNull(items.store), isNotNull(items.lastPriceMinor), isNotNull(items.everyDays)))
+    .where(
+      and(
+        isNotNull(items.store),
+        isNotNull(items.lastPriceMinor),
+        isNotNull(items.everyDays),
+        READ_ITEM,
+      ),
+    )
   return rows.filter((r) => storeKey(r.store ?? '') === key).map(toItem)
 }
 
-/** An item's Amazon product id, or null. */
-export const asinOfItem = async (itemId: string, ctx: PluginContext): Promise<string | null> => {
+/** What the owner last paid for an item, where and when: its newest priced purchase Deals reads. */
+export const lastPaid = async (
+  itemId: string,
+  ctx: PluginContext,
+): Promise<{ price: Money; store: string | null; size: string | null; at: string } | null> => {
   const [row] = await ctx.db
-    .select({ asin: items.asin })
-    .from(items)
-    .where(eq(items.id, itemId))
+    .select()
+    .from(purchases)
+    .where(
+      and(
+        eq(purchases.itemId, itemId),
+        READ_PURCHASE,
+        isNotNull(purchases.priceMinor),
+        isNotNull(purchases.currency),
+      ),
+    )
+    .orderBy(desc(purchases.boughtAt), desc(purchases.createdAt))
     .limit(1)
-  return row?.asin ?? null
+  if (row?.priceMinor == null || row.currency === null) return null
+  return {
+    price: { minor: row.priceMinor, currency: row.currency },
+    store: row.store,
+    size: row.size,
+    at: row.boughtAt,
+  }
 }
 
 /** The most of the owner's own finds a hunt is told. */
@@ -427,6 +437,7 @@ export const ownFinds = async (itemId: string, ctx: PluginContext): Promise<OwnF
     .where(
       and(
         eq(purchases.itemId, itemId),
+        READ_PURCHASE,
         or(eq(purchases.source, 'chat'), isNotNull(purchases.coupon), isNotNull(purchases.huntId)),
       ),
     )
@@ -443,9 +454,9 @@ export const ownFinds = async (itemId: string, ctx: PluginContext): Promise<OwnF
   }))
 }
 
-/** The item that matches a name best, or null. */
+/** The item Deals reads that matches a name best, or null. */
 export const findItem = async (name: string, ctx: PluginContext): Promise<Item | null> => {
-  const row = await matchRow(name, null, ctx)
+  const row = await matchRow(name, ctx, READ_ITEM)
   return row === null ? null : toItem(row)
 }
 
@@ -501,6 +512,7 @@ export const sameProductItem = async (query: string, ctx: PluginContext): Promis
   const rows = await ctx.db
     .select({ id: items.id, name: items.name, brand: items.brand })
     .from(items)
+    .where(READ_ITEM)
     .orderBy(desc(items.bought), desc(items.lastBoughtAt), asc(items.createdAt))
   const hit = rows.find((r) => sameProduct(query, r))
   const row = hit === undefined ? undefined : await rowById(hit.id, ctx)
@@ -553,7 +565,7 @@ export const setWatch = async (
     ...(store !== null ? { store } : {}),
     ...(size !== null ? { size } : {}),
   }
-  const found = await matchRow(name, null, ctx)
+  const found = await matchRow(name, ctx)
   const id = found?.id ?? randomUUIDv7()
   if (found === null) {
     const clean = name.trim()
@@ -579,7 +591,7 @@ export const listItems = async (
   q: { query?: string | undefined; watching?: boolean | undefined; limit: number },
   ctx: PluginContext,
 ): Promise<Item[]> => {
-  const where: SQL[] = []
+  const where: SQL[] = [READ_ITEM]
   for (const word of (q.query ?? '').toLowerCase().split(/\s+/)) {
     if (word !== '') where.push(sql`instr(lower(${items.name}), ${word}) > 0`)
   }
@@ -605,10 +617,14 @@ export const itemCounts = async (
       ),
     })
     .from(items)
+    .where(READ_ITEM)
   return { items: row?.items ?? 0, watching: row?.watching ?? 0 }
 }
 
-/** Forgets an item, its purchases and its Amazon prices by day. */
+/**
+ * Forgets an item, its purchases and its Amazon prices by day: the owner's own ask, so the rows
+ * kept unread since ADR-0091 go with it.
+ */
 export const forgetItem = async (id: string, ctx: PluginContext): Promise<boolean> => {
   const iso = ctx.now().toISOString()
   const [, , , gone] = await ctx.db.batch([
@@ -620,21 +636,74 @@ export const forgetItem = async (id: string, ctx: PluginContext): Promise<boolea
   return Array.isArray(gone) && gone.length > 0
 }
 
-/** Works out every item's cadence again; answers how many items it changed. */
+type Bought = Pick<
+  typeof purchases.$inferSelect,
+  'itemId' | 'boughtAt' | 'store' | 'priceMinor' | 'currency' | 'source'
+>
+
+/**
+ * What an item learned from Amazon's orders, learned again from its other purchases (ADR-0091): its
+ * count, last purchase and store, and its last price too when that was one of Amazon's. A store or
+ * price the owner gave (a watch) stays. The Amazon purchases themselves stay, unread.
+ */
+function withoutAmazon(
+  row: ItemRow,
+  read: readonly Bought[],
+  amazon: readonly Bought[],
+): Pick<ItemRow, 'bought' | 'lastBoughtAt' | 'store' | 'lastPriceMinor' | 'currency'> {
+  const newest = [...read].sort((a, b) => (a.boughtAt < b.boughtAt ? 1 : -1))
+  const priced = newest.find((p) => p.priceMinor !== null && p.currency !== null)
+  const storeWasAmazon =
+    row.store !== null &&
+    amazon.some((p) => p.store !== null && storeKey(p.store) === storeKey(row.store ?? ''))
+  const priceWasAmazon =
+    row.lastPriceMinor !== null &&
+    amazon.some((p) => p.priceMinor === row.lastPriceMinor && p.currency === row.currency)
+  return {
+    bought: read.length,
+    lastBoughtAt: newest[0]?.boughtAt ?? null,
+    store: mostSeen(read) ?? (storeWasAmazon ? null : row.store),
+    lastPriceMinor: priceWasAmazon ? (priced?.priceMinor ?? null) : row.lastPriceMinor,
+    currency: priceWasAmazon ? (priced?.currency ?? null) : row.currency,
+  }
+}
+
+/**
+ * Works out every item's cadence again from the purchases Deals reads, and what an item learned
+ * from Amazon's orders from its other purchases; answers how many items it changed.
+ */
 export const relearn = async (ctx: PluginContext): Promise<number> => {
   const iso = ctx.now().toISOString()
-  const rows = await ctx.db.select({ id: items.id, everyDays: items.everyDays }).from(items)
+  const rows = await ctx.db.select().from(items)
   if (rows.length === 0) return 0
-  const bought = new Map<string, string[]>()
   const all = await ctx.db
-    .select({ itemId: purchases.itemId, boughtAt: purchases.boughtAt })
+    .select({
+      itemId: purchases.itemId,
+      boughtAt: purchases.boughtAt,
+      store: purchases.store,
+      priceMinor: purchases.priceMinor,
+      currency: purchases.currency,
+      source: purchases.source,
+    })
     .from(purchases)
-  for (const p of all) bought.set(p.itemId, [...(bought.get(p.itemId) ?? []), p.boughtAt])
+  const byItem = new Map<string, Bought[]>()
+  for (const p of all) byItem.set(p.itemId, [...(byItem.get(p.itemId) ?? []), p])
   const writes: BatchItem<'sqlite'>[] = []
   for (const row of rows) {
-    const everyDays = cadence(bought.get(row.id) ?? [])
-    if (everyDays === row.everyDays) continue
-    writes.push(ctx.db.update(items).set({ everyDays, updatedAt: iso }).where(eq(items.id, row.id)))
+    const mine = byItem.get(row.id) ?? []
+    const read = mine.filter((p) => p.source !== AMAZON)
+    const amazon = mine.filter((p) => p.source === AMAZON)
+    const set: Partial<ItemRow> = {
+      everyDays: cadence(read.map((p) => p.boughtAt)),
+      ...(amazon.length === 0 ? {} : withoutAmazon(row, read, amazon)),
+    }
+    if (Object.entries(set).every(([k, v]) => row[k as keyof ItemRow] === v)) continue
+    writes.push(
+      ctx.db
+        .update(items)
+        .set({ ...set, updatedAt: iso })
+        .where(eq(items.id, row.id)),
+    )
   }
   if (writes.length > 0) await ctx.db.batch(writes as Batch)
   return writes.length
@@ -678,85 +747,6 @@ export const dueForHunt = async (limit: number, ctx: PluginContext): Promise<Ite
 export const markHunted = async (itemId: string, ctx: PluginContext): Promise<void> => {
   const iso = ctx.now().toISOString()
   await ctx.db.update(items).set({ lastHuntAt: iso, updatedAt: iso }).where(eq(items.id, itemId))
-}
-
-/**
- * Takes back the purchase an import noted under this outside id (an Amazon order line cancelled
- * after it was noted), so nothing counts it: the purchase goes, and its item learns its count,
- * last purchase, cadence and store again from the purchases left. The last price is learned again
- * only when it was that purchase's. An item that import added, not watched and with no purchase
- * left, goes too, untied from its hunts. Answers whether there was one to take back.
- */
-export const dropPurchase = async (
-  ref: string,
-  source: PurchaseInput['source'],
-  ctx: PluginContext,
-): Promise<boolean> => {
-  const match = and(eq(purchases.ref, ref), eq(purchases.source, source))
-  const gone = await ctx.db.select().from(purchases).where(match)
-  if (gone.length === 0) return false
-  const iso = ctx.now().toISOString()
-  const writes: Batch = [ctx.db.delete(purchases).where(match)]
-  for (const itemId of new Set(gone.map((p) => p.itemId))) {
-    const row = await rowById(itemId, ctx)
-    if (row === undefined) continue
-    const left = await ctx.db
-      .select()
-      .from(purchases)
-      .where(
-        and(
-          eq(purchases.itemId, itemId),
-          notInArray(
-            purchases.id,
-            gone.map((p) => p.id),
-          ),
-        ),
-      )
-    if (left.length === 0 && !row.watch && row.source === source) {
-      writes.push(
-        ctx.db
-          .update(hunts)
-          .set({ status: 'cancelled', finishedAt: iso, updatedAt: iso })
-          .where(
-            and(
-              eq(hunts.itemId, itemId),
-              eq(hunts.askedVia, 'sweep'),
-              inArray(hunts.status, ['queued', 'waiting']),
-            ),
-          ),
-        ctx.db.update(hunts).set({ itemId: null, updatedAt: iso }).where(eq(hunts.itemId, itemId)),
-        ctx.db.delete(amazonPrices).where(eq(amazonPrices.itemId, itemId)),
-        ctx.db.delete(items).where(eq(items.id, itemId)),
-      )
-      continue
-    }
-    const newestFirst = [...left].sort((a, b) => (a.boughtAt < b.boughtAt ? 1 : -1))
-    const priced = newestFirst.find((p) => p.priceMinor !== null && p.currency !== null)
-    const itsPrice = gone.some(
-      (p) =>
-        p.itemId === itemId &&
-        p.priceMinor !== null &&
-        p.priceMinor === row.lastPriceMinor &&
-        p.currency === row.currency,
-    )
-    writes.push(
-      ctx.db
-        .update(items)
-        .set({
-          bought: left.length,
-          lastBoughtAt: newestFirst[0]?.boughtAt ?? null,
-          everyDays: cadence(left.map((p) => p.boughtAt)),
-          store: mostSeen(left) ?? row.store,
-          ...(itsPrice
-            ? { lastPriceMinor: priced?.priceMinor ?? null, currency: priced?.currency ?? null }
-            : {}),
-          updatedAt: iso,
-        })
-        .where(eq(items.id, itemId)),
-    )
-  }
-  await ctx.db.batch(writes)
-  return true
 }
 
 /** The purchases with these outside ids already noted, for an import to skip. */

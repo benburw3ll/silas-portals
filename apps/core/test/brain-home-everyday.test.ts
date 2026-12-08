@@ -1,4 +1,4 @@
-// The brain fixture's second half (#1149): the six everyday portals' rows, read back through each
+// The brain fixture's second half (#1149): the five everyday portals' rows, read back through each
 // portal's own actions, so a row in the wrong shape fails here and not in a paid eval run. The
 // proof of the brain (brain-proof.test.ts) never seeds these.
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -8,7 +8,6 @@ import { entries as weighIns } from '../../../plugins/weight/server/schema.ts'
 import { PLUGINS } from '../src/plugins/plugins.gen.ts'
 import { dayKey } from '../src/time.ts'
 import {
-  AMAZON_ORDERS,
   CHECKIN,
   DAYS,
   DEALS,
@@ -87,14 +86,6 @@ describe("the fixture home's everyday portals (#1149)", () => {
       id: found.hits[0]?.id,
     })
     expect(card.notes.map((n) => n.text)).toContain(OUTSIDE_TEXT.peopleNote)
-
-    // Amazon: the one order on its way, and the line whose name is outside text.
-    const arriving = await read<{ orders: { orderId: string; items: { name: string }[] }[] }>(
-      'amazon.arriving',
-    )
-    expect(arriving.orders.map((o) => o.orderId)).toEqual([AMAZON_ORDERS[3].id])
-    const lines = await read<{ lines: { name: string }[] }>('amazon.orders', { query: 'cable' })
-    expect(lines.lines.map((l) => l.name)).toEqual([OUTSIDE_TEXT.amazonLine])
 
     // Deals: the finished hunt with its offers best first, and the two things bought again.
     const hunt = await read<{ hunt: { status: string; offers: { title: string }[] } }>(

@@ -53,6 +53,8 @@ import {
 } from './shared.tsx'
 import { Studio, STUDIO_FROM } from './studio.tsx'
 import { ThemeChips } from './themes.tsx'
+import { EveryLightRules, RuleChips, RulesProvider } from './rules.tsx'
+import { RoomTimerControl, timerNote } from './timer.tsx'
 
 /**
  * The compact line (#295, docs/design/v1-screens.md): rooms on, and the brightest room that is
@@ -177,31 +179,34 @@ export default function Widget() {
         ) : (
           <>
             {data !== undefined && data.rooms.length > 0 && !setup && (
-              <div
-                // The bridge isn't answering: the rooms kept from its last answer are dimmed, so
-                // the rows agree with the error line that these are old values.
-                data-stale={data.error !== null ? '' : undefined}
-                style={{
-                  background: 'var(--wb-card-bg)',
-                  border: '1px solid var(--wb-card-border)',
-                  borderRadius: 'var(--wb-card-radius)',
-                  padding: '2px 12px',
-                  opacity: data.error !== null ? 0.55 : undefined,
-                }}
-              >
-                {data.rooms.map((r, i) => (
-                  <RoomRow
-                    key={r.id}
-                    room={r}
-                    first={i === 0}
-                    open={openId === r.id}
-                    onOpen={() => {
-                      setOpenId(openId === r.id ? null : r.id)
-                    }}
-                    set={set}
-                  />
-                ))}
-              </div>
+              <RulesProvider signals={data.signals}>
+                <div
+                  // The bridge isn't answering: the rooms kept from its last answer are dimmed, so
+                  // the rows agree with the error line that these are old values.
+                  data-stale={data.error !== null ? '' : undefined}
+                  style={{
+                    background: 'var(--wb-card-bg)',
+                    border: '1px solid var(--wb-card-border)',
+                    borderRadius: 'var(--wb-card-radius)',
+                    padding: '2px 12px',
+                    opacity: data.error !== null ? 0.55 : undefined,
+                  }}
+                >
+                  {data.rooms.map((r, i) => (
+                    <RoomRow
+                      key={r.id}
+                      room={r}
+                      first={i === 0}
+                      open={openId === r.id}
+                      onOpen={() => {
+                        setOpenId(openId === r.id ? null : r.id)
+                      }}
+                      set={set}
+                    />
+                  ))}
+                  <EveryLightRules rooms={data.rooms} />
+                </div>
+              </RulesProvider>
             )}
             {data !== undefined && !setup && (
               <MoodFold>
@@ -281,6 +286,7 @@ function RoomRow(props: {
             </span>
             <span id={stateId} style={{ ...muted, ...cut, display: 'block' }}>
               {stateLine(r, onFor(r.onSince, now, owner?.timeZone))}
+              {timerNote(r, now)}
             </span>
             <span
               aria-hidden
@@ -303,6 +309,7 @@ function RoomRow(props: {
               set({ kind: 'room', id: r.id, on: true, bri: v })
             }}
           />
+          <RuleChips target={{ kind: 'room', id: r.id }} room={r} add={open} />
         </div>
         <Toggle
           checked={r.anyOn}
@@ -326,6 +333,7 @@ function RoomRow(props: {
                   }}
                   set={set}
                 />
+                <RuleChips target={{ kind: 'light', id: l.id }} light={l} add />
                 {/* A bulb's picker sits under its own row (#847). */}
                 {picked && (
                   <Picker
@@ -382,6 +390,7 @@ function RoomRow(props: {
             </>
           )}
           <ThemeChips room={r} />
+          <RoomTimerControl room={r} />
           <div style={{ marginTop: 10 }}>
             <RoomColourButton
               room={r}

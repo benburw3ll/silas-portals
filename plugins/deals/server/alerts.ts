@@ -11,7 +11,6 @@ import {
 } from '@silas/sdk'
 import { z } from 'zod'
 import type { AnswerLine, Condition, Hunt, Offer } from '../contract.ts'
-import { addToBasket } from './cart.ts'
 import { formatMoney, winnerOf } from './money.ts'
 import { NEW_HERE_HINT } from './stack.ts'
 import { setWatch, getItem, markHunted } from './staples.ts'
@@ -95,13 +94,12 @@ export function resultsText(hunt: Hunt): string {
 }
 
 /**
- * The message for the results of a hunt the owner asked for: the answer's lines, then the one
- * button (#1170), All finds and, on a quick hunt, Search deeper. An alert button can't open a
- * link, so another store's find keeps its link in the winner line. Watch it is the body's.
+ * The message for the results of a hunt the owner asked for: the answer's lines, then All finds
+ * and, on a quick hunt, Search deeper. An alert button can't open a link, so the find keeps its
+ * link in the winner line. Watch it is the body's.
  */
 export function foundMessage(hunt: Hunt): AlertMessage {
   const row = []
-  if (hunt.act?.kind === 'amazon_basket') row.push({ text: hunt.act.label, id: 'basket' })
   if (hunt.offers.length > 0) row.push({ text: 'All finds', id: 'all' })
   if (hunt.depth === 'quick') row.push({ text: 'Search deeper', id: 'deeper' })
   return { text: resultsText(hunt), ...(row.length > 0 ? { buttons: [row] } : {}) }
@@ -158,8 +156,6 @@ async function press({ key, button }: AlertPress, ctx: PluginContext): Promise<A
   const hunt = await getHunt(key, ctx)
   if (hunt === null) return { text: 'That hunt is gone.', resolve: true }
   const keep = (line: string) => ({ text: `${resultsText(hunt)}\n\n${line}`, resolve: true })
-  // The owner's press is the ask: only now does the find go in the Amazon basket (#1170).
-  if (button === 'basket') return keep((await addToBasket(hunt, ctx)).note)
   if (button === 'all') return { text: allFinds(hunt), resolve: true }
   if (button === 'watch') {
     const item = await setWatch(
