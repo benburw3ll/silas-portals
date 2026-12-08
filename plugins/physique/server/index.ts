@@ -31,6 +31,7 @@ import {
   AppearancePrevious,
   APPEARANCE_STATES,
   archiveInspiration,
+  beforeAfter,
   CATEGORIES,
   checkedIn,
   checkins as checkinsAction,
@@ -56,6 +57,7 @@ import {
   type KindT,
   type ProgressReadT,
 } from '../contract.ts'
+import { apartWords } from '../format.ts'
 import { manifest } from '../manifest.ts'
 import {
   APPEARANCE,
@@ -70,6 +72,7 @@ import {
   judgeAppearance as judgeAppearancePhoto,
   type PreviousItem,
 } from './appearance-judge.ts'
+import { beforeAfterOf, NO_BEFORE_AFTER } from './before-after.ts'
 import { dailyLine } from './daily.ts'
 import { judgePhotos, type JudgeReference, type JudgeResult } from './judge.ts'
 import {
@@ -207,6 +210,8 @@ export function checkinNote(caption: string): string | null {
 const JUDGE_ARG = /^judge(?:\s+(\d{1,6}))?$/i
 /** `/physique look` shows the latest judged appearance check; `look again` judges it anew (#687). */
 const LOOK_ARG = /^look(\s+again)?$/i
+/** `/physique before`, `before after` or `before and after`: the before-and-after picture. */
+const BEFORE_ARG = /^before(?:\s*(?:and\s+|&\s*)?after)?$/i
 /** How often the scores are set onto a row that keeps changing before the judge gives up. */
 const SAVE_ATTEMPTS = 3
 /** A weekly read compares against a check-in at least this many days older: about a month back (#942). */
@@ -788,6 +793,56 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
     return { index: saved.index, photo: 1, joined: false, full }
   }
 
+  /**
+   * `/physique before`: the newest check-in's first photo beside the one from about four weeks
+   * earlier, as one picture with its days as the caption; or why there is none. No AI.
+   */
+  async function beforeAfterByMessage(ctx: PluginContext): Promise<CommandReply> {
+    const made = await beforeAfterOf(ctx, await list(ctx, checkins), { photo: 0 })
+    if (!made.found) return { text: NO_BEFORE_AFTER[made.reason] }
+    const [picture] = made.pictures
+    if (picture === undefined) return { text: NO_BEFORE_AFTER.unreadable }
+    ctx.log.info({ days: made.days, bytes: picture.length }, 'before and after sent')
+    return {
+      text: `Before and after: **${made.before.date}** on the left, **${made.after.date}** on the right (${apartWords(made.days)} apart).`,
+      photo: { mediaType: 'image/jpeg', data: picture },
+    }
+  }
+
+  /**
+   * A new check-in photo's own before and after, for the reply that saved it: that photo beside
+   * the photo in the same place of the check-in from about four weeks earlier. Null with nothing
+   * that far back, or when it can't be made: the photo is saved either way, so this never throws.
+   */
+  async function beforeAfterForDoor(
+    ctx: PluginContext,
+    saved: { index: number; photo: number },
+  ): Promise<{ line: string; data: Uint8Array } | null> {
+    try {
+      const made = await beforeAfterOf(ctx, await list(ctx, checkins), {
+        after: saved.index,
+        photo: saved.photo - 1,
+      })
+      if (!made.found) {
+        if (made.reason === 'unreadable') ctx.log.info({}, 'before and after not made')
+        return null
+      }
+      const [picture] = made.pictures
+      if (picture === undefined) return null
+      ctx.log.info({ days: made.days, bytes: picture.length }, 'before and after sent')
+      return {
+        line: `Before and after: ${made.before.date} on the left, today on the right (${apartWords(made.days)} apart).`,
+        data: picture,
+      }
+    } catch (err) {
+      ctx.log.warn(
+        { error: err instanceof Error ? err.name : 'unknown' },
+        'before and after failed',
+      )
+      return null
+    }
+  }
+
   /** Check-ins being judged now, from the widget or a message (#679). */
   const judging = new Set<number>()
 
@@ -1160,6 +1215,72 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
         return { type: blob.type, data: Buffer.from(blob.data).toString('base64') }
       }),
 
+      // The before-and-after picture, for Silas (sent to the chat) and the widget (shown): the
+      // same stitched JPEGs either way, and no AI call.
+      implement(beforeAfter, async ({ date, weeks, index, photo: nth }, ctx) => {
+        const all = await list(ctx, checkins)
+        let after = index
+        if (after === undefined && date !== undefined) {
+          const onDay = (e: Entry) => String(e.date).slice(0, 10) === date && photosOf(e).length > 0
+          // That day's check-in first, then a candid photo of it.
+          after = all.findLastIndex((e) => onDay(e) && kindOf(e) === 'checkin')
+          if (after === -1) after = all.findLastIndex(onDay)
+          if (after === -1) {
+            // Nothing on that day: the newest check-in with photos before it, and the answer's
+            // `after` says which day that is.
+            const dayOf = (e: Entry | undefined) => String(e?.date).slice(0, 10)
+            for (const [i, e] of all.entries()) {
+              if (kindOf(e) !== 'checkin' || photosOf(e).length === 0 || dayOf(e) > date) continue
+              if (after === -1 || dayOf(e) >= dayOf(all[after])) after = i
+            }
+          }
+          if (after === -1) {
+            return {
+              ok: true as const,
+              found: false,
+              reason: 'no-photos' as const,
+              before: null,
+              after: null,
+              days: null,
+              places: 0,
+              chatPhotos: null,
+            }
+          }
+        }
+        const made = await beforeAfterOf(ctx, all, {
+          after,
+          weeks,
+          photo: nth === undefined ? undefined : nth - 1,
+        })
+        if (!made.found) {
+          return {
+            ok: true as const,
+            found: false,
+            reason: made.reason,
+            before: made.before,
+            after: made.after,
+            days: null,
+            places: 0,
+            chatPhotos: null,
+          }
+        }
+        const apart = apartWords(made.days)
+        return {
+          ok: true as const,
+          found: true,
+          reason: null,
+          before: made.before,
+          after: made.after,
+          days: made.days,
+          places: made.places,
+          chatPhotos: made.pictures.map((p, i) => ({
+            type: 'image/jpeg' as const,
+            data: Buffer.from(p).toString('base64'),
+            caption: `${made.before.date} and ${made.after.date}, ${apart} apart${made.pictures.length > 1 ? ` (${String(i + 1)}/${String(made.pictures.length)})` : ''}`,
+          })),
+        }
+      }),
+
       implement(addCheckin, async (input, ctx) => await saveCheckin(ctx, input)),
 
       implement(addInspiration, async ({ label, note, images }, ctx) => {
@@ -1314,7 +1435,7 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
       defineCommand({
         command: 'physique',
         description:
-          'Your last check-in, "judge" to score today\'s, or "look" for the appearance check. Send a photo captioned "physique" or "check in" to save one, or "candid" for a candid photo',
+          'Your last check-in, "judge" to score today\'s, "look" for the appearance check, or "before" for a before and after. Send a photo captioned "physique" or "check in" to save one, or "candid" for a candid photo',
         // As physique.judge's, so the AI call fits (#679).
         timeoutMs: 200_000,
         run: async (arg, ctx) => {
@@ -1322,6 +1443,7 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
           if (asked !== null) return await judgeByMessage(ctx, asked[1])
           const look = LOOK_ARG.exec(arg.trim())
           if (look !== null) return await lookByMessage(ctx, look[1] !== undefined)
+          if (BEFORE_ARG.test(arg.trim())) return await beforeAfterByMessage(ctx)
           // Candid photos (#682) are not check-ins.
           const all = (await list(ctx, checkins)).filter((e) => kindOf(e) === 'checkin')
           const last = [...all].sort((a, b) => String(a.date).localeCompare(String(b.date))).at(-1)
@@ -1371,25 +1493,26 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
             // A caption that asks something is Silas's to answer too, after this reply (#1120):
             // one turn under the caps. A note asks nothing, and costs nothing.
             const ask = asksSomething(photo.caption) ? { ask: true as const } : {}
+            // A check-in photo comes back beside the one from about four weeks earlier, as the
+            // reply's picture, whenever there is one that far back; a candid photo never does.
+            const pair = kind === 'checkin' ? await beforeAfterForDoor(ctx, saved) : null
+            const withPair = (text: string): CommandReply => ({
+              text: pair === null ? text : `${text}\n${pair.line}`,
+              buttons,
+              ...(pair === null ? {} : { photo: { mediaType: 'image/jpeg', data: pair.data } }),
+              ...ask,
+            })
             if (saved.joined) {
-              return {
-                text: `${savedAs} Photo ${String(saved.photo)} in today's ${noun} ${judged}. ${open}`,
-                buttons,
-                ...ask,
-              }
+              return withPair(
+                `${savedAs} Photo ${String(saved.photo)} in today's ${noun} ${judged}. ${open}`,
+              )
             }
             if (saved.full) {
-              return {
-                text: `${savedAs} Photo 1 of a new ${noun} for today: the last one has ${String(MAX_JUDGE_PHOTOS)} photos, the most that are judged. ${open}`,
-                buttons,
-                ...ask,
-              }
+              return withPair(
+                `${savedAs} Photo 1 of a new ${noun} for today: the last one has ${String(MAX_JUDGE_PHOTOS)} photos, the most that are judged. ${open}`,
+              )
             }
-            return {
-              text: `${savedAs} Photo 1 of a new ${noun} for today ${judged}. ${open}`,
-              buttons,
-              ...ask,
-            }
+            return withPair(`${savedAs} Photo 1 of a new ${noun} for today ${judged}. ${open}`)
           },
         },
       }),

@@ -343,7 +343,7 @@ function Changes({ changes }: { changes: readonly ProgressChangeT[] }) {
       >
         {changes.map((ch, i) => (
           <Button
-            key={`${String(ch.weeks)}-${ch.from}`}
+            key={`${String(i)}-${String(ch.weeks)}-${ch.from}`}
             aria-pressed={i === pick}
             onClick={() => {
               setPick(i)

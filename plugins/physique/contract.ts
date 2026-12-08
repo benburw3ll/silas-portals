@@ -1,7 +1,7 @@
 // Physique's public contract: what its widget, the assistant and HTTP callers see. No server code
 // here, so the widget imports it too. Names are public: once released, renaming an action or
 // event needs an alias. Weights are in the owner's unit (the profile's units.weight).
-import { defineAction, defineEvent } from '@silas/sdk'
+import { ChatPhotos, defineAction, defineEvent } from '@silas/sdk'
 import { z } from 'zod'
 
 /** v0.1's six score categories, in its order. */
@@ -349,6 +349,71 @@ export const appearanceChecks = defineAction({
         previous: z.array(AppearancePrevious),
       }),
     ),
+  }),
+})
+
+/** How many weeks back the "before" of a before and after is, unless asked otherwise. */
+export const BEFORE_AFTER_WEEKS = 4
+
+/** Why there is no before and after: nothing to show, nothing earlier, or photos that aren't JPEGs. */
+export const BEFORE_AFTER_REASONS = ['no-photos', 'no-earlier', 'unreadable'] as const
+export type BeforeAfterReason = (typeof BEFORE_AFTER_REASONS)[number]
+
+const BeforeAfterSide = z.object({
+  /** The check-in's place in the list, as the widget's. */
+  index: z.number().int(),
+  date: z.string(),
+})
+
+export const beforeAfter = defineAction({
+  name: 'physique.beforeAfter',
+  description:
+    'Physique: sends the owner a before-and-after picture of their progress photos: a check-in’s photos, each stitched side by side with the photo from the check-in about 4 weeks earlier, before on the left and after on the right, each with its day. Use when the owner asks for a before and after, a side by side, a comparison photo or how they looked 4 weeks ago. chatPhotos go to the owner’s chat as they are: say which days they show, and don’t describe them. No AI looks at the photos.',
+  input: z.object({
+    date: z.iso
+      .date()
+      .optional()
+      .describe(
+        'The day (YYYY-MM-DD) of the check-in shown as the after, or the newest one before that day when it has none; the newest check-in with photos when left out',
+      ),
+    weeks: z
+      .number()
+      .int()
+      .min(1)
+      .max(104)
+      .optional()
+      .describe('How many weeks before it the before photo is from, default 4'),
+    photo: z
+      .number()
+      .int()
+      .min(1)
+      .max(12)
+      .optional()
+      .describe(
+        'Only this photo of the check-in, counted from 1; every photo both check-ins have, up to five, when left out',
+      ),
+    index: z
+      .number()
+      .int()
+      .min(0)
+      .optional()
+      .describe(
+        'The after check-in by its place in the widget’s list instead of its day; only the widget knows it',
+      ),
+  }),
+  output: z.object({
+    ok: z.literal(true),
+    found: z.boolean(),
+    /** Why not, when not found. */
+    reason: z.enum(BEFORE_AFTER_REASONS).nullable(),
+    before: BeforeAfterSide.nullable(),
+    after: BeforeAfterSide.nullable(),
+    /** Days from the before to the after. */
+    days: z.number().int().nullable(),
+    /** How many photos the two check-ins have in the same place, five at most; 0 when not found. */
+    places: z.number().int(),
+    /** One picture per photo both check-ins have in the same place, up to five; null when not found. */
+    chatPhotos: ChatPhotos.nullable(),
   }),
 })
 

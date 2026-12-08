@@ -28,6 +28,7 @@ import {
   addCheckin,
   addInspiration,
   archiveInspiration,
+  beforeAfter,
   CATEGORIES,
   dashboard,
   judge,
@@ -39,6 +40,7 @@ import {
   updated,
   type Dashboard,
 } from '../contract.ts'
+import { apartWords } from '../format.ts'
 import { imagesOf, prepare } from './images.ts'
 import { count, Enlarged, Fold, inZone, muted, row, Thumb, useBox, type Photo } from './pieces.tsx'
 import { ProgressSection } from './progress.tsx'
@@ -259,6 +261,9 @@ function Main(props: {
       ) : (
         <>
           <Photos key={current.index} checkin={current} unit={data.unit} />
+          {current.photos.length > 0 && (
+            <BeforeAfter key={`ba-${String(current.index)}`} checkin={current} />
+          )}
           {current.note !== '' && (
             <p style={{ ...muted, fontStyle: 'italic' }}>{`“${current.note}”`}</p>
           )}
@@ -476,6 +481,52 @@ function Photos({ checkin, unit }: { checkin: Checkin | undefined; unit: Data['u
       <p style={caption}>{photoDayLine(checkin, unit)}</p>
       {big !== null && <Enlarged photo={big} onClose={setBig} />}
     </>
+  )
+}
+
+/**
+ * The shown check-in beside the one from about four weeks earlier: the picture core stitched (the
+ * same one Telegram gets), before on the left, with its days under it and a step through the
+ * photos when both check-ins have several. Nothing while it loads or when it can't be made; one
+ * line when there is no check-in that far back yet.
+ */
+function BeforeAfter({ checkin }: { checkin: Checkin }) {
+  const [place, setPlace] = useState(1)
+  const made = useQuery(
+    beforeAfter,
+    { index: checkin.index, photo: place },
+    { refreshOn: [updated] },
+  )
+  const d = made.data
+  if (d === undefined) return null
+  if (!d.found || d.before === null || d.after === null || d.days === null) {
+    return d.reason === 'no-earlier' && checkin.kind === 'checkin' ? (
+      <p style={muted}>Before and after: comes with a check-in from about 4 weeks before.</p>
+    ) : null
+  }
+  const picture = d.chatPhotos?.[0]
+  if (picture === undefined) return null
+  const days = `${dayLabel(d.before.date)} → ${dayLabel(d.after.date)} · ${apartWords(d.days)} apart`
+  return (
+    <Fold title={`Before and after  (${apartWords(d.days)})`} open>
+      <img
+        src={`data:${picture.type};base64,${picture.data}`}
+        alt={`Before and after: ${days}`}
+        style={{ display: 'block', width: '100%', borderRadius: 8 }}
+      />
+      <div style={{ ...row, alignItems: 'center', marginTop: 4 }}>
+        <span style={caption}>{days}</span>
+        {d.places > 1 && (
+          <Button
+            onClick={() => {
+              setPlace(place >= d.places ? 1 : place + 1)
+            }}
+          >
+            {`Photo ${String(place)} of ${String(d.places)} · next`}
+          </Button>
+        )}
+      </div>
+    </Fold>
   )
 }
 

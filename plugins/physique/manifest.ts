@@ -28,6 +28,8 @@ export const manifest = defineManifest({
     'pose',
     'progress',
     'body change',
+    'before and after',
+    'side by side',
     'appearance',
     'grooming',
   ],
@@ -43,6 +45,7 @@ export const manifest = defineManifest({
         'Check-ins: progress photos, an optional weight, a note, and scores by category once judged.',
         'Weekly progress: each week’s average weight and newest scores, and the 1, 4 and 12-week changes.',
         'A weekly read of what changed in the photos against earlier check-ins, at most one a week.',
+        'A before and after: a check-in’s photos side by side with those of about 4 weeks earlier.',
         'Appearance checks: scores, what the judge saw, what to do next with a YouTube how-to search.',
       ],
       // The data catalog (#106): check-ins, scores, reads and the judging prompts are the body:
@@ -55,7 +58,12 @@ export const manifest = defineManifest({
             'Progress check-ins: day, photos, an optional weight, a note and scores once judged',
           granularity: 'moment',
           class: 'health',
-          readBy: ['physique.checkins', 'physique.progress', 'physique.dashboard'],
+          readBy: [
+            'physique.checkins',
+            'physique.progress',
+            'physique.dashboard',
+            'physique.beforeAfter',
+          ],
         },
         {
           name: 'physique_files',
@@ -64,7 +72,7 @@ export const manifest = defineManifest({
             'Each check-in and inspiration image: the original, a smaller copy and a thumbnail',
           granularity: 'moment',
           class: 'media',
-          readBy: ['physique.dashboard', 'physique.photo'],
+          readBy: ['physique.dashboard', 'physique.photo', 'physique.beforeAfter'],
         },
         {
           name: 'physique_inspiration',
