@@ -29,9 +29,9 @@ The body is shown in the console's pane, kept open beside the console, or on the
 
 Answered by core without the assistant, so it costs no AI (ADR-0014, #680):
 
-- **`/weight 80.0`** saves today's weigh-in in the owner's unit, with the same checks, row, export and events as `weight.log`. A decimal comma works too. The reply gives the saved value and unit, the value it replaced if there was one, and the 7-day change (or "no weigh-in 7 days back"). Out of range, it answers with `weight.log`'s range line; anything that is not a number gets the usage line; neither saves.
+- **`/weight 80.0`** saves today's weigh-in in the owner's unit, with the same checks, row, export and events as `weight.log`. A decimal comma works too, and so does a unit after the number, with or without a space (`/weight 220lb`, `/weight 80 kg`); a weight in the other unit is converted to the owner's, and the reply shows what was typed beside it. The reply gives the saved value and unit, the value it replaced if there was one, and the 7-day change (or "no weigh-in 7 days back"). Out of range, it answers with `weight.log`'s range line; anything that is not a number gets the usage line; neither saves.
 - **`/weight`** alone says where today stands: today's weigh-in and the 7-day change, or "No weigh-in yet today" with the last weigh-in's day.
-- **`weight 80.0` sent alone** (any case, spaces around) is claimed as `/weight 80.0`. A sentence, a unit after the number, two numbers or the keyword alone are left to Silas, and so is a bare number: it may answer Silas's own question.
+- **`weight 80.0` or `weight 220lb` sent alone** (any case, spaces around) is claimed as `/weight`. A sentence, a word after the number that is not a unit, two numbers or the keyword alone are left to Silas, and so is a bare number: it may answer Silas's own question.
 - Today only: another day goes through the widget or Silas. The weigh-in nudge's message names the command.
 
 ## Data and exports

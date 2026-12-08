@@ -71,6 +71,24 @@ describe('/weight', () => {
     expect((await t.dash()).series).toEqual([])
   })
 
+  it('takes a unit after the number, with or without a space, and converts the other unit', async () => {
+    const t = setup()
+    expect(await t.run('220lb')).toBe('Saved 220.0 lb for 2026-03-05; no weigh-in 7 days back.')
+    expect(await t.run('221.5 LBS')).toBe(
+      'Saved 221.5 lb for 2026-03-05, replacing 220.0; no weigh-in 7 days back.',
+    )
+    expect(await t.run('100kg')).toBe(
+      'Saved 220.5 lb (100.0 kg) for 2026-03-05, replacing 221.5; no weigh-in 7 days back.',
+    )
+    expect(await t.run('220 stone')).toBe(
+      "Send /weight and today's weigh-in in lb, like /weight 80.0.",
+    )
+    const k = setup('kg')
+    expect(await k.run('220 pounds')).toBe(
+      'Saved 99.8 kg (220.0 lb) for 2026-03-05; no weigh-in 7 days back.',
+    )
+  })
+
   it('alone, answers today’s weigh-in, or that there is none yet with the last day', async () => {
     const t = setup()
     expect(await t.run('')).toBe('No weigh-in yet today, and none before it.')
@@ -81,15 +99,18 @@ describe('/weight', () => {
     expect(t.f.emitted.filter((e) => e.topic === 'weight.logged')).toHaveLength(2)
   })
 
-  it('claims "weight <number>" alone, and nothing that only looks like it', async () => {
+  it('claims "weight <number> [unit]" alone, and nothing that only looks like it', async () => {
     const t = setup()
     expect(await t.claim('weight 80.0')).toBe('80.0')
     expect(await t.claim('Weight 80,0')).toBe('80,0')
     expect(await t.claim('  WEIGHT   123.4 ')).toBe('123.4')
+    expect(await t.claim('weight 220lb')).toBe('220 lb')
+    expect(await t.claim('weight 80 kg')).toBe('80 kg')
     for (const text of [
       '80.0',
+      '220lb',
       'weight',
-      'weight 80 kg',
+      'weight 80 kg today',
       'my weight is 80',
       'weight 80 81',
       'weight 80 reps',
