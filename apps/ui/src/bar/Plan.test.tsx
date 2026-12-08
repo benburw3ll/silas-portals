@@ -4,9 +4,51 @@
 // portals and words only.
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { nextPlan, PlanView, type PlanItem } from './Plan.tsx'
+import { BESIDE_CHARS, nextPlan, PlanView, type PlanItem } from './Plan.tsx'
 
 afterEach(cleanup)
+
+describe('a saved item’s result', () => {
+  const item: PlanItem = {
+    n: 1,
+    portal: 'example',
+    portalName: 'Example Portal',
+    action: 'example.move',
+    label: 'Move a thing',
+    input: { id: 7 },
+    line: 'Move Example Thing A to be due on Mon/Wed/Fri from next week onward',
+    covers: true,
+  }
+  const saved = (message: string, ok = true) =>
+    render(
+      <PlanView
+        plan={{
+          ...nextPlan({ id: 1, expires: '2030-01-01T10:00:00.000Z', items: [item] }, 0, null),
+          results: new Map([[1, { ok, message }]]),
+        }}
+      />,
+    )
+  const heading = () => screen.getByText(item.line ?? '').closest('label')
+
+  it('sits beside the heading when short', () => {
+    saved('Done')
+    expect(heading()?.textContent).toContain('Done')
+  })
+
+  it('gets its own line under the heading when long, so the heading keeps the row', () => {
+    const long = 'Moved Example Thing A to Mon/Wed/Fri; the next one is due on Monday morning.'
+    expect(long.length).toBeGreaterThan(BESIDE_CHARS)
+    saved(long)
+    expect(heading()?.textContent).not.toContain(long)
+    const own = screen.getByText(long)
+    expect(own.tagName).toBe('P')
+    expect(own.getAttribute('data-tone')).toBe('done')
+    cleanup()
+    // A long failure the same, in the failing tone.
+    saved(long, false)
+    expect(screen.getByText(long).getAttribute('data-tone')).toBe('bad')
+  })
+})
 
 const automation = (more: Partial<PlanItem> = {}): PlanItem => ({
   n: 1,
