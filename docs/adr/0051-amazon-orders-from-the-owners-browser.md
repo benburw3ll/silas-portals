@@ -1,6 +1,6 @@
 # 0051. Amazon: orders from the owner's own browser; the Gmail connection goes
 
-- Status: Accepted in part: reading the order pages waits on the owner (see Found on the first look); point 2 amended by [0052](0052-the-browser-link-may-read-a-drawn-page.md) and [0054](0054-the-browser-link-may-act-and-the-owner-presses-buy.md)
+- Status: Superseded by [0091](0091-amazon-is-decommissioned.md) (Amazon decommissioned, 2026-12-07); before that: Accepted in part: reading the order pages waits on the owner (see Found on the first look); point 2 amended by [0052](0052-the-browser-link-may-read-a-drawn-page.md) and [0054](0054-the-browser-link-may-act-and-the-owner-presses-buy.md)
 - Date: 2026-11-22
 - Deciders: Benny (owner: redo the Amazon portal without the mailbox, from Amazon's own order pages in the owner's own browser); drafted by Claude from the issues #1014 to #1020
 - Supersedes: [0047](0047-amazon-orders-from-gmail.md). Amends [0044](0044-amazon-orders-by-export-cart-by-link.md) (its point 1 and the line "never reads its pages").
