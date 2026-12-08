@@ -1,7 +1,7 @@
 # 0045. Deals hunts the web through core's capped AI service
 
 - Status: Accepted
-- Amended in part by: [0089](0089-deals-beats-a-web-search.md) (decision 3: a quick hunt also searches coupons and opens its top three finds' pages; decision 6: a hunt the owner asked for reads their own Amazon page through the Amazon portal)
+- Amended in part by: [0089](0089-deals-beats-a-web-search.md) (decision 3: a quick hunt also searches coupons and opens its top three finds' pages; decision 6: a hunt the owner asked for reads their own Amazon page through the Amazon portal) and [0090](0090-deals-search-hard-looks-everywhere.md) (decision 3: a deep hunt runs seven angles, used, refurbished, open box and odd shops among them)
 - Date: 2026-11-20
 - Deciders: Benny (owner), drafted by Claude
 
