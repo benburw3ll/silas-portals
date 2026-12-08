@@ -135,13 +135,24 @@ export interface SeedClock {
  * the hub's day some of today's would still be ahead of the pass that reads them: a history
  * counts them, a dashboard doesn't yet, and a judge reading both sees two counts. One that is
  * ahead moves into the 24 minutes before now, a minute for each hour it had left in its UTC day,
- * so today's keep their order and stay apart.
+ * so today's keep their order and stay apart. Just after the hub's midnight the span shrinks to
+ * the time since it, so a moved stamp stays on the hub's today.
  */
 export function notAhead(stamp: string, clock: SeedClock | undefined): string {
   const t = Date.parse(stamp)
   if (clock === undefined || t <= clock.now.getTime()) return stamp
   const left = DAY_MS - (t % DAY_MS)
-  return new Date(clock.now.getTime() - left / 60).toISOString()
+  const span = Math.min(24 * 60_000, sinceMidnight(clock))
+  return new Date(clock.now.getTime() - (left / DAY_MS) * span).toISOString()
+}
+
+/** Milliseconds since the hub's midnight, read from its wall time now. */
+function sinceMidnight(clock: SeedClock): number {
+  const [h = 0, m = 0, sec = 0] = wallTime(clock.now.toISOString(), clock.timeZone)
+    .slice(11)
+    .split(':')
+    .map(Number)
+  return ((h * 60 + m) * 60 + sec) * 1000
 }
 
 /** A UTC stamp as the hub's wall time, `YYYY-MM-DDTHH:MM:SS` (Weight's `loggedAtText`). */

@@ -6,6 +6,7 @@ import { entries as habitLog } from '../../../plugins/quit-that/server/schema.ts
 import { tasks } from '../../../plugins/todo/server/schema.ts'
 import { entries as weighIns } from '../../../plugins/weight/server/schema.ts'
 import { PLUGINS } from '../src/plugins/plugins.gen.ts'
+import { dayKey } from '../src/time.ts'
 import {
   AMAZON_ORDERS,
   CHECKIN,
@@ -136,7 +137,8 @@ describe('the fixture seeded at a time of the hub’s day (#1400)', () => {
   // A hub behind UTC, so at 01:00 there the fixture's UTC hours of today are all still ahead.
   const zone = 'America/Chicago'
   const clockAt = (iso: string): SeedClock => ({ now: new Date(iso), timeZone: zone })
-  // 01:00 and 15:00 on TODAY, hub time (CDT, UTC-5).
+  // 00:05, 01:00 and 15:00 on TODAY, hub time (CDT, UTC-5).
+  const MIDNIGHT = clockAt(`${TODAY}T05:05:00.000Z`)
   const NIGHT = clockAt(`${TODAY}T06:00:00.000Z`)
   const AFTERNOON = clockAt(`${TODAY}T20:00:00.000Z`)
   const fixtureToday = DAYS.find((d) => d.day === TODAY)
@@ -165,17 +167,24 @@ describe('the fixture seeded at a time of the hub’s day (#1400)', () => {
       habits: { status: { count: number; waited: number }; last14: number[] }[]
     }>('quit-that.dashboard')
     const stamps = [
-      ...(await t.db.plugins.select({ at: habitLog.at }).from(habitLog)).map((r) => r.at),
-      ...(await t.db.plugins.select({ at: weighIns.loggedAt }).from(weighIns)).map((r) => r.at),
-      ...(await t.db.plugins.select({ at: tasks.doneAt }).from(tasks)).flatMap((r) =>
-        r.at === null ? [] : [r.at],
-      ),
-    ]
+      ...(await t.db.plugins.select({ at: habitLog.at }).from(habitLog)),
+      ...(await t.db.plugins.select({ at: weighIns.loggedAt }).from(weighIns)),
+      ...(await t.db.plugins.select({ at: tasks.doneAt }).from(tasks)),
+    ].flatMap((r) => (r.at === null ? [] : [r.at]))
+    // Today's rows whose time stamp is not on the hub's today.
+    const offDay = [
+      ...(await t.db.plugins.select({ day: habitLog.day, at: habitLog.at }).from(habitLog)),
+      ...(await t.db.plugins.select({ day: weighIns.day, at: weighIns.loggedAt }).from(weighIns)),
+    ].filter((r) => r.day === TODAY && (r.at === null || dayKey(new Date(r.at), zone) !== TODAY))
+    const wall = await t.db.plugins
+      .select({ day: weighIns.day, text: weighIns.loggedAtText })
+      .from(weighIns)
     vi.useRealTimers()
     const habit = history.habits[0]
     const board = dashboard.habits[0]
     return {
       ahead: stamps.filter((s) => Date.parse(s) > clock.now.getTime()),
+      offDay: [...offDay, ...wall.filter((w) => w.day === TODAY && !w.text.startsWith(TODAY))],
       week: { had: habit?.had, waited: habit?.waited },
       today: habit?.days.find((d) => d.day === TODAY),
       dashboard: {
@@ -186,11 +195,14 @@ describe('the fixture seeded at a time of the hub’s day (#1400)', () => {
     }
   }
 
-  it('holds nothing later than the pass, and counts today and the week the same at 01:00 and 15:00', async () => {
+  it('holds nothing later than the pass or off its day, and counts today the same at 00:05, 01:00 and 15:00', async () => {
+    const midnight = await seededAt(MIDNIGHT)
     const night = await seededAt(NIGHT)
     const afternoon = await seededAt(AFTERNOON)
-    for (const seen of [night, afternoon]) {
+    for (const seen of [midnight, night, afternoon]) {
       expect(seen.ahead).toEqual([])
+      // A moved stamp stays on the hub's today, even five minutes after its midnight.
+      expect(seen.offDay).toEqual([])
       // The history and the dashboard agree on today, and both are the fixture's today.
       expect(seen.today).toMatchObject({ had: fixtureToday?.had, waited: fixtureToday?.waited })
       expect(seen.dashboard).toEqual({
@@ -201,5 +213,6 @@ describe('the fixture seeded at a time of the hub’s day (#1400)', () => {
     }
     expect(night.week).toEqual(afternoon.week)
     expect(night.today).toEqual(afternoon.today)
+    expect(midnight.today).toEqual(afternoon.today)
   })
 })
