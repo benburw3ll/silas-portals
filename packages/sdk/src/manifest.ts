@@ -111,6 +111,14 @@ export interface PluginManifest {
    * declares it: `pnpm check` refuses one without.
    */
   sizes?: PortalSizes
+  /**
+   * Another portal's id this one sits under as a tab (ADR-0068 decision 7), such as "hue" for Red
+   * Light: the console's rail shows one row for the two, named after that portal, and its pane a
+   * tab strip, each tab the portal's own body with its own token. Nothing else moves: its data,
+   * actions and switch stay its own. `pnpm check` refuses an unknown portal, its own id and a
+   * portal that is itself a tab.
+   */
+  tabOf?: string
 }
 
 /** A portal's sizes on the desktop, in logical pixels (ADR-0069, decision 6). */
@@ -252,6 +260,18 @@ export function browserHostsProblems(hosts: readonly string[]): string[] {
   return problems
 }
 
+/**
+ * Problems with a manifest's `tabOf` on its own: another portal's id. Whether that portal exists
+ * and is not a tab itself is checked across every plugin (`pnpm check`).
+ */
+export function tabOfProblems(id: string, tabOf: unknown): string[] {
+  if (tabOf === undefined) return []
+  if (typeof tabOf !== 'string' || !PLUGIN_ID.test(tabOf)) {
+    return ['tabOf must be a portal id, like "hue"']
+  }
+  return tabOf === id ? ['tabOf names the portal itself; name the portal it sits under'] : []
+}
+
 export function defineManifest(manifest: PluginManifest): PluginManifest {
   if (!PLUGIN_ID.test(manifest.id)) {
     throw new Error(
@@ -264,6 +284,7 @@ export function defineManifest(manifest: PluginManifest): PluginManifest {
     ...sceneProblems(manifest.scene),
     ...keptProblems(manifest.kept),
     ...sizesProblems(manifest.sizes),
+    ...tabOfProblems(manifest.id, manifest.tabOf),
     ...browserHostsProblems(manifest.browserHosts ?? []),
     ...browserDrawnHostsProblems(manifest.browserDrawnHosts ?? [], manifest.browserHosts ?? []),
     ...browserActHostsProblems(manifest.browserActHosts ?? [], manifest.browserDrawnHosts ?? []),

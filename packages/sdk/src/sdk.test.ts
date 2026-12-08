@@ -11,6 +11,7 @@ import {
   ownerOf,
   SDK_API_VERSION,
   sizesProblems,
+  tabOfProblems,
 } from './index.ts'
 
 const action = (name: string) =>
@@ -174,5 +175,23 @@ describe('sizes (ADR-0069)', () => {
         sizes: { ...fine, compact: { width: 12.5 } },
       }),
     ).toThrow(/sizes\.compact\.width/)
+  })
+})
+
+describe('tabOf (ADR-0068 decision 7)', () => {
+  const zorb = (tabOf: string) => ({
+    id: 'zorb',
+    name: 'Zorb',
+    version: '0.1.0',
+    description: 'x',
+    apiVersion: SDK_API_VERSION,
+    tabOf,
+  })
+
+  it("takes another portal's id, and refuses its own or one that is no id", () => {
+    expect(tabOfProblems('zorb', undefined)).toEqual([])
+    expect(defineManifest(zorb('quaxle')).tabOf).toBe('quaxle')
+    expect(() => defineManifest(zorb('zorb'))).toThrow(/tabOf names the portal itself/)
+    expect(() => defineManifest(zorb('Quaxle Lamp'))).toThrow(/tabOf must be a portal id/)
   })
 })

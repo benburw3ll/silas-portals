@@ -432,6 +432,13 @@ button.ticker {
   color: var(--wb-text-muted);
 }
 
+/* A row whose tab is red (ADR-0068 decision 7, tabs.ts): the Red Light game holds a bulb, so the
+   lights' row says it in red, its glyph too, whether it is open, pointed at or not. */
+.row[data-red],
+.row[data-red] > svg {
+  color: var(--wb-tone-bad);
+}
+
 /* A kept portal's row (#700): its body is on the desktop already, so the row opens nothing. */
 .row[data-kept] {
   cursor: default;

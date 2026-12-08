@@ -17,7 +17,14 @@ import sk from './HubSkin.module.css'
 import { stateWord, wordColour } from './PortalParts.tsx'
 import own from './PortalsPage.module.css'
 import { portalHref } from './route.ts'
-import { type PortalState, portalState, SEARCH_FROM, type Shelf, SHELVES } from './wall.ts'
+import {
+  nestTabs,
+  type PortalState,
+  portalState,
+  SEARCH_FROM,
+  type Shelf,
+  SHELVES,
+} from './wall.ts'
 
 export const SWITCHES = '/v1/plugins/switches'
 
@@ -162,8 +169,13 @@ export function PortalsPage() {
   // The same cluster a widget sits in on the Desktop page; a portal with no widget has no shelf
   // on the desktop.
   const saved = new Map((layout.data?.widgets ?? []).map((w) => [w.widget, w.cluster]))
-  const shelfOf = (p: Switch): Shelf =>
+  const ownShelf = (p: Switch): Shelf =>
     p.widget ? (saved.get(p.id) ?? layout.data?.defaultClusters[p.id] ?? 'body') : 'none'
+  // A tab sits on its main portal's shelf, under it (ADR-0068 decision 7).
+  const shelfOf = (p: Switch): Shelf => {
+    const main = p.tabOf === undefined ? undefined : portals.find((m) => m.id === p.tabOf)
+    return ownShelf(main ?? p)
+  }
   const statuses = new Map((status.data?.portals ?? []).map((s) => [s.id, s.status]))
   const stateOf = (p: Switch) => portalState(p, statuses.get(p.id))
   const count: Record<Filter, number> = {
@@ -182,7 +194,7 @@ export function PortalsPage() {
   })
   const shelves = SHELVES.map((s) => ({
     ...s,
-    portals: shown.filter((p) => shelfOf(p) === s.id),
+    portals: nestTabs(shown.filter((p) => shelfOf(p) === s.id)),
   })).filter((s) => s.portals.length > 0)
   const flip = (id: string, on: boolean) => {
     save.mutate({ id, on })
@@ -265,10 +277,11 @@ export function PortalsPage() {
 /**
  * The table (#702; the console concept's rules table): a group per cluster under its name in small
  * capitals, a row per portal with its glyph, its name (the link to its page), its word only when
- * it is not ready, its line view's value in the number face, and its switch.
+ * it is not ready, its line view's value in the number face, and its switch. A tab (ADR-0068
+ * decision 7) is the row right under its main portal's, set in, with its own switch.
  */
 function PortalTable(props: {
-  shelves: { id: Shelf; title: string; portals: Switch[] }[]
+  shelves: { id: Shelf; title: string; portals: { portal: Switch; under: string | null }[] }[]
   stateOf: (p: Switch) => PortalState
   values: Map<string, string>
   href: (id: string) => string
@@ -284,15 +297,20 @@ function PortalTable(props: {
           </h2>
           <table className={sk.table}>
             <tbody>
-              {s.portals.map((p) => {
+              {s.portals.map(({ portal: p, under }) => {
                 const state = props.stateOf(p)
                 return (
-                  <tr key={p.id} data-off={!state.lit || undefined}>
+                  <tr
+                    key={p.id}
+                    data-off={!state.lit || undefined}
+                    data-tab={under === null ? undefined : ''}
+                  >
                     <td>
                       <OrbGlyph name={p.glyph} size={16} />
                     </td>
                     <th scope="row">
                       <a href={props.href(p.id)}>{p.name}</a>
+                      {under !== null && <span className={styles.hidden}>, a tab of {under}</span>}
                     </th>
                     <td style={{ color: wordColour(state) }}>{stateWord(state.word)}</td>
                     <Value value={props.values.get(p.id)} />

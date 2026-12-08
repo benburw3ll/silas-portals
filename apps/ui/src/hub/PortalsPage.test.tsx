@@ -12,6 +12,8 @@ interface FakePortal {
   name: string
   widget: boolean
   on: boolean
+  /** The portal it sits under as a tab (ADR-0068 decision 7). */
+  tabOf?: string
   status?:
     | { state: 'ready' }
     | { state: 'needs-setup'; step: string }
@@ -51,6 +53,7 @@ function fakeCore(portals: FakePortal[]) {
       devOnly: false,
       widget: p.widget,
       glyph: 'lamp',
+      ...(p.tabOf === undefined ? {} : { tabOf: p.tabOf }),
       on: state.get(p.id) ?? p.on,
       running: p.on,
     }))
@@ -263,5 +266,30 @@ describe('the Portals page', () => {
     ])
     expect(screen.getByText('off after the restart')).toBeTruthy()
     expect(screen.getByRole('status').textContent).toContain('Core restarts in a few seconds')
+  })
+
+  it('lists a tab right under its main portal, on its shelf, with its own switch (ADR-0068)', async () => {
+    // Synthetic: the game sits under the lamp as a tab, as Red Light under the lights; listed
+    // last and with no cluster of its own, it would be at the foot of Body.
+    const game: FakePortal = {
+      id: 'zorb-game',
+      name: 'Example Game',
+      widget: true,
+      on: true,
+      tabOf: 'zorb-lamp',
+    }
+    const core = show([...FOUR, game])
+    await screen.findByText('Needs setup')
+    expect(tileNames('Home')).toEqual(['Example Lamp', 'Example Game'])
+    expect(tileNames('Body')).toEqual(['Example Scale', 'Example Jar'])
+    const row = screen.getByRole('link', { name: 'Example Game' }).closest('tr')
+    expect(row?.hasAttribute('data-tab')).toBe(true)
+    expect(row?.querySelector('th')?.textContent).toBe('Example Game, a tab of Example Lamp')
+    fireEvent.click(screen.getByRole('switch', { name: 'Example Game' }))
+    await waitFor(() => {
+      expect(core.calls.filter((c) => c.method === 'PATCH')).toEqual([
+        { method: 'PATCH', path: '/v1/plugins/switches/zorb-game', body: { on: false } },
+      ])
+    })
   })
 })

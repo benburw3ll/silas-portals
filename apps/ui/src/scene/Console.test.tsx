@@ -8,6 +8,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
+import { FOCUS_CHANNEL } from '../widget/focus.ts'
 import { consoleRects } from './console.ts'
 import { GLANCE_CHANGED, SCENE_CHANGED } from './data.ts'
 import { Scene, type Rects } from './Scene.tsx'
@@ -482,5 +483,120 @@ describe('the console (#697)', () => {
     })
     expect(pulse()).toBe('false')
     expect(document.querySelector('[data-motion]')?.getAttribute('data-motion')).toBe('off')
+  })
+})
+
+describe('a portal and its tab share one row (ADR-0068 decision 7, #1258)', () => {
+  // Synthetic: Portal A is the main portal, Portal T sits under it as a tab, as Red Light under the
+  // lights. Each is named here, never the real ones.
+  const names = { 'portal-a': 'Example Lights', 'portal-t': 'Example Game' }
+  const tabOf = { 'portal-t': 'portal-a' }
+  const both = [
+    { id: 'portal-a', name: 'Example Lights' },
+    { id: 'portal-t', name: 'Example Game' },
+  ]
+  afterEach(() => {
+    localStorage.clear()
+  })
+
+  /** What the open body's page hears on the focus channel, and a way to speak as it. */
+  function bodyPage() {
+    const heard: unknown[] = []
+    const page = new BroadcastChannel(FOCUS_CHANNEL)
+    page.onmessage = (e: MessageEvent) => {
+      heard.push(e.data)
+    }
+    return { heard, say: (m: unknown) => page.postMessage(m), close: () => page.close() }
+  }
+
+  it('shows one row named after the main portal, red with the tab’s line while the tab is red', async () => {
+    const tones: Record<string, 'bad'> = { 'portal-t': 'bad' }
+    const values = { 'portal-t': 'Red light · 12 min' }
+    const core = renderConsole({ views: true, names, tabOf, tones, values, setup: [] })
+    await waitFor(() => {
+      expect(rows()).toHaveLength(20)
+    })
+    expect(document.querySelector('button[data-row="portal-t"]')).toBeNull()
+    const row = railRow('portal-a')
+    expect(nameOf(row)).toBe('Example Lights')
+    expect(row.getAttribute('data-red')).toBe('true')
+    expect(row.title).toBe('Red light · 12 min')
+    expect(chip().textContent).toBe('1 RED')
+    // Its press opens the red tab, whichever tab was opened last.
+    fireEvent.click(row)
+    await waitFor(() => {
+      expect(core.shell.focus).toHaveBeenCalledWith('portal-t')
+    })
+    // The game lets the bulb go: the row is the lights' own again, and not red.
+    delete tones['portal-t']
+    lineChanged(core, 'portal-t')
+    await waitFor(() => {
+      expect(railRow('portal-a').hasAttribute('data-red')).toBe(false)
+    })
+    expect(railRow('portal-a').title).toBe('portal-a reading')
+    expect(chip().textContent).toBe('ALL CLEAR')
+  })
+
+  it('tells the open body both tabs, main first, and opens a link to the tab on its tab', async () => {
+    const body = bodyPage()
+    try {
+      const core = renderConsole({
+        names,
+        tabOf,
+        rects: { ...rectsFor(true), focusOpen: 'portal-a' },
+      })
+      await waitFor(() => {
+        expect(body.heard).toContainEqual({ tabsOf: 'portal-a', tabs: both })
+      })
+      expect(railRow('portal-a').getAttribute('aria-current')).toBe('true')
+      // A body that loaded after the scene asks, and hears the same tabs.
+      body.say({ askTabs: 'portal-t' })
+      await waitFor(() => {
+        expect(body.heard).toContainEqual({ tabsOf: 'portal-t', tabs: both })
+      })
+      // A press on the other tab, or a link in the body: that portal's own body opens.
+      body.say({ open: 'portal-t' })
+      await waitFor(() => {
+        expect(core.shell.focus).toHaveBeenCalledWith('portal-t')
+      })
+      // Shown, the tab is its main portal's row, and kept as the tab opened last on this screen.
+      core.redraw({ ...rectsFor(true), focusOpen: 'portal-t' })
+      expect(railRow('portal-a').getAttribute('aria-current')).toBe('true')
+      expect(localStorage.getItem('silas.portal-a.tab')).toBe('portal-t')
+      core.shell.focus.mockClear()
+      core.redraw(rectsFor(true))
+      fireEvent.click(railRow('portal-a'))
+      await waitFor(() => {
+        expect(core.shell.focus).toHaveBeenCalledWith('portal-t')
+      })
+      // A portal that is not on is never opened from a body.
+      core.shell.focus.mockClear()
+      body.say({ open: 'zorbulon' })
+      await act(() => new Promise((done) => setTimeout(done, 50)))
+      expect(core.shell.focus).not.toHaveBeenCalled()
+    } finally {
+      body.close()
+    }
+  })
+
+  it('gives the main portal no tabs, and the rail its own row, while the tab is switched off', async () => {
+    const body = bodyPage()
+    try {
+      renderConsole({
+        names,
+        tabOf,
+        count: 19,
+        off: [{ id: 'portal-t', name: 'Example Game', glyph: 'generic' }],
+        rects: { ...rectsFor(true), focusOpen: 'portal-a' },
+      })
+      await waitFor(() => {
+        expect(body.heard).toContainEqual({ tabsOf: 'portal-a', tabs: [] })
+      })
+      expect(rows()).toHaveLength(20)
+      expect(nameOf(railRow('portal-a'))).toBe('Example Lights')
+      expect(body.heard).not.toContainEqual({ tabsOf: 'portal-a', tabs: both })
+    } finally {
+      body.close()
+    }
   })
 })
