@@ -2,10 +2,11 @@
 // meal.recent as days to press, Monday first. Each day shows its body figure (what was trained
 // lit, a sleeper on a rest day) over a thin bar for the food. A fail day is about the food, so it
 // keeps its training's figure (the owner's ask, 2026-12-07): its bar is red and a small heavy
-// figure sits in the day's corner. Under the grid, the training over the four weeks, the stats and the items missed most. A press
-// on a day opens it on the body's Day tab (#1348), which is where a day is read and put right;
-// this file also holds what that tab borrows: the training chips, a day's facts on one line, its
-// figure, and the dates' maths. Inline styles and the family's tokens only (#358).
+// figure sits in the day's corner. Under the grid, the training over the four weeks, the stats
+// and the items missed most. A press on a day opens it on the body's Day tab (#1348), which is
+// where a day is read and put right; this file also holds what that tab borrows: the training
+// chips, a day's facts on one line, its figure, and the dates' maths. Inline styles and the
+// family's tokens only (#358).
 import { useQuery } from '@silas/sdk/react'
 import { Num } from '@silas/ui'
 import { useState, type CSSProperties, type ReactNode } from 'react'
