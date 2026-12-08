@@ -1,6 +1,6 @@
 # 0054. The browser link may click and type on a site the owner switched on; only the owner's Buy now places an order
 
-- Status: Accepted
+- Status: Superseded by [0091](0091-amazon-is-decommissioned.md) (Amazon decommissioned, 2026-12-07); before that: Accepted
 - Date: 2026-11-22
 - Deciders: Benny (owner: "i want to place the order i want it to get everything ready and i want like a buy now, edit, or cancel button", on #1045 and the board's Decide draft "who presses Place your order"); drafted by Claude (#1045)
 - Amends: [0051](0051-amazon-orders-from-the-owners-browser.md) point 2 and [0052](0052-the-browser-link-may-read-a-drawn-page.md) point 5 (their "never a click, a typed key, a form or a post"), and [0044](0044-amazon-orders-by-export-cart-by-link.md) point 2 ("never buys")

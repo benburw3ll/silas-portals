@@ -192,7 +192,7 @@ describe('deals hunts', () => {
     expect(out.note).toContain(
       "It searches other stores, coupons and generic versions, then opens the top 3 finds' own pages to confirm price, size and stock.",
     )
-    expect(hunt.checks).toEqual({ coupons: false, pages: 0, leftOut: 0, amazon: 'none' })
+    expect(hunt.checks).toEqual({ coupons: false, pages: 0, leftOut: 0 })
     expect(fake.emitted.map((e) => e.topic)).toEqual(['deals.updated'])
     expect(fake.asked).toEqual([])
   })
@@ -214,7 +214,7 @@ describe('deals hunts', () => {
     expect(done.best?.store).toBe('Store A')
     expect(done.searches).toBe(3)
     // What it ran is kept with it (#1167).
-    expect(done.checks).toEqual({ coupons: true, pages: 1, leftOut: 0, amazon: 'none' })
+    expect(done.checks).toEqual({ coupons: true, pages: 1, leftOut: 0 })
 
     const doneEvent = fake.emitted.find((e) => e.topic === 'deals.huntDone')
     expect(doneEvent?.payload).toMatchObject({ huntId: queued.id, offers: 2, found: true })

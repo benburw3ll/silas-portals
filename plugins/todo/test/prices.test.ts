@@ -1,11 +1,12 @@
-// The shopping list's prices (#983) with fake deals.compare and amazon.basketAdd answers: the
-// mapping, Deals off, the Amazon basket and a deals.huntDone that reads the section again.
-// Synthetic data only.
+// The shopping list's prices (#983) with fake deals.compare answers: the mapping from hunts and
+// purchases (Amazon is no source, ADR-0091), Deals off, and a deals.huntDone that reads the
+// section again. Synthetic data only.
 import { ActionError, type PluginDb } from '@silas/sdk'
 import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { shopAdd, shopLookUp, ShopPrices, shopPrices, shopping, shopToAmazon } from '../contract.ts'
+import { manifest } from '../manifest.ts'
+import { shopAdd, shopLookUp, ShopPrices, shopPrices } from '../contract.ts'
 import plugin from '../server/index.ts'
 
 const NOW = new Date('2026-03-02T09:00:00.000Z')
@@ -29,14 +30,14 @@ const priced = (store: string, minor: number, source: string) => ({
   source,
   seenAt: SEEN,
 })
-/** What a fake deals.compare answers for oat milk (cheapest on Amazon) and bread (Store A). */
+/** What a fake deals.compare answers for oat milk (a Store B hunt) and bread (paid at Store A). */
 const COMPARED = {
   items: [
     {
       name: 'oat milk',
       quantity: 2,
       itemId: 'item-1',
-      cheapest: priced('Amazon', 279, 'amazon'),
+      cheapest: priced('Store B', 279, 'hunt'),
       others: [priced('Store A', 299, 'purchase')],
       fresh: true,
       hunt: null,
@@ -45,7 +46,7 @@ const COMPARED = {
       name: 'bread',
       quantity: 1,
       itemId: null,
-      cheapest: priced('Store A', 199, 'hunt'),
+      cheapest: priced('Store A', 199, 'purchase'),
       others: [],
       fresh: false,
       hunt: { id: 'hunt-1', status: 'queued' },
@@ -53,7 +54,7 @@ const COMPARED = {
   ],
   stores: [
     { store: 'Store A', names: ['bread'], totals: [usd(199)] },
-    { store: 'Amazon', names: ['oat milk'], totals: [usd(558)] },
+    { store: 'Store B', names: ['oat milk'], totals: [usd(558)] },
   ],
   budget: { todayUsd: 0, leftUsd: 0.3, quickHuntsLeft: 3 },
 }
@@ -88,20 +89,25 @@ describe("the shopping list's prices", () => {
           name: 'oat milk',
           quantity: 2,
           cheapest: {
-            store: 'Amazon',
+            store: 'Store B',
             landed: usd(279),
-            url: 'https://example.test/amazon',
-            source: 'amazon',
+            url: 'https://example.test/hunt',
+            source: 'hunt',
             seenAt: SEEN,
           },
           fresh: true,
           looking: false,
         },
-        { name: 'bread', cheapest: { store: 'Store A' }, fresh: false, looking: true },
+        {
+          name: 'bread',
+          cheapest: { store: 'Store A', source: 'purchase' },
+          fresh: false,
+          looking: true,
+        },
       ],
       stores: [
         { store: 'Store A', count: 1, totals: [usd(199)] },
-        { store: 'Amazon', count: 1, totals: [usd(558)] },
+        { store: 'Store B', count: 1, totals: [usd(558)] },
       ],
       lookUpsLeft: 3,
     })
@@ -119,37 +125,26 @@ describe("the shopping list's prices", () => {
     ])
   })
 
-  it('sends only the lines cheapest on Amazon to its basket, with their quantities', async () => {
-    const { ctx, called } = ctxWith({
-      'deals.compare': () => COMPARED,
-      'amazon.basketAdd': () => ({
-        lines: [
-          {
-            asin: 'B000000001',
-            name: 'Zorbulon Oat Drink',
-            times: 2,
-            units: 2,
-            lastAt: SEEN,
-            lastPrice: usd(279),
-            url: 'https://example.test/amazon',
-            quantity: 2,
-            query: 'oat milk',
-          },
-        ],
-        unmatched: [],
-        basket: { lines: [], units: 2, cartUrl: 'https://example.test/cart' },
-      }),
-    })
-    const out = await action(shopToAmazon).run({}, ctx)
-    expect(called.find((c) => c.name === 'amazon.basketAdd')?.input).toEqual({
-      items: [{ query: 'oat milk', quantity: 2 }],
-    })
-    expect(out).toEqual({
-      added: [{ name: 'oat milk', quantity: 2 }],
-      unmatched: [],
-      // Never a link from here: the Amazon cart's confirm is the one gate (#1019).
-      cartUrl: null,
-    })
+  it('prices the list from hunts and purchases only, and never reaches Amazon (ADR-0091)', async () => {
+    expect([...(manifest.uses ?? []), ...(manifest.listens ?? [])]).not.toContainEqual(
+      expect.stringMatching(/^amazon\./),
+    )
+    expect(plugin.actions.map((a) => a.contract.name)).not.toContain('todo.shopToAmazon')
+    // A Deals answer still naming Amazon as a source reads as no price, never as a store's.
+    const old = {
+      ...COMPARED,
+      items: [
+        { ...COMPARED.items[0], cheapest: priced('Amazon', 249, 'amazon') },
+        COMPARED.items[1],
+      ],
+    }
+    const { ctx, called } = ctxWith({ 'deals.compare': () => old })
+    const prices = ShopPrices.parse(await action(shopPrices).run({}, ctx))
+    expect(prices.lines.map((l) => [l.name, l.cheapest?.source ?? null])).toEqual([
+      ['oat milk', null],
+      ['bread', 'purchase'],
+    ])
+    expect(called.map((c) => c.name)).toEqual(['deals.compare'])
   })
 
   it('asks Deals to look up only the lines with no fresh price and none under way', async () => {
@@ -198,40 +193,5 @@ describe("the shopping list's prices", () => {
       ctx,
     )
     expect(emitted).toEqual([{ topic: 'todo.updated', payload: { at: NOW.toISOString() } }])
-  })
-
-  it('ticks the line an Amazon order holds once the cart sent it, and only once', async () => {
-    const listener = plugin.listeners.find((l) => l.topic === 'amazon.ordered')
-    const asked: unknown[] = []
-    // amazon.order answers the words; the event never carries them.
-    const amazon = ctxWith({
-      'amazon.order': (input) => {
-        asked.push(input)
-        return {
-          order: {
-            orderId: '113-0000001-0000001',
-            items: [
-              { asin: 'B0EXOAT001', name: 'Example Oat Drink 1 L', asked: 'Oat  Milk' },
-              { asin: 'B0EXSOAP01', name: 'Example Dish Soap', asked: null },
-            ],
-          },
-        }
-      },
-    })
-    const event = {
-      topic: 'amazon.ordered',
-      payload: { orderId: '113-0000001-0000001', items: 2, units: 3, at: NOW.toISOString() },
-      at: NOW.toISOString(),
-      seq: 1,
-    }
-    await listener?.run(event, amazon.ctx)
-    expect(asked).toEqual([{ orderId: '113-0000001-0000001' }])
-    expect(amazon.emitted.filter((e) => e.topic === 'todo.itemBought')).toHaveLength(1)
-    const list = await action(shopping).run({}, amazon.ctx)
-    expect(list).toMatchObject({ items: [{ name: 'bread' }], bought: [{ name: 'oat milk' }] })
-    // The same order again ticks nothing more.
-    const again = ctxWith({ 'amazon.order': () => ({ order: { items: [{ asked: 'oat milk' }] } }) })
-    await listener?.run({ ...event, seq: 2 }, again.ctx)
-    expect(again.emitted.filter((e) => e.topic === 'todo.itemBought')).toEqual([])
   })
 })

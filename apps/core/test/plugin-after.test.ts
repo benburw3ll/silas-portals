@@ -1,8 +1,7 @@
 // ctx.after (ADR-0079, #1332): work an action, a Telegram command or an alert button hands core
 // runs once that code answered without throwing, in no turn: past the caller's deadline, with a
-// context of its own in the same chain one call deeper (it may act when the call could, never
-// place), until its own limit or core's stop. A job's, a listener's and the work's own `after`
-// throw. A synthetic portal on a synthetic host; no browser is reached.
+// context of its own in the same chain one call deeper, until its own limit or core's stop. A
+// job's, a listener's and the work's own `after` throw. A synthetic portal on a synthetic host.
 import {
   ActionError,
   defineAction,
@@ -11,25 +10,20 @@ import {
   definePlugin,
   implement,
   SDK_API_VERSION,
-  type PluginBrowser,
   type PluginContext,
 } from '@silas/sdk'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { EventBus } from '../src/events/bus.ts'
 import type { AuditRow, CallAudit } from '../src/plugins/audit.ts'
-import { NO_ACT, type ActGrant, type BrowserSource } from '../src/plugins/browser.ts'
 import { pressCaller, PluginHost } from '../src/plugins/host.ts'
 import { PluginRegistry } from '../src/plugins/registry.ts'
 import { fakeAi, silentLogger, testProfile } from './helpers.ts'
 
-const HOST = 'shop.example.com'
 const TURN_MS = 120_000
 
 /** What the work saw of its own context, once it ran. */
 interface Seen {
-  owners: boolean
-  pressed: boolean
   aborted: boolean
   startedBy: string
   nested: 'throws' | 'took'
@@ -37,10 +31,6 @@ interface Seen {
 
 let seen: Seen[] = []
 let handedWork: ((ctx: PluginContext) => Promise<void>) | null = null
-
-/** The act grant core gave a context, as the stand-in browser below keeps it. */
-const grantOf = (ctx: PluginContext): ActGrant =>
-  (ctx.browser as unknown as { grant: ActGrant }).grant
 
 const fill = async (later: PluginContext) => {
   // Longer than the turn that asked for it.
@@ -51,8 +41,7 @@ const fill = async (later: PluginContext) => {
   } catch {
     nested = 'throws'
   }
-  const { owners, pressed } = grantOf(later)
-  seen.push({ owners, pressed, aborted: later.signal.aborted, startedBy: later.startedBy, nested })
+  seen.push({ aborted: later.signal.aborted, startedBy: later.startedBy, nested })
 }
 
 let jobAfter: 'throws' | 'took' | null = null
@@ -64,9 +53,6 @@ const zorb = definePlugin({
     version: '0.1.0',
     description: 'An invented portal that fills a cart.',
     apiVersion: SDK_API_VERSION,
-    browserHosts: [HOST],
-    browserDrawnHosts: [HOST],
-    browserActHosts: [HOST],
   }),
   actions: [
     implement(
@@ -74,13 +60,13 @@ const zorb = definePlugin({
         name: 'zorb.fill',
         description: 'Fills the invented cart after it answered.',
         input: z.object({}),
-        output: z.object({ pressed: z.boolean() }),
+        output: z.object({ ok: z.boolean() }),
         mutates: true,
         timeoutMs: 420_000,
       }),
       (_input, ctx) => {
         ctx.after(handedWork ?? fill)
-        return { pressed: grantOf(ctx).pressed }
+        return { ok: true }
       },
     ),
     implement(
@@ -115,7 +101,7 @@ const zorb = definePlugin({
   ],
 })
 
-/** A host over the portal, whose browser only keeps the act grant each context got. */
+/** A host over the portal, whose audit keeps its rows. */
 function setUp() {
   const rows: AuditRow[] = []
   const audit = {
@@ -124,21 +110,12 @@ function setUp() {
       return Promise.resolve()
     },
   } as unknown as CallAudit
-  const browser: BrowserSource = {
-    forPlugin: (_id, _hosts, _signal, _cause, _drawn, act = NO_ACT) =>
-      ({ grant: act }) as unknown as PluginBrowser,
-    view: () => {
-      throw new Error('not asked here')
-    },
-    open: () => 'sent',
-  }
   const host = new PluginHost(new PluginRegistry([zorb]), {
     bus: new EventBus(silentLogger()),
     log: silentLogger(),
     ai: fakeAi().ai,
     profile: () => testProfile(),
     audit,
-    browser,
   })
   return { host, rows }
 }
@@ -151,27 +128,25 @@ afterEach(() => {
 })
 
 describe('work handed over with ctx.after (#1332)', () => {
-  it('runs after the action answered and past a 120 s turn, with the owner’s act grant and no place grant', async () => {
+  it('runs after the action answered and past a 120 s turn, in a context of its own', async () => {
     vi.useFakeTimers()
     const { host, rows } = setUp()
     const turn = new AbortController()
     setTimeout(() => {
       turn.abort(new DOMException('The turn ended.', 'TimeoutError'))
     }, TURN_MS)
-    // The owner's press in the body: the call itself may place.
+    // The owner's press in the body.
     const outcome = await host.call(
       'zorb.fill',
       {},
       { caller: pressCaller('zorb'), signal: turn.signal },
     )
-    expect(outcome).toEqual({ ok: true, output: { pressed: true } })
+    expect(outcome).toEqual({ ok: true, output: { ok: true } })
     expect(seen).toEqual([])
     await vi.advanceTimersByTimeAsync(200_000)
     expect(turn.signal.aborted).toBe(true)
     expect(await host.afterIdle()).toBe(true)
-    expect(seen).toEqual([
-      { owners: true, pressed: false, aborted: false, startedBy: 'other', nested: 'throws' },
-    ])
+    expect(seen).toEqual([{ aborted: false, startedBy: 'other', nested: 'throws' }])
     // Audited as a portal's call is: what handed it over, how it ended; never a value.
     expect(rows).toEqual([
       expect.objectContaining({

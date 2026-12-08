@@ -5,6 +5,7 @@
 - Deciders: Benny (owner: asked for Deals to be "above and beyond" a deal finder, and filed the O36 issues), drafted by Claude
 - Amends: [0045](0045-deals-hunts-with-capped-web-search.md) (decision 3, what a quick and a deep hunt run; decision 6, what a hunt may read of the owner's own store account)
 - Amended in part by: [0090](0090-deals-search-hard-looks-everywhere.md) (decisions 2 and 3: a deep hunt searches everywhere, used, refurbished and open box too, and costs about $0.47)
+- Superseded in part by: [0091](0091-amazon-is-decommissioned.md) (decision 1, the read of the owner's own Amazon page, and the Amazon half of decision 8, the button that put a find in the Amazon basket: Amazon is decommissioned)
 
 ## Context
 

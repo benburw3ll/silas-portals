@@ -6,16 +6,7 @@ import { access, readdir, readFile } from 'node:fs/promises'
 import { join, posix, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { EVENT_LABEL_CHARS, isNamedEvent } from '../../packages/sdk/src/event.ts'
-import {
-  browserActHostsProblems,
-  browserDrawnHostsProblems,
-} from '../../packages/sdk/src/browser.ts'
-import {
-  browserHostsProblems,
-  SIZES_COMPACT,
-  SIZES_WIDE,
-  sizesProblems,
-} from '../../packages/sdk/src/manifest.ts'
+import { SIZES_COMPACT, SIZES_WIDE, sizesProblems } from '../../packages/sdk/src/manifest.ts'
 import { sceneProblems } from '../../packages/sdk/src/glance.ts'
 import { ACTION_RISKS, checkProblem, namesDeletion } from '../../packages/sdk/src/action.ts'
 import { FILE_KEEPERS, PHOTO_KEEPERS } from '../../packages/sdk/src/plugin.ts'
@@ -367,9 +358,6 @@ export interface LoadedPlugin {
     master?: unknown
     noNamedEvents?: unknown
     scene?: unknown
-    browserHosts?: unknown
-    browserDrawnHosts?: unknown
-    browserActHosts?: unknown
     sizes?: unknown
   }
   knows?: { dailyLine?: unknown } | null
@@ -450,44 +438,6 @@ export function toolProblems(pluginName: string, tools: readonly ToolView[]): st
 
 /** The most an `experimental` note may say: one sentence, shown wherever plugins are listed. */
 export const MAX_EXPERIMENTAL_CHARS = 300
-
-/**
- * Problems with a manifest's `browserHosts` (ADR-0051), when it has them: exact lower-case https
- * host names, no wildcard, path or port, so the extension's permissions stay exact.
- */
-export function browserHostsCheck(hosts: unknown): string[] {
-  if (hosts === undefined) return []
-  if (!Array.isArray(hosts) || !hosts.every((h) => typeof h === 'string')) {
-    return ['the manifest\'s "browserHosts" must be a list of host names']
-  }
-  return browserHostsProblems(hosts)
-}
-
-/**
- * Problems with a manifest's `browserDrawnHosts` (ADR-0052), when it has them: each one also in
- * `browserHosts`, so a drawn read is never wider than the fetch the owner allows.
- */
-export function browserDrawnHostsCheck(drawn: unknown, hosts: unknown): string[] {
-  if (drawn === undefined) return []
-  if (!Array.isArray(drawn) || !drawn.every((h) => typeof h === 'string')) {
-    return ['the manifest\'s "browserDrawnHosts" must be a list of host names']
-  }
-  const declared = Array.isArray(hosts) ? hosts.filter((h) => typeof h === 'string') : []
-  return browserDrawnHostsProblems(drawn, declared)
-}
-
-/**
- * Problems with a manifest's `browserActHosts` (ADR-0054), when it has them: each one also in
- * `browserDrawnHosts`, so an act is never wider than the drawn read the owner turned on.
- */
-export function browserActHostsCheck(act: unknown, drawn: unknown): string[] {
-  if (act === undefined) return []
-  if (!Array.isArray(act) || !act.every((h) => typeof h === 'string')) {
-    return ['the manifest\'s "browserActHosts" must be a list of host names']
-  }
-  const declared = Array.isArray(drawn) ? drawn.filter((h) => typeof h === 'string') : []
-  return browserActHostsProblems(act, declared)
-}
 
 /** Problems with a manifest's `experimental` note, when it has one. */
 export const experimentalProblems = (value: unknown): string[] =>
@@ -956,13 +906,6 @@ export async function checkDefinition(dir: string, id: string): Promise<string[]
   }
   problems.push(...experimentalProblems(def.manifest?.experimental))
   problems.push(...keywordProblems(def.manifest?.keywords))
-  problems.push(...browserHostsCheck(def.manifest?.browserHosts))
-  problems.push(
-    ...browserDrawnHostsCheck(def.manifest?.browserDrawnHosts, def.manifest?.browserHosts),
-  )
-  problems.push(
-    ...browserActHostsCheck(def.manifest?.browserActHosts, def.manifest?.browserDrawnHosts),
-  )
   problems.push(...masterPresenceProblems(def))
   problems.push(...statusPresenceProblems(def))
   problems.push(...namedEventPresenceProblems(def))

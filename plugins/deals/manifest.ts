@@ -34,14 +34,11 @@ export const manifest = defineManifest({
   // the items watched, so the console's rail never calls a portal holding hunts "No data yet"
   // (server/glance.ts).
   scene: { glyph: 'tag', glance: [{ id: 'line', label: 'At a glance', shape: 'line' }] },
-  // What the owner buys on Amazon, read through core (ADR-0026): the orders, after each import,
-  // and the last Amazon price of a list's thing; Amazon's price now when it moved, and the day's
-  // drops put in the Amazon cart on the owner's press. The To-do portal's shopping list: a line ticked
-  // bought is a purchase, its name read from todo.shopping. A hunt the owner asked for, for
-  // something they buy on Amazon, reads its own product page first (#1163): their signed-in price,
-  // clip coupon and Subscribe & Save.
-  uses: ['amazon.orders', 'amazon.usual', 'amazon.basketAdd', 'amazon.product', 'todo.shopping'],
-  listens: ['amazon.imported', 'amazon.priceMoved', 'todo.itemBought'],
+  // The To-do portal's shopping list, read through core (ADR-0026): a line ticked bought is a
+  // purchase, its name read from todo.shopping. Nothing comes from the owner's Amazon account:
+  // Amazon is decommissioned (ADR-0091), and an Amazon listing a hunt finds is a store like any other.
+  uses: ['todo.shopping'],
+  listens: ['todo.itemBought'],
   // The portal master (ADR-0025). Hunting spends AI money, so starting one asks; nothing is ever
   // bought here: a deal is a link the owner opens.
   master: defineMaster({
@@ -49,9 +46,9 @@ export const manifest = defineManifest({
       catalog: [
         'Hunts for less: other stores, coupons, bigger packs, generics; searching hard, used, refurbished and odd shops',
         'Each offer found: price, store, link, coupon, unit price, savings, condition and why it holds up',
-        'What the owner buys again and again, from receipts, Amazon and what they said',
+        'What the owner buys again and again, from receipts, a shopping list and what they said',
         'How often they buy each item, the last price and when they will likely buy it next',
-        'What each thing on a list costs where, from hunts, receipts and Amazon',
+        'What each thing on a list costs where, from hunts and what the owner paid',
         "The owner's shopping profile: stores, memberships, pickup, area and standing wishes for hunts",
       ],
       // The data catalog (#106). Every table is finance, the class its README and schema record
@@ -71,7 +68,6 @@ export const manifest = defineManifest({
             'deals.results',
             'deals.hunts',
             'deals.cancel',
-            'deals.basket',
           ],
         },
         {
@@ -90,7 +86,6 @@ export const manifest = defineManifest({
             'deals.watch',
             'deals.bought',
             'deals.rate',
-            'deals.basket',
           ],
         },
         {
@@ -131,7 +126,8 @@ export const manifest = defineManifest({
         {
           name: 'deals_purchases',
           kind: 'table',
-          about: 'Each purchase of an item: store, price, quantity, day and where it was noted',
+          about:
+            'Each purchase: store, price, quantity, day and source; ones from Amazon orders are kept unread (ADR-0091)',
           granularity: 'moment',
           class: 'finance',
           readBy: ['deals.compare', 'deals.items', 'deals.bought'],
@@ -140,10 +136,10 @@ export const manifest = defineManifest({
           name: 'deals_amazon_prices',
           kind: 'table',
           about:
-            "An item's Amazon price by day, from the Amazon portal's price moves, for buy now or wait",
+            "An item's Amazon price by day, from the retired Amazon portal: kept unread since ADR-0091",
           granularity: 'day',
           class: 'finance',
-          readBy: ['deals.overview', 'deals.results', 'deals.hunts', 'deals.forget'],
+          readBy: [],
         },
         {
           name: 'deals_receipts',

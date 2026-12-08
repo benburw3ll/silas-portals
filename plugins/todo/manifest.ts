@@ -12,8 +12,7 @@ export const manifest = defineManifest({
   // Words besides the name that mean this portal; the owner's area names come from `terms`.
   // Never a word another portal owns (Presence has "home").
   // "going to start ..." and "done" are how the owner opens and closes an untimed block by chat.
-  // "shopping list" brings the shopping list's tools; Amazon has "shop" and "shopping" only as
-  // hints, which this keyword outweighs (#1388).
+  // "shopping list" brings the shopping list's tools (#1388).
   keywords: [
     'list',
     'task',
@@ -36,18 +35,11 @@ export const manifest = defineManifest({
   ],
   // The light automations (server/automations.ts, shipped off) set a room through the lights
   // portal when a block or a break starts, and list its rooms for their room setting.
-  // The shopping list (#983) reads its prices from Deals, asks Deals to look up the rest, and fills
-  // the Amazon basket; a Deals look-up that ends makes the list read its prices again. An Amazon
-  // order that holds what the cart sent ticks its line (#1019), its words read through amazon.order.
-  uses: [
-    'hue.apply',
-    'hue.rooms',
-    'deals.compare',
-    'deals.findMany',
-    'amazon.basketAdd',
-    'amazon.order',
-  ],
-  listens: ['deals.huntDone', 'amazon.ordered'],
+  // The shopping list (#983) reads its prices from Deals and asks Deals to look up the rest; a
+  // Deals look-up that ends makes the list read its prices again. Nothing of Amazon's since
+  // ADR-0091: no basket, no order ticks a line.
+  uses: ['hue.apply', 'hue.rooms', 'deals.compare', 'deals.findMany'],
+  listens: ['deals.huntDone'],
   // Its face in the desktop scene (#388): `card` is the widget's own card (ADR-0032), the four
   // numbers drawn by ui/index.tsx's `cards.card`, and comes first of the views it declares;
   // `line` is its own line on the console's rail (#1042), so a list with open tasks never reads
@@ -271,7 +263,6 @@ export const manifest = defineManifest({
       'todo.forget': 'ask',
       'todo.shopRemove': 'ask',
       'todo.shopLookUp': 'ask',
-      'todo.shopToAmazon': 'ask',
     },
     learns: { memory: true, outcomes: ['todo.timeUpCue', 'todo.quietRoom'] },
   }),

@@ -1,6 +1,6 @@
 # 0079. A cart is filled with nobody at the PC: the act runs unseen, core may start the browser, and the fill outlasts the turn
 
-- Status: Accepted (2026-11-27, in the pull request that builds it)
+- Status: Superseded by [0091](0091-amazon-is-decommissioned.md) (Amazon decommissioned, 2026-12-07); before that: Accepted (2026-11-27, in the pull request that builds it)
 - Date: 2026-11-27
 - Deciders: Benny (owner: "i just want it to put it in automatically i want it run my comptuer when im not home … then i just look at my phoen and its all in my cart is the end goal", on the O43 milestone); drafted by Claude (#1332, #1334, #1335, #1336)
 - Amends: [0054](0054-the-browser-link-may-act-and-the-owner-presses-buy.md) points 1, 3, 6, 10 and 11, and [0053](0053-a-portals-set-up-drives-the-browser-link.md) points 1, 3 and 4. Everything else in both stands: the never lists, the owner's switch, the pace of a page, and that only the owner's Buy now places an order.

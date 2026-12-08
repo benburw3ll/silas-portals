@@ -10,10 +10,6 @@ import { formatMoney, unitPrice, winnerOf } from './money.ts'
 import { NEW_HERE_HINT } from './stack.ts'
 import { timingText } from './timing.ts'
 
-/** Said in the checked line when the owner's own Amazon page could not be read (#1163). */
-export const AMAZON_UNREAD =
-  "your Amazon price wasn't read (the Amazon portal is off, signed out or has no browser linked)"
-
 /** The longest "why" a message carries: whole sentences, or one cut short. */
 const MAX_WHY = 240
 
@@ -142,7 +138,7 @@ function compareLine(w: Offer, baseline: AnswerFacts['baseline']): AnswerLine | 
 
 /**
  * What the hunt checked: the winner's price on its own page (only when it was), the coupons, the
- * finds it left out as too good to be true (#1431), the owner's Amazon page.
+ * finds it left out as too good to be true (#1431).
  */
 function checkedLine(
   h: AnswerFacts,
@@ -157,16 +153,10 @@ function checkedLine(
     out > 0
       ? `${String(out)} ${out === 1 ? 'find' : 'finds'} left out (far below the rest, not confirmed)`
       : null,
-    h.checks.amazon === 'read' ? 'your Amazon price read' : null,
-    h.checks.amazon === 'unread' ? AMAZON_UNREAD : null,
   ].filter((p) => p !== null)
   if (parts.length === 0) return null
   const text = parts.join(', ')
-  return {
-    kind: 'checked',
-    text: `${text.charAt(0).toUpperCase()}${text.slice(1)}`,
-    tone: h.checks.amazon === 'unread' ? 'warn' : 'plain',
-  }
+  return { kind: 'checked', text: `${text.charAt(0).toUpperCase()}${text.slice(1)}`, tone: 'plain' }
 }
 
 /** A text's sentences, its spaces made one. */

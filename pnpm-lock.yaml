@@ -221,9 +221,6 @@ catalogs:
     lefthook:
       specifier: 2.2.2
       version: 2.2.2
-    parse5:
-      specifier: 8.0.1
-      version: 8.0.1
     prettier:
       specifier: 3.9.10
       version: 3.9.10
@@ -353,27 +350,6 @@ importers:
       drizzle-kit:
         specifier: 'catalog:'
         version: 1.0.0-rc.5(drizzle-orm@1.0.0-rc.5(@opentelemetry/api@1.10.0)(zod@4.6.7))
-      typescript:
-        specifier: 'catalog:'
-        version: 6.0.3
-      vitest:
-        specifier: 'catalog:'
-        version: 5.0.5(@opentelemetry/api@1.10.0)(@types/node@26.6.6)(jsdom@30.1.3(@noble/hashes@1.8.0))(vite@8.3.5(@types/node@26.6.6))
-
-  apps/extension:
-    devDependencies:
-      '@playwright/test':
-        specifier: 'catalog:'
-        version: 1.64.1
-      '@silas/tsconfig':
-        specifier: workspace:*
-        version: link:../../packages/tsconfig
-      '@types/node':
-        specifier: 'catalog:'
-        version: 26.6.6
-      jsdom:
-        specifier: 'catalog:'
-        version: 30.1.3(@noble/hashes@1.8.0)
       typescript:
         specifier: 'catalog:'
         version: 6.0.3
@@ -526,61 +502,6 @@ importers:
       vite:
         specifier: 'catalog:'
         version: 8.3.5(@types/node@26.6.6)
-
-  plugins/amazon:
-    dependencies:
-      '@silas/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
-      '@silas/ui':
-        specifier: workspace:*
-        version: link:../../packages/ui
-      drizzle-orm:
-        specifier: 'catalog:'
-        version: 1.0.0-rc.5(@opentelemetry/api@1.10.0)(zod@4.6.7)
-      parse5:
-        specifier: 'catalog:'
-        version: 8.0.1
-      react:
-        specifier: 'catalog:'
-        version: 19.3.1
-      zod:
-        specifier: 'catalog:'
-        version: 4.6.7
-    devDependencies:
-      '@silas/tsconfig':
-        specifier: workspace:*
-        version: link:../../packages/tsconfig
-      '@tanstack/react-query':
-        specifier: 'catalog:'
-        version: 5.105.0(@types/react@19.3.0)(react@19.3.1)
-      '@testing-library/dom':
-        specifier: 'catalog:'
-        version: 10.4.2
-      '@testing-library/react':
-        specifier: 'catalog:'
-        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@types/node':
-        specifier: 'catalog:'
-        version: 26.6.6
-      '@types/react':
-        specifier: 'catalog:'
-        version: 19.3.0
-      drizzle-kit:
-        specifier: 'catalog:'
-        version: 1.0.0-rc.5(drizzle-orm@1.0.0-rc.5(@opentelemetry/api@1.10.0)(zod@4.6.7))
-      jsdom:
-        specifier: 'catalog:'
-        version: 30.1.3(@noble/hashes@1.8.0)
-      react-dom:
-        specifier: 'catalog:'
-        version: 19.3.1(react@19.3.1)
-      typescript:
-        specifier: 'catalog:'
-        version: 6.0.3
-      vitest:
-        specifier: 'catalog:'
-        version: 5.0.5(@opentelemetry/api@1.10.0)(@types/node@26.6.6)(jsdom@30.1.3(@noble/hashes@1.8.0))(vite@8.3.5(@types/node@26.6.6))
 
   plugins/deals:
     dependencies:

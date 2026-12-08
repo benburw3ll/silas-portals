@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { hasScope } from '../src/auth/scopes.ts'
+import { hasScope, RETIRED_SCOPES } from '../src/auth/scopes.ts'
 import { TokenRegistry, TOKEN_PREFIX } from '../src/auth/tokens.ts'
 import { listenedTopics, topicScope } from '../src/http/routes/events.ts'
 import { Scrubber } from '../src/secrets/scrubber.ts'
@@ -46,6 +46,33 @@ describe('a commands token (#504)', () => {
       expect(res.status, name).toBe(403)
     }
     expect((await t.call('GET', '/v1/layout', { token: bar })).status).toBe(403)
+  })
+})
+
+describe('a token of a retired scope (ADR-0091)', () => {
+  it('reaches no route, the token-only ones and the events stream included', async () => {
+    const all = await testApp({ automations: true, nudges: true })
+    const made = await all.tokens.create('browser-link', ['browser'])
+    expect(RETIRED_SCOPES).toContain('browser')
+    const routes = all.app.routes.filter(
+      (r) => r.method !== 'ALL' && r.path.startsWith('/v1/') && r.path !== '/v1/health',
+    )
+    expect(routes.length).toBeGreaterThan(50)
+    for (const { method, path } of routes) {
+      const res = await all.call(method, path.replace(/:(\w+)/g, 'zorbulon'), {
+        token: made.token,
+        ...(method === 'GET' || method === 'DELETE' ? {} : { body: {} }),
+      })
+      expect(res.status, `${method} ${path}`).toBe(403)
+    }
+    for (const path of ['/v1/events', '/v1/auth/whoami', '/v1/browser/socket']) {
+      expect((await all.call('GET', path, { token: made.token })).status, path).toBe(403)
+    }
+    // The owner still sees it and revokes it.
+    const listed = await all.call('GET', '/v1/auth/tokens', { token: all.admin })
+    expect(JSON.stringify(await listed.json())).toContain(made.id)
+    const gone = await all.call('DELETE', `/v1/auth/tokens/${made.id}`, { token: all.admin })
+    expect(gone.status).toBe(204)
   })
 })
 

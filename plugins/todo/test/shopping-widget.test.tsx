@@ -137,10 +137,10 @@ const PRICES: ShopPrices = {
       name: 'oat milk',
       quantity: 2,
       cheapest: {
-        store: 'Amazon',
+        store: 'Store B',
         landed: usd(279),
-        url: 'https://example.test/amazon',
-        source: 'amazon',
+        url: 'https://example.test/store-b',
+        source: 'hunt',
         seenAt: '2026-03-01T10:00:00.000Z',
       },
       fresh: true,
@@ -165,7 +165,7 @@ const PRICES: ShopPrices = {
   ],
   stores: [
     { store: 'Store A', count: 1, totals: [usd(199)] },
-    { store: 'Amazon', count: 1, totals: [usd(558)] },
+    { store: 'Store B', count: 1, totals: [usd(558)] },
   ],
   lookUpsLeft: 1,
 }
@@ -179,9 +179,9 @@ describe("the Shopping section's prices", () => {
     await screen.findByText('Where to buy')
     const price = (id: string) =>
       container.querySelector(`[data-shop="${id}"] [data-price]`)?.textContent
-    expect(price('l1')).toMatch(/^Amazon .*5\.58 · seen yesterday$/)
+    expect(price('l1')).toMatch(/^Store B .*5\.58 · seen yesterday$/)
     expect(container.querySelector('[data-shop="l1"] a')?.getAttribute('href')).toBe(
-      'https://example.test/amazon',
+      'https://example.test/store-b',
     )
     expect(price('l2')).toMatch(/^Store A .*1\.99 · seen 10 days ago$/)
     expect(price('l3')).toBe('No price yet')
@@ -189,10 +189,11 @@ describe("the Shopping section's prices", () => {
     const stores = [...container.querySelectorAll('[data-store]')].map((s) => s.textContent)
     expect(stores).toHaveLength(2)
     expect(stores[0]).toMatch(/^Store A1 thing.*1\.99$/)
-    expect(stores[1]).toMatch(/^Amazon1 thing.*5\.58$/)
+    expect(stores[1]).toMatch(/^Store B1 thing.*5\.58$/)
     // bread (not fresh) and jam need a look-up; rice is being looked up. One fits today.
     expect(screen.getByRole('button', { name: 'Look up 1 · 1 wait for tomorrow' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Add 1 to the Amazon basket' })).toBeTruthy()
+    // No basket button: Amazon is no source (ADR-0091).
+    expect(screen.queryByRole('button', { name: /basket/i })).toBeNull()
   })
 
   it('says to turn on Deals when its prices are not available, and the list still works', async () => {

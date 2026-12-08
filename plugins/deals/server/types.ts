@@ -72,7 +72,7 @@ export interface OfferDraft {
   confidence: number
   /**
    * New, open box, refurbished or used (#1431), as the structuring call or the find's own page
-   * said; out for new, as the owner's signed-in Amazon drafts and old stored drafts are.
+   * said; out for new, as old stored drafts are.
    */
   condition?: Condition
   /** When the store's own page confirmed the price, size and stock (#1167); else null or out. */
@@ -84,8 +84,6 @@ export interface OfferDraft {
   /** What it costs once money comes back later, and on the next order (#1187); null or out. */
   after?: Money | null
   repeat?: Money | null
-  /** The owner's own signed-in Amazon price, read from its page (#1163); out for false. */
-  signedIn?: boolean
 }
 
 /** What hunt.ts answers. */
@@ -142,11 +140,10 @@ export interface PurchaseInput {
   size?: string | null
   store?: string | null
   url?: string | null
-  asin?: string | null
   price?: Money | null
   quantity?: number
   boughtAt?: string
-  source: 'manual' | 'chat' | 'receipt' | 'photo' | 'amazon' | 'list'
+  source: 'manual' | 'chat' | 'receipt' | 'photo' | 'list'
   ref?: string | null
   receiptId?: string | null
   /** The coupon or code the owner used, in their words (#1169). */

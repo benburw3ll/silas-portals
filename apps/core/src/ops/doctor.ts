@@ -16,21 +16,13 @@ import { AI_KEY_SECRETS } from '../ai/client.ts'
 import { GROQ_KEY_SECRETS, VoiceStore } from '../ai/transcribe.ts'
 import { SqliteLedger } from '../ai/ledger.ts'
 import type { AiService } from '../ai/service.ts'
-import { BROWSER } from '../auth/scopes.ts'
-import { readSeen } from '../plugins/browser-seen.ts'
-import {
-  extensionOlder,
-  extensionVersion,
-  PAUSED_IN_EXTENSION,
-  STAGED_EXTENSION,
-} from './browser-link.ts'
 import { dbStats, judgeDbStats, type DbStatsOptions } from './db-stats.ts'
 import { isRealHome, type Config } from '../config.ts'
 import { probeCore, type CoreProbe } from '../core-file.ts'
 import { parseBackupName, plainCopies, planPrune, RETENTION } from '../db/backup.ts'
 import { hasTable, openDatabase, type Db } from '../db/client.ts'
 import { EventBus } from '../events/bus.ts'
-import { secrets as secretsTable, tokens as tokenRows } from '../db/schema/core.ts'
+import { secrets as secretsTable } from '../db/schema/core.ts'
 import { planMigrations } from '../db/migrate.ts'
 import { CORE_MIGRATIONS } from '../db/sources.ts'
 import type { Logger } from '../log.ts'
@@ -80,8 +72,6 @@ export interface DoctorOptions {
   runCommand?: RunCommand
   /** Defaults to this process's platform; the probe runs only on Windows. */
   platform?: NodeJS.Platform
-  /** The extension this build ships (its folder), or null for none; the build's own by default. */
-  stagedExtension?: string | null
   /** Answers `PRAGMA quick_check` for the "Database size" check; tests stub a problem. */
   quickCheck?: DbStatsOptions['quickCheck']
 }
@@ -458,10 +448,7 @@ export async function doctor(config: Config, opts: DoctorOptions = {}): Promise<
   else add('Disk encryption', 'warn', 'BitLocker off: see docs/backups.md (Disk encryption)')
 
   try {
-    const shipped = await extensionVersion(
-      opts.stagedExtension === undefined ? STAGED_EXTENSION : opts.stagedExtension,
-    )
-    const secrets = await checkKeyAndData(config, db, add, log, probe, opts.telegramClient, shipped)
+    const secrets = await checkKeyAndData(config, db, add, log, probe, opts.telegramClient)
     if (db !== null && secrets !== null && registry !== null) {
       await checkPortals(config, db, secrets, portals, add, log)
     }
@@ -711,7 +698,6 @@ async function checkKeyAndData(
   log: Logger,
   probe: CoreProbe,
   telegramClient: TelegramClient | undefined,
-  shipped: string | null,
 ): Promise<SecretStore | null> {
   const paths = resolvePaths(config.home)
   const provider =
@@ -794,7 +780,6 @@ async function checkKeyAndData(
   }
 
   await checkTelegram(config, db, secrets, add, probe, telegramClient)
-  await checkBrowserLink(db, add, probe, shipped)
 
   const profile = await ProfileStore.open(db, log)
   if (profile.updatedAt === null) {
@@ -827,56 +812,6 @@ async function checkKeyAndData(
     add('AI spend', 'fail', message(err))
   }
   return secrets
-}
-
-/**
- * The browser link (ADR-0051, #1015): not linked, or linked and when the running core last heard
- * from the extension, or that the browser is away. A fact, never a fault: reading needs the
- * browser open, and a closed one is the owner's choice. A paused extension (#1031) or one older
- * than the build's warns, since nothing (or nothing drawn) is read until the owner acts there.
- */
-async function checkBrowserLink(
-  db: Db,
-  add: Add,
-  probe: CoreProbe,
-  shipped: string | null,
-): Promise<void> {
-  const rows = await db.orm.select({ scopes: tokenRows.scopes }).from(tokenRows)
-  if (!rows.some((r) => r.scopes.includes(BROWSER))) {
-    add('Browser link', 'ok', 'not linked (cli browser link links one)')
-    return
-  }
-  const live = (probe?.health as { browser?: { connected?: unknown; lastSeenAt?: unknown } } | null)
-    ?.browser
-  const seen = typeof live?.lastSeenAt === 'string' ? live.lastSeenAt : null
-  let detail: string
-  if (live === undefined) detail = 'linked'
-  else if (live.connected === true) detail = `linked, seen ${seen ?? 'just now'}`
-  else detail = `linked and away${seen === null ? '' : `, last seen ${seen}`}`
-  // What the extension last said (ADR-0052): paused (#1031), the drawn sites, and whether it
-  // needs a Reload.
-  const said = { seen: await readSeen(db), shippedVersion: shipped }
-  if (said.seen !== null) {
-    if (said.seen.paused) detail += `; ${PAUSED_IN_EXTENSION}`
-    detail +=
-      said.seen.drawn.length === 0
-        ? '; reads drawn pages on no site'
-        : `; reads drawn pages on ${said.seen.drawn.join(', ')}`
-    // The third switch (ADR-0054), named only where it is on.
-    if ((said.seen.acting ?? []).length > 0) {
-      detail += `; clicks and types on ${(said.seen.acting ?? []).join(', ')}`
-    }
-  }
-  if (extensionOlder(said)) {
-    add(
-      'Browser link',
-      'warn',
-      `${detail}; the extension in the browser is ${said.seen?.version ?? ''}, older than this build's ${String(shipped)}: press Reload on the browser's extensions page`,
-    )
-  } else if (said.seen?.paused === true) {
-    // The owner's switch, never a fault; a warning, because nothing is read until they resume.
-    add('Browser link', 'warn', detail)
-  } else add('Browser link', 'ok', detail)
 }
 
 async function checkTelegram(

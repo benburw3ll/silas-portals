@@ -1,8 +1,8 @@
 // A list of things, priced (#982): deals.compare answers what the portal already knows each thing
-// costs where (no AI, no web): the last hunt's find, what the owner last paid, and the last Amazon
-// price, read through core with schemas of our own. deals.findMany queues quick hunts for the rest,
-// only as many as today's budget holds. A todo.itemBought event notes a purchase. Logs carry ids
-// and counts only.
+// costs where (no AI, no web): the last hunt's find, and what the owner last paid. Amazon's own
+// prices went with Amazon (ADR-0091); an Amazon listing a hunt found is a store like any other.
+// deals.findMany queues quick hunts for the rest, only as many as today's budget holds. A
+// todo.itemBought event notes a purchase. Logs carry ids and counts only.
 import type { ListenerEvent, PluginContext } from '@silas/sdk'
 import { desc, eq, inArray } from 'drizzle-orm'
 import { z } from 'zod'
@@ -20,7 +20,7 @@ import {
 import { budgetOf } from './budget.ts'
 import { unitPrice } from './money.ts'
 import { hunts } from './schema.ts'
-import { findItem, getItem, itemKey, knownRefs, notePurchase } from './staples.ts'
+import { findItem, getItem, itemKey, knownRefs, lastPaid, notePurchase } from './staples.ts'
 import { emitUpdated, getHunt, lastCurrency, queuedCount, queueHunt } from './store.ts'
 
 const DAY_MS = 86_400_000
@@ -29,36 +29,13 @@ const HUNTS_READ = 500
 /** Statuses of a hunt still under way. */
 const OPEN: HuntStatus[] = ['queued', 'running', 'waiting']
 
-/** One product as amazon.usual answers it: our own reading, never the Amazon contract. */
-const Usual = z.object({
-  name: z.string().min(1),
-  lastAt: z.iso.datetime({ offset: true }),
-  lastPrice: z.object({ minor: z.int().min(0), currency: z.string().length(3) }).nullable(),
-  url: z.url().nullable().catch(null),
-  priceNow: z
-    .object({
-      minor: z.int().min(0),
-      currency: z.string().length(3),
-      seenAt: z.iso.datetime({ offset: true }),
-    })
-    .nullable()
-    .catch(null),
-})
-const UsualAnswer = z.object({ products: z.array(z.unknown()) })
-
-const words = (name: string): string[] =>
-  itemKey(name)
-    .split(' ')
-    .filter((w) => w !== '')
-
 /** An offer the hunt is sure enough of to price a list with. */
 const trusted = (o: Offer): boolean => o.quality !== 'unsure' || o.confidence >= 70
 
-/** What the price lookups share across one list: the hunts read once, and whether Amazon answers. */
+/** What the price lookups share across one list: the hunts, read once. */
 interface Lookup {
   done: { id: string; itemId: string | null; key: string }[]
   open: { id: string; itemId: string | null; key: string; status: HuntStatus }[]
-  amazon: boolean
 }
 
 async function lookupOf(ctx: PluginContext): Promise<Lookup> {
@@ -83,7 +60,6 @@ async function lookupOf(ctx: PluginContext): Promise<Lookup> {
       key: itemKey(h.query),
       status: h.status as HuntStatus,
     })),
-    amazon: true,
   }
 }
 
@@ -112,51 +88,23 @@ async function huntPrice(
 }
 
 /**
- * Amazon's price, when the product's name has every word of the list's name: today's from the
- * owner's Buy Again page when it was seen in the last FRESH_DAYS (source amazon-now), else the
- * last price paid there (source amazon).
+ * What the owner last paid for the item and where: its newest priced purchase Deals reads, never
+ * one from Amazon's orders. Null without a store to name.
  */
-async function amazonPrice(
-  name: string,
-  look: Lookup,
+async function paidPrice(
+  item: { id: string; store: string | null; size: string | null; url: string | null },
   ctx: PluginContext,
 ): Promise<ListPrice | null> {
-  if (!look.amazon) return null
-  let out: unknown
-  try {
-    out = await ctx.call('amazon.usual', { query: name.slice(0, 200), limit: 1 })
-  } catch (err) {
-    // The Amazon portal is off, refuses or isn't there: this source is skipped for the list.
-    const code = err instanceof Error && 'code' in err ? String(err.code) : 'refused'
-    ctx.log.debug({ code }, 'amazon prices skipped')
-    look.amazon = false
-    return null
-  }
-  const answer = UsualAnswer.safeParse(out)
-  const product = answer.success ? Usual.safeParse(answer.data.products[0]) : null
-  if (product?.success !== true) return null
-  const has = new Set(words(product.data.name))
-  if (!words(name).every((w) => has.has(w))) return null
-  const now = product.data.priceNow
-  const fresh = now !== null && ctx.now().getTime() - Date.parse(now.seenAt) <= FRESH_DAYS * DAY_MS
-  if (fresh) {
-    return {
-      store: 'Amazon',
-      landed: { minor: now.minor, currency: now.currency },
-      unitPrice: null,
-      url: product.data.url,
-      source: 'amazon-now',
-      seenAt: new Date(now.seenAt).toISOString(),
-    }
-  }
-  if (product.data.lastPrice === null) return null
+  const paid = await lastPaid(item.id, ctx)
+  const store = paid?.store ?? item.store
+  if (paid === null || store === null) return null
   return {
-    store: 'Amazon',
-    landed: product.data.lastPrice,
-    unitPrice: null,
-    url: product.data.url,
-    source: 'amazon',
-    seenAt: new Date(product.data.lastAt).toISOString(),
+    store,
+    landed: paid.price,
+    unitPrice: unitPrice(paid.price, paid.size ?? item.size),
+    url: item.url,
+    source: 'purchase',
+    seenAt: paid.at,
   }
 }
 
@@ -198,18 +146,8 @@ export async function priceList(
     const prices: ListPrice[] = []
     const hunted = await huntPrice(key, itemId, look, ctx)
     if (hunted !== null) prices.push(hunted)
-    if (item?.lastPrice != null && item.store !== null && item.lastBoughtAt !== null) {
-      prices.push({
-        store: item.store,
-        landed: item.lastPrice,
-        unitPrice: unitPrice(item.lastPrice, item.size),
-        url: item.url,
-        source: 'purchase',
-        seenAt: item.lastBoughtAt,
-      })
-    }
-    const amazon = await amazonPrice(name, look, ctx)
-    if (amazon !== null) prices.push(amazon)
+    const paid = item === null ? null : await paidPrice(item, ctx)
+    if (paid !== null) prices.push(paid)
     const open = look.open.find((h) => (itemId !== null && h.itemId === itemId) || h.key === key)
     gathered.push({
       name,

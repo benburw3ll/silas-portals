@@ -21,8 +21,9 @@
 //   .prev.old     an older .prev, set aside until the swap has worked
 //   .rolled-back  a build (or core\) that was taken out again; deleted when it can be
 //   .leftover-<n> a working folder that couldn't be removed because a file in it is still in use
-//                 (an older build's helper, such as the browser link's host, keeps its keyring
-//                 module loaded). It is set aside under this name so the step after can use the
+//                 (an older build's helper keeps its keyring module loaded: the browser link's
+//                 host, from a build before ADR-0091 retired the link, which the browser started
+//                 and which runs until the browser closes). It is set aside under this name so the step after can use the
 //                 working folder's name, and a later run removes it once nothing holds its files
 //   .lock         one run at a time
 // Working folders are removed file by file, never with a recursive rm: on Windows, with retries,
@@ -165,8 +166,8 @@ export interface InstallSystem {
   unlink(file: string): Promise<void>
   /**
    * The programs of an older build that may still hold files in the install's set-aside folders
-   * (#1124): the browser link's host, which the browser starts and no quit or restart ends,
-   * started before the installed build. Windows still names a renamed folder's program by its old
+   * (#1124): the browser link's host of a build from before ADR-0091 retired the link, which the
+   * browser started and no quit or restart ends, started before the installed build. Windows still names a renamed folder's program by its old
    * path, so it is found by its command line. Ids and names only; none when it can't tell.
    */
   holders?(install: string): Promise<readonly Holder[]>

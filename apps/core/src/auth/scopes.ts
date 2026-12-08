@@ -24,18 +24,17 @@ export const SCENE = 'scene'
 export const COMMANDS = 'commands'
 
 /**
- * The browser link's (ADR-0051, #1015): the native messaging host's token, made when the owner
- * links a browser, which can only take core's page asks and answer them (/v1/browser/socket) and
- * nothing else: no action, event, setting or admin route. Exact only, so admin can't stand in for
- * it either. No colon, so no wildcard grants it.
+ * Scopes no token may use any more. `browser` was the browser link's (ADR-0051), retired with it
+ * (ADR-0091): a home linked before keeps that token's row until the owner revokes it, and
+ * requireToken refuses it on every route, the token-only ones and the events stream included.
  */
-export const BROWSER = 'browser'
+export const RETIRED_SCOPES: readonly string[] = Object.freeze(['browser'])
 
 /**
  * Scopes the screens listener (ADR-0019, not built yet) must refuse: they belong to programs on
  * the hub machine itself, never to a paired screen.
  */
-export const HUB_ONLY_SCOPES: readonly string[] = Object.freeze([ADMIN, BROWSER])
+export const HUB_ONLY_SCOPES: readonly string[] = Object.freeze([ADMIN])
 
 export const Scope = z
   .string()

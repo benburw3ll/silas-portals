@@ -52,15 +52,15 @@ describe('what the owner pays, for a hunt', () => {
           store,
           price: usd(minor),
           boughtAt: new Date(NOW.getTime() - daysAgo * DAY).toISOString(),
-          source: 'amazon',
+          source: 'receipt',
         },
         fake.ctx,
       )
     // Saved before sizes were read off titles: no size yet.
-    await bought('Example Kibble Adult Dog Food, Chicken, 5 lb Bag', 'Amazon', 2500, 40)
+    await bought('Example Kibble Adult Dog Food, Chicken, 5 lb Bag', 'Store A', 2500, 40)
     const kibble = await bought(
       'Example Kibble Adult Dog Food, Chicken, 5 lb Bag',
-      'Amazon',
+      'Store A',
       2500,
       20,
     )
@@ -83,7 +83,7 @@ describe('what the owner pays, for a hunt', () => {
 
     const ours = await hunt('Example Kibble 15 lb')
     expect(ours.itemId).toBe(kibble.id)
-    expect(ours.baseline).toEqual({ price: usd(2500), store: 'Amazon', size: '5 lb' })
+    expect(ours.baseline).toEqual({ price: usd(2500), store: 'Store A', size: '5 lb' })
     // Another brand's words find its own item, and a brand the owner never bought finds none.
     expect((await hunt('Zorbo Kibble 15 lb')).itemId).toBe(other.id)
     expect(await hunt('Nubbin Kibble Adult Dog Food 15 lb')).toMatchObject({

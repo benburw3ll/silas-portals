@@ -1,1 +1,0 @@
-ALTER TABLE `amazon_lines` ADD `alm_brand` text;

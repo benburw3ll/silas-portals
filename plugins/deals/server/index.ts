@@ -11,7 +11,6 @@ import {
   type PluginDef,
 } from '@silas/sdk'
 import {
-  basket,
   bought,
   cancel,
   cheaperFound,
@@ -36,10 +35,7 @@ import {
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { cheaper, found } from './alerts.ts'
-import { amazonDrop, notePriceMoved } from './amazon-now.ts'
-import { syncAmazon } from './amazon.ts'
 import { budgetOf, fits, huntCeilingUsd } from './budget.ts'
-import { addToBasket } from './cart.ts'
 import { dealsGlance } from './glance.ts'
 import { runHunt } from './hunt.ts'
 import { commands } from './intake.ts'
@@ -363,12 +359,6 @@ export function dealsPlugin(deps: DealsDeps = {}): PluginDef {
         // Held writes in words (#1117), and what changed after the owner's Run.
         { describe: describeShopping, told: ({ note }) => (note === '' ? null : note) },
       ),
-      // The body's one button for an Amazon find (#1170): the owner's press, never Silas's.
-      implement(basket, async ({ huntId }, ctx) => {
-        const hunt = await getHunt(huntId, ctx)
-        if (hunt === null) throw new ActionError('not_found', 'There is no such hunt.', 404)
-        return await addToBasket(hunt, ctx)
-      }),
       implement(readReceipt, async ({ data, mediaType }, ctx) => {
         const bytes = new Uint8Array(Buffer.from(data, 'base64'))
         const read = await readAndNote({ mediaType, data: bytes }, ctx)
@@ -376,25 +366,8 @@ export function dealsPlugin(deps: DealsDeps = {}): PluginDef {
         return { ...read, items: await withBest(read.items, ctx) }
       }),
     ],
-    alerts: [found, cheaper, amazonDrop],
+    alerts: [found, cheaper],
     listeners: [
-      defineListener({
-        topic: 'amazon.imported',
-        description:
-          'Notes the new Amazon order lines as purchases after each Amazon import, and takes back the ones cancelled since.',
-        run: async (_event, ctx) => {
-          const { added, removed } = await syncAmazon(ctx)
-          if (added + removed > 0) await emitUpdated(ctx)
-        },
-      }),
-      defineListener({
-        topic: 'amazon.priceMoved',
-        description:
-          "Notes Amazon's price now on the item with that product, when the Amazon portal says it moved. Queues no hunt.",
-        run: async (event, ctx) => {
-          await notePriceMoved(event, ctx)
-        },
-      }),
       defineListener({
         topic: 'todo.itemBought',
         description:

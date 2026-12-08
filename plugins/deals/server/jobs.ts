@@ -11,22 +11,11 @@ import {
   foundMessage,
   waitingMessage,
 } from './alerts.ts'
-import { tellAmazonDrops } from './amazon-now.ts'
 import { answerLines } from './answer.ts'
-import { readSignedInOnce } from './amazon-product.ts'
-import { syncAmazon } from './amazon.ts'
 import { actOf, cartMath } from './cart.ts'
 import { bestOffer, rankOffers, winnerOf } from './money.ts'
 import { shoppingFacts } from './shopping.ts'
-import {
-  asinOfItem,
-  backfillSizes,
-  boughtAt,
-  dueForHunt,
-  markHunted,
-  ownFinds,
-  relearn,
-} from './staples.ts'
+import { backfillSizes, boughtAt, dueForHunt, markHunted, ownFinds, relearn } from './staples.ts'
 import { timingFor } from './timing.ts'
 import {
   avoidLists,
@@ -170,9 +159,6 @@ export async function runNextHunt(deps: HuntDeps, ctx: PluginContext): Promise<s
       // How often they buy it, so the stored answer has the yearly saving (#1162).
       cadenceOf(row.itemId, ctx),
     ])
-    // The owner's own Amazon page first (#1163), before the web's angles: once, so a retry takes
-    // what the first try's read answered.
-    const signedIn = await readSignedInOnce(row, shopping, ctx)
     const outcome = await deps.runHunt(
       {
         id: row.id,
@@ -188,29 +174,15 @@ export async function runNextHunt(deps: HuntDeps, ctx: PluginContext): Promise<s
       ctx,
     )
     const seenAt = ctx.now().toISOString()
-    const offers = rankOffers(
-      row.id,
-      baseline,
-      [...signedIn.drafts, ...outcome.offers],
-      seenAt,
-      randomUUIDv7,
-      everyDays,
-    )
+    const offers = rankOffers(row.id, baseline, outcome.offers, seenAt, randomUUIDv7, everyDays)
     // The cart math and the one button (#1170), worked out now: what is due depends on the day.
     const winner = winnerOf(offers, baseline)
-    const [bought, itemAsin] = await Promise.all([
-      winner?.shortOfFree == null ? [] : boughtAt(winner.store, ctx),
-      row.itemId === null ? null : asinOfItem(row.itemId, ctx),
-    ])
+    const bought = winner?.shortOfFree == null ? [] : await boughtAt(winner.store, ctx)
     const facts = {
       summary: outcome.summary,
       offers,
       baseline,
-      checks: {
-        ...outcome.checks,
-        leftOut: outcome.checks.leftOut ?? 0,
-        amazon: signedIn.amazon,
-      },
+      checks: { ...outcome.checks, leftOut: outcome.checks.leftOut ?? 0 },
       // Worked out now, since it depends on the day (#1168).
       timing: await timingFor(row, offers, ctx),
       cart: winner === null ? null : cartMath(winner, bought, ctx.now(), row.itemId),
@@ -221,7 +193,7 @@ export async function runNextHunt(deps: HuntDeps, ctx: PluginContext): Promise<s
         ...facts,
         searches: outcome.searches,
         costUsd: outcome.costUsd,
-        act: actOf(winner, itemAsin),
+        act: actOf(winner),
         // The answer, line by line, from the numbers (#1171), its times in the owner's zone.
         answer: answerLines(facts, clockIn(ctx.owner().timeZone)),
       },
@@ -260,24 +232,6 @@ export function queryOf(item: Item): string {
   return `${brand}${name}${size}`.slice(0, 300)
 }
 
-/**
- * What a watched item's next hunt measures "cheaper" against: what the owner paid, or Amazon's
- * price now when it rose above that (#1020), so the hunt beats what it costs today.
- */
-export function baselineNow(item: Item): { price: Item['lastPrice']; store: string | null } {
-  const now = item.amazonNow
-  const paid = item.lastPrice
-  if (
-    now !== null &&
-    paid !== null &&
-    now.price.currency === paid.currency &&
-    now.price.minor > paid.minor
-  ) {
-    return { price: now.price, store: 'Amazon' }
-  }
-  return { price: paid, store: item.store }
-}
-
 /** Queues a quick hunt for each watched item that is due; answers how many. */
 export async function sweep(ctx: PluginContext): Promise<number> {
   const { huntsPerDay } = await ctx.alerts.options(cheaper)
@@ -288,7 +242,8 @@ export async function sweep(ctx: PluginContext): Promise<number> {
     await queueHunt(
       {
         query: queryOf(item),
-        baseline: { ...baselineNow(item), size: item.size },
+        // What the owner paid is what the hunt must beat.
+        baseline: { price: item.lastPrice, store: item.store, size: item.size },
         depth: 'quick',
         generics: true,
         askedVia: 'sweep',
@@ -303,29 +258,24 @@ export async function sweep(ctx: PluginContext): Promise<number> {
 }
 
 /**
- * Learns how often the owner buys each item again, fills in sizes from names that give one, and
- * reads new Amazon orders.
+ * Learns how often the owner buys each item again from the purchases Deals reads (never Amazon's
+ * orders, since ADR-0091), and fills in sizes from names that give one.
  */
 export async function learn(ctx: PluginContext): Promise<number> {
   const changed = (await relearn(ctx)) + (await backfillSizes(ctx))
-  let synced = 0
-  try {
-    const { added, removed } = await syncAmazon(ctx)
-    synced = added + removed
-  } catch (err) {
-    if (!(err instanceof ActionError)) throw err
-    ctx.log.warn({ code: err.code }, 'Amazon orders could not be read')
-  }
-  if (changed + synced > 0) await emitUpdated(ctx)
-  return changed + synced
+  if (changed > 0) await emitUpdated(ctx)
+  return changed
 }
 
 export function huntJobs(deps: HuntDeps): JobDef[] {
+  // The first tick after a start learns every item again, so one whose store, price or count came
+  // from an Amazon order reads only the purchases Deals still reads (ADR-0091) before any hunt or
+  // look-up uses it, not at the next 03:30. A pass that finds nothing to change writes nothing.
+  let relearned = false
   return [
     defineJob({
       name: 'deals.runHunts',
-      description:
-        "Runs the next queued hunt when the AI budget has room for it, and sends the day's Amazon drops once.",
+      description: 'Runs the next queued hunt when the AI budget has room for it.',
       schedule: '* * * * *',
       catchUp: false,
       quiet: true,
@@ -334,9 +284,11 @@ export function huntJobs(deps: HuntDeps): JobDef[] {
       // slow is never taken for one left behind.
       timeoutMs: 14 * 60_000,
       run: async (ctx) => {
+        if (!relearned) {
+          relearned = true
+          if ((await relearn(ctx)) > 0) await emitUpdated(ctx)
+        }
         await runNextHunt(deps, ctx)
-        // The day's Amazon drops, in one message once they settled (#1020).
-        await tellAmazonDrops(ctx)
       },
     }),
     defineJob({
@@ -349,7 +301,7 @@ export function huntJobs(deps: HuntDeps): JobDef[] {
     }),
     defineJob({
       name: 'deals.learn',
-      description: 'Learns how often the owner buys each item, and reads new Amazon orders.',
+      description: 'Learns how often the owner buys each item, from the purchases it reads.',
       schedule: '30 3 * * *',
       catchUp: false,
       run: async (ctx) => {

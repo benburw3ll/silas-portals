@@ -338,7 +338,7 @@ export async function touchedPortals(input: SelectInput): Promise<Selection> {
   const fromWords = typed.length > 0 ? typed : quoted.length <= MAX_PORTALS ? quoted : []
   // A reply to a portal's own message keeps that portal, first, beside what the words name: "why
   // are my clothes fitting bad, I just buy XL" under the appearance check is Physique's, not
-  // only the Amazon its "buy" names.
+  // only the shop its "buy" may name.
   const from = portals.map((p) => p.id).filter((id) => input.quotedFrom?.includes(id) === true)
   const named = [...new Set([...from, ...fromWords])]
   // The chat's portals of the last ten minutes: its last turn's, and a portal's reply or alert.

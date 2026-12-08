@@ -555,12 +555,8 @@ export const ShopMoney = z.object({
 })
 export type ShopMoney = z.infer<typeof ShopMoney>
 
-/** Where a price comes from: a Deals hunt, what the owner last paid, the last Amazon price paid, or Amazon's price today. */
-export const SHOP_PRICE_SOURCES = ['hunt', 'purchase', 'amazon', 'amazon-now'] as const
-
-/** Whether a price is Amazon's: the last paid there, or today's (#1020). */
-export const isAmazonPrice = (source: string | undefined): boolean =>
-  source === 'amazon' || source === 'amazon-now'
+/** Where a price comes from: a Deals hunt, or what the owner last paid. Amazon is no source (ADR-0091). */
+export const SHOP_PRICE_SOURCES = ['hunt', 'purchase'] as const
 
 /** A line's cheapest price, read from the Deals portal at the time: To-do keeps no prices. */
 export const ShopPrice = z.object({
@@ -1346,7 +1342,7 @@ export const shopPrices = defineAction({
   name: 'todo.shopPrices',
   label: 'Price the shopping list',
   description:
-    "Where each thing on the owner's shopping list is cheapest and for how much, read from the Deals portal at the time (its hunts, the owner's receipts and Amazon), whether that price is fresh or being looked up, and the stores to buy at with their subtotals, cheapest first. Call it when the owner asks where their shopping list is cheapest or what it costs. available is false when the Deals portal is off. To look up the lines with no fresh price, call deals_findMany with their names; to fill the Amazon basket, call amazon_basketAdd with the names and quantities of the lines whose cheapest source is amazon.",
+    "Where each thing on the owner's shopping list is cheapest and for how much, read from the Deals portal at the time (its hunts and what the owner last paid), whether that price is fresh or being looked up, and the stores to buy at with their subtotals, cheapest first. Call it when the owner asks where their shopping list is cheapest or what it costs. available is false when the Deals portal is off. To look up the lines with no fresh price, call deals_findMany with their names.",
   outside: true,
   input: z.object({}),
   output: ShopPrices,
@@ -1365,28 +1361,6 @@ export const shopLookUp = defineAction({
   mutates: true,
   // The widget's and the bot's press only: core runs another portal's ask write only in a chain
   // the owner started there, so Silas calls deals.findMany itself, which asks first.
-  tool: false,
-  automatable: false,
-})
-
-export const shopToAmazon = defineAction({
-  name: 'todo.shopToAmazon',
-  label: 'Add to the Amazon basket',
-  description:
-    "Puts the shopping list's things that are cheapest on Amazon into the Amazon basket, with their quantities. Nothing is bought: the owner confirms in the Amazon cart, whose confirm alone makes the link. Returns what was added and what matched nothing.",
-  input: z.object({}),
-  output: z.object({
-    added: z.array(z.object({ name: z.string(), quantity: z.int().min(1) })),
-    unmatched: z.array(z.string()).describe('The things that matched nothing bought before.'),
-    cartUrl: z
-      .url()
-      .nullable()
-      .describe(
-        "Always null: the link comes only from the Amazon cart's confirm (amazon.basketConfirm).",
-      ),
-  }),
-  mutates: true,
-  // The widget's press only, as todo.shopLookUp: Silas calls amazon.basketAdd itself, which asks.
   tool: false,
   automatable: false,
 })
