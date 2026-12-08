@@ -49,6 +49,11 @@ interface GlanceBase {
   /** For tests; the current time otherwise. */
   now?: Date | undefined
   className?: string | undefined
+  /**
+   * The view's own line under an empty headline (its declared `empty`, #838); without one the
+   * empty slot says only its headline.
+   */
+  emptyLine?: string | null | undefined
 }
 
 export interface GlanceLineProps extends GlanceBase {
@@ -137,7 +142,7 @@ function StateCard({
   onOpenLive,
 }: {
   shape: GlanceShape
-  base: Pick<GlanceBase, 'state' | 'portalName' | 'now'>
+  base: Pick<GlanceBase, 'state' | 'portalName' | 'now' | 'emptyLine'>
   at?: Date | null
   onOpenLive?: Live
 }) {
@@ -145,7 +150,7 @@ function StateCard({
   const { headline, detail } =
     base.state === 'urgent'
       ? { headline: URGENT_HEADLINE, detail: null }
-      : stateWords(base.state, shape, base.portalName)
+      : stateWords(base.state, shape, base.portalName, base.emptyLine ?? null)
   return (
     <>
       <p className={styles.headline}>{headline}</p>

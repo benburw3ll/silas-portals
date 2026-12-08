@@ -45,11 +45,16 @@ const EMPTY_HEADLINE: Record<GlanceShape, string> = {
   rings: 'No scores yet',
 }
 
-/** A state that isn't `ready` or `urgent`: the slot's headline and detail line in plain words. */
+/**
+ * A state that isn't `ready` or `urgent`: the slot's headline and detail line in plain words. An
+ * empty view says its own next step (`emptyLine`, the view's declared `empty`, #838), or nothing
+ * under its headline: most portals fill themselves, so "add some" would send the owner nowhere.
+ */
 export function stateWords(
   state: Exclude<GlanceState, 'ready' | 'urgent'>,
   shape: GlanceShape,
   portal: string,
+  emptyLine: string | null = null,
 ): { headline: string; detail: string } {
   switch (state) {
     case 'offline':
@@ -61,7 +66,7 @@ export function stateWords(
     case 'failing':
       return { headline: `${portal} unavailable`, detail: `Open ${portal} for details` }
     case 'empty':
-      return { headline: EMPTY_HEADLINE[shape], detail: `Open ${portal} to add some` }
+      return { headline: EMPTY_HEADLINE[shape], detail: emptyLine ?? '' }
   }
 }
 

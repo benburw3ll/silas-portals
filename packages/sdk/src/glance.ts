@@ -69,6 +69,12 @@ export interface GlanceView {
   /** What the slot's picker calls it, such as "Latest still". */
   label: string
   shape: GlanceShape
+  /**
+   * The line under the view's headline while it has nothing to show (#838): the owner's next step
+   * there, such as "Log a weigh-in to start the trend", one line of up to MAX_GLANCE_TEXT_CHARS.
+   * Leave it out for a view whose data arrives by itself: the tile then says only its headline.
+   */
+  empty?: string
 }
 
 /** The manifest's `scene` field. */
@@ -240,6 +246,17 @@ export function sceneProblems(scene: unknown): string[] {
     if (label === '' || label.length > MAX_GLANCE_LABEL_CHARS) {
       problems.push(
         `"scene.glance" view "${id}" needs a label of 1 to ${String(MAX_GLANCE_LABEL_CHARS)} characters`,
+      )
+    }
+    if (
+      v.empty !== undefined &&
+      (typeof v.empty !== 'string' ||
+        v.empty.trim() === '' ||
+        v.empty.length > MAX_GLANCE_TEXT_CHARS ||
+        /[\r\n]/.test(v.empty))
+    ) {
+      problems.push(
+        `"scene.glance" view "${id}" has an empty line that isn't one line of 1 to ${String(MAX_GLANCE_TEXT_CHARS)} characters`,
       )
     }
   }

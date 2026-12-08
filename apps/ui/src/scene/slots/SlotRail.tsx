@@ -214,6 +214,7 @@ function Slot({
             portalName={shown.data.name}
             rect={rect}
             updatedAt={shown.data.updatedAt}
+            emptyLine={shown.data.empty}
             onOpenLive={() => {
               focus(shown.view.portal)
             }}

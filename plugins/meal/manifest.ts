@@ -15,7 +15,7 @@ export const manifest = defineManifest({
   scene: {
     glyph: 'dish',
     glance: [
-      { id: 'next', label: 'Next check', shape: 'due' },
+      { id: 'next', label: 'Next check', shape: 'due', empty: 'Add your plan in Meal' },
       { id: 'fails', label: 'Fail days', shape: 'card' },
     ],
   },

@@ -24,7 +24,12 @@ const PluginList = z.object({
     z.object({
       id: z.string(),
       name: z.string(),
-      scene: z.object({ glance: z.array(z.object({ id: z.string(), shape: Shape })) }).optional(),
+      scene: z
+        .object({
+          // A view's own empty line (#838); an older core sends none.
+          glance: z.array(z.object({ id: z.string(), shape: Shape, empty: z.string().optional() })),
+        })
+        .optional(),
     }),
   ),
 })
@@ -48,6 +53,8 @@ export type SlotData =
       payload: unknown
       updatedAt: Date | null
       src: string | null
+      /** The view's own line under its empty headline (#838); null when it declares none. */
+      empty: string | null
     }
 
 export interface SlotCore {
@@ -205,8 +212,8 @@ export function useSlotViews(
       return { kind: 'off', name }
     }
     if (entry === undefined) return { kind: 'loading', name }
-    const declared = plugin?.scene?.glance.find((g) => g.id === v.view)?.shape
-    const shape = declared ?? entry.answer?.shape ?? 'line'
+    const view = plugin?.scene?.glance.find((g) => g.id === v.view)
+    const shape = view?.shape ?? entry.answer?.shape ?? 'line'
     const a = entry.answer
     return {
       kind: 'view',
@@ -216,6 +223,7 @@ export function useSlotViews(
       payload: a?.payload ?? null,
       updatedAt: a === null ? null : new Date(a.updatedAt),
       src: entry.offline ? null : entry.src,
+      empty: view?.empty ?? null,
     }
   })
 }

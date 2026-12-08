@@ -57,8 +57,8 @@ export const manifest = defineManifest({
     glyph: 'hourglass',
     glance: [
       { id: 'card', label: 'Overview', shape: 'card' },
-      { id: 'line', label: 'At a glance', shape: 'line' },
-      { id: 'now', label: 'Now', shape: 'due' },
+      { id: 'line', label: 'At a glance', shape: 'line', empty: 'Add a task in To-do' },
+      { id: 'now', label: 'Now', shape: 'due', empty: 'Add a task in To-do' },
     ],
   },
   // The portal master (ADR-0025): no goals; two nudges, both shipped off: the light cue at a

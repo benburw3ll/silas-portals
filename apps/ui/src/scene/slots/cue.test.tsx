@@ -30,6 +30,7 @@ const view = (shape: 'line' | 'due' | 'card' | 'graph', payload: unknown, at = 0
   payload,
   updatedAt: new Date(at),
   src: null,
+  empty: null,
 })
 const line = (value: string, tone = 'neutral', state = '') => view('line', { value, state, tone })
 const due = (title: string, state: string, at: number) =>

@@ -81,6 +81,20 @@ describe('glance renderers', () => {
     })
   }
 
+  it("says an empty view's own next step, or only its headline when it declares none (#838)", () => {
+    const plain = slot('line', 'empty')
+    expect(plain.querySelector('p:nth-of-type(1)')?.textContent).toBe('No data yet')
+    expect(plain.textContent).not.toMatch(/add some|Open /)
+    expect([...plain.querySelectorAll('p')].map((p) => p.textContent)).toEqual(['No data yet', ''])
+    cleanup()
+    const own = slot('graph', 'empty', { emptyLine: 'Log a zorb to start the trend' })
+    expect([...own.querySelectorAll('p')].map((p) => p.textContent)).toEqual([
+      'No measurements yet',
+      'Log a zorb to start the trend',
+    ])
+    expect(own.style.height).toBe('120px')
+  })
+
   it('draws each shape ready', () => {
     expect(slot('line', 'ready').textContent).toContain('3notes today')
     cleanup()

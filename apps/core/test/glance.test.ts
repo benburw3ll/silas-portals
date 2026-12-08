@@ -223,6 +223,11 @@ describe('who may read a glance', () => {
       ['zorbulon', 'jar'],
       ['broken-orb', 'generic'],
     ])
+    // A view's own empty line goes to the tile with it (#838).
+    const example = (plugins as { id: string; scene: { glance?: object[] } }[])[0]
+    expect(example?.scene.glance).toContainEqual(
+      expect.objectContaining({ id: 'week', empty: 'Add a note to start the week' }),
+    )
   })
 
   it('lets the scene hear core.glanceChanged, never a portal\'s "<id>.updated"', () => {
