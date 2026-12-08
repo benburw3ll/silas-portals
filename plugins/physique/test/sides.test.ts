@@ -1,7 +1,7 @@
 // Front, back and side: the order photos are put in, which photo goes beside which, and the
 // labelling of check-in photos as they come in, by the nightly job and by the owner's own pick.
 // Synthetic data only: every photo is a flat colour made here, and the "AI" answers by colour.
-import type { AiRequest, PluginDb } from '@silas/sdk'
+import type { AiContent, AiRequest, PluginDb } from '@silas/sdk'
 import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import jpeg from 'jpeg-js'
@@ -63,6 +63,14 @@ describe('the order and the pairs', () => {
       exact: true,
     })
     expect(partnerOf(sides(null, null, null), sides(null), 2)).toEqual({ index: 0, exact: false })
+    // Labels on the newer one only, its back sent first: each meets the photo that came where it
+    // came, not the one in its new place.
+    const placed = [
+      { side: 'front' as const, at: 1 },
+      { side: 'back' as const, at: 0 },
+    ]
+    expect(partnerOf(placed, sides(null, null), 0)).toEqual({ index: 1, exact: true })
+    expect(partnerOf(placed, sides(null, null), 1)).toEqual({ index: 0, exact: true })
   })
 
   it('tells the judge which view a labelled photo is, and sends an unlabelled one as before', () => {
@@ -100,7 +108,9 @@ async function seed(db: PluginDb, blobs: Map<string, Uint8Array>) {
 /** The fake judge of sides: red is a front, anything else a back, told from the bytes sent. */
 const byColour = (request: AiRequest) => {
   const content = request.messages[0]?.content
-  const images = (Array.isArray(content) ? content : []).filter((c) => c.type === 'image')
+  const parts: readonly AiContent[] =
+    content === undefined || typeof content === 'string' ? [] : content
+  const images = parts.flatMap((c) => (c.type === 'image' ? [c] : []))
   return {
     photos: images.map((image, i) => ({
       number: i + 1,

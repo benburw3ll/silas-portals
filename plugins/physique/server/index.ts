@@ -802,6 +802,37 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
     return { index: saved.index, photo: 1, name, joined: false, full }
   }
 
+  /**
+   * Labels a just-saved check-in's photos, and those of the check-in it goes beside that have no
+   * label yet, in one small AI call; answers every check-in as it then stands, or [] when they
+   * can't be read. The photos are saved before this runs, so it never throws: on a failed read
+   * the new photos alone are labelled.
+   */
+  async function labelPair(
+    ctx: PluginContext,
+    index: number,
+    names: readonly string[],
+  ): Promise<Entry[]> {
+    let all: Entry[] = []
+    try {
+      all = await list(ctx, checkins)
+    } catch (err) {
+      ctx.log.warn({ error: err instanceof Error ? err.name : 'unknown' }, 'check-ins not read')
+    }
+    const pair = pairPhotoNames(all, index)
+    await labelSides(ctx, pair.length === 0 ? [...names] : pair)
+    return all
+  }
+
+  /** A saved photo's view, or null with no label, no view or a failed read. */
+  async function viewOfPhoto(ctx: PluginContext, name: string): Promise<View | null> {
+    try {
+      return viewOf(sideOf((await fileRow(ctx, `${PHOTOS}/${name}`))?.side))
+    } catch {
+      return null
+    }
+  }
+
   /** " (back)" after "Before and after" when the picture's view is known; "" otherwise. */
   const viewWords = (view: View | null | undefined): string =>
     view === null || view === undefined ? '' : ` (${view})`
@@ -1309,9 +1340,10 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
 
       implement(addCheckin, async (input, ctx) => {
         const { names, ...saved } = await saveCheckin(ctx, input)
-        // A check-in's photos get their front, back or side label as they are saved: one small
-        // AI call, which never fails the save.
-        if (saved.kind === 'checkin') await labelSides(ctx, names)
+        // A check-in's photos get their front, back or side label as they are saved, with the
+        // photos of the check-in they go beside that have none yet: one small AI call, which
+        // never fails the save.
+        if (saved.kind === 'checkin') await labelPair(ctx, saved.index, names)
         return saved
       }),
 
@@ -1529,12 +1561,8 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
             // A check-in photo is labelled front, back or side once it is saved, with the photos
             // of the check-in it goes beside that have no label yet: one small AI call, and the
             // photo is kept whatever becomes of it. A candid photo isn't a pose: no label.
-            const all = kind === 'checkin' ? await list(ctx, checkins) : []
-            if (kind === 'checkin') await labelSides(ctx, pairPhotoNames(all, saved.index))
-            const view =
-              kind === 'checkin'
-                ? viewOf(sideOf((await fileRow(ctx, `${PHOTOS}/${saved.name}`))?.side))
-                : null
+            const all = kind === 'checkin' ? await labelPair(ctx, saved.index, [saved.name]) : []
+            const view = kind === 'checkin' ? await viewOfPhoto(ctx, saved.name) : null
             const open = 'Open Physique in the hub to see it.'
             const judged = `(up to ${String(MAX_JUDGE_PHOTOS)} are judged)`
             const savedAs =

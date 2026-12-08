@@ -603,6 +603,45 @@ describe('before and after', () => {
     expect(asked.at(-1)).toEqual({ index: 1, photo: 2 })
   })
 
+  it('goes back to the first picture when the step shown is gone, as after a changed label', async () => {
+    const asked: number[] = []
+    const mock = new MockCore().handle(dashboard, () => data())
+    mock.handle(beforeAfter, ({ photo = 1 }) => {
+      asked.push(photo)
+      const sides = {
+        before: { index: 0, date: '2026-02-01' },
+        after: { index: 1, date: '2026-03-01' },
+      }
+      return photo === 1
+        ? {
+            ok: true as const,
+            found: true,
+            reason: null,
+            ...sides,
+            days: 28,
+            places: 2,
+            chatPhotos: [{ type: 'image/jpeg' as const, data: PIXEL }],
+          }
+        : {
+            ok: true as const,
+            found: false,
+            reason: 'unreadable' as const,
+            ...sides,
+            days: null,
+            places: 0,
+            chatPhotos: null,
+          }
+    })
+    show(mock)
+    await userEvent.click(await screen.findByRole('button', { name: 'Photo 1 of 2 · next' }))
+    await vi.waitFor(() => {
+      expect(asked).toContain(2)
+    })
+    // Once the answer for step 2 is in, the fold is still there, on its first picture.
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    await screen.findByRole('button', { name: 'Photo 1 of 2 · next' })
+  })
+
   it('says one line when no check-in is that far back', async () => {
     const mock = new MockCore().handle(dashboard, () => data())
     mock.handle(beforeAfter, () => ({

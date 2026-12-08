@@ -32,17 +32,25 @@ export interface Partner {
   exact: boolean
 }
 
+/** A photo as partnerOf sees it: its side, and where it came in its check-in (its place when not given). */
+export interface Paired {
+  side: PhotoSideT | null
+  at?: number
+}
+
 /**
  * The photo of `before` that photo `p` of `after` goes beside (both in place). A photo with a view
  * takes the earlier check-in's photo of the same view: its first front beside the first front, a
- * second beside the second, or the first again when there is only one. When the earlier check-in
- * has no photo of that view and every one of its photos is labelled, there is no partner: a back
- * never goes beside a front. Otherwise, as before labels, the photo in the same place, or the
- * first.
+ * second beside the second, or the first again when there is only one. Without one of that view
+ * (or without a view of its own) it goes, as before labels, beside the photo that came in the same
+ * place in its check-in, or the first that came: by arrival on both sides, so one check-in with
+ * labels and one without still line up as they always did. A photo with a view only ever goes
+ * beside one of the same view or one with none: a back never goes beside a front, and there is no
+ * partner when that is all the earlier check-in has.
  */
 export function partnerOf(
-  after: readonly { side: PhotoSideT | null }[],
-  before: readonly { side: PhotoSideT | null }[],
+  after: readonly Paired[],
+  before: readonly Paired[],
   p: number,
 ): Partner | null {
   const photo = after[p]
@@ -55,7 +63,14 @@ export function partnerOf(
     if (match !== undefined) return { index: match, exact: true }
     const first = same[0]
     if (first !== undefined) return { index: first, exact: false }
-    if (before.every((b) => viewOf(b.side) !== null)) return null
   }
-  return p < before.length ? { index: p, exact: true } : { index: 0, exact: false }
+  const open = before.flatMap((b, index) =>
+    view === null || viewOf(b.side) === null ? [{ index, at: b.at ?? index }] : [],
+  )
+  const [earliest] = [...open].sort((a, b) => a.at - b.at)
+  if (earliest === undefined) return null
+  const came = open.find((o) => o.at === (photo.at ?? p))
+  return came === undefined
+    ? { index: earliest.index, exact: false }
+    : { index: came.index, exact: true }
 }

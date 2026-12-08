@@ -24,6 +24,8 @@ export interface PlacedPhoto {
   name: string
   side: PhotoSideT | null
   row: typeof files.$inferSelect | undefined
+  /** Where it came in its check-in, from 0: the order before any label placed it. */
+  at: number
 }
 
 /** A check-in's photos in place: front, back, side, then the rest as they came. */
@@ -41,9 +43,9 @@ export async function placedPhotos(ctx: PluginContext, entry: Entry): Promise<Pl
     )
   const byPath = new Map(rows.map((r) => [r.path, r]))
   return inPlace(
-    names.map((name) => {
+    names.map((name, at) => {
       const row = byPath.get(`${PHOTOS}/${name}`)
-      return { name, side: sideOf(row?.side), row }
+      return { name, side: sideOf(row?.side), row, at }
     }),
   )
 }

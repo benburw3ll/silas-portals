@@ -562,6 +562,11 @@ function BeforeAfter({ checkin }: { checkin: Checkin }) {
   )
   const d = made.data
   if (d === undefined) return null
+  // A changed label can leave fewer pictures than the step shown: back to the first.
+  if (!d.found && d.reason === 'unreadable' && place > 1) {
+    setPlace(1)
+    return null
+  }
   if (!d.found || d.before === null || d.after === null || d.days === null) {
     return d.reason === 'no-earlier' && checkin.kind === 'checkin' ? (
       <p style={muted}>Before and after: comes with a check-in from about 4 weeks before.</p>

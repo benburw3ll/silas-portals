@@ -416,7 +416,7 @@ export const beforeAfter = defineAction({
       .max(12)
       .optional()
       .describe(
-        'Only this photo of the check-in, counted from 1 in the order shown (front, back, side, then the rest); every photo both check-ins have, up to five, when left out',
+        'Only this picture, counted from 1: the photos with a match of the same view first (front, back, side), then those beside a stand-in; every matched photo, up to five, when left out. An answer without photo lists each picture’s view in views',
       ),
     index: z
       .number()

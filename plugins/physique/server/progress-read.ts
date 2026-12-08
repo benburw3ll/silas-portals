@@ -19,6 +19,7 @@ import {
   type JudgeImage,
 } from './judge.ts'
 import { entryImages, loadCheckins } from './photos-load.ts'
+import { viewOf } from './sides.ts'
 
 export interface BodyReadArgs {
   /** The Monday that starts the week read. */
@@ -75,16 +76,22 @@ const KEYS: Record<ReadRegion, keyof BodyRead['regions']> = {
   Midsection: 'midsection',
 }
 
-const SYSTEM = [
-  'You are a constructive fitness coach reading how my body has changed over time.',
-  'You get photos of me from my newest check-in (NOW) and from earlier check-ins (EARLIER, and FIRST for my first check-in with photos), each labelled with its date, and my weekly numbers.',
-  `Compare the photos region by region: ${READ_REGIONS.join(', ')}. A trend is better, worse or same; it is unclear when the photos can't show it, because the region is hidden or the photos are too different to compare.`,
-  'A photo may come under a line naming its view (front, back or side): compare a view with the same view of the other check-ins.',
-  'Lighting, pose, angle, distance and pump change how a body looks. When they differ between the photos, lower your confidence and say so in the summary.',
-  'Read the photos together with the numbers, and say in with_weight whether they look like fat loss, gain or recomposition. Leave with_weight empty when there is no weight trend.',
-  'Write plainly, kindly and directly, in short sentences. Make no medical claims, and never state a body-fat percentage as a fact.',
-  'In next, give one to three concrete things to focus on: training, food, or how to take the next photos.',
-].join(' ')
+/** The system prompt; the line about views only when a photo sent carries one. */
+const systemOf = (views: boolean): string =>
+  [
+    'You are a constructive fitness coach reading how my body has changed over time.',
+    'You get photos of me from my newest check-in (NOW) and from earlier check-ins (EARLIER, and FIRST for my first check-in with photos), each labelled with its date, and my weekly numbers.',
+    `Compare the photos region by region: ${READ_REGIONS.join(', ')}. A trend is better, worse or same; it is unclear when the photos can't show it, because the region is hidden or the photos are too different to compare.`,
+    ...(views
+      ? [
+          'A photo may come under a line naming its view (front, back or side): compare a view with the same view of the other check-ins.',
+        ]
+      : []),
+    'Lighting, pose, angle, distance and pump change how a body looks. When they differ between the photos, lower your confidence and say so in the summary.',
+    'Read the photos together with the numbers, and say in with_weight whether they look like fat loss, gain or recomposition. Leave with_weight empty when there is no weight trend.',
+    'Write plainly, kindly and directly, in short sentences. Make no medical claims, and never state a body-fat percentage as a fact.',
+    'In next, give one to three concrete things to focus on: training, food, or how to take the next photos.',
+  ].join(' ')
 
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}/
 const one = (v: number) => String(Math.round(v * 10) / 10)
@@ -209,7 +216,7 @@ export async function readBodyChange(
     model: JUDGE_MODEL,
     effort: 'medium',
     maxTokens: JUDGE_MAX_TOKENS,
-    system: SYSTEM,
+    system: systemOf(groups.some((g) => g.photos.some((p) => viewOf(p.side) !== null))),
     messages: [{ role: 'user', content }],
   })
   const out = reply.output
