@@ -6,9 +6,17 @@ import { CoreProvider } from '@silas/sdk/react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AlertsPage } from './AlertsPage.tsx'
+import { BRIEF_SWITCH } from './WeeklyBriefCard.tsx'
 
-// "Your alerts" has its own tests and reads its own routes.
+// "Your alerts", the nudges and the quiet check have their own tests and read their own routes;
+// here they only show where they sit (#1440).
 vi.mock('./YourAlerts.tsx', () => ({ YourAlerts: () => null }))
+vi.mock('./NudgesCard.tsx', () => ({
+  NudgesCard: () => <section aria-label="Nudges, for every portal" />,
+}))
+vi.mock('./QuietCheckCard.tsx', () => ({
+  QuietCheckCard: () => <section aria-label="A portal gone quiet" />,
+}))
 
 /** A synthetic alert, as GET /v1/alerts answers. */
 const alert = (name: string, title: string, over: object = {}) => ({
@@ -24,6 +32,25 @@ const alert = (name: string, title: string, over: object = {}) => ({
   removed: false,
   ...over,
 })
+
+/** The assistant's settings around the brief, synthetic, as GET /v1/assistant answers them. */
+const ASSISTANT = {
+  name: 'Silas',
+  voice: '',
+  coach: { tone: 'gentle' },
+  rules: [],
+  tools: {},
+  limits: { asksPerDay: 50, memoryTurns: 6, memoryTokens: 600 },
+  model: {
+    chat: 'claude-haiku-5-5',
+    escalation: 'claude-sonnet-5-5',
+    effort: 'low',
+    maxTokens: 4096,
+  },
+  escalation: { on: false, words: [], longChars: 600, sticky: true },
+  aboutMe: false,
+}
+const ASSISTANT_REST = { coreRules: [], system: '', counts: {}, lastMemory: null }
 
 /** core's alert routes, in memory. */
 function fakeCore(removed: string[] = []) {
@@ -43,6 +70,9 @@ function fakeCore(removed: string[] = []) {
   ].map((a) => ({ ...a, removed: removed.includes(a.name) }))
   let delivery: Record<string, unknown> = { perHour: null, expiryMinutes: 30 }
   const alertPatches: { name: string; body: unknown }[] = []
+  // The weekly brief, as the assistant's settings hold it (#147); off until the owner turns it on.
+  let brief = { on: false, day: 'sun', at: '18:00' }
+  const briefPatches: unknown[] = []
   const deliveryPatches: unknown[] = []
   /** While set, a refusal waits until the test lets it go. */
   let hold: Promise<void> | null = null
@@ -54,6 +84,14 @@ function fakeCore(removed: string[] = []) {
     const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
     if (url.pathname === '/v1/plugins') {
       return Promise.resolve(json({ plugins: [{ id: 'lights', name: 'Lights', widget: true }] }))
+    }
+    if (url.pathname === '/v1/assistant') {
+      if (method === 'PATCH') {
+        const patch = (body as { brief: object }).brief
+        briefPatches.push(patch)
+        brief = { ...brief, ...patch }
+      }
+      return Promise.resolve(json({ settings: { ...ASSISTANT, brief }, ...ASSISTANT_REST }))
     }
     if (url.pathname === '/v1/alerts' && method === 'GET') {
       const waiting = { held: 0, retrying: 0, folded: 0 }
@@ -90,7 +128,7 @@ function fakeCore(removed: string[] = []) {
     })
     return release
   }
-  return { client, alertPatches, deliveryPatches, holdRefusals }
+  return { client, alertPatches, deliveryPatches, briefPatches, holdRefusals }
 }
 
 afterEach(() => {
@@ -152,8 +190,14 @@ describe('the Alerts page', () => {
     await waitFor(() => {
       expect(core.deliveryPatches).toEqual([{ perHour: 5 }, { expiryMinutes: 45 }])
     })
-    expect(screen.queryByRole('switch', { name: /quiet/i })).toBeNull()
-    expect(screen.queryByLabelText(/quiet/i)).toBeNull()
+    // No quiet hours in delivery or the alerts; "A portal gone quiet" (#513) is another thing, which
+    // sits on this page since #1440, so the check reads everything but that card.
+    const quietCheck = screen.getByRole('region', { name: 'A portal gone quiet' })
+    const quiet = [
+      ...screen.queryAllByRole('switch', { name: /quiet/i }),
+      ...screen.queryAllByLabelText(/quiet/i),
+    ].filter((n) => n !== quietCheck && !quietCheck.contains(n))
+    expect(quiet).toEqual([])
     fireEvent.click(screen.getByRole('button', { name: 'Lights offline' }))
     expect(row('Lights offline').queryByLabelText(/quiet/i)).toBeNull()
     expect(screen.getByText(/^Past the hourly limit, the rest go in one summary\.$/)).toBeTruthy()
@@ -240,5 +284,48 @@ describe('the Alerts page', () => {
     expect(await screen.findByRole('switch', { name: 'Lights offline' })).toBeTruthy()
     expect(core.alertPatches).toEqual([{ name: 'lights.offline', body: { removed: false } }])
     expect(screen.queryByText('Removed (1)')).toBeNull()
+  })
+
+  it('holds the nudges, the quiet check and the weekly brief, under the lists and above the limits (#1440)', async () => {
+    show()
+    const silas = await screen.findByRole('region', { name: 'From Silas' })
+    for (const name of ['Nudges, for every portal', 'Weekly brief', 'A portal gone quiet']) {
+      expect(within(silas).getByRole('region', { name })).toBeTruthy()
+    }
+    const lists = await screen.findByRole('region', { name: 'From portals' })
+    expect(lists.compareDocumentPosition(silas) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const limits = screen.getByText('Limits').closest('details')
+    expect(
+      limits === null
+        ? 0
+        : silas.compareDocumentPosition(limits) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  })
+
+  it('turns the weekly brief on at a day and time, off until then, saving each change at once (#147, #1440)', async () => {
+    const core = show()
+    const card = await screen.findByRole('region', { name: 'Weekly brief' })
+    const toggle = await within(card).findByRole('switch', { name: BRIEF_SWITCH })
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+    expect(within(card).getByLabelText<HTMLSelectElement>('Day').value).toBe('sun')
+    expect(within(card).getByLabelText<HTMLInputElement>('Time').value).toBe('18:00')
+    fireEvent.click(toggle)
+    await waitFor(() => {
+      expect(core.briefPatches).toEqual([{ on: true }])
+    })
+    await waitFor(() => {
+      expect(
+        within(card).getByRole('switch', { name: BRIEF_SWITCH }).getAttribute('aria-checked'),
+      ).toBe('true')
+    })
+    fireEvent.change(within(card).getByLabelText('Day'), { target: { value: 'mon' } })
+    await waitFor(() => {
+      expect(core.briefPatches).toHaveLength(2)
+    })
+    fireEvent.change(within(card).getByLabelText('Time'), { target: { value: '08:30' } })
+    await waitFor(() => {
+      expect(core.briefPatches).toEqual([{ on: true }, { day: 'mon' }, { at: '08:30' }])
+    })
+    expect(core.alertPatches).toEqual([])
   })
 })

@@ -1,7 +1,8 @@
 // The hub's Alerts page (#937; docs/design/v1-screens.md, section 7): what Silas sends on Telegram
 // and when (ADR-0015). The owner's own alerts, then each portal's as a compact row that opens to
-// its options, with an × that removes it and a fold that restores it; delivery's limits for all of
-// them in a closed fold below (#209, #1441). Every change saves at once, as `cli alerts` does.
+// its options, with an × that removes it and a fold that restores it; then the nudges, the weekly
+// brief and the quiet check (#1440); delivery's limits for all of them in a closed fold below
+// (#209, #1441). Every change saves at once, as `cli alerts` does.
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { CoreError } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
@@ -12,7 +13,10 @@ import { AlertDelivery, AlertsView, AlertView, coreKey, Plugins, useCoreGet } fr
 import own from './AlertsPage.module.css'
 import rows from './AutomationsPage.module.css'
 import styles from './Hub.module.css'
+import { NudgesCard } from './NudgesCard.tsx'
+import { QuietCheckCard } from './QuietCheckCard.tsx'
 import { useRefusals } from './refusals.ts'
+import { WeeklyBriefCard } from './WeeklyBriefCard.tsx'
 import { YourAlerts } from './YourAlerts.tsx'
 
 const ALERTS = '/v1/alerts'
@@ -222,6 +226,14 @@ export function AlertsPage() {
           </ul>
         </details>
       )}
+      {/* What else Silas sends on Telegram, each under its own heading (#1440): the nudges, the
+          weekly brief and the quiet check moved here from the Silas page, unchanged. */}
+      <section aria-label="From Silas" className={own.section}>
+        <h2 className={styles.section}>From Silas</h2>
+        <NudgesCard />
+        <WeeklyBriefCard />
+        <QuietCheckCard />
+      </section>
       {/* The limits for every alert, under the lists in a closed fold (#1441): the page opens on
           the alerts, which are what the owner comes to change. */}
       {data !== undefined && (

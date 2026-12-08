@@ -8,6 +8,7 @@ import { CoreProvider } from '@silas/sdk/react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { MemoryFact } from './memoryApi.ts'
+import { ABOUT_ME_LINE, ABOUT_ME_SWITCH } from './aboutMe.ts'
 import { aboutMePieces, MemoryPage } from './MemoryPage.tsx'
 
 const AT = '2030-01-01T00:00:00.000Z'
@@ -295,7 +296,7 @@ describe('turn about me into facts', () => {
   it('saves only the pieces kept, pinned as picked, then has Silas send the pinned facts', async () => {
     const core = show({ aboutMe: ABOUT, converted: false })
     fireEvent.click(await screen.findByRole('button', { name: 'Turn about me into facts' }))
-    const card = screen.getByRole('region', { name: 'Turn about me into facts' })
+    const card = screen.getByRole('region', { name: 'About me' })
     fireEvent.change(within(card).getByLabelText('Piece 1'), {
       target: { value: 'Keeps a zorb named Pip the Second.' },
     })
@@ -324,7 +325,7 @@ describe('turn about me into facts', () => {
     )
     const core = show({ aboutMe: 'Likes zorbs. Key sk-zorb', facts: full, refuse: 'sk-' })
     fireEvent.click(await screen.findByRole('button', { name: 'Turn about me into facts' }))
-    const card = screen.getByRole('region', { name: 'Turn about me into facts' })
+    const card = screen.getByRole('region', { name: 'About me' })
     // 29 pinned already: two more pins would pass the store's 30.
     expect((await within(card).findByRole('alert')).textContent).toContain(
       'At most 30 facts can be pinned: pin at most 1 of these.',
@@ -338,6 +339,20 @@ describe('turn about me into facts', () => {
     )
     expect(within(card).getByLabelText('Piece 1')).toHaveProperty('value', 'Key sk-zorb')
     expect(core.writes().map(([call]) => call)).toEqual(['POST /v1/memory', 'POST /v1/memory'])
+  })
+
+  it('says the one About me sentence, and its switch saves at once beside it (#1440)', async () => {
+    const core = show({ aboutMe: ABOUT, converted: false })
+    const card = await screen.findByRole('region', { name: 'About me' })
+    expect(within(card).getByText(ABOUT_ME_LINE)).toBeTruthy()
+    const send = await within(card).findByRole('switch', { name: ABOUT_ME_SWITCH })
+    await waitFor(() => {
+      expect(send.getAttribute('aria-checked')).toBe('true')
+    })
+    fireEvent.click(send)
+    await waitFor(() => {
+      expect(core.writes()).toEqual([['PATCH /v1/assistant', { aboutMe: false }]])
+    })
   })
 
   it('is not offered once converted, or with no about-me text', async () => {

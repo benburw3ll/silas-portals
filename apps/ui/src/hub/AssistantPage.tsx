@@ -4,6 +4,8 @@
 // the saved one. The owner finds the page too busy, so it opens on a band of four tiles (Voice,
 // Rules, Days, Prompt) and "Try it", and shows one section at a time: a tile, or one of the quiet
 // buttons under "Try it", opens its section below; another swaps it, the same one closes it.
+// What Silas sends on Telegram (nudges, the quiet check, the weekly brief) is on the Alerts page,
+// and the "About me" switch on Memory, beside its text (#1440): each thing in one place.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AI_EFFORTS, AI_MODELS } from '@silas/sdk'
 import type { CoreError } from '@silas/sdk/client'
@@ -20,24 +22,22 @@ import {
 } from 'react'
 import { z } from 'zod'
 import {
+  AiCaps,
   AskOutput,
   ConfirmPressed,
   AssistantView,
-  BRIEF_DAYS,
   COACH_TONES,
   coreKey,
   DailyView,
   TelegramPair,
   TelegramView,
   useCoreGet,
+  usd,
   type AssistantSettings,
-  type BriefDay,
   type CoachTone,
 } from './api.ts'
 import page from './AssistantPage.module.css'
 import styles from './Hub.module.css'
-import { NudgesCard } from './NudgesCard.tsx'
-import { QuietCheckCard } from './QuietCheckCard.tsx'
 
 const VIEW = '/v1/assistant'
 
@@ -56,9 +56,6 @@ const SECTIONS = {
   prompt: 'Exact prompt',
   limits: 'Limits and model',
   telegram: 'Telegram',
-  nudges: 'Nudges, for every portal',
-  quiet: 'A portal gone quiet',
-  brief: 'Weekly brief',
 } as const
 type Section = keyof typeof SECTIONS
 
@@ -66,9 +63,6 @@ type Section = keyof typeof SECTIONS
 const MORE: readonly (readonly [Section, string])[] = [
   ['limits', 'Limits and model'],
   ['telegram', 'Telegram'],
-  ['nudges', 'Nudges'],
-  ['quiet', 'A portal gone quiet'],
-  ['brief', 'Weekly brief'],
 ]
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
@@ -200,9 +194,6 @@ export function SilasPage() {
               {open === 'prompt' && <PromptCard view={view.data} dirty={dirty} />}
               {open === 'limits' && <LimitsCard draft={draft} setDraft={setDraft} />}
               {open === 'telegram' && <TelegramCard />}
-              {open === 'nudges' && <NudgesCard />}
-              {open === 'quiet' && <QuietCheckCard />}
-              {open === 'brief' && <BriefCard draft={draft} setDraft={setDraft} />}
             </div>
           )}
         </div>
@@ -639,95 +630,22 @@ function LimitsCard({ draft, setDraft }: DraftProps) {
         </label>
       </div>
       <EscalationFields draft={draft} setDraft={setDraft} />
-      <label className={styles.line}>
-        <Toggle
-          checked={draft.aboutMe}
-          label="Send my “About me” with every message"
-          onChange={(aboutMe) => {
-            setDraft({ ...draft, aboutMe })
-          }}
-        />
-        Send my “About me” (Settings) with every message
-      </label>
-      <p className={styles.muted}>
-        Every message counts against the AI caps, like any AI call: up to $0.50 a day for{' '}
-        {draft.name.trim() === '' ? 'the assistant' : draft.name}.
-      </p>
+      <CapLine name={draft.name.trim() === '' ? 'the assistant' : draft.name} />
     </Card>
   )
 }
 
-/** The weekly brief's switch, its own name and the words beside it (#147). */
-export const BRIEF_SWITCH = 'Send a weekly brief'
-const DAY_NAME: Record<BriefDay, string> = {
-  mon: 'Monday',
-  tue: 'Tuesday',
-  wed: 'Wednesday',
-  thu: 'Thursday',
-  fri: 'Friday',
-  sat: 'Saturday',
-  sun: 'Sunday',
-}
-const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/
-
 /**
- * The weekly brief (#147): the one message Silas sends without being asked, off until the owner
- * turns it on here, at the day and time set here. Part of the settings, so it saves with them.
+ * What every message counts against (#1440): the home's own per-caller cap, read from the caps
+ * (ADR-0023), never a figure written into the page. Until it is read, the line names no figure.
  */
-function BriefCard({ draft, setDraft }: DraftProps) {
-  const brief = draft.brief
-  const set = (patch: Partial<AssistantSettings['brief']>) => {
-    setDraft({ ...draft, brief: { ...brief, ...patch } })
-  }
+export function CapLine({ name }: { name: string }) {
+  const caps = useCoreGet('/v1/ai/caps', AiCaps)
+  const figure = caps.data === undefined ? '' : `: up to ${usd(caps.data.callerDailyUsd)} a day`
   return (
-    <Card title="Weekly brief">
-      <label className={styles.line}>
-        <Toggle
-          label={BRIEF_SWITCH}
-          checked={brief.on}
-          onChange={(on) => {
-            set({ on })
-          }}
-        />
-        {BRIEF_SWITCH}
-      </label>
-      <div className={styles.row}>
-        <label className={styles.field}>
-          Day
-          <select
-            value={brief.day}
-            onChange={(e) => {
-              const value = e.currentTarget.value
-              set({ day: BRIEF_DAYS.find((d) => d === value) ?? brief.day })
-            }}
-          >
-            {BRIEF_DAYS.map((d) => (
-              <option key={d} value={d}>
-                {DAY_NAME[d]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className={styles.field}>
-          Time
-          <input
-            type="time"
-            value={brief.at}
-            onChange={(e) => {
-              const at = e.currentTarget.value
-              if (CLOCK.test(at)) set({ at })
-            }}
-          />
-        </label>
-      </div>
-      <p className={styles.muted}>
-        Once a week at this day and time (your time zone), Silas sends one message to Telegram and
-        the desktop chat: the week against your goals, the nudges, what waits for your OK, and next
-        week&apos;s goals. One AI call, counted against your caps; with a cap reached or no Claude
-        key, a plain summary with no AI. Skipped when the PC was off more than 2 hours past the
-        time.
-      </p>
-    </Card>
+    <p className={styles.muted}>
+      Every message counts against the AI caps, like any AI call{figure} for {name}.
+    </p>
   )
 }
 

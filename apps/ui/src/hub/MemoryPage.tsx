@@ -6,8 +6,9 @@
 // Every call is in memoryApi.ts.
 import { useMutation } from '@tanstack/react-query'
 import type { CoreError } from '@silas/sdk/client'
-import { Button, Card, Chip } from '@silas/ui'
+import { Button, Card, Chip, Toggle } from '@silas/ui'
 import { useEffect, useState } from 'react'
+import { ABOUT_ME_LINE, ABOUT_ME_SWITCH } from './aboutMe.ts'
 import { Plugins, Profile, useCoreGet } from './api.ts'
 import styles from './Hub.module.css'
 import { LoadLine } from './LoadLine.tsx'
@@ -22,6 +23,7 @@ import {
   type MemoryFilter,
   type SaveFile,
   useAboutMeConverted,
+  useAboutMeSend,
   useMemoryCalls,
   useMemoryFacts,
 } from './memoryApi.ts'
@@ -564,8 +566,9 @@ interface Piece {
 }
 
 /**
- * "Turn about me into facts" (#150, ADR-0076 decision 8): offered while the profile has an
- * "about me" text and it has not been turned yet. Nothing changes until Save; then the kept
+ * "About me", which Memory owns (#1440): the one sentence every page says of it, the switch that
+ * sends it with every message, and "Turn about me into facts" (#150, ADR-0076 decision 8),
+ * shown while the profile has an "about me" text and it has not been turned yet. Nothing changes until Save; then the kept
  * pieces become general facts (pinned where the owner pinned them) and Silas sends the pinned
  * facts instead of the whole text. A piece core refuses stays here with the reason, and the text
  * keeps going to Silas until every kept piece is saved.
@@ -574,15 +577,32 @@ function AboutMeCard({ onSaved }: { onSaved: (notice: string) => void }) {
   const profile = useCoreGet('/v1/profile', Profile)
   const converted = useAboutMeConverted()
   const about = profile.data?.profile.aboutMe.trim() ?? ''
+  const send = useAboutMeSend()
   const [pieces, setPieces] = useState<Piece[] | null>(null)
   if (about === '' || converted.data !== false) return null
   return (
-    <Card title="Turn about me into facts">
+    <Card title="About me">
       {pieces === null ? (
         <div className={own.aboutClosed}>
+          <p className={styles.hint}>{ABOUT_ME_LINE}</p>
+          <label className={styles.line}>
+            <Toggle
+              checked={send.read.data === true}
+              label={ABOUT_ME_SWITCH}
+              disabled={send.read.data === undefined || send.save.isPending}
+              onChange={(on) => {
+                send.save.mutate(on)
+              }}
+            />
+            {ABOUT_ME_SWITCH}
+          </label>
+          {send.save.error !== null && (
+            <p className={styles.error} role="alert">
+              Not saved: {send.save.error.message}
+            </p>
+          )}
           <p className={styles.hint}>
-            Your “about me” text goes to Silas whole with every message. As facts, each piece can be
-            pinned, moved, changed or forgotten on its own.
+            As facts, each piece can be pinned, moved, changed or forgotten on its own.
           </p>
           <Button
             onClick={() => {

@@ -236,6 +236,30 @@ describe('the Automations page', () => {
     expect(screen.queryByRole('region', { name: 'Body' })).toBeNull()
   })
 
+  it("lists the owner's alerts on Alerts only, with one line pointing there (#1440)", async () => {
+    show([
+      auto({ n: 2, id: 'core.mine', owner: 'core', source: 'owner', title: 'My zorb' }),
+      auto({
+        n: 3,
+        id: 'core.ping',
+        owner: 'core',
+        source: 'owner',
+        title: 'Ping me at dusk',
+        spec: {
+          trigger: { sun: 'sunset' },
+          conditions: [],
+          actions: [{ alert: { text: 'An invented line.' } }],
+          params: {},
+        },
+      }),
+    ])
+    const yours = await screen.findByRole('region', { name: 'Yours' })
+    expect(within(yours).getByText('My zorb')).toBeTruthy()
+    expect(screen.queryByText('Ping me at dusk')).toBeNull()
+    const line = screen.getByText(/^Your alert is on the/)
+    expect(within(line).getByRole('link', { name: 'Alerts' }).getAttribute('href')).toBe('#/alerts')
+  })
+
   it('switches one at once, and keeps an unavailable one off with its reason', async () => {
     const core = show([
       auto({}),

@@ -34,6 +34,7 @@ import {
 import own from './AutomationsPage.module.css'
 import styles from './Hub.module.css'
 import { InboxCard } from './Inbox.tsx'
+import { isOwnAlert } from './YourAlerts.tsx'
 
 /** The column headings: the widgets' clusters (section 2), then the owner's own. */
 const CLUSTER_TITLE: Record<Cluster, string> = { home: 'Home', body: 'Body', mind: 'Mind & tools' }
@@ -61,6 +62,9 @@ export function AutomationsPage() {
   const waiting = (a: AutomationView) => !ownerMade(a) && !a.available && !a.on
   const later = all.filter(waiting)
   const portals = all.filter((a) => !ownerMade(a) && !waiting(a))
+  // The owner's alerts are listed on Alerts only, each with its switch there (#1440).
+  const alerts = all.filter(isOwnAlert).length
+  const yours = all.filter((a) => ownerMade(a) && !isOwnAlert(a))
   const columns = [
     ...CLUSTERS.map((c) => {
       const inCluster = portals.filter((a) => clusterOf(a.owner) === c)
@@ -80,7 +84,7 @@ export function AutomationsPage() {
     {
       key: 'yours',
       title: 'Yours',
-      groups: [{ key: 'yours', name: null, items: all.filter(ownerMade) }],
+      groups: [{ key: 'yours', name: null, items: yours }],
     },
   ].filter((col) => col.groups.some((g) => g.items.length > 0))
   const needsLocation = profile.data?.profile.location === null && all.some(usesSun)
@@ -108,6 +112,12 @@ export function AutomationsPage() {
         <p>
           No automations yet. Ask {name === '' ? 'the assistant' : name}: when this happens, do
           that.
+        </p>
+      )}
+      {alerts > 0 && (
+        <p className={styles.muted}>
+          {alerts === 1 ? 'Your alert is' : `Your ${String(alerts)} alerts are`} on the{' '}
+          <a href="#/alerts">Alerts</a> page.
         </p>
       )}
       <div className={own.columns}>
