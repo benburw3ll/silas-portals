@@ -73,6 +73,8 @@ export const PORTAL_CORE_ACTIONS: ReadonlyMap<string, ReadonlySet<string>> = new
   ['automations.switchOwn', new Set(['hue'])],
   ['automations.removeOwn', new Set(['hue'])],
   ['automations.ownFor', new Set(['hue'])],
+  // A read (#1262): the events of the portals that are on, for the rule builder's When.
+  ['automations.eventsFor', new Set(['hue'])],
 ])
 
 /**

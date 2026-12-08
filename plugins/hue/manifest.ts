@@ -42,6 +42,7 @@ export const manifest = defineManifest({
     'automations.switchOwn',
     'automations.removeOwn',
     'automations.ownFor',
+    'automations.eventsFor',
   ],
   // The portal master (ADR-0025): no goals or nudges shipped, and its automations ship off;
   // reads are auto and writes ask, until the owner says otherwise.

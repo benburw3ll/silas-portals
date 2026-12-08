@@ -309,7 +309,7 @@ function RoomRow(props: {
               set({ kind: 'room', id: r.id, on: true, bri: v })
             }}
           />
-          <RuleChips target={{ kind: 'room', id: r.id }} room={r} />
+          <RuleChips target={{ kind: 'room', id: r.id }} room={r} add={open} />
         </div>
         <Toggle
           checked={r.anyOn}
@@ -333,7 +333,7 @@ function RoomRow(props: {
                   }}
                   set={set}
                 />
-                <RuleChips target={{ kind: 'light', id: l.id }} light={l} />
+                <RuleChips target={{ kind: 'light', id: l.id }} light={l} add />
                 {/* A bulb's picker sits under its own row (#847). */}
                 {picked && (
                   <Picker

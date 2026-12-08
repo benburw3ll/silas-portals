@@ -1,12 +1,14 @@
-// Light rules on the Lights body (#1260; ADR-0068 decisions 3 and 4). Each room, zone and light
-// row shows the owner's light rules that reach it as chips, read from core's automations.ownFor
-// on mount and again on hue.updated (at most every 30 seconds), muted while off; a room's own
-// timer (#1240) is a chip too. A click on a chip opens its detail: the rule in words, its next
-// run, Switch off or on, and Delete, which asks once more in place. A light the Red Light game
-// holds shows a red chip that opens the game's tab; a light or room showing a signal shows its
-// colour with Clear. Core's owner actions and hue.clearSignal run only from click handlers, never
-// on mount or from an effect, and every name is rendered as text. Nothing shows as a rule that
-// isn't one of core's light rules: the owner's own, made here or by asking Silas.
+// Light rules on the Lights body (#1260, #1262; ADR-0068 decisions 3 and 4). Each room, zone and
+// light row shows the owner's light rules that reach it as chips, read from core's
+// automations.ownFor on mount and again on hue.updated (at most every 30 seconds), muted while
+// off; a room's own timer (#1240) is a chip too. A click on a chip opens its detail: the rule in
+// words, its next run, Switch off or on, Change (the rule builder, builder.tsx) and Delete, which
+// asks once more in place. `+ Rule` on an opened room and on each of its lights opens the
+// builder for it. A light the Red Light game holds shows a red chip that opens the game's tab; a
+// light or room showing a signal shows its colour with Clear. Core's owner actions and
+// hue.clearSignal run only from click handlers, never on mount or from an effect, and every name
+// is rendered as text. Nothing shows as a rule that isn't one of core's light rules: the owner's
+// own, made here or by asking Silas.
 import { CoreError } from '@silas/sdk/client'
 import { useAction, useCore, useEvent, useOwner } from '@silas/sdk/react'
 import { Button, useOpenPortal } from '@silas/ui'
@@ -30,7 +32,11 @@ import {
   type Light,
   type Room,
 } from '../contract.ts'
+import { RuleBuilder } from './builder.tsx'
+import { span, type RuleTarget } from './rule-spec.ts'
 import { muted, plain, rgb, useFocusRing, warn, type Dashboard } from './shared.tsx'
+
+export type { RuleTarget } from './rule-spec.ts'
 
 /** One of the owner's light rules, as core's automations.ownFor lists it. */
 export const LightRule = z.object({
@@ -49,12 +55,6 @@ const Done = z.object({ output: z.unknown() })
 
 /** How often hue.updated may read the rules again. */
 export const RULES_REFRESH_MS = 30_000
-
-/** What a rule reaches: a room or zone, or a light, by bridge id; room "0" is every light. */
-export interface RuleTarget {
-  kind: 'room' | 'light'
-  id: string
-}
 
 type Signal = Dashboard['signals'][number]
 
@@ -89,15 +89,23 @@ export function targetsOf(spec: Record<string, unknown>): RuleTarget[] {
 const reaches = (rule: LightRule, t: RuleTarget) =>
   targetsOf(rule.spec).some((x) => x.kind === t.kind && x.id === t.id)
 
+/** The builder open under a row: a new rule, or the rule a chip's Change opened. */
+interface Building {
+  where: string
+  rule: LightRule | null
+}
+
 interface Rules {
   /** Null until core first answers (and while it has no list for this portal). */
   rules: readonly LightRule[] | null
   signals: readonly Signal[]
   /** Read the list again, after a change here. */
   reload: () => void
-  /** The open chip, as `<target>/<chip>`; one at a time. */
+  /** The open chip, as `<where>/<chip>`; one at a time. */
   open: string | null
   setOpen: (key: string | null) => void
+  building: Building | null
+  setBuilding: (b: Building | null) => void
 }
 
 const RulesContext = createContext<Rules>({
@@ -106,16 +114,19 @@ const RulesContext = createContext<Rules>({
   reload: () => undefined,
   open: null,
   setOpen: () => undefined,
+  building: null,
+  setBuilding: () => undefined,
 })
 
 export const useRules = (): Rules => useContext(RulesContext)
 
-/** Reads the light rules for the rows under it, and keeps the open chip. */
+/** Reads the light rules for the rows under it, and keeps the open chip and builder. */
 export function RulesProvider(props: { signals: readonly Signal[]; children: ReactNode }) {
   const client = useCore()
   const [rules, setRules] = useState<readonly LightRule[] | null>(null)
   const [round, setRound] = useState(0)
   const [open, setOpen] = useState<string | null>(null)
+  const [building, setBuilding] = useState<Building | null>(null)
   const last = useRef(0)
   useEffect(() => {
     let live = true
@@ -145,8 +156,10 @@ export function RulesProvider(props: { signals: readonly Signal[]; children: Rea
       },
       open,
       setOpen,
+      building,
+      setBuilding,
     }),
-    [rules, props.signals, open],
+    [rules, props.signals, open, building],
   )
   return <RulesContext.Provider value={value}>{props.children}</RulesContext.Provider>
 }
@@ -176,12 +189,6 @@ const detail: CSSProperties = {
   fontSize: 12,
 }
 
-/** "45 min", "1 h", "1 h 30". */
-export const minutesWords = (m: number): string =>
-  m < 60
-    ? `${String(m)} min`
-    : `${String(Math.floor(m / 60))} h${m % 60 === 0 ? '' : ` ${String(m % 60)}`}`
-
 /** A signal's colour as the swatch paints it. */
 const signalPaint = (s: Signal): string =>
   'ct' in s.colour ? rgb(ctRgb(s.colour.ct)) : rgb(hsRgb(s.colour.hue, s.colour.sat))
@@ -191,10 +198,11 @@ const failed = (err: unknown) =>
 
 /**
  * A row's chips: its rules, then a room's timer and signals, or a light's Red Light hold and
- * signal. Nothing when it has none, so a plain row stays a row.
+ * signal, then `+ Rule` when `add`; the builder under them while it is open here. Nothing when
+ * it has none of them, so a plain row stays a row.
  */
-export function RuleChips(props: { target: RuleTarget; room?: Room; light?: Light }) {
-  const { rules, signals, open, setOpen } = useRules()
+export function RuleChips(props: { target: RuleTarget; room?: Room; light?: Light; add: boolean }) {
+  const { rules, signals, open, setOpen, building, setBuilding, reload } = useRules()
   const { target, room, light } = props
   const where = `${target.kind}:${target.id}`
   const mine = (rules ?? []).filter((r) => reaches(r, target))
@@ -205,8 +213,18 @@ export function RuleChips(props: { target: RuleTarget; room?: Room; light?: Ligh
   )
   const game = light?.heldBy === 'game'
   const timer = room?.type === 'Room' ? room.timer : null
-  if (mine.length === 0 && shown.length === 0 && !game && timer === null) return null
+  const builder = building?.where === where ? building : null
   const name = room?.name ?? light?.name ?? ''
+  if (
+    mine.length === 0 &&
+    shown.length === 0 &&
+    !game &&
+    timer === null &&
+    !props.add &&
+    builder === null
+  ) {
+    return null
+  }
   const opened = open?.startsWith(`${where}/`) === true ? open.slice(where.length + 1) : null
   const toggle = (key: string) => {
     setOpen(opened === key ? null : `${where}/${key}`)
@@ -236,7 +254,7 @@ export function RuleChips(props: { target: RuleTarget; room?: Room; light?: Ligh
         ))}
         {timer !== null && (
           <Chip
-            label={`Off after ${minutesWords(timer.offAfterMinutes)}`}
+            label={`Off after ${span(timer.offAfterMinutes)}`}
             off={false}
             open={opened === 'timer'}
             onClick={() => {
@@ -244,11 +262,29 @@ export function RuleChips(props: { target: RuleTarget; room?: Room; light?: Ligh
             }}
           />
         )}
+        {props.add && (
+          <button
+            type="button"
+            aria-label={`New rule for ${name}`}
+            aria-expanded={builder !== null && builder.rule === null}
+            onClick={() => {
+              setOpen(null)
+              setBuilding(builder?.rule === null ? null : { where, rule: null })
+            }}
+            style={{ ...chip, borderStyle: 'dashed' }}
+          >
+            + Rule
+          </button>
+        )}
       </div>
       {rule !== undefined && (
         <RuleDetail
           key={rule.id}
           rule={rule}
+          onChange={() => {
+            setOpen(null)
+            setBuilding({ where, rule })
+          }}
           onDone={() => {
             setOpen(null)
           }}
@@ -256,6 +292,19 @@ export function RuleChips(props: { target: RuleTarget; room?: Room; light?: Ligh
       )}
       {opened === 'timer' && room !== undefined && timer !== null && (
         <TimerDetail room={room} offAfter={timer.offAfterMinutes} warn={timer.warnMinutes} />
+      )}
+      {builder !== null && (
+        <RuleBuilder
+          key={builder.rule?.id ?? 'new'}
+          target={target}
+          name={name}
+          isRoom={room?.type === 'Room'}
+          rule={builder.rule}
+          onClose={() => {
+            setBuilding(null)
+          }}
+          onSaved={reload}
+        />
       )}
     </div>
   )
@@ -337,8 +386,8 @@ function SignalChip({ signal }: { signal: Signal }) {
   )
 }
 
-/** An open rule chip: the rule in words, its next run, Switch and Delete. */
-function RuleDetail(props: { rule: LightRule; onDone: () => void }) {
+/** An open rule chip: the rule in words, its next run, Switch, Change and Delete. */
+function RuleDetail(props: { rule: LightRule; onChange: () => void; onDone: () => void }) {
   const { rule } = props
   const client = useCore()
   const owner = useOwner()
@@ -386,6 +435,9 @@ function RuleDetail(props: { rule: LightRule; onDone: () => void }) {
         >
           {rule.on ? 'Switch off' : 'Switch on'}
         </Button>
+        <Button disabled={busy} onClick={props.onChange}>
+          Change
+        </Button>
         {confirming ? (
           <>
             <span style={muted}>Delete this rule?</span>
@@ -431,8 +483,8 @@ function TimerDetail(props: { room: Room; offAfter: number; warn: number }) {
   return (
     <div role="group" aria-label={`${props.room.name} timer`} style={detail}>
       <div>
-        Turns off {minutesWords(props.offAfter)} after it comes on
-        {props.warn > 0 ? `, with a warning ${minutesWords(props.warn)} before` : ''}.
+        Turns off {span(props.offAfter)} after it comes on
+        {props.warn > 0 ? `, with a warning ${span(props.warn)} before` : ''}.
       </div>
       <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
         <Button
@@ -453,38 +505,33 @@ function TimerDetail(props: { room: Room; offAfter: number; warn: number }) {
   )
 }
 
-/** Rules for every light, or that name no row: one line under the rows, when there are any. */
+/**
+ * Rules for every light, or that name no row, on one line under the rows, with the builder's
+ * Change for them; nothing when there are none.
+ */
 export function EveryLightRules(props: { rooms: readonly Room[] }) {
-  const { rules } = useRules()
+  const { rules, open, setOpen, building, setBuilding, reload } = useRules()
   const ids = new Set(props.rooms.map((r) => r.id))
   const lights = new Set(props.rooms.flatMap((r) => r.lights.map((l) => l.id)))
-  const rest = (rules ?? []).filter((r) => {
-    const t = targetsOf(r.spec)
-    return t.every((x) => (x.kind === 'room' ? x.id === '0' || !ids.has(x.id) : !lights.has(x.id)))
-  })
-  if (rest.length === 0) return null
+  const rest = (rules ?? []).filter((r) =>
+    targetsOf(r.spec).every((x) =>
+      x.kind === 'room' ? x.id === '0' || !ids.has(x.id) : !lights.has(x.id),
+    ),
+  )
+  const where = 'room:0'
+  const builder = building?.where === where ? building : null
+  if (rest.length === 0 && builder === null) return null
+  const opened = open?.startsWith(`${where}/`) === true ? open.slice(where.length + 1) : null
+  const rule = rest.find((r) => r.id === opened)
   return (
     <div style={{ padding: '8px 0 2px', borderTop: '1px solid var(--wb-card-border)' }}>
       <div style={{ ...muted, fontWeight: 600, margin: '0 2px 2px' }}>EVERY LIGHT</div>
-      <RuleChipsFor rules={rest} />
-    </div>
-  )
-}
-
-/** The chips for rules already picked, on the "every light" line. */
-function RuleChipsFor({ rules }: { rules: readonly LightRule[] }) {
-  const { open, setOpen } = useRules()
-  const where = 'every'
-  const opened = open?.startsWith(`${where}/`) === true ? open.slice(where.length + 1) : null
-  const rule = rules.find((r) => r.id === opened)
-  return (
-    <>
       <div
         role="group"
         aria-label="Every light rules"
         style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}
       >
-        {rules.map((r) => (
+        {rest.map((r) => (
           <Chip
             key={r.id}
             label={r.title}
@@ -500,11 +547,28 @@ function RuleChipsFor({ rules }: { rules: readonly LightRule[] }) {
         <RuleDetail
           key={rule.id}
           rule={rule}
+          onChange={() => {
+            setOpen(null)
+            setBuilding({ where, rule })
+          }}
           onDone={() => {
             setOpen(null)
           }}
         />
       )}
-    </>
+      {builder !== null && (
+        <RuleBuilder
+          key={builder.rule?.id ?? 'new'}
+          target={{ kind: 'room', id: '0' }}
+          name="every light"
+          isRoom={false}
+          rule={builder.rule}
+          onClose={() => {
+            setBuilding(null)
+          }}
+          onSaved={reload}
+        />
+      )}
+    </div>
   )
 }

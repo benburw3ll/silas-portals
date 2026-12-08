@@ -1,7 +1,9 @@
 // The owner's light rules from the Lights body (ADR-0068 decisions 3 and 4): five core actions
 // the lights portal names in `uses`, on the owner's click. `checkOwn` answers what a rule would be
 // (problems, summary, on or off and why, next time, the dry run in words) and saves nothing;
-// `saveOwn`, `switchOwn` and `removeOwn` write; `ownFor` lists the calling portal's light rules.
+// `saveOwn`, `switchOwn` and `removeOwn` write; `ownFor` lists the calling portal's light rules;
+// `eventsFor` lists the events a rule's When may name (#1262): each running portal's events with
+// what happened in words and their payload's field names, the catalog's own words, never a value.
 //
 // A light rule is a core automation, the owner's own (`core.<slug>`, never a portal's default),
 // with at least one `call`, every call inside the bound: the calling portal's own running,
@@ -38,6 +40,7 @@ import { z } from 'zod'
 import { ADMIN } from '../auth/scopes.ts'
 import type { Logger } from '../log.ts'
 import { callerOf, type ActionSource } from '../plugins/host.ts'
+import { toJsonSchema } from '../plugins/tools.ts'
 import { NUDGE_DEFAULTS, type NudgeSettings } from '../nudges/settings.ts'
 import { mayNameCoreAction, PORTAL_CORE_ACTIONS, type PluginRegistry } from '../plugins/registry.ts'
 import {
@@ -62,6 +65,10 @@ export const SAVE_OWN = 'automations.saveOwn'
 export const SWITCH_OWN = 'automations.switchOwn'
 export const REMOVE_OWN = 'automations.removeOwn'
 export const OWN_FOR = 'automations.ownFor'
+export const EVENTS_FOR = 'automations.eventsFor'
+
+/** The most events eventsFor answers. */
+export const MAX_RULE_EVENTS = 500
 
 /** The most light rules a home holds: a new one past it is refused (condition 11). */
 export const MAX_LIGHT_RULES = 200
@@ -208,6 +215,41 @@ const ownFor = defineAction({
   tool: false,
   automatable: false,
 })
+
+const eventsFor = defineAction({
+  name: EVENTS_FOR,
+  label: 'List the events a light rule may start on',
+  description:
+    'The events of the portals that are on, each with its portal, what happened in words and its payload’s field names: what a light rule’s When may name. No payload value.',
+  input: z.strictObject({}),
+  output: z.object({
+    events: z
+      .array(
+        z.object({
+          topic: z.string(),
+          portal: z.string(),
+          portalName: z.string(),
+          label: z.string().nullable(),
+          description: z.string(),
+          fields: z.array(z.string()),
+        }),
+      )
+      .max(MAX_RULE_EVENTS),
+  }),
+  mutates: false,
+  tool: false,
+  automatable: false,
+})
+
+/** The names of an event payload's top-level fields, from its schema; none when it has none. */
+function payloadFields(payload: z.ZodType): string[] {
+  try {
+    const s = toJsonSchema(payload, 'output') as { properties?: Record<string, unknown> }
+    return Object.keys(s.properties ?? {})
+  } catch {
+    return []
+  }
+}
 
 /** What `checkOwn` answers, with the parsed spec `saveOwn` saves. */
 interface Checked {
@@ -385,6 +427,24 @@ export class AutomationOwnActions implements ActionSource {
           })
         }
         return { rules }
+      }),
+      implement(eventsFor, (_input, ctx) => {
+        this.#portals(ctx, EVENTS_FOR)
+        const events = this.#deps.registry.plugins
+          .flatMap(({ manifest, events: own }) =>
+            own.map((e) => ({
+              topic: e.topic,
+              portal: manifest.id,
+              portalName: manifest.name,
+              label: e.label ?? null,
+              description: e.description,
+              fields: payloadFields(e.payload),
+            })),
+          )
+          .sort(
+            (a, b) => a.portalName.localeCompare(b.portalName) || a.topic.localeCompare(b.topic),
+          )
+        return { events: events.slice(0, MAX_RULE_EVENTS) }
       }),
     ]
   }

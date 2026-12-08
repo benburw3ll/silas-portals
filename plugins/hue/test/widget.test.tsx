@@ -403,8 +403,9 @@ describe('the Lights widget', () => {
 
     // Opened, a light the game holds shows Red Light; a signalled one its colour with Clear.
     fireEvent.click(within(row).getByRole('button', { name: 'Den' }))
+    // Each light of an opened room has its + Rule too (#1262).
     expect(within(row).getByRole('group', { name: 'Shelf strip rules' }).textContent).toBe(
-      'Red Light',
+      'Red Light+ Rule',
     )
     const lamp = within(row).getByRole('group', { name: 'Desk lamp rules' })
     expect(mock.calls.some((c) => c.action === 'hue.clearSignal')).toBe(false)

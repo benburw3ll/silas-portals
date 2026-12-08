@@ -37,6 +37,7 @@ import {
   cue,
   dashboard,
   deleteTheme,
+  isOn,
   lightFor,
   lights as lightsList,
   lock,
@@ -1191,6 +1192,12 @@ export function huePlugin(opts: HueOptions = {}) {
       }),
       // Every light by its bridge name (#642), for Red Light's list of bulbs: names, a kind and two
       // booleans, nothing more.
+      implement(isOn, async ({ kind, id }, ctx) => {
+        const d = await current(ctx)
+        if (kind === 'room') return { on: d.rooms.find((r) => r.id === id)?.anyOn ?? false }
+        const light = d.rooms.flatMap((r) => r.lights).find((l) => l.id === id)
+        return { on: light !== undefined && light.on && light.reachable }
+      }),
       implement(lightsList, async (_input, ctx) => {
         const bridge = await bridgeFor(ctx)
         const [groups, all] = await Promise.all([bridge.groups(), bridge.lights()])

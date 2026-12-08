@@ -567,6 +567,7 @@ describe('the allow-list', () => {
       ['automations.switchOwn', ['hue']],
       ['automations.removeOwn', ['hue']],
       ['automations.ownFor', ['hue']],
+      ['automations.eventsFor', ['hue']],
     ])
   })
 

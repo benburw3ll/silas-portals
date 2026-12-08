@@ -464,6 +464,25 @@ const LockKey = z.string().regex(/^[A-Za-z0-9._:-]{1,120}$/)
 /** A light's bridge id, as hue.lights gives it. */
 const LightId = z.string().regex(/^\d{1,4}$/)
 
+/**
+ * A check (ADR-0088, #1262): whether a room, zone or light is on now, for a light rule's "Only
+ * if". From the poll's last read, no bridge call while it is fresh; a light the bridge can't
+ * reach is off.
+ */
+export const isOn = defineAction({
+  name: 'hue.isOn',
+  label: 'A room or light is on',
+  description:
+    'Whether a room, zone or light is on now, from the latest read of the bridge: a room while any of its lights is on, a light while it is on and answering. A check a light rule asks about now.',
+  input: z.object({
+    kind: z.enum(['room', 'light']),
+    id: z.string().regex(/^\d{1,4}$/),
+  }),
+  output: z.object({ on: z.boolean() }),
+  tool: false,
+  check: true,
+})
+
 export const lights = defineAction({
   name: 'hue.lights',
   label: 'List the lights',
