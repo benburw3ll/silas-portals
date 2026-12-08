@@ -194,6 +194,9 @@ export function Console({
     return d === null ? [] : [{ ...d, portal: rowOf(rail, v.portal)?.id ?? v.portal }]
   })
   const status = consoleStatus(rail, dues, data.online, now, data.brief === true)
+  // The Overview's Today: a line with no time and no state word ("Nothing left today") is a
+  // portal's nothing, not an item, so it is left out as the ticker leaves it out (#1433).
+  const today = dues.filter((d) => d.at !== null || d.state !== '')
   const chipRef = useRef<HTMLButtonElement>(null)
   const chipListRef = useRef<HTMLDivElement>(null)
   const chipList = useChipList(status.counted.length, open, chipRef, chipListRef)
@@ -529,11 +532,11 @@ export function Console({
                   it is done. Its counts in the number face, as every number (section 3). */}
               <div className={styles.hero} data-level={status.level}>
                 <span className={styles.cap}>Today</span>
-                {dues.length === 0 ? (
+                {today.length === 0 ? (
                   <h3>Nothing due today</h3>
                 ) : (
                   <ul className={styles.today}>
-                    {dues.map((d, i) => (
+                    {today.map((d, i) => (
                       <li key={`${d.portal}-${String(i)}`} className={styles.line}>
                         <b>
                           <LineText text={d.title} />

@@ -151,11 +151,13 @@ describe('the console (#697)', () => {
   })
 
   it('leads the Overview with today, and a portal never connected holds no chip amber (#1433)', async () => {
-    // Portal C needs setup, and two portals have an untimed due item: one done, one open.
+    // Portal C needs setup, and two portals have an untimed due item: one done, one open. A
+    // third has nothing left, a line with no time and no state word.
     renderConsole({
       dues: {
         'portal-a': { title: 'Everything checked', at: null, state: 'Done' },
         'portal-b': { title: 'Lunch: Example soup', at: null, state: '2 of 6' },
+        'portal-d': { title: 'Nothing left today', at: null, state: '' },
       },
     })
     await waitFor(() => {
@@ -172,6 +174,8 @@ describe('the console (#697)', () => {
     expect(caps.slice(0, 2)).toEqual(['Today', 'Wants something'])
     const today = [...overview.querySelectorAll('li')].map((n) => n.textContent)
     expect(today.some((t) => t.includes('Lunch: Example soup'))).toBe(true)
+    // A portal's nothing is no item: it never reads as if the whole day were done.
+    expect(today.some((t) => t.includes('Nothing left today'))).toBe(false)
     expect(overview.querySelectorAll('li [aria-label="done"]')).toHaveLength(1)
     expect(overview.textContent).toContain('Portal C')
     // A portal needs setup, so the states line shows under Today.
