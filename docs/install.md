@@ -90,6 +90,8 @@ The exit code is 0 when the app is healthy (or there was nothing to do) and 1 ot
 - `<install>.new`, `<install>.core.new`, `<install>.prev.old`, `<install>.rolled-back`, `<install>.lock`, and `<home>\core.hold`: working folders, the one-run-at-a-time lock and the hold. A run that ends well removes them. One that fails or is cut off may leave some; the next run clears or reuses them, and puts back a `core\` a cut-off core-only run had taken out. If it says another install is running and none is, delete `<install>.lock`.
 - `<install>.leftover-<n>`: a working folder that couldn't be removed because a file in it is still in use. An older build's helper that keeps running, such as the browser link's host from a build before ADR-0091, keeps that build's keyring module loaded, and Windows won't delete a loaded module. The command removes everything else, sets the rest aside under this name so the install goes on, and says so, naming what holds it (#1124: "… is still in use by the browser link host (process 1234) and was left as …; the next install clears it, or close the browser to free it now"; "an older build's helper" when it can't tell). It never waits on such a folder more than 10 seconds, and never ends the program unless `--force` was passed. Each later run removes the leftovers whose files are free by then. Closing the browser (or anything else the old build started) frees them. The browser link left the build with Amazon (ADR-0091), and since #1124 its host ends by itself once an install replaces its build, so this happens only with a host from before that.
 
+A run that is cut off between the two renames of step 5 leaves no `<install>` for a moment. Run the line again: it installs the stage, or `--rollback` puts `<install>.prev` back.
+
 ## What the browser link left behind (ADR-0091)
 
 The browser link and the Silas extension left the build with Amazon on 2026-12-07. An install doesn't touch what a link made outside the install folder, and a build without the link can't unlink. Nothing there reaches core any more (the token's scope answers no route), so this is tidying, whenever it suits. In your own terminal:
@@ -115,6 +117,4 @@ The browser link and the Silas extension left the build with Amazon on 2026-12-0
    cmdkey /delete:<the Target it shows>
    ```
 
-The token's row in the database stays: no command removes a token, and it reaches nothing.
-
-A run that is cut off between the two renames of step 5 leaves no `<install>` for a moment. Run the line again: it installs the stage, or `--rollback` puts `<install>.prev` back.
+The link's token and what the extension last said of itself stay in the database: no command removes them, the token reaches no route, and nothing reads the rest.
