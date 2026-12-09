@@ -2,6 +2,8 @@
 
 While the repo is private, CI runs on the owner's own Windows runners, not on GitHub's. A private repo on the free plan has 2,000 Actions minutes a month, and this repo's CI spends them in about a day; the owner's runners cost none. While the repo is public, CI runs on GitHub's runners and none of this applies.
 
+**Today the repo is public** (since 2026-12-09): `CI_RUNNER` is unset, and `silas-pc-1` to `silas-pc-6` were unregistered from the repo. Their folders stay on the PC; going private again means registering them anew (the owner's steps below) before setting `CI_RUNNER=silas`.
+
 The switch is the repo variable `CI_RUNNER` (`.github/workflows/ci.yml`, its header comment):
 
 - **Private:** `CI_RUNNER=silas`. Every job runs on a runner with the label `silas`; the steps that only GitHub's runners need (downloading pnpm, the pnpm cache, installing Playwright's Chromium, `rust-cache`) are skipped.
