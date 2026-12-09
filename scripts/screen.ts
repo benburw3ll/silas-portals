@@ -9,7 +9,7 @@
 // The Rust target folder: CARGO_TARGET_DIR, by default %LOCALAPPDATA%\cargo-target\silas-portals
 // (shared with the Windows shell, whose Tauri crates it reuses) or ~/Library/Caches on macOS.
 import { spawnSync } from 'node:child_process'
-import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -36,6 +36,28 @@ function run(cmd: string, args: string[], cwd = tauriDir): void {
 
 const APP = 'Silas Portals.app'
 const BIN = 'silas-screen'
+const iconPng = join(tauriDir, 'icons', 'icon.png')
+
+/**
+ * icons/icon.png, the menu-bar and window icon on macOS: the largest picture in the Windows
+ * shell's placeholder icon.ico, which holds one PNG per size. Copied, never moved, and never
+ * committed (PNGs are ignored, .gitignore): the .ico stays the one source of the mark.
+ */
+async function writeIconPng(): Promise<void> {
+  const ico = await readFile(join(repo, 'apps', 'desktop', 'src-tauri', 'icons', 'icon.ico'))
+  let best: { size: number; data: Buffer } | undefined
+  for (let i = 0; i < ico.readUInt16LE(4); i++) {
+    const entry = 6 + i * 16
+    const size = ico[entry] || 256
+    const offset = ico.readUInt32LE(entry + 12)
+    const data = ico.subarray(offset, offset + ico.readUInt32LE(entry + 8))
+    const png = data.subarray(0, 4).toString('hex') === '89504e47'
+    if (png && (best === undefined || size > best.size)) best = { size, data }
+  }
+  if (best === undefined) throw new Error('icon.ico holds no PNG picture')
+  await mkdir(join(tauriDir, 'icons'), { recursive: true })
+  await writeFile(iconPng, best.data)
+}
 
 /** The bundle's Info.plist: no Dock icon (LSUIElement), the app's own identifier. */
 const infoPlist = (version: string): string => `<?xml version="1.0" encoding="UTF-8"?>
@@ -64,7 +86,7 @@ async function makeIcns(dest: string): Promise<void> {
   const work = join(out, 'icon.iconset')
   await rm(work, { recursive: true, force: true })
   await mkdir(work, { recursive: true })
-  const source = join(tauriDir, 'icons', 'icon.png')
+  const source = iconPng
   for (const size of [16, 32, 64, 128, 256]) {
     const s = String(size)
     run('sips', ['-z', s, s, source, '--out', join(work, `icon_${s}x${s}.png`)])
@@ -96,6 +118,7 @@ async function bundleMac(): Promise<void> {
 }
 
 const [command = '', ...appArgs] = process.argv.slice(2)
+await writeIconPng()
 switch (command) {
   case 'check': {
     run('cargo', ['fmt', '--check'])
