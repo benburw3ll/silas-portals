@@ -66,6 +66,20 @@
   padding: 20px 20px 40px;
 }
 
+/* The frame fills the column, as it fills the console's pane (focus.module.css): no margin kept
+   for a shadow on a transparent window, and the width its portal gave it gives way to the
+   column's. Its hairline plate stays, so the body reads as one window on the page. */
+.body > [data-wb-family] {
+  --wb-window-shadow: none;
+
+  display: block;
+  padding: 0;
+}
+
+.body > [data-wb-family] > section > div {
+  width: auto !important;
+}
+
 @media (max-width: 599.98px) {
   .bar {
     padding: 0 14px;
