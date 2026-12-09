@@ -15,6 +15,11 @@ pub const WHOAMI: &str = "/v1/auth/whoami";
 /// The device's child tokens: POST mints one, GET lists them.
 pub const TOKENS: &str = "/v1/auth/tokens";
 
+/// DELETE with the device token as bearer: the hub revokes the device itself and its children
+/// (204). The menu's Unpair this device.
+pub const TOKEN_SELF: &str = "/v1/auth/tokens/self";
+pub const UNPAIR_OK: &[u16] = &[204];
+
 /// One child token's path, for DELETE.
 pub fn token_path(id: &str) -> String {
     format!("{TOKENS}/{id}")
@@ -53,6 +58,7 @@ pub struct PairAnswer {
     pub token: String,
 }
 
+/// The screens listener answers only its status and `apiVersion`: the app reads nothing else.
 #[derive(Deserialize)]
 pub struct Health {
     #[serde(rename = "apiVersion")]

@@ -259,15 +259,21 @@ fn unpair(app: &AppHandle) {
         if let Some(w) = app.get_webview_window(HUB) {
             let _ = w.destroy();
         }
-        if let Some(hub) = current_hub(&app)
-            && let Err(e) = store_for(&app, &hub).clear()
-        {
-            log::line(&format!("unpair: {e}"));
-        }
+        // The hub revokes the device first; the token is forgotten here either way.
+        let told = match current_hub(&app) {
+            Some(hub) => {
+                session::unpair_device(&HubClient::new(hub.clone()), &store_for(&app, &hub))
+            }
+            None => Ok(()),
+        };
         lock(&screen(&app).settings).device_name = None;
         save_settings(&app);
         log::line("unpaired from the menu");
         set_status(&app, Status::NotPaired);
+        if let Err(e) = told {
+            *lock(&screen(&app).notice) = Some(e);
+            open_pair(&app);
+        }
     });
 }
 

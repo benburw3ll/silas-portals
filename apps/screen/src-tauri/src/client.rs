@@ -185,6 +185,17 @@ impl HubClient {
         Self::json(&self.call(Method::Get, contract::TOKENS, Some(token), &[200])?)
     }
 
+    /// Revokes the device token itself (and with it its children).
+    pub fn revoke_self(&self, token: &str) -> Result<(), HubError> {
+        self.call(
+            Method::Delete,
+            contract::TOKEN_SELF,
+            Some(token),
+            contract::UNPAIR_OK,
+        )
+        .map(|_| ())
+    }
+
     /// Revokes one child. One that is gone already (404) counts as revoked.
     pub fn revoke(&self, token: &str, id: &str) -> Result<(), HubError> {
         let path = contract::token_path(id);

@@ -29,7 +29,7 @@ The app is for Apple silicon Macs (M1 and later), macOS 11 or later.
 
 ### 1. Get the app
 
-**Download it (no tools needed).** On GitHub, open the repository's **Actions** tab, pick the workflow **Mac app** on the left, press **Run workflow** (branch `main`), and open the run when it has finished. Under **Artifacts** at the bottom, download **silas-portals-mac**. A pull request that changes the app also has it: its **CI** run's **Artifacts** list the same name. GitHub keeps an artifact for 30 days, and you must be signed in to download one.
+**Download it (no tools needed).** On GitHub, open the repository's **Actions** tab, pick the workflow **Mac app** on the left, press **Run workflow** (branch `main`), and open the run when it has finished. Under **Artifacts** at the bottom, download **silas-portals-mac**. Take the app only from a **Mac app** run on `main`, never from a pull request's run. GitHub keeps an artifact for 30 days, and you must be signed in to download one.
 
 The download is a zip holding `Silas-Portals-mac.zip`; double-click both, and `Silas Portals.app` appears.
 
@@ -64,4 +64,4 @@ The hub window opens. Menu-bar icon → **Open hub** or the hotkey brings it bac
 
 Menu-bar icon → **Open at login**. At login the app starts quietly in the menu bar, with no window.
 
-To remove the device: menu-bar icon → **Unpair this device** (and revoke it on the hub), then drag the app to the Trash.
+To remove the device: menu-bar icon → **Unpair this device**, which has the hub revoke the device and then forgets its token. If the hub can't be reached then, the Mac still forgets it and says so: revoke it on the hub, in Settings → Devices. Then drag the app to the Trash.
