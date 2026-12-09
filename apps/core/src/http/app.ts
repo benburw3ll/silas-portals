@@ -19,7 +19,7 @@ import { API_VERSION, APP_VERSION, BUILD, type BuildInfo } from '../version.ts'
 import { requireToken, type AuthVariables } from './middleware/auth.ts'
 import { hostOriginGuard } from './middleware/host-origin.ts'
 import { noStore, screensGuard, screensToken } from './middleware/screens.ts'
-import type { PairingCodes, Throttle } from '../auth/pairing.ts'
+import type { PairingCodes, ScreensThrottles } from '../auth/pairing.ts'
 import { deviceRoutes, type ScreensSetting } from './routes/devices.ts'
 import { pairRoutes } from './routes/pair.ts'
 import { actionRoutes } from './routes/actions.ts'
@@ -127,9 +127,26 @@ export interface AppDeps {
   devices?: { pairing: PairingCodes; screens: ScreensSetting }
   /**
    * Set for the screens listener's app only (#75, ADR-0019): the hub's private name, the codes a
-   * screen trades, and the throttle on pairing and failed credentials. Its clock is the tokens'.
+   * screen trades, and the throttles on pairing and failed credentials. Its clock is the tokens'.
    */
-  screens?: { host: string; pairing: PairingCodes; throttle: Throttle; now: () => Date }
+  screens?: { host: string; pairing: PairingCodes; throttles: ScreensThrottles; now: () => Date }
+  /**
+   * The glance views, shared when core has two listeners (#75): one service subscribes to the
+   * portals' updates and publishes core.glanceChanged once. Made here when not given.
+   */
+  glance?: GlanceService
+}
+
+/** The glance views' service for an app's dependencies (plugins/glance.ts). */
+export function glanceService(deps: AppDeps): GlanceService {
+  return new GlanceService({
+    host: deps.host,
+    statuses: deps.assistant.portals,
+    widgets: deps.widgets,
+    bus: deps.bus,
+    log: deps.log,
+    ...(deps.standIns === undefined ? {} : { standIns: deps.standIns }),
+  })
 }
 
 export function createApp(deps: AppDeps): Hono {
@@ -183,7 +200,7 @@ export function createApp(deps: AppDeps): Hono {
       pairRoutes({
         pairing: screens.pairing,
         tokens: deps.tokens,
-        throttle: screens.throttle,
+        throttle: screens.throttles.pair,
         log: deps.log,
         now: screens.now,
       }),
@@ -198,7 +215,7 @@ export function createApp(deps: AppDeps): Hono {
       ? requireToken(deps.tokens)
       : screensToken(deps.tokens, {
           host: screens.host,
-          throttle: screens.throttle,
+          throttle: screens.throttles.credentials,
           log: deps.log,
         }),
   )
@@ -215,14 +232,7 @@ export function createApp(deps: AppDeps): Hono {
   v1.route('/jobs', jobRoutes(deps.scheduler))
   v1.route('/ai', aiRoutes(deps.budget, deps.caps))
   v1.route('/profile', profileRoutes(deps.profile))
-  const glance = new GlanceService({
-    host: deps.host,
-    statuses: deps.assistant.portals,
-    widgets: deps.widgets,
-    bus: deps.bus,
-    log: deps.log,
-    ...(deps.standIns === undefined ? {} : { standIns: deps.standIns }),
-  })
+  const glance = deps.glance ?? glanceService(deps)
   v1.route(
     '/layout',
     layoutRoutes(deps.layout, {

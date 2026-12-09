@@ -65,6 +65,11 @@ export function authRoutes(registry: TokenRegistry): Hono<{ Variables: AuthVaria
     if (caller === null) return refuse(c)
     const body: unknown = await c.req.json().catch(() => null)
     if (caller !== 'admin') {
+      // A browser holds its device token only as an HttpOnly cookie: a script there must not turn
+      // it into a token it can read and carry away (#75). Children are for the apps (#76).
+      if (c.get('via') === 'cookie') {
+        return c.json({ error: 'forbidden', message: 'A paired browser makes no tokens.' }, 403)
+      }
       const parsed = CreateChild.safeParse(body)
       if (!parsed.success) {
         return c.json({ error: 'invalid_request', issues: parsed.error.issues }, 400)

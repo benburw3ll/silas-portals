@@ -174,3 +174,27 @@ describe('a paired screen over both listeners (#75)', () => {
     expect((await screen('/v1/auth/whoami', { cookie })).status).toBe(401)
   })
 })
+
+describe('a screens port another program holds (#75)', () => {
+  it('costs the screens only: core starts, without them', async () => {
+    const held = createServer()
+    await new Promise<void>((resolve) => {
+      held.listen(0, '127.0.0.1', resolve)
+    })
+    const { port } = held.address() as { port: number }
+    const other = await tempHome()
+    const busy = await startCore(
+      testConfig(other.home, { screens: { host: `127.0.0.1:${String(port)}`, port } }),
+      { stdout: false, plugins: [] },
+    )
+    try {
+      expect(busy.screensPort).toBeNull()
+      const health = await fetch(`http://127.0.0.1:${String(busy.port)}/v1/health`)
+      expect(health.status).toBe(200)
+    } finally {
+      await busy.stop('test done')
+      await other.cleanup()
+      await new Promise((resolve) => held.close(resolve))
+    }
+  })
+})

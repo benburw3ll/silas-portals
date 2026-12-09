@@ -57,7 +57,7 @@ import {
   AutomationEngine,
 } from '../src/automations/engine.ts'
 import { createApp, type AppDeps } from '../src/http/app.ts'
-import { PairingCodes, screensThrottle, type Throttle } from '../src/auth/pairing.ts'
+import { PairingCodes, screensThrottle, type ScreensThrottles } from '../src/auth/pairing.ts'
 import { QuietSwitch } from '../src/coach/quiet.ts'
 import { BriefMark } from '../src/coach/brief.ts'
 import { memoryOn } from '../src/masters/masters.ts'
@@ -271,7 +271,7 @@ export interface TestApp {
   /** Pairing codes (#75), on the test's clock. */
   pairing: PairingCodes
   /** The screens listener's app (#75), when the test asked for it, with its own request helper. */
-  screens?: { app: Hono; call: TestApp['call']; throttle: Throttle }
+  screens?: { app: Hono; call: TestApp['call']; throttles: ScreensThrottles }
   /** Request helper: JSON body, Host set, optional bearer token. */
   call: (
     method: string,
@@ -733,12 +733,12 @@ export async function testApp(
       })
   let screens: TestApp['screens']
   if (opts.screens !== undefined) {
-    const throttle = screensThrottle(opts.now)
+    const throttles = screensThrottle(opts.now)
     const screensApp = createApp({
       ...deps,
-      screens: { host: opts.screens.host, pairing, throttle, now: opts.now ?? (() => new Date()) },
+      screens: { host: opts.screens.host, pairing, throttles, now: opts.now ?? (() => new Date()) },
     })
-    screens = { app: screensApp, call: request(screensApp, opts.screens.host), throttle }
+    screens = { app: screensApp, call: request(screensApp, opts.screens.host), throttles }
   }
   const call: TestApp['call'] = async (method, path, opts = {}) =>
     await app.request(`http://${opts.host ?? TEST_HOST}${path}`, {

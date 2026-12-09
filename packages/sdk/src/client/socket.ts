@@ -4,6 +4,9 @@
 
 export const EVENTS_PROTOCOL = 'silas.v1'
 
+/** The close code core sends when it revokes the socket's token (#75): no reconnect follows. */
+export const REVOKED_CLOSE = 4401
+
 /** The slice of the browser WebSocket this uses, so tests can pass a fake. */
 export interface WebSocketLike {
   readonly readyState: number
@@ -157,13 +160,19 @@ export class EventSocket {
     socket.onerror = () => {
       // A close always follows; reconnecting happens there.
     }
-    socket.onclose = () => {
+    socket.onclose = (ev) => {
       if (this.#socket !== socket) return
       this.#socket = null
       // The next socket's subscribe brings core's replay afresh.
       this.#retained.clear()
       // A restarted core counts its seq afresh.
       this.#seen.clear()
+      // Core revoked the token (#75): another try would only fail, and count against the lockout.
+      if ((ev as { code?: unknown } | null)?.code === REVOKED_CLOSE) {
+        this.#closed = true
+        this.#setStatus('offline')
+        return
+      }
       if (!this.#closed) this.#scheduleReconnect()
     }
   }

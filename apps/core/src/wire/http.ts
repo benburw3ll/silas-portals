@@ -11,7 +11,7 @@ import type { AlertService } from '../alerts/service.ts'
 import { QuietSwitch } from '../coach/quiet.ts'
 import type { CoreBase } from '../core.ts'
 import type { DailySummary } from '../daily/summary.ts'
-import { createApp } from '../http/app.ts'
+import { createApp, glanceService } from '../http/app.ts'
 import { EVENTS_PROTOCOL } from '../http/routes/events.ts'
 import type { Scheduler } from '../jobs/scheduler.ts'
 import { scenePortals, watchScene } from '../layout/scene.ts'
@@ -123,7 +123,9 @@ export async function wireHttp(base: CoreBase, deps: HttpDeps): Promise<HttpWiri
     uiKey: config.bootstrapToken,
     devices: { pairing, screens: screensSetting },
   }
-  const app = createApp(appDeps)
+  // One glance service for both listeners, so each portal update is published once.
+  const glance = glanceService(appDeps)
+  const app = createApp({ ...appDeps, glance })
   const wss = socketServer()
   const server = await listen(app.fetch, config.port, wss).catch((err: unknown) => {
     db.close()
@@ -136,30 +138,42 @@ export async function wireHttp(base: CoreBase, deps: HttpDeps): Promise<HttpWiri
   if (screensSetting !== null) {
     const screensApp = createApp({
       ...appDeps,
+      glance,
       uiKey: null,
-      screens: { host: screensSetting.host, pairing, throttle: screensThrottle(now), now },
+      screens: { host: screensSetting.host, pairing, throttles: screensThrottle(now), now },
     })
     const screensWss = socketServer()
+    // A screens port that is taken costs the screens only: the hub keeps its own listener, the
+    // log says why, and RunningCore.screensPort is null.
     const screensServer = await listen(screensApp.fetch, screensSetting.port, screensWss).catch(
-      async (err: unknown) => {
-        await closeServer(server, wss)
-        db.close()
-        throw err
+      (err: unknown) => {
+        const code = (err as { code?: unknown } | null)?.code
+        log.error(
+          { port: screensSetting.port, code: typeof code === 'string' ? code : 'unknown' },
+          "the screens listener couldn't start; the hub runs without it",
+        )
+        screensWss.close()
+        return null
       },
     )
-    // A device `cli devices revoke` removed, or one that ran out, loses its sockets within seconds.
-    const sync = setInterval(() => {
-      stores.tokens.sync().catch((err: unknown) => {
-        log.warn({ err: err instanceof Error ? err.name : 'unknown' }, "couldn't sync the devices")
-      })
-    }, opts.devicesSyncMs ?? 2_000)
-    sync.unref()
-    screens = { server: screensServer, wss: screensWss, sync }
-    log.info({ port: screensSetting.port }, 'screens listening')
+    if (screensServer !== null) {
+      // A device `cli devices revoke` removed, or one that ran out, loses its sockets within seconds.
+      const sync = setInterval(() => {
+        stores.tokens.sync().catch((err: unknown) => {
+          log.warn(
+            { err: err instanceof Error ? err.name : 'unknown' },
+            "couldn't sync the devices",
+          )
+        })
+      }, opts.devicesSyncMs ?? 2_000)
+      sync.unref()
+      screens = { server: screensServer, wss: screensWss, sync }
+      log.info({ port: screensSetting.port }, 'screens listening')
+    }
   }
   return {
     port,
-    screensPort: screensSetting?.port ?? null,
+    screensPort: screens === null ? null : (screensSetting?.port ?? null),
     startedAt,
     watchScene: () =>
       watchScene({

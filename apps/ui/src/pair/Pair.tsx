@@ -8,9 +8,14 @@ import styles from './Pair.module.css'
 
 /** The code from the fragment, if any, once the address bar no longer shows it. */
 export function takeCode(loc: Pick<Location, 'hash' | 'pathname' | 'search'>, h: History): string {
-  const code = decodeURIComponent(loc.hash.replace(/^#/, '')).trim()
-  if (loc.hash !== '') h.replaceState(null, '', loc.pathname + loc.search)
-  return code
+  const raw = loc.hash.replace(/^#/, '')
+  // Out of the address bar first, so a fragment that doesn't decode still leaves no code behind.
+  if (raw !== '') h.replaceState(null, '', loc.pathname + loc.search)
+  try {
+    return decodeURIComponent(raw).trim()
+  } catch {
+    return raw.trim()
+  }
 }
 
 type Phase = { kind: 'idle' } | { kind: 'busy' } | { kind: 'failed'; message: string }

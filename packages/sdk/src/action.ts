@@ -69,12 +69,13 @@ export interface ActionContract<I extends z.ZodType = z.ZodType, O extends z.Zod
    */
   readonly check?: boolean
   /**
-   * Signs in to or connects an outside account (a portal's sign-in, an OAuth connect, pairing a
-   * device of the home's): only the hub's own windows call it. A paired screen's token, a device's
-   * or its child's, never does, whatever its scopes (#75, ADR-0019), so a screen can never replace
-   * an account. False unless set.
+   * Only the hub's own windows call it: signing in to, connecting or disconnecting an outside
+   * account (a portal's sign-in, an OAuth connect, pairing a device of the home's or forgetting
+   * it), or the hub machine's own setup. A paired screen's token, a device's or its child's, never
+   * does, whatever its scopes (#75, ADR-0019), so a screen can never replace an account or change
+   * the hub machine. False unless set.
    */
-  readonly signIn?: boolean
+  readonly hubOnly?: boolean
   /**
    * For an action that `mutates` and also reads through the same input (a list beside its
    * writes): whether this input only reads. A turn that holds every change runs such a call and
@@ -194,7 +195,7 @@ export function defineAction<I extends z.ZodType, O extends z.ZodType>(def: {
   outside?: boolean
   everyday?: boolean
   check?: boolean
-  signIn?: boolean
+  hubOnly?: boolean
   reads?: (input: z.output<I>) => boolean
 }): ActionContract<I, O> {
   assertQualifiedName('Action', def.name)

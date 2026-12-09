@@ -151,8 +151,8 @@ export const refresh = defineAction({
 
 export const connect = defineAction({
   name: 'whoop.connect',
-  // Only the hub's own windows: a paired screen never signs in or connects (#75).
-  signIn: true,
+  // Only the hub's own windows: a paired screen never signs in, connects or unpairs (#75).
+  hubOnly: true,
   description:
     'Signs in to WHOOP in the browser and stores the tokens. Waits up to 10 minutes for the sign-in.',
   input: z.object({}),

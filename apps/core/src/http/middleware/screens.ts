@@ -9,7 +9,7 @@
 //   so: a GET or HEAD passes with no Origin or ours, and a Sec-Fetch-Site, when sent, of
 //   same-origin; every other method needs our Origin; the event socket's upgrade always needs it
 //   (cross-site WebSocket hijacking).
-// - A credential that fails counts against the throttle that guards pairing (auth/pairing.ts).
+// - A credential that fails counts against the listener's throttle on them (auth/pairing.ts).
 import type { MiddlewareHandler } from 'hono'
 import { getCookie } from 'hono/cookie'
 import type { Throttle } from '../../auth/pairing.ts'
@@ -77,6 +77,7 @@ export function screensToken(
   return async (c, next) => {
     const header = (name: string) => c.req.header(name)
     let token = bearerToken(header)
+    const via = token === undefined ? 'cookie' : 'bearer'
     if (token === undefined) {
       const cookie = getCookie(c, DEVICE_COOKIE)
       if (cookie !== undefined) {
@@ -106,6 +107,7 @@ export function screensToken(
       )
     })
     c.set('auth', info)
+    c.set('via', via)
     await next()
     return undefined
   }

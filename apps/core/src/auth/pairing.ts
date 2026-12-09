@@ -6,8 +6,9 @@
 // - Only its SHA-256 hash is stored. It works for five minutes, once: the trade marks it used and
 //   stores the device's token in one immediate transaction, so two racing requests can't both win,
 //   and a failure leaves the code unused and no token.
-// - Every trade, and every failed credential on the screens listener, counts against one global
-//   throttle: behind the private network's proxy every caller is 127.0.0.1.
+// - Every trade counts against one global throttle, and every failed credential on the screens
+//   listener against another: behind the private network's proxy every caller is 127.0.0.1. Two,
+//   so a revoked screen's open tabs, still knocking, never keep the owner from pairing it again.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { and, eq, gt, isNull, lt, or } from 'drizzle-orm'
 import type { Db } from '../db/client.ts'
@@ -171,6 +172,18 @@ export class Throttle {
   }
 }
 
-/** The screens listener's: ten pairing tries and failed credentials a minute, all callers. */
-export const screensThrottle = (now?: () => Date): Throttle =>
-  new Throttle({ max: 10, windowMs: 60_000, ...(now === undefined ? {} : { now }) })
+/** The screens listener's two throttles, each for every caller together. */
+export interface ScreensThrottles {
+  /** Ten pairing tries a minute. */
+  pair: Throttle
+  /** Thirty failed credentials a minute (requests and event sockets). */
+  credentials: Throttle
+}
+
+export function screensThrottle(now?: () => Date): ScreensThrottles {
+  const clock = now === undefined ? {} : { now }
+  return {
+    pair: new Throttle({ max: 10, windowMs: 60_000, ...clock }),
+    credentials: new Throttle({ max: 30, windowMs: 60_000, ...clock }),
+  }
+}

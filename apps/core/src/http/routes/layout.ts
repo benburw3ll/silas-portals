@@ -25,7 +25,7 @@ import {
   type LayoutStore,
 } from '../../layout/store.ts'
 import type { BriefMark } from '../../coach/brief.ts'
-import { requireAnyScope, type AuthVariables } from '../middleware/auth.ts'
+import { requireAnyScope, requireScope, type AuthVariables } from '../middleware/auth.ts'
 
 const KeptBody = z.strictObject({ kept: z.boolean() })
 const DesktopBody = z.strictObject({ show: DesktopShow, view: ViewId.optional() })
@@ -90,8 +90,10 @@ export function layoutRoutes(
     }),
   )
 
-  // A paired screen's `layout` (#75) too: it shows and arranges the portals like the hub.
+  // A paired screen's `layout` (#75) too: it shows and arranges the portals like the hub. The hub
+  // shell's own state (its hotkeys, their report and its monitors) stays admin only.
   r.use(requireAnyScope(ADMIN, LAYOUT))
+  const hubShell = requireScope(ADMIN)
 
   // Every scene write is admin only, and each publishes the retained core.sceneChanged; none
   // restarts core. `mode` isn't a part since ADR-0039, so PATCH /scene/mode answers 404. Before
@@ -137,7 +139,7 @@ export function layoutRoutes(
   // #504: the owner's keys for the command bar (the hub), and the shell's report of each hotkey.
   // A change to the bar's keys or to its report publishes the scene, so the console's command bar
   // control reads them again.
-  r.patch('/hotkeys', async (c) => {
+  r.patch('/hotkeys', hubShell, async (c) => {
     try {
       const hotkeys = await store.setHotkeys(await c.req.json().catch(() => null))
       publishScene(bus, await store.scene(portals()), new Date(), true)
@@ -150,7 +152,7 @@ export function layoutRoutes(
     }
   })
 
-  r.put('/hotkeys/status', async (c) => {
+  r.put('/hotkeys/status', hubShell, async (c) => {
     const body = HotkeysReport.safeParse(await c.req.json().catch(() => null))
     if (!body.success) return c.json({ error: 'invalid_request', issues: body.error.issues }, 400)
     const before = (await store.hotkeyStatus()).bar
@@ -203,7 +205,7 @@ export function layoutRoutes(
     return answer
   }
 
-  r.put('/monitors', async (c) => {
+  r.put('/monitors', hubShell, async (c) => {
     const body = MonitorsReport.safeParse(await c.req.json().catch(() => null))
     if (!body.success) return c.json({ error: 'invalid_request', issues: body.error.issues }, 400)
     return c.json({ monitors: await store.setMonitors(body.data) })

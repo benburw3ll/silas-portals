@@ -21,7 +21,7 @@ const signIn = defineAction({
   output: z.object({ ok: z.boolean() }),
   mutates: true,
   automatable: false,
-  signIn: true,
+  hubOnly: true,
 })
 const glow = defineAction({
   name: 'zorbulon.glow',
@@ -163,6 +163,15 @@ describe('the screens listener (#75)', () => {
     expect(throttled.status).toBe(429)
   })
 
+  it('locks out failed credentials apart from pairing, so a revoked tab never blocks a re-pair', async () => {
+    const stale = ['wb', 'device', 'revoked'].join('_')
+    for (let i = 0; i < 30; i++) {
+      expect((await screens.call('GET', '/v1/auth/whoami', { token: stale })).status).toBe(401)
+    }
+    expect((await screens.call('GET', '/v1/auth/whoami', { token: stale })).status).toBe(429)
+    expect((await pair('shell')).res.status).toBe(200)
+  })
+
   it('sets the device cookie for a browser, and takes it on the screens listener only', async () => {
     const { res, body } = await pair('browser')
     expect(res.status).toBe(200)
@@ -188,13 +197,19 @@ describe('the screens listener (#75)', () => {
     expect((await get({ origin: ORIGIN })).status).toBe(200)
     expect((await get({ 'sec-fetch-site': 'cross-site' })).status).toBe(403)
     expect((await get({ 'sec-fetch-site': 'same-site' })).status).toBe(403)
-    const mint = (headers: Record<string, string>) =>
-      screens.call('POST', '/v1/auth/tokens', {
+    const press = (headers: Record<string, string>) =>
+      screens.call('POST', '/v1/actions/zorbulon.glow', {
         headers: { cookie, ...headers },
-        body: { name: 'window:hub', scopes: ['layout'] },
+        body: {},
       })
-    expect((await mint({})).status).toBe(403)
-    expect((await mint({ origin: ORIGIN })).status).toBe(201)
+    expect((await press({})).status).toBe(403)
+    expect((await press({ origin: ORIGIN })).status).toBe(200)
+    // A cookie never becomes a token a script could read and carry away.
+    const mint = await screens.call('POST', '/v1/auth/tokens', {
+      headers: { cookie, origin: ORIGIN },
+      body: { name: 'window:hub', scopes: ['layout'] },
+    })
+    expect(mint.status).toBe(403)
     // The event socket's upgrade needs our Origin, even for a GET.
     const upgrade = { upgrade: 'websocket', connection: 'Upgrade' }
     expect((await get(upgrade)).status).toBe(403)
@@ -244,6 +259,19 @@ describe('the screens listener (#75)', () => {
   it('reaches portals and the layout, never a sign-in, and ends after 90 days or 30 idle', async () => {
     const device = (await pair('shell')).body.token ?? ''
     expect((await screens.call('GET', '/v1/layout', { token: device })).status).toBe(200)
+    // The hub shell's own state stays the hub's: its hotkeys, their report and its monitors.
+    for (const [method, path] of [
+      ['PATCH', '/v1/layout/hotkeys'],
+      ['PUT', '/v1/layout/hotkeys/status'],
+      ['PUT', '/v1/layout/monitors'],
+    ] as const) {
+      const res = await screens.call(method, path, {
+        token: device,
+        body: {},
+        headers: { origin: ORIGIN },
+      })
+      expect(res.status, path).toBe(403)
+    }
     expect(
       (await screens.call('POST', '/v1/actions/zorbulon.glow', { token: device, body: {} })).status,
     ).toBe(200)

@@ -101,6 +101,7 @@ describe('CoreClient.call', () => {
   it('with no token (a paired browser, #99), sends no Authorization and no bearer protocol', async () => {
     const headers: Headers[] = []
     const protocols: string[][] = []
+    const sockets: { onclose: ((ev: unknown) => void) | null }[] = []
     const client = new CoreClient({
       baseUrl: 'https://hub.example.test',
       token: null,
@@ -110,8 +111,10 @@ describe('CoreClient.call', () => {
       },
       WebSocket: class {
         readyState = 0
+        onclose: ((ev: unknown) => void) | null = null
         constructor(_url: string, p: string[]) {
           protocols.push(p)
+          sockets.push(this)
         }
         addEventListener = vi.fn()
         removeEventListener = vi.fn()
@@ -124,6 +127,12 @@ describe('CoreClient.call', () => {
     expect(headers[0]?.has('authorization')).toBe(false)
     client.events.subscribe('weight.logged', () => undefined)
     expect(protocols).toEqual([['silas.v1']])
+    // Core revoked the device (close 4401): no reconnect follows.
+    vi.useFakeTimers()
+    sockets[0]?.onclose?.({ code: 4401 })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(protocols).toHaveLength(1)
+    expect(client.events.status).toBe('offline')
   })
 })
 

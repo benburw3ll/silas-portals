@@ -5,6 +5,11 @@ import type { TokenInfo, TokenRegistry } from '../../auth/tokens.ts'
 /** Hono context variables set by requireToken. */
 export interface AuthVariables {
   auth: TokenInfo
+  /**
+   * How the screens listener got the token (#75): a browser's HttpOnly cookie never becomes a
+   * token a script can read. Unset on loopback.
+   */
+  via?: 'cookie' | 'bearer'
 }
 
 /** Browsers can't set headers on a WebSocket, so /v1/events takes the token as a subprotocol. */

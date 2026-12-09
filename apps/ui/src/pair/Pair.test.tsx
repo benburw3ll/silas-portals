@@ -9,6 +9,10 @@ describe('the pair page (#99)', () => {
     expect(takeCode(location, history)).toBe('ABCD-EFGH')
     expect(location.hash).toBe('')
     expect(location.pathname).toBe('/pair')
+    // A fragment that doesn't decode is cleared all the same.
+    window.history.replaceState(null, '', '/pair#%E0')
+    expect(takeCode(location, history)).toBe('%E0')
+    expect(location.hash).toBe('')
   })
 
   it('trades the code as a browser, then opens the hub; says why when the hub refuses', async () => {
