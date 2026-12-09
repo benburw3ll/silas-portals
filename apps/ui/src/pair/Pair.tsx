@@ -3,7 +3,7 @@
 // address bar at once, so it isn't left in the history. One press trades it for this browser's
 // device cookie (POST /v1/pair), then the hub page opens. No token is ever in the page.
 import { Button } from '@silas/ui'
-import { useState, type SyntheticEvent } from 'react'
+import { useEffect, useState, type SyntheticEvent } from 'react'
 import styles from './Pair.module.css'
 
 /** The code from the fragment, if any, once the address bar no longer shows it. */
@@ -44,6 +44,20 @@ export function Pair({
 }) {
   const [code, setCode] = useState(initial)
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' })
+  // A pair link opened while this page is already open changes only the fragment: its code is
+  // taken the same way, out of the address bar too.
+  useEffect(() => {
+    const onHash = () => {
+      const next = takeCode(location, history)
+      if (next === '') return
+      setCode(next)
+      setPhase({ kind: 'idle' })
+    }
+    window.addEventListener('hashchange', onHash)
+    return () => {
+      window.removeEventListener('hashchange', onHash)
+    }
+  }, [])
   const submit = (e: SyntheticEvent) => {
     e.preventDefault()
     setPhase({ kind: 'busy' })
