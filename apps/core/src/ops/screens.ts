@@ -5,7 +5,10 @@
 // - `devices pair` makes a one-time code in the database, which the running core trades.
 // - `devices revoke` deletes a device and its children; a running core drops them and closes
 //   their sockets within seconds (TokenRegistry.sync).
+import type { PluginDef } from '@silas/sdk'
 import { PairingCodes, type NewCode } from '../auth/pairing.ts'
+import { DEVICE_SCOPES, LAYOUT, pluginScope } from '../auth/scopes.ts'
+import { PLUGINS } from '../plugins/plugins.gen.ts'
 import { TokenRegistry, type DeviceInfo } from '../auth/tokens.ts'
 import {
   ConfigError,
@@ -133,13 +136,36 @@ export function formatScreens(s: ScreensStatus): string[] {
 }
 
 /** `cli devices pair <name>`: a one-time code, its link and when it ends. */
+/**
+ * The scopes for `--portals <id,id>`: each portal's own, plus the layout; every portal and the
+ * layout when none are named. An id this build has no portal for is refused.
+ */
+export function portalScopes(
+  portals: readonly string[] | undefined,
+  plugins: readonly PluginDef[] = PLUGINS,
+): readonly string[] {
+  if (portals === undefined) return DEVICE_SCOPES
+  const ids = [...new Set(portals.map((p) => p.trim()).filter((p) => p !== ''))]
+  if (ids.length === 0) throw new CliError('Name at least one portal after --portals.')
+  const known = new Set(plugins.map((p) => p.manifest.id))
+  const unknown = ids.filter((id) => !known.has(id))
+  if (unknown.length > 0) {
+    throw new CliError(
+      `No portal ${unknown.map((id) => `"${id}"`).join(', ')}. "cli plugins list" lists them.`,
+    )
+  }
+  return [...ids.map((id) => pluginScope(id)), LAYOUT]
+}
+
 export async function devicesPair(
   config: Config,
   name: string,
+  portals?: readonly string[],
 ): Promise<NewCode & { link: string | null }> {
+  const scopes = portalScopes(portals)
   return withDatabase(config, async (db) => {
     try {
-      const made = await new PairingCodes(db).create(name)
+      const made = await new PairingCodes(db).create(name, scopes)
       return { ...made, link: pairLink(config.screens, made.code) }
     } catch (err) {
       if (err instanceof Error && err.name === 'PairingError') throw new CliError(err.message)
@@ -151,6 +177,7 @@ export async function devicesPair(
 export function formatPairCode(made: NewCode & { link: string | null }): string[] {
   return [
     `Code for "${made.name}": ${made.code}`,
+    `It reaches: ${made.scopes.join(', ')}`,
     made.link === null
       ? 'No link: the screens listener is off ("cli screens set").'
       : `Or open on the device: ${made.link}`,

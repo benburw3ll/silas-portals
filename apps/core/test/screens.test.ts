@@ -20,6 +20,7 @@ const signIn = defineAction({
   input: z.object({}),
   output: z.object({ ok: z.boolean() }),
   mutates: true,
+  tool: false,
   automatable: false,
   hubOnly: true,
 })
@@ -92,6 +93,47 @@ describe('the screens listener (#75)', () => {
     }
     expect(walked.length).toBeGreaterThanOrEqual(50)
     expect(walked).toEqual(expect.arrayContaining(['POST /v1/devices/pair', 'GET /v1/ai/usage']))
+    expect(wrong).toEqual([])
+  })
+
+  it('gives a device or child token only the allowlisted routes, whatever its scopes', async () => {
+    const device = (await pair('shell')).body.token ?? ''
+    const minted = await screens.call('POST', '/v1/auth/tokens', {
+      token: device,
+      body: { name: 'window:hub', scopes: ['plugin:*', 'layout'] },
+    })
+    const child = ((await minted.json()) as { token: string }).token
+    // What a screen is meant to reach, each for a reason; every other route answers 401 or 403.
+    const ALLOWED: readonly [RegExp, string][] = [
+      [/^GET \/v1\/plugins$/, 'the portals a screen shows'],
+      [/^(GET|POST) \/v1\/actions(\/:name)?$/, "portals' actions; core's own are refused inside"],
+      [/^GET \/v1\/events$/, "portals' events and the layout's two core topics"],
+      [/^GET \/v1\/auth\/whoami$/, 'who the token is'],
+      [/^(GET|POST|DELETE) \/v1\/auth\/tokens(\/:id|\/self)?$/, 'its children, and ending itself'],
+      [/^(GET|PATCH|PUT|DELETE) \/v1\/layout(?!\/(hotkeys|monitors))/, 'the layout scope'],
+      [/^GET \/v1\/portals\/:id\/glance/, "a portal's glance views, for its own scope"],
+      [/^GET \/v1\/profile$/, 'name, time zone and units the pages format with; no about-me'],
+    ]
+    const walked: string[] = []
+    const wrong: string[] = []
+    for (const { method, path } of screens.app.routes) {
+      if (method === 'ALL' || !path.startsWith('/v1/')) continue
+      if (path === '/v1/health' || path === '/v1/pair') continue
+      const key = `${method} ${path}`
+      if (walked.includes(key)) continue
+      walked.push(key)
+      if (ALLOWED.some(([re]) => re.test(key))) continue
+      const url = path.replace(/:([A-Za-z]+)(\{[^}]*\})?/g, 'zorbulon')
+      for (const token of [device, child]) {
+        const res = await screens.call(method, url, {
+          token,
+          headers: { origin: ORIGIN },
+          ...(['POST', 'PATCH', 'PUT'].includes(method) ? { body: {} } : {}),
+        })
+        if (res.status !== 403 && res.status !== 401) wrong.push(`${key} -> ${String(res.status)}`)
+      }
+    }
+    expect(walked.length).toBeGreaterThanOrEqual(50)
     expect(wrong).toEqual([])
   })
 
@@ -254,6 +296,97 @@ describe('the screens listener (#75)', () => {
       (await screens.call('DELETE', `/v1/auth/tokens/${child.id}`, { token: device })).status,
     ).toBe(204)
     expect((await screens.call('GET', '/v1/auth/whoami', { token: child.token })).status).toBe(401)
+  })
+
+  it('never reaches Silas or core through the wildcard, nor mints plugin:<core id>', async () => {
+    const device = (await pair('shell')).body.token ?? ''
+    const mint = async (scopes: string[]) =>
+      await screens.call('POST', '/v1/auth/tokens', {
+        token: device,
+        body: { name: 'window:hub', scopes },
+      })
+    const child = ((await (await mint(['plugin:*'])).json()) as { token: string }).token
+    const SILAS = [
+      'assistant.rules',
+      'assistant.memory',
+      'assistant.reset',
+      'assistant.automations',
+      'assistant.ask',
+    ]
+    // They are there: the hub's own token sees them.
+    const hubList = (await (await t.call('GET', '/v1/actions', { token: t.admin })).json()) as {
+      actions: { name: string }[]
+    }
+    expect(hubList.actions.map((a) => a.name)).toEqual(expect.arrayContaining(SILAS))
+    for (const token of [device, child]) {
+      for (const name of SILAS) {
+        const res = await screens.call('POST', `/v1/actions/${name}`, { token, body: {} })
+        expect(res.status, name).toBe(403)
+      }
+      const list = (await (await screens.call('GET', '/v1/actions', { token })).json()) as {
+        actions: { name: string }[]
+      }
+      expect(list.actions.map((a) => a.name)).toContain('zorbulon.glow')
+      expect(list.actions.filter((a) => a.name.startsWith('assistant.'))).toEqual([])
+    }
+    expect((await mint(['plugin:assistant'])).status).toBe(403)
+    expect((await mint(['plugin:core'])).status).toBe(403)
+    await expect(t.pairing.create('Zorbulon tablet', ['plugin:assistant'])).rejects.toThrow()
+  })
+
+  it('lets a screen end its own token, its children and cookie with it', async () => {
+    // A shell: its children end with it.
+    const device = (await pair('shell')).body.token ?? ''
+    const child = (await (
+      await screens.call('POST', '/v1/auth/tokens', {
+        token: device,
+        body: { name: 'window:hub', scopes: ['layout'] },
+      })
+    ).json()) as { token: string }
+    const own = await screens.call('DELETE', '/v1/auth/tokens/self', { token: child.token })
+    expect(own.status).toBe(204)
+    expect((await screens.call('GET', '/v1/auth/whoami', { token: child.token })).status).toBe(401)
+    const second = (await (
+      await screens.call('POST', '/v1/auth/tokens', {
+        token: device,
+        body: { name: 'window:hub', scopes: ['layout'] },
+      })
+    ).json()) as { token: string }
+    expect((await screens.call('DELETE', '/v1/auth/tokens/self', { token: device })).status).toBe(
+      204,
+    )
+    for (const token of [device, second.token]) {
+      expect((await screens.call('GET', '/v1/auth/whoami', { token })).status).toBe(401)
+    }
+    // A browser: our Origin, and the answer clears the cookie.
+    const cookie = cookieOf((await pair('browser')).res)
+    const end = (headers: Record<string, string>) =>
+      screens.call('DELETE', '/v1/auth/tokens/self', { headers: { cookie, ...headers } })
+    expect((await end({})).status).toBe(403)
+    const ended = await end({ origin: ORIGIN })
+    expect(ended.status).toBe(204)
+    expect(ended.headers.get('set-cookie')).toMatch(/^__Host-silas-device=; Path=\/; Max-Age=0;/)
+    expect((await screens.call('GET', '/v1/auth/whoami', { headers: { cookie } })).status).toBe(401)
+    // The hub's own tokens end on the hub, by id.
+    expect((await t.call('DELETE', '/v1/auth/tokens/self', { token: t.admin })).status).toBe(403)
+  })
+
+  it('refuses Funnel, trims health, and bounds the pairing body', async () => {
+    const funnel = await screens.call('GET', '/v1/health', {
+      headers: { 'tailscale-funnel-request': '?1' },
+    })
+    expect(funnel.status).toBe(403)
+    expect(await funnel.json()).toEqual({ error: 'forbidden_funnel' })
+    expect(await (await screens.call('GET', '/v1/health')).json()).toEqual({
+      ok: true,
+      apiVersion: 1,
+    })
+    // The hub's own health still has the rest.
+    expect(await (await t.call('GET', '/v1/health')).json()).toHaveProperty('build')
+    const big = await screens.call('POST', '/v1/pair', {
+      body: { code: 'A'.repeat(4_000), client: 'shell' },
+    })
+    expect(big.status).toBe(413)
   })
 
   it('reaches portals and the layout, never a sign-in, and ends after 90 days or 30 idle', async () => {

@@ -1,9 +1,17 @@
 import { Hono, type Context } from 'hono'
 import { z } from 'zod'
-import { ADMIN, hasScope, HUB_ONLY_SCOPES, RETIRED_SCOPES, Scope } from '../../auth/scopes.ts'
+import {
+  ADMIN,
+  deviceMayHold,
+  hasScope,
+  HUB_ONLY_SCOPES,
+  RETIRED_SCOPES,
+  Scope,
+} from '../../auth/scopes.ts'
 import { TokenError, type TokenInfo, type TokenRegistry } from '../../auth/tokens.ts'
 import { API_VERSION } from '../../version.ts'
 import type { AuthVariables } from '../middleware/auth.ts'
+import { CLEARED_DEVICE_COOKIE } from '../middleware/screens.ts'
 
 const CreateToken = z.object({
   name: z.string().trim().min(1).max(64),
@@ -20,9 +28,15 @@ const CreateChild = z.strictObject({
 
 type Ctx = Context<{ Variables: AuthVariables }>
 
-/** A child's scopes: each one the device's own scopes cover, never a hub-only or retired one. */
+/**
+ * A child's scopes: each one the device's own scopes cover and a device may hold, never a hub-only
+ * or retired one, nor `plugin:<core's or Silas's id>`.
+ */
 export const childMayHold = (device: readonly string[], scope: string): boolean =>
-  !HUB_ONLY_SCOPES.includes(scope) && !RETIRED_SCOPES.includes(scope) && hasScope(device, scope)
+  !HUB_ONLY_SCOPES.includes(scope) &&
+  !RETIRED_SCOPES.includes(scope) &&
+  deviceMayHold(scope) &&
+  hasScope(device, scope)
 
 /**
  * /v1/auth: who am I; an admin creates, lists and revokes any token; a paired device (#75) mints,
@@ -95,6 +109,17 @@ export function authRoutes(registry: TokenRegistry): Hono<{ Variables: AuthVaria
       ? registry.createEphemeral(name, scopes)
       : await registry.create(name, scopes)
     return c.json(created, 201)
+  })
+
+  // A screen ends its own token (#75): the Mac app's Unpair, a browser's "forget this hub". A
+  // device's takes its children and their sockets with it, as the hub's revoke does; a browser's
+  // answer also clears its cookie. Other kinds end theirs on the hub, by id.
+  r.delete('/tokens/self', async (c) => {
+    const auth = c.get('auth')
+    if (auth.kind !== 'device' && auth.kind !== 'child') return refuse(c)
+    await registry.revoke(auth.id)
+    if (c.get('via') === 'cookie') c.header('set-cookie', CLEARED_DEVICE_COOKIE)
+    return c.body(null, 204)
   })
 
   r.delete('/tokens/:id', async (c) => {

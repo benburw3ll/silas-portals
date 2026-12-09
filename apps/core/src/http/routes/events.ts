@@ -19,7 +19,7 @@ import type { TokenRegistry } from '../../auth/tokens.ts'
 import { matches, TOPIC_PATTERN, type BusEvent, type EventBus } from '../../events/bus.ts'
 import { GLANCE_CHANGED, SCENE_CHANGED } from '../../events/core-events.ts'
 import type { Logger } from '../../log.ts'
-import type { PluginRegistry } from '../../plugins/registry.ts'
+import { RESERVED_IDS, type PluginRegistry } from '../../plugins/registry.ts'
 import type { AuthVariables } from '../middleware/auth.ts'
 
 export const EVENTS_PROTOCOL = 'silas.v1'
@@ -96,10 +96,14 @@ export function eventRoutes(
     '/',
     upgradeWebSocket(
       (c: Context<{ Variables: AuthVariables }>) => {
-        const { id, scopes } = c.get('auth')
+        const { id, scopes, kind } = c.get('auth')
         const listened = listenedTopics(scopes, registry)
+        // A screen (#75) hears portals' events through `plugin:*`, and of core's only what its
+        // `layout` lists: never core's or Silas's own topics through the wildcard.
+        const screen = kind === 'device' || kind === 'child'
         const allowed = (t: string) =>
-          hasScope(scopes, topicScope(t)) || listened.has(registry.resolveTopic(t))
+          listened.has(registry.resolveTopic(t)) ||
+          (hasScope(scopes, topicScope(t)) && !(screen && RESERVED_IDS.has(ownerOf(t))))
         const topics = new Set<string>()
         let unsubscribe: (() => void) | undefined
 

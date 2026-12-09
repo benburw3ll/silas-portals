@@ -121,6 +121,7 @@ export async function wireHttp(base: CoreBase, deps: HttpDeps): Promise<HttpWiri
     startedAt,
     build: opts.build ?? BUILD,
     uiKey: config.bootstrapToken,
+    ...(opts.uiDir === undefined ? {} : { uiDir: opts.uiDir }),
     devices: { pairing, screens: screensSetting },
   }
   // One glance service for both listeners, so each portal update is published once.
@@ -134,7 +135,15 @@ export async function wireHttp(base: CoreBase, deps: HttpDeps): Promise<HttpWiri
   port = (server.address() as AddressInfo).port
   // The screens listener (#75, ADR-0019): a second server on loopback, on the port the private
   // network passes requests to. Only when config.json sets both the port and the private name.
-  let screens: { server: ServerType; wss: WebSocketServer; sync: NodeJS.Timeout } | null = null
+  // A device `cli devices revoke` removed, or one that ran out, loses its sockets within seconds,
+  // the screens listener on or off: the hub's own list and a device's tokens on loopback follow.
+  const sync = setInterval(() => {
+    stores.tokens.sync().catch((err: unknown) => {
+      log.warn({ err: err instanceof Error ? err.name : 'unknown' }, "couldn't sync the devices")
+    })
+  }, opts.devicesSyncMs ?? 2_000)
+  sync.unref()
+  let screens: { server: ServerType; wss: WebSocketServer } | null = null
   if (screensSetting !== null) {
     const screensApp = createApp({
       ...appDeps,
@@ -157,17 +166,7 @@ export async function wireHttp(base: CoreBase, deps: HttpDeps): Promise<HttpWiri
       },
     )
     if (screensServer !== null) {
-      // A device `cli devices revoke` removed, or one that ran out, loses its sockets within seconds.
-      const sync = setInterval(() => {
-        stores.tokens.sync().catch((err: unknown) => {
-          log.warn(
-            { err: err instanceof Error ? err.name : 'unknown' },
-            "couldn't sync the devices",
-          )
-        })
-      }, opts.devicesSyncMs ?? 2_000)
-      sync.unref()
-      screens = { server: screensServer, wss: screensWss, sync }
+      screens = { server: screensServer, wss: screensWss }
       log.info({ port: screensSetting.port }, 'screens listening')
     }
   }
@@ -185,10 +184,8 @@ export async function wireHttp(base: CoreBase, deps: HttpDeps): Promise<HttpWiri
         log,
       }),
     close: async () => {
-      if (screens !== null) {
-        clearInterval(screens.sync)
-        await closeServer(screens.server, screens.wss)
-      }
+      clearInterval(sync)
+      if (screens !== null) await closeServer(screens.server, screens.wss)
       await closeServer(server, wss)
     },
   }

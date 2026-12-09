@@ -5,6 +5,7 @@ import { ownersDoorCaller, pressCaller, type PluginHost } from '../../plugins/ho
 import {
   mayNameCoreAction,
   PORTAL_CORE_ACTIONS,
+  RESERVED_IDS,
   type PluginRegistry,
 } from '../../plugins/registry.ts'
 import { actionSchemas } from '../../plugins/tools.ts'
@@ -70,6 +71,15 @@ export function actionRoutes(host: PluginHost): Hono<{ Variables: AuthVariables 
     if (
       kind !== 'api' &&
       host.action(host.registry.resolveAction(name))?.contract.hubOnly === true
+    ) {
+      return false
+    }
+    // Nor does it reach core's or Silas's own actions through `plugin:*` (#75): only the pairs a
+    // portal's own window may use (PORTAL_CORE_ACTIONS), through that portal's exact scope.
+    if (
+      (kind === 'device' || kind === 'child') &&
+      RESERVED_IDS.has(ownerOf(host.registry.resolveAction(name))) &&
+      !isCoreForPortals(name)
     ) {
       return false
     }

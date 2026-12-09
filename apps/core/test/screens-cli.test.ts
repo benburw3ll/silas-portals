@@ -6,8 +6,15 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { loadConfig } from '../src/config.ts'
 import type { RunCommand } from '../src/ops/doctor.ts'
-import { screensChecks, screensOff, screensSet, screensStatus } from '../src/ops/screens.ts'
-import { tempHome, testConfig } from './helpers.ts'
+import {
+  devicesPair,
+  portalScopes,
+  screensChecks,
+  screensOff,
+  screensSet,
+  screensStatus,
+} from '../src/ops/screens.ts'
+import { examplePlugin, tempHome, testConfig } from './helpers.ts'
 
 let home: string
 let cleanup: () => Promise<void>
@@ -69,5 +76,22 @@ describe('cli screens (#75)', () => {
     ).rejects.toThrow(/--port/)
     expect(await readFile(join(home, 'config.json'), 'utf8')).toBe(before)
     expect(screensStatus(config)).toEqual({ host: 'hub.example.test', port: 47200, on: true })
+  })
+})
+
+describe('cli devices pair --portals (#75)', () => {
+  it('pairs with only the named portals and the layout, and refuses an id it has no portal for', async () => {
+    expect(portalScopes(undefined)).toEqual(['plugin:*', 'layout'])
+    expect(portalScopes(['example', ' example'], [examplePlugin])).toEqual([
+      'plugin:example',
+      'layout',
+    ])
+    expect(() => portalScopes(['example', 'zorbulon'], [examplePlugin])).toThrow(
+      'No portal "zorbulon". "cli plugins list" lists them.',
+    )
+    expect(() => portalScopes([''], [examplePlugin])).toThrow(/at least one portal/)
+    const config = testConfig(home)
+    // Refused before the database is opened.
+    await expect(devicesPair(config, 'Zorbulon tablet', ['zorbulon'])).rejects.toThrow(/No portal/)
   })
 })

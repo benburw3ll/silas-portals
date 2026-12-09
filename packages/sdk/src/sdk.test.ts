@@ -52,6 +52,16 @@ describe('defaults', () => {
     expect(action('a.b')).toMatchObject({ mutates: false, tool: true, timeoutMs: 30_000 })
   })
 
+  it('refuses a hubOnly action that Silas or an automation could run (#75)', () => {
+    const base = { name: 'a.signIn', description: 'x', input: z.object({}), output: z.object({}) }
+    expect(() => defineAction({ ...base, hubOnly: true })).toThrow(/hubOnly/)
+    expect(() => defineAction({ ...base, hubOnly: true, tool: false })).toThrow(/hubOnly/)
+    expect(() => defineAction({ ...base, hubOnly: true, automatable: false })).toThrow(/hubOnly/)
+    expect(defineAction({ ...base, hubOnly: true, tool: false, automatable: false }).hubOnly).toBe(
+      true,
+    )
+  })
+
   it('retains events unless told not to', () => {
     const payload = z.object({})
     expect(defineEvent({ topic: 'a.b', description: 'x', payload }).retain).toBe(true)
