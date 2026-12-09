@@ -150,7 +150,8 @@ jobs:
   # required check as passing, so this one must never be skipped. The shell and advisory checks
   # are the two parts that may be skipped, because they run only when the shell changes (and the
   # advisories on pushes to main); a shell job that ran and failed fails the gate (2026-11-08: two
-  # shell PRs merged on a green fan-in while "desktop shell (Rust)" was red, #389).
+  # shell PRs merged on a green fan-in while "desktop shell (Rust)" was red, #389). The Mac app's
+  # job (screen) is treated the same way: skipped unless apps/screen changes, never red.
   check:
     name: pnpm check
     needs:
@@ -164,6 +165,7 @@ jobs:
         secrets,
         changes,
         desktop,
+        screen,
         rust-advisories,
       ]
     if: always()
@@ -180,10 +182,11 @@ jobs:
           EMPTY_HOME: ${{ needs.empty-home.result }}
           SECRETS: ${{ needs.secrets.result }}
           DESKTOP: ${{ needs.desktop.result }}
+          SCREEN: ${{ needs.screen.result }}
           ADVISORIES: ${{ needs.rust-advisories.result }}
           CODE: ${{ needs.changes.outputs.code }}
         run: |
-          echo "static=$STATIC lint=$LINT typecheck=$TYPECHECK test=$TEST smoke=$SMOKE empty-home=$EMPTY_HOME secrets=$SECRETS desktop=$DESKTOP advisories=$ADVISORIES code=$CODE"
+          echo "static=$STATIC lint=$LINT typecheck=$TYPECHECK test=$TEST smoke=$SMOKE empty-home=$EMPTY_HOME secrets=$SECRETS desktop=$DESKTOP screen=$SCREEN advisories=$ADVISORIES code=$CODE"
           for result in "$STATIC" "$SECRETS"; do
             case "$result" in
               success) ;;
@@ -198,7 +201,7 @@ jobs:
               *) echo "::error::a part of the gate ended '$result'"; exit 1 ;;
             esac
           done
-          for result in "$DESKTOP" "$ADVISORIES"; do
+          for result in "$DESKTOP" "$SCREEN" "$ADVISORIES"; do
             case "$result" in
               success | skipped) ;;
               *) echo "::error::a shell check ended '$result'"; exit 1 ;;
