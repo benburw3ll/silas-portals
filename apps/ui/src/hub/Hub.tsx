@@ -2,7 +2,9 @@
 // a server-side router. The pages' rail down the left, the page on the wall beside it
 // (docs/design/v1-screens.md, section 7, "The rail and the seven pages"). The hub draws in the
 // console's skin always (#702, ADR-0039): the console is the desktop's only look.
-import { invoke, isTauri } from '@tauri-apps/api/core'
+import { invoke } from '@tauri-apps/api/core'
+import { useScreen } from '../Booted.tsx'
+import { inShell, noteRefusal } from '../shell.ts'
 import { Button } from '@silas/ui'
 import {
   Component,
@@ -28,6 +30,7 @@ import { MemoryPage } from './MemoryPage.tsx'
 import { PageIcon } from './PageIcon.tsx'
 import { PortalPage } from './PortalPage.tsx'
 import { PortalsPage } from './PortalsPage.tsx'
+import { ScreenHome } from './ScreenHome.tsx'
 import { hubRoute, type OwnerPageId, type PageId } from './route.ts'
 import { SettingsPage } from './SettingsPage.tsx'
 import { SystemPage } from './SystemPage.tsx'
@@ -182,11 +185,12 @@ export function desktopFault(hash: string): string | null {
 
 /** Leaves the hub screen: the shell closes the scene's hub; outside the app, this window. */
 function leave() {
-  if (!isTauri()) {
+  if (!inShell()) {
     if (window.opener !== null) window.close()
     return
   }
   invoke('hub_leave').catch((err: unknown) => {
+    noteRefusal(err)
     console.error('The shell refused hub_leave', err)
   })
 }
@@ -202,7 +206,15 @@ function settledHash(): string {
   return redirect
 }
 
+/**
+ * hub.html: the hub's pages on the hub machine; on a screen (#99), whose token never holds admin
+ * (ADR-0019), the screen's home in their place (ScreenHome.tsx): the portals it can open.
+ */
 export function Hub({ scene = false }: { scene?: boolean }) {
+  return useScreen() ? <ScreenHome /> : <OwnerHub scene={scene} />
+}
+
+function OwnerHub({ scene }: { scene: boolean }) {
   const [hash, setHash] = useState(settledHash)
   const { page, portal } = hubRoute(hash, PAGE_IDS)
   const nav = useRef<HTMLElement>(null)

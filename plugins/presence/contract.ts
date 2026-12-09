@@ -320,6 +320,8 @@ export type SignInFailure = z.output<typeof SignInFailure>
 
 export const appleSignIn = defineAction({
   name: 'presence.appleSignIn',
+  // Only the hub's own windows: a paired screen never signs in, connects or unpairs (#75).
+  hubOnly: true,
   label: 'Sign in to Apple',
   description:
     "Signs in to the owner's Apple Account in two steps: the Apple ID and password first; then the six-digit code Apple sent, with no password. Only the session is kept, never the password. The owner's only.",
@@ -362,6 +364,8 @@ export const appleSignIn = defineAction({
 
 export const appleSignOut = defineAction({
   name: 'presence.appleSignOut',
+  // Only the hub's own windows: a paired screen never signs in, connects or unpairs (#75).
+  hubOnly: true,
   label: 'Sign out of Apple',
   description:
     "Deletes the Apple sign-in's session; nothing is asked of Apple again until the owner signs in. The owner's only.",

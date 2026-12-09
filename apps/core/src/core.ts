@@ -47,6 +47,8 @@ import { wireStorage } from './wire/storage.ts'
 
 export interface RunningCore {
   port: number
+  /** The screens listener's port (#75), on loopback too; null while screens are off. */
+  screensPort: number | null
   paths: Paths
   log: Logger
   db: Db
@@ -108,6 +110,12 @@ export interface StartOptions {
   onRestart?: (reason: string) => void
   /** How often core looks at the portal switches, and how long a change settles (tests). */
   switchWatch?: { everyMs: number; settleMs: number }
+  /** The clock of the device tokens and pairing codes (#75); the real one unless a test says. */
+  now?: () => Date
+  /** How often core catches up with devices revoked from the command line (#75); 2 s. */
+  devicesSyncMs?: number
+  /** The built UI core serves; apps/ui/dist unless a test gives a small one. */
+  uiDir?: string
 }
 
 /** core's exit code when it stops to restart (the portals changed), so the shell starts it again. */
@@ -400,6 +408,7 @@ async function startLocked(
   }
   return {
     port,
+    screensPort: http.screensPort,
     paths,
     log,
     db,

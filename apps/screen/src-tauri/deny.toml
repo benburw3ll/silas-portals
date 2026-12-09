@@ -1,0 +1,13 @@
+# cargo deny's settings for the screen app's crates, read from this folder by the CI job
+# `rust-advisories` (.github/workflows/ci.yml). Only advisories, as for the Windows shell.
+# The app is built for Apple silicon Macs and, for dev, Windows: only the crates of those builds
+# are checked, not the Linux-only ones the lock holds for every target.
+[graph]
+targets = ["aarch64-apple-darwin", "x86_64-pc-windows-msvc"]
+
+[advisories]
+db-urls = ["https://github.com/RustSec/advisory-db"]
+yanked = "deny"
+# Advisories let through on purpose. Each entry needs an id, a reason and an end date, as in
+# { id = "RUSTSEC-0000-0000", reason = "the affected path is never called; until 2000-01-01" }.
+ignore = []

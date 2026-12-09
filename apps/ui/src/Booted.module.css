@@ -17,3 +17,19 @@
   margin: 6px 0 0;
   color: rgb(255 255 255 / 0.75);
 }
+
+/* A screen the hub unpaired, in the Mac app (#99): one plain line on the console's surface, over
+   the whole window, whatever page it was. */
+.unpaired {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 24px;
+  background: #0d0d11;
+  color: var(--wb-text);
+  font: 14px/1.5 var(--wb-font-ui);
+  text-align: center;
+}

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "pair",
+  "description": "The pair window, the one page the app embeds: it may ask what to show (pair_info) and hand the hub's address and the code to Rust (pair). The device token never comes back to the page. The hub window, a page the hub serves, gets no capability.",
+  "windows": ["pair"],
+  "permissions": ["allow-pair", "allow-pair-info"]
+}

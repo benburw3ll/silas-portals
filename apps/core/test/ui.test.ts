@@ -6,7 +6,15 @@ import { join } from 'node:path'
 import { Hono } from 'hono'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { hostOriginGuard } from '../src/http/middleware/host-origin.ts'
-import { cspFor, NONCE_HEADER, PROOF_HEADER, serveUi, uiFile, uiProof } from '../src/http/ui.ts'
+import {
+  cspFor,
+  NONCE_HEADER,
+  PROOF_HEADER,
+  screensCsp,
+  serveUi,
+  uiFile,
+  uiProof,
+} from '../src/http/ui.ts'
 
 const PORT = 45679
 const KEY = 'k'.repeat(43)
@@ -17,6 +25,7 @@ beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), 'silas-ui-'))
   await mkdir(join(dir, 'assets'))
   await writeFile(join(dir, 'hub.html'), '<!doctype html><title>hub</title>')
+  await writeFile(join(dir, 'pair.html'), '<!doctype html><title>pair</title>')
   await writeFile(join(dir, 'assets', 'hub-abc123.js'), 'console.log(1)')
   await writeFile(join(dir, 'assets', 'notes.secret'), 'no')
   await writeFile(join(dir, '..', 'silas-ui-outside.html'), 'outside')
@@ -159,5 +168,36 @@ describe('core serves the UI', () => {
       body: new TextEncoder().encode('<p>hi</p>'),
     })
     expect(proof).toBe('0915c2d0fa654a5f7ce3feedba2f3bdd9cc0458f3563be855f109a3d868dacf7')
+  })
+})
+
+describe('core serves the UI to a paired browser (#99)', () => {
+  const host = 'hub.example.test'
+  const screens = new Hono()
+  screens.get('/v1/health', (c) => c.json({ ok: true }))
+  const at = (path: string, headers: Record<string, string> = {}) =>
+    screens.request(`https://${host}${path}`, { headers })
+  beforeAll(() => {
+    serveUi(screens, { dir, port: () => PORT, key: KEY, screensHost: host })
+    screens.notFound((c) => c.json({ error: 'not_found' }, 404))
+  })
+
+  it('opens the hub page at /, the pair page at /pair, under a policy for its own name only', async () => {
+    const root = await at('/')
+    expect(root.status).toBe(302)
+    expect(root.headers.get('location')).toBe('/hub.html')
+    const pair = await at('/pair', { [NONCE_HEADER]: 'n'.repeat(32) })
+    expect(pair.status).toBe(200)
+    expect(await pair.text()).toContain('<title>pair</title>')
+    const policy = pair.headers.get('content-security-policy') ?? ''
+    expect(policy).toBe(screensCsp(host))
+    expect(policy).toContain(`connect-src 'self' wss://${host};`)
+    expect(policy).not.toContain('127.0.0.1')
+    expect(policy).not.toContain('ipc.localhost')
+    expect(pair.headers.get('referrer-policy')).toBe('no-referrer')
+    // Never signed for the shell, whatever the request asks.
+    expect(pair.headers.has(PROOF_HEADER)).toBe(false)
+    expect((await at('/hub.html')).status).toBe(200)
+    expect(screensCsp('127.0.0.1:47100')).toContain("connect-src 'self' ws://127.0.0.1:47100;")
   })
 })

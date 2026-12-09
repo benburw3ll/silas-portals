@@ -6,21 +6,42 @@
 // is no shell, and these do nothing.
 import { invoke, isTauri } from '@tauri-apps/api/core'
 
+/**
+ * Whether a shell answers this window. A plain browser has none; neither has a page core served to
+ * another device (#99), where the Mac app's web view may hold Tauri's IPC but refuses every
+ * command of the hub's shell: after the first refusal of that kind, the page acts as if no shell
+ * were there, never as an error.
+ */
+let refused = false
+
+export const inShell = (): boolean => isTauri() && !refused
+
+/** Notes a command no shell here knows or allows (Tauri's "not found" or "not allowed"). */
+export function noteRefusal(err: unknown): void {
+  const text = err instanceof Error ? err.message : String(err)
+  if (/not (found|allowed)/i.test(text)) refused = true
+}
+
 /** Dispatched on window by the shell when it shows hidden windows again, so they refetch. */
 export const SHOWN_EVENT = 'wb:shown'
 
 /**
  * The body's Expand control (ADR-0069 decision 2): asks the shell to grow the console round this
  * focus view (`on`), or to shrink it back. The window stays the same, never reloaded, so the body
- * keeps its state; the shell answers with the new place (widget/focus.ts, PLACE_EVENT). Whether a
- * shell took the request: outside the app there is none, and the page moves itself.
+ * keeps its state; the shell answers with the new place (widget/focus.ts, PLACE_EVENT). Outside
+ * the app there is no shell, nor where the shell refuses the command (#99): `moveSelf` moves the
+ * page itself, at once or after the refusal.
  */
-export function moveToPage(on: boolean): boolean {
-  if (!isTauri()) return false
+export function moveToPage(on: boolean, moveSelf: () => void): void {
+  if (!inShell()) {
+    moveSelf()
+    return
+  }
   invoke('widget_page', { on }).catch((err: unknown) => {
+    noteRefusal(err)
     console.error('The shell could not grow or shrink the console', err)
+    if (!inShell()) moveSelf()
   })
-  return true
 }
 
 /**
@@ -29,8 +50,9 @@ export function moveToPage(on: boolean): boolean {
  * and at four (core holds the cap); the refusal is logged. Outside the app there is no shell.
  */
 export function keepOpen(kept: boolean): void {
-  if (!isTauri()) return
+  if (!inShell()) return
   invoke('widget_keep', { kept }).catch((err: unknown) => {
+    noteRefusal(err)
     console.error('The shell could not keep this body open', err)
   })
 }
@@ -41,24 +63,27 @@ export function keepOpen(kept: boolean): void {
  * refuses it from any window but a kept body's; the refusal is logged.
  */
 export function lockKept(locked: boolean): void {
-  if (!isTauri()) return
+  if (!inShell()) return
   invoke('widget_lock', { locked }).catch((err: unknown) => {
+    noteRefusal(err)
     console.error('The shell could not lock or unlock this body', err)
   })
 }
 
 /** A press on an unlocked kept body's header: the shell drags its window with the pointer. */
 export function dragKept(): void {
-  if (!isTauri()) return
+  if (!inShell()) return
   invoke('widget_drag').catch((err: unknown) => {
+    noteRefusal(err)
     console.error('The shell could not move this body', err)
   })
 }
 
 /** "Put back": the shell returns a kept body to its own place and forgets the saved one. */
 export function unplaceKept(): void {
-  if (!isTauri()) return
+  if (!inShell()) return
   invoke('widget_unplace').catch((err: unknown) => {
+    noteRefusal(err)
     console.error('The shell could not put this body back', err)
   })
 }
@@ -72,7 +97,7 @@ export function unplaceKept(): void {
  * Returns a function that stops.
  */
 export function fitWindowTo(el: HTMLElement): () => void {
-  if (!isTauri()) {
+  if (!inShell()) {
     return () => {
       // Outside the app nothing was started, so there's nothing to stop.
     }
@@ -87,6 +112,7 @@ export function fitWindowTo(el: HTMLElement): () => void {
     if (size.width === 0 || size.height === 0 || key === last) return
     last = key
     invoke('widget_fit', { ...size, viewport }).catch((err: unknown) => {
+      noteRefusal(err)
       console.error('The shell could not fit this window', err)
     })
   }
@@ -103,8 +129,9 @@ export function fitWindowTo(el: HTMLElement): () => void {
  * there is no slot, and nothing happens.
  */
 export function expandSlot(): void {
-  if (!isTauri()) return
+  if (!inShell()) return
   invoke('slot_expand').catch((err: unknown) => {
+    noteRefusal(err)
     console.error('The shell could not open this portal below its slot', err)
   })
 }

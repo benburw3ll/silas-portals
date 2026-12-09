@@ -14,11 +14,12 @@ import { ownerOf } from '@silas/sdk'
 import { Hono, type Context } from 'hono'
 import type { WSContext } from 'hono/ws'
 import { z } from 'zod'
-import { ADMIN, hasScope, pluginScope, SCENE } from '../../auth/scopes.ts'
+import { ADMIN, hasScope, LAYOUT, pluginScope, SCENE } from '../../auth/scopes.ts'
+import type { TokenRegistry } from '../../auth/tokens.ts'
 import { matches, TOPIC_PATTERN, type BusEvent, type EventBus } from '../../events/bus.ts'
 import { GLANCE_CHANGED, SCENE_CHANGED } from '../../events/core-events.ts'
 import type { Logger } from '../../log.ts'
-import type { PluginRegistry } from '../../plugins/registry.ts'
+import { RESERVED_IDS, type PluginRegistry } from '../../plugins/registry.ts'
 import type { AuthVariables } from '../middleware/auth.ts'
 
 export const EVENTS_PROTOCOL = 'silas.v1'
@@ -42,13 +43,14 @@ export function listenedTopics(scopes: readonly string[], registry: PluginRegist
   const prefix = pluginScope('')
   const topics = new Set<string>()
   // The scene page (ADR-0030) hears that a glance view changed, never "<id>.updated" itself (#388).
-  if (scopes.includes(SCENE)) topics.add(GLANCE_CHANGED.topic)
+  const scene = scopes.includes(SCENE) || scopes.includes(LAYOUT)
+  if (scene) topics.add(GLANCE_CHANGED.topic)
   for (const scope of scopes) {
     if (!scope.startsWith(prefix) || scope.endsWith('*')) continue
     for (const topic of registry.listensOf(scope.slice(prefix.length))) topics.add(topic)
   }
   // The scene window (ADR-0030): its settings' event only, never a portal's `<id>.updated`.
-  if (scopes.includes(SCENE)) topics.add(SCENE_CHANGED.topic)
+  if (scene) topics.add(SCENE_CHANGED.topic)
   return topics
 }
 
@@ -78,17 +80,30 @@ export function eventRoutes(
   bus: EventBus,
   log: Logger,
   registry: PluginRegistry,
+  tokens?: TokenRegistry,
 ): Hono<{ Variables: AuthVariables }> {
   const r = new Hono<{ Variables: AuthVariables }>()
+  // Each open socket under its token's id, so a revoked token's sockets close at once (#75).
+  const open = new Map<string, Set<WSContext>>()
+  tokens?.onRevoked((ids) => {
+    for (const id of ids) {
+      for (const ws of open.get(id) ?? []) ws.close(4401, 'revoked')
+      open.delete(id)
+    }
+  })
 
   r.get(
     '/',
     upgradeWebSocket(
       (c: Context<{ Variables: AuthVariables }>) => {
-        const { id, scopes } = c.get('auth')
+        const { id, scopes, kind } = c.get('auth')
         const listened = listenedTopics(scopes, registry)
+        // A screen (#75) hears portals' events through `plugin:*`, and of core's only what its
+        // `layout` lists: never core's or Silas's own topics through the wildcard.
+        const screen = kind === 'device' || kind === 'child'
         const allowed = (t: string) =>
-          hasScope(scopes, topicScope(t)) || listened.has(registry.resolveTopic(t))
+          listened.has(registry.resolveTopic(t)) ||
+          (hasScope(scopes, topicScope(t)) && !(screen && RESERVED_IDS.has(ownerOf(t))))
         const topics = new Set<string>()
         let unsubscribe: (() => void) | undefined
 
@@ -116,6 +131,19 @@ export function eventRoutes(
         }
 
         return {
+          onOpen(_evt: unknown, ws) {
+            // Revoked between the upgrade's check and now: no socket outlives its token.
+            if (tokens?.byId(id) === null) {
+              ws.close(4401, 'revoked')
+              return
+            }
+            let set = open.get(id)
+            if (set === undefined) {
+              set = new Set()
+              open.set(id, set)
+            }
+            set.add(ws)
+          },
           // Typed by hand: hono's MessageEvent type needs the DOM lib, which core doesn't load.
           onMessage(evt: { data: unknown }, ws) {
             const msg = ClientMessage.safeParse(parse(evt.data))
@@ -146,8 +174,11 @@ export function eventRoutes(
             const retained = bus.retainedFor(added.map((t) => registry.resolveTopic(t)))
             for (const event of retained) sendEvents(ws, added, event, true)
           },
-          onClose() {
+          onClose(_evt: unknown, ws) {
             unsubscribe?.()
+            const set = open.get(id)
+            set?.delete(ws)
+            if (set?.size === 0) open.delete(id)
           },
           onError() {
             log.warn({ token: id }, 'event socket error')

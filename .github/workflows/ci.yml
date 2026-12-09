@@ -150,7 +150,8 @@ jobs:
   # required check as passing, so this one must never be skipped. The shell and advisory checks
   # are the two parts that may be skipped, because they run only when the shell changes (and the
   # advisories on pushes to main); a shell job that ran and failed fails the gate (2026-11-08: two
-  # shell PRs merged on a green fan-in while "desktop shell (Rust)" was red, #389).
+  # shell PRs merged on a green fan-in while "desktop shell (Rust)" was red, #389). The Mac app's
+  # job (screen) is treated the same way: skipped unless apps/screen changes, never red.
   check:
     name: pnpm check
     needs:
@@ -164,6 +165,7 @@ jobs:
         secrets,
         changes,
         desktop,
+        screen,
         rust-advisories,
       ]
     if: always()
@@ -180,10 +182,11 @@ jobs:
           EMPTY_HOME: ${{ needs.empty-home.result }}
           SECRETS: ${{ needs.secrets.result }}
           DESKTOP: ${{ needs.desktop.result }}
+          SCREEN: ${{ needs.screen.result }}
           ADVISORIES: ${{ needs.rust-advisories.result }}
           CODE: ${{ needs.changes.outputs.code }}
         run: |
-          echo "static=$STATIC lint=$LINT typecheck=$TYPECHECK test=$TEST smoke=$SMOKE empty-home=$EMPTY_HOME secrets=$SECRETS desktop=$DESKTOP advisories=$ADVISORIES code=$CODE"
+          echo "static=$STATIC lint=$LINT typecheck=$TYPECHECK test=$TEST smoke=$SMOKE empty-home=$EMPTY_HOME secrets=$SECRETS desktop=$DESKTOP screen=$SCREEN advisories=$ADVISORIES code=$CODE"
           for result in "$STATIC" "$SECRETS"; do
             case "$result" in
               success) ;;
@@ -198,7 +201,7 @@ jobs:
               *) echo "::error::a part of the gate ended '$result'"; exit 1 ;;
             esac
           done
-          for result in "$DESKTOP" "$ADVISORIES"; do
+          for result in "$DESKTOP" "$SCREEN" "$ADVISORIES"; do
             case "$result" in
               success | skipped) ;;
               *) echo "::error::a shell check ended '$result'"; exit 1 ;;
@@ -311,6 +314,7 @@ jobs:
       pull-requests: read
     outputs:
       desktop: ${{ steps.filter.outputs.desktop }}
+      screen: ${{ steps.filter.outputs.screen }}
       # 'false' only for a PR that changes nothing but Markdown, images under docs/, .claude/ and the
       # issue templates: the code jobs skip it, and the fan-in accepts that skip. On pushes it is 'true'.
       code: ${{ steps.code.outputs.code || 'true' }}
@@ -335,6 +339,10 @@ jobs:
             desktop:
               - 'apps/desktop/**'
               - 'scripts/desktop.ts'
+              - '.github/workflows/ci.yml'
+            screen:
+              - 'apps/screen/**'
+              - 'scripts/screen.ts'
               - '.github/workflows/ci.yml'
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: code
@@ -402,6 +410,50 @@ jobs:
           cache-bin: 'false'
       - run: pnpm desktop check
 
+  # The screen app (apps/screen, ADR-0092), the small app a Mac uses to reach the hub: rustfmt,
+  # clippy with warnings as errors and the Rust tests, then the release build, which assembles the
+  # app, signs it ad hoc and zips it (`pnpm screen check`, `pnpm screen build`). The zip is the
+  # artifact silas-portals-mac. GitHub's Apple silicon runner only: the owner's own runners are
+  # Windows. `.github/workflows/screen-app.yml` builds the same artifact on demand.
+  screen:
+    name: screen app (macOS)
+    needs: changes
+    if: ${{ !cancelled() && vars.CI_RUNNER == '' && needs.changes.outputs.screen == 'true' }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/apps/screen/src-tauri/target
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          dest: ${{ runner.tool_cache }}/setup-pnpm
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Install the pinned Rust toolchain
+        working-directory: apps/screen/src-tauri
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps/screen/src-tauri -> target
+          cache-bin: 'false'
+      - run: pnpm screen check
+      - run: pnpm screen build
+      # Never an app built from a stranger's pull request (the repo is public): only this repo's
+      # own branches upload it. The one to install comes from the "Mac app" workflow on main.
+      - if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: silas-portals-mac
+          path: apps/screen/dist/Silas-Portals-mac.zip
+          if-no-files-found: error
+          retention-days: 30
+
   # The desktop shell's crates checked against the RustSec advisory database (deny.toml beside
   # Cargo.toml), when the shell changes and on every push to main, so a new advisory against an
   # unchanged lock shows on the next merge. It is part of the `pnpm check` gate above: a skipped
@@ -411,7 +463,7 @@ jobs:
   rust-advisories:
     name: cargo deny advisories
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.outputs.desktop == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
+    if: ${{ !cancelled() && (needs.changes.outputs.desktop == 'true' || needs.changes.outputs.screen == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
@@ -433,5 +485,15 @@ jobs:
         uses: EmbarkStudios/cargo-deny-action@81891abc19297b21343b15ef67dc61e4aea74fda # v2.1.4
         with:
           manifest-path: apps/desktop/src-tauri/Cargo.toml
+          command: check
+          command-arguments: advisories
+      # The screen app's lock (apps/screen/src-tauri, its own deny.toml), the same way, and even
+      # when the shell's step failed, so one run tells about both locks.
+      - if: ${{ !cancelled() && vars.CI_RUNNER }}
+        run: cargo-deny --log-level warn --manifest-path apps/screen/src-tauri/Cargo.toml --all-features check advisories
+      - if: ${{ !cancelled() && !vars.CI_RUNNER }}
+        uses: EmbarkStudios/cargo-deny-action@81891abc19297b21343b15ef67dc61e4aea74fda # v2.1.4
+        with:
+          manifest-path: apps/screen/src-tauri/Cargo.toml
           command: check
           command-arguments: advisories

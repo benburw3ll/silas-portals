@@ -7,14 +7,16 @@
 // draws plainly, with no window chrome (ADR-0039): no pin, no drag and no compact line, and its
 // window takes the body's size. A card slot's window loads
 // widget.html#/<plugin>?view=slot&card=<view> (ADR-0032): the plugin's card in the slot's frame,
-// filling a window the shell sizes to the slot (slot.tsx), so it never asks for a fit.
+// filling a window the shell sizes to the slot (slot.tsx), so it never asks for a fit. On a screen
+// (#99) the focus view is the portal's page instead (screen.tsx).
 import '@silas/ui/styles.css'
 import { lazy, StrictMode, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Booted } from '../Booted.tsx'
 import { fitWindowTo } from '../shell.ts'
 import { WIDE, WIDGETS } from '../widgets.gen.ts'
-import { FocusChrome, viewOf } from './focus.ts'
+import { viewOf } from './focus.ts'
+import { FocusView } from './screen.tsx'
 import { NO_CARD, SlotCard } from './slot.tsx'
 import styles from '../Booted.module.css'
 
@@ -60,14 +62,14 @@ if (load === undefined) {
     <StrictMode>
       <Booted plugin={plugin}>
         {focus ? (
-          <FocusChrome
+          <FocusView
             plugin={plugin}
             root={root}
             place={place ?? 'pane'}
             wide={Object.hasOwn(WIDE, plugin) ? WIDE[plugin] : undefined}
           >
             {body}
-          </FocusChrome>
+          </FocusView>
         ) : (
           body
         )}

@@ -29,7 +29,12 @@ export class CoreError extends Error {
 export interface CoreClientOptions {
   /** Core's origin, such as http://127.0.0.1:51234. */
   baseUrl: string
-  token: string
+  /**
+   * The window's token, sent as `Authorization: Bearer` and the socket's `bearer.` subprotocol.
+   * Null for a paired browser on core's screens listener (#99): its device cookie, which only the
+   * browser holds, goes with each same-origin request instead.
+   */
+  token: string | null
   /** The plugin this window belongs to, if any. */
   plugin?: string | null
   fetch?: typeof fetch
@@ -56,7 +61,7 @@ export class CoreClient {
   readonly baseUrl: string
   readonly plugin: string | null
   readonly events: EventSocket
-  readonly #token: string
+  readonly #token: string | null
   readonly #fetch: typeof fetch
 
   constructor(opts: CoreClientOptions) {
@@ -146,7 +151,7 @@ export class CoreClient {
       res = await this.#fetch(`${this.baseUrl}${path}`, {
         method,
         headers: {
-          authorization: `Bearer ${this.#token}`,
+          ...(this.#token === null ? {} : { authorization: `Bearer ${this.#token}` }),
           ...(body === undefined ? {} : { 'content-type': 'application/json' }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),

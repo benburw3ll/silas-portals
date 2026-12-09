@@ -40,6 +40,11 @@ function client(waiting = 0) {
       const pending = Array.from({ length: waiting }, (_, i) => proposal(i + 1))
       return Promise.resolve(json({ pending, history: [] }))
     }
+    if (path === '/v1/plugins') {
+      return Promise.resolve(
+        json({ plugins: [{ id: 'zorbulon', name: 'Zorbulon', widget: true }] }),
+      )
+    }
     return Promise.resolve(json({ error: 'not_found' }, 404))
   }
   return new CoreClient({ baseUrl: 'http://core.test', token: 't', fetch })
@@ -54,21 +59,25 @@ beforeAll(async () => {
   await import('@silas/ui/gallery')
 }, 60_000)
 
-async function renderHub(hash: string, { dev = false, waiting = 0 } = {}) {
+async function renderHub(hash: string, { dev = false, waiting = 0, onScreen = false } = {}) {
   vi.stubEnv('DEV', dev)
   vi.resetModules()
   // After the reset, the provider must come from the same module graph as the hub's hooks.
   const { Hub, sceneFromHash } = await import('./Hub.tsx')
   const { CoreProvider } = await import('@silas/sdk/react')
+  const { ScreenProvider } = await import('../Booted.tsx')
   // The dev hub's Design page is lazy: its chunk is loaded into this graph first, so findBy waits
   // only for the page to come out from behind its Suspense, never for the chunk itself.
   if (dev) await import('@silas/ui/gallery')
   location.hash = hash
   render(
     <CoreProvider client={client(waiting)}>
-      <Hub scene={sceneFromHash(hash)} />
+      <ScreenProvider value={onScreen}>
+        <Hub scene={sceneFromHash(hash)} />
+      </ScreenProvider>
     </CoreProvider>,
   )
+  if (onScreen) return within(document.body)
   return within(screen.getByRole('navigation', { name: 'Hub pages' }))
 }
 
@@ -136,6 +145,17 @@ describe('the hub rail', () => {
 })
 
 describe('the hub routes', () => {
+  it('on a screen, is the screen’s home at every address, with no rail (#99)', async () => {
+    for (const hash of ['#/settings', '#/portals/zorbulon']) {
+      await renderHub(hash, { onScreen: true })
+      const link = await screen.findByRole('link', { name: /Zorbulon/ })
+      expect(link.getAttribute('href')).toBe('/widget.html#/zorbulon?view=focus')
+      expect(screen.queryByRole('navigation', { name: 'Hub pages' })).toBeNull()
+      expect(screen.queryByText(/Open this on the hub/)).toBeNull()
+      cleanup()
+    }
+  })
+
   it('sends #/widgets to Portals and #/assistant to Silas, keeping ?scene=1', () => {
     expect(hubRoute('#/widgets?scene=1', OWNER_PAGE_IDS)).toEqual({
       page: 'portals',

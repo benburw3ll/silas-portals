@@ -8,7 +8,7 @@ import { useCore } from '@silas/sdk/react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { z } from 'zod'
-import { readBoot } from '../boot.ts'
+import { authHeaders, readBoot } from '../boot.ts'
 import { coreKey, useCoreGet } from './api.ts'
 import styles from './Hub.module.css'
 import { LoadLine } from './LoadLine.tsx'
@@ -36,7 +36,7 @@ export type CaptureFetch = (id: number) => Promise<Blob | null>
 const fetchCapture: CaptureFetch = async (id) => {
   const boot = await readBoot()
   const res = await fetch(`${boot.coreUrl}/v1/findings/${String(id)}/capture`, {
-    headers: { authorization: `Bearer ${boot.token}` },
+    headers: authHeaders(boot),
   })
   return res.ok ? await res.blob() : null
 }

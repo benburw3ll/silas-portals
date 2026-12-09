@@ -65,7 +65,18 @@ import { CliError } from './ops/database.ts'
 import { checkRecoveryKey, exportRecoveryKey, importRecoveryKey } from './ops/recovery-key.ts'
 import { backfillDaily, parseBackfillArgs } from './ops/daily.ts'
 import { backfillTimeline, parseTimelineBackfillArgs } from './ops/timeline.ts'
-import { doctor, type CheckLevel } from './ops/doctor.ts'
+import { doctor, execRunCommand, type CheckLevel } from './ops/doctor.ts'
+import {
+  devicesList,
+  devicesPair,
+  devicesRevoke,
+  formatDevices,
+  formatPairCode,
+  formatScreens,
+  screensOff,
+  screensSet,
+  screensStatus,
+} from './ops/screens.ts'
 import { dbStatsCommand, formatDbStats } from './ops/db-stats.ts'
 import { installCommand } from './ops/install-run.ts'
 import { keepPortal, listLayout, setScene, showScene } from './ops/layout.ts'
@@ -218,6 +229,19 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
                                        the assistant's settings (its name is Silas by default).
   telegram pair                        Where to make the one-time code a private /start needs
                                        while no chat is set: the hub's Pair a chat button.
+  screens status                       The screens listener (#75): the hub's private name and
+                                       its loopback port, or off (docs/setup/private-network.md).
+  screens set [--host <name>] [--port <n>]
+                                       Let paired devices reach the hub over the private network:
+                                       the name (from Tailscale when left out) and the port
+                                       (47100 by default). Restart the shell after.
+  screens off                          Close the screens listener at core's next start.
+  devices pair <name> [--portals <id,id>]
+                                       A one-time code (5 minutes) and its link for a new device;
+                                       with --portals, only those portals (and the layout).
+  devices list                         The paired devices: state, paired, last used.
+  devices revoke <id>                  Revoke a device and its window tokens; a running core
+                                       drops them within seconds.
   install [--rollback] [--force]       Install the staged build this CLI runs from (its
                                        install.cmd runs this): back up the database, ask the app
                                        to quit, swap the folders, start it and check it. A build
@@ -542,6 +566,39 @@ async function run(args: readonly string[]): Promise<number> {
         `${String(held.events)} events.`,
     )
     return 0
+  }
+
+  if (command === 'screens' && sub === 'status' && rest.length === 0) {
+    console.log(formatScreens(screensStatus(config)).join('\n'))
+    return 0
+  }
+  if (command === 'screens' && sub === 'set') {
+    console.log(formatScreens(await screensSet(config, rest, execRunCommand)).join('\n'))
+    return 0
+  }
+  if (command === 'screens' && sub === 'off' && rest.length === 0) {
+    console.log(formatScreens(screensOff(config)).join('\n'))
+    return 0
+  }
+  if (command === 'devices' && sub === 'pair' && rest.length >= 1) {
+    // `--portals <id,id>`: only those portals, and the layout (#75).
+    const at = rest.indexOf('--portals')
+    const list = at === -1 ? undefined : rest[at + 1]
+    if (at !== -1 && list === undefined)
+      throw new CliError('Name the portals after --portals: a,b.')
+    const name = (at === -1 ? rest : [...rest.slice(0, at), ...rest.slice(at + 2)]).join(' ')
+    if (name.trim() === '') throw new CliError('Name the device: devices pair <name>.')
+    console.log(formatPairCode(await devicesPair(config, name, list?.split(','))).join('\n'))
+    return 0
+  }
+  if (command === 'devices' && sub === 'list' && rest.length === 0) {
+    console.log(formatDevices(await devicesList(config)).join('\n'))
+    return 0
+  }
+  if (command === 'devices' && sub === 'revoke' && rest.length === 1 && rest[0] !== undefined) {
+    const gone = await devicesRevoke(config, rest[0])
+    console.log(gone ? 'Revoked, with its window tokens.' : `No paired device ${rest[0]}.`)
+    return gone ? 0 : 1
   }
 
   if (command === 'telegram' && rest.length === 0) {

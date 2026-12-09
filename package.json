@@ -22,6 +22,7 @@
     "dev:fixture": "node scripts/dev-fixture.ts",
     "evals": "node scripts/evals/run.ts",
     "desktop": "node scripts/desktop.ts",
+    "screen": "node scripts/screen.ts",
     "silas": "node apps/core/src/cli.ts",
     "check:static": "node scripts/gen-plugins.ts --check && node scripts/check-plugins.ts && node scripts/check-personal.ts && node scripts/check-old-name.ts && node scripts/check-core-caller.ts && pnpm format:check",
     "check": "pnpm check:static && pnpm lint && pnpm typecheck && pnpm test",
