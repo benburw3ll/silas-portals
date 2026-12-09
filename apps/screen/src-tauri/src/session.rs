@@ -175,6 +175,7 @@ pub fn boot_script(hub: &Hub, child: &Child) -> String {
         "coreUrl": hub.origin(),
         "token": child.token,
         "apiVersion": child.api_version,
+        "screen": true,
     });
     format!("window.{} = Object.freeze({boot});", contract::BOOT_GLOBAL)
 }
@@ -385,6 +386,7 @@ mod tests {
         let script = boot_script(&hub, &child);
         assert!(script.starts_with("window.__WB__ = Object.freeze({"));
         assert!(script.contains(&format!("\"coreUrl\":\"{}\"", hub.origin())));
+        assert!(script.contains("\"screen\":true"));
         assert!(!script.contains(&device_value()));
 
         revoke_child(&client, &store, "c-9");
