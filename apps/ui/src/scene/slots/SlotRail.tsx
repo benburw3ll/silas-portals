@@ -17,7 +17,7 @@ import type { CoreClient } from '@silas/sdk/client'
 import { Glance } from '@silas/ui'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
-import { clientFor, readBoot } from '../../boot.ts'
+import { authHeaders, clientFor, readBoot } from '../../boot.ts'
 import { fadeOut, useBlock, type BlockMotion, type Motion } from '../spring.ts'
 import { unlight, useCue } from './cue.ts'
 import styles from './Slots.module.css'
@@ -77,7 +77,7 @@ export function useOwnCore(given: SlotCore | null | undefined): SlotCore | null 
         client = clientFor(boot, null)
         const still = async (path: string) => {
           const res = await fetch(`${boot.coreUrl}${path}`, {
-            headers: { authorization: `Bearer ${boot.token}` },
+            headers: authHeaders(boot),
           })
           return res.ok ? await res.blob() : null
         }

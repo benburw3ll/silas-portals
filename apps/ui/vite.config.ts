@@ -1,6 +1,7 @@
-// Five pages: hub.html (the hub window), widget.html#/<plugin> (every widget window), bar.html
-// (the command bar, #504), finding.html (the finding box, #505, which holds no core token) and
-// scene.html (the desktop scene's window, ADR-0030). In the
+// Six pages: hub.html (the hub window), widget.html#/<plugin> (every widget window), bar.html
+// (the command bar, #504), finding.html (the finding box, #505, which holds no core token),
+// scene.html (the desktop scene's window, ADR-0030) and pair.html (the pair page core's screens
+// listener serves at /pair, #99, which holds no token either). In the
 // app the shell injects window.__WB__ (core's address and the window's token) before any script
 // runs. In dev there is no shell, so /__wb/boot serves the same from the dev core's core.json
 // and SILAS_BOOTSTRAP_TOKEN; see README.md. A widget page gets what the shell gives its window,
@@ -140,6 +141,8 @@ export default defineConfig({
         scene: join(import.meta.dirname, 'scene.html'),
         bar: join(import.meta.dirname, 'bar.html'),
         finding: join(import.meta.dirname, 'finding.html'),
+        // The pair page (#99), which core's screens listener serves at /pair.
+        pair: join(import.meta.dirname, 'pair.html'),
       },
     },
   },

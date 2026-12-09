@@ -23,7 +23,6 @@ import {
   type WidgetKeep,
   type WidgetPage,
 } from '@silas/ui'
-import { isTauri } from '@tauri-apps/api/core'
 import {
   createElement,
   useCallback,
@@ -34,7 +33,15 @@ import {
   type ReactNode,
 } from 'react'
 import plate from '../screen.module.css'
-import { dragKept, fitWindowTo, keepOpen, lockKept, moveToPage, unplaceKept } from '../shell.ts'
+import {
+  dragKept,
+  fitWindowTo,
+  inShell,
+  keepOpen,
+  lockKept,
+  moveToPage,
+  unplaceKept,
+} from '../shell.ts'
 import styles from './focus.module.css'
 import { BodyTabStrip, type BodyTab } from './tabs.tsx'
 
@@ -117,7 +124,7 @@ export function closeFocus(plugin: string): void {
     channel.postMessage({ close: plugin })
     channel.close()
   }
-  if (!isTauri()) window.close()
+  if (!inShell()) window.close()
 }
 
 /**
@@ -271,7 +278,9 @@ export function FocusChrome({
   const grows = expands(wide)
   const moves = useMemo<WidgetPage>(() => {
     const move = (grow: boolean) => () => {
-      if (!moveToPage(grow)) setPlace(grow ? 'grown' : 'pane')
+      moveToPage(grow, () => {
+        setPlace(grow ? 'grown' : 'pane')
+      })
     }
     if (place === 'grown') return { page: true, popIn: move(false), back: 'Shrink' }
     if (place === 'pane' && grows) return { page: false, popOut: move(true) }

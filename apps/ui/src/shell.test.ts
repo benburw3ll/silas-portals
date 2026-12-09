@@ -3,7 +3,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fitWindowTo } from './shell.ts'
+import { fitWindowTo, inShell, moveToPage } from './shell.ts'
 
 vi.mock('@tauri-apps/api/core', () => ({
   isTauri: vi.fn(() => false),
@@ -126,5 +126,23 @@ describe('the window commands (ADR-0039, ADR-0046)', () => {
       ['widget_drag'],
       ['widget_unplace'],
     ])
+  })
+})
+
+// Last: a refusal holds for the rest of the page's life.
+describe('a shell that refuses the hub’s commands (#99)', () => {
+  it('is no shell: the page moves itself, and later calls stay in the page', async () => {
+    vi.mocked(isTauri).mockReturnValue(true)
+    vi.mocked(invoke).mockRejectedValueOnce(new Error('command widget_page not found'))
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const moveSelf = vi.fn()
+    moveToPage(true, moveSelf)
+    await vi.waitFor(() => {
+      expect(moveSelf).toHaveBeenCalledOnce()
+    })
+    expect(inShell()).toBe(false)
+    moveToPage(false, moveSelf)
+    expect(moveSelf).toHaveBeenCalledTimes(2)
+    expect(invoke).toHaveBeenCalledOnce()
   })
 })

@@ -111,6 +111,17 @@ describe('the screens listener (#75)', () => {
     ).toBe(401)
   })
 
+  it('sends an unpaired browser to the pages, and answers its API calls 401 (#99)', async () => {
+    const root = await screens.call('GET', '/')
+    expect(root.status).toBe(302)
+    expect(root.headers.get('location')).toBe('/hub.html')
+    // The pages sit behind the same Host check as the API.
+    expect((await screens.call('GET', '/', { host: 'zorbulon.example.test' })).status).toBe(403)
+    const who = await screens.call('GET', '/v1/auth/whoami', { headers: { origin: ORIGIN } })
+    expect(who.status).toBe(401)
+    expect(who.headers.get('cache-control')).toBe('no-store')
+  })
+
   it('refuses a used, an expired or a wrong code, and throttles the tries', async () => {
     const first = await pair('shell')
     expect(first.res.status).toBe(200)

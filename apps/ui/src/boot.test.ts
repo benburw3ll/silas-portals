@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { BootError, readBoot, UI_API_VERSION } from './boot.ts'
+import { authHeaders, BootError, readBoot, UI_API_VERSION } from './boot.ts'
 
 const boot = { coreUrl: 'http://127.0.0.1:51234', token: 'tok', apiVersion: UI_API_VERSION }
 
@@ -39,6 +39,35 @@ describe('readBoot', () => {
       ),
     )
     await expect(readBoot()).rejects.toThrow('No core.json: start the dev core first.')
+  })
+
+  it('on a paired browser, asks core itself with the cookie and holds no token (#99)', async () => {
+    const fetch = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(() =>
+      Promise.resolve(Response.json({ scopes: ['plugin:*'], apiVersion: UI_API_VERSION })),
+    )
+    vi.stubGlobal('fetch', fetch)
+    const go = vi.fn()
+    expect(await readBoot({ dev: false, go })).toEqual({
+      coreUrl: location.origin,
+      token: null,
+      apiVersion: UI_API_VERSION,
+    })
+    expect(fetch).toHaveBeenCalledWith('/v1/auth/whoami', { credentials: 'same-origin' })
+    expect(go).not.toHaveBeenCalled()
+    expect(authHeaders({ coreUrl: location.origin, token: null, apiVersion: 1 })).toEqual({})
+  })
+
+  it('sends a browser that isn’t paired to the pair page (#99)', async () => {
+    vi.stubGlobal('fetch', () =>
+      Promise.resolve(Response.json({ error: 'unauthorized' }, { status: 401 })),
+    )
+    const go = vi.fn()
+    void readBoot({ dev: false, go })
+    await vi.waitFor(() => {
+      expect(go).toHaveBeenCalledWith('/pair')
+    })
+    vi.stubGlobal('fetch', () => Promise.reject(new TypeError('offline')))
+    await expect(readBoot({ dev: false, go })).rejects.toThrow(/isn't reachable/)
   })
 
   it('says the dev server has no core when its error page isn’t JSON', async () => {

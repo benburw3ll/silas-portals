@@ -48,7 +48,8 @@ type Listener = (message: EventMessage) => void
 
 export class EventSocket {
   readonly #url: string
-  readonly #token: string
+  /** Null for a paired browser: its cookie goes with the upgrade, the browser's own doing. */
+  readonly #token: string | null
   readonly #WebSocket: WebSocketFactory
   readonly #retry: RetryOptions
   readonly #listeners = new Map<string, Set<Listener>>()
@@ -71,7 +72,7 @@ export class EventSocket {
   #timer: ReturnType<typeof setTimeout> | undefined
   #closed = false
 
-  constructor(url: string, token: string, WebSocket: WebSocketFactory, retry: RetryOptions) {
+  constructor(url: string, token: string | null, WebSocket: WebSocketFactory, retry: RetryOptions) {
     this.#url = url
     this.#token = token
     this.#WebSocket = WebSocket
@@ -135,7 +136,10 @@ export class EventSocket {
     this.#setStatus(this.#attempt === 0 ? 'connecting' : 'offline')
     let socket: WebSocketLike
     try {
-      socket = new this.#WebSocket(this.#url, [EVENTS_PROTOCOL, `bearer.${this.#token}`])
+      socket = new this.#WebSocket(
+        this.#url,
+        this.#token === null ? [EVENTS_PROTOCOL] : [EVENTS_PROTOCOL, `bearer.${this.#token}`],
+      )
     } catch {
       this.#scheduleReconnect()
       return

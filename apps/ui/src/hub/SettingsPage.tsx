@@ -2,7 +2,8 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { canonicalTimeZone, type OwnerProfile } from '@silas/sdk'
 import type { CoreError } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
-import { invoke, isTauri } from '@tauri-apps/api/core'
+import { invoke } from '@tauri-apps/api/core'
+import { inShell, noteRefusal } from '../shell.ts'
 import { Button, Card } from '@silas/ui'
 import { useState, type SyntheticEvent } from 'react'
 import { z } from 'zod'
@@ -47,8 +48,9 @@ export function SettingsPage() {
  * from the page. Outside the app there is no shell.
  */
 const shellSync = (): Promise<unknown> =>
-  isTauri()
+  inShell()
     ? invoke('hotkeys_changed').catch((err: unknown) => {
+        noteRefusal(err)
         console.error('The shell refused hotkeys_changed', err)
       })
     : Promise.resolve()

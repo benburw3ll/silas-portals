@@ -1,11 +1,22 @@
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider, createQueryClient } from '@silas/sdk/react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { clientFor, readBoot } from './boot.ts'
 import { SHOWN_EVENT } from './shell.ts'
 import styles from './Booted.module.css'
 
-type State = { client: CoreClient } | { error: string } | null
+type State = { client: CoreClient; paired: boolean } | { error: string } | null
+
+const Paired = createContext(false)
+
+/**
+ * Whether this page is a paired browser's on core's screens listener (#99): its boot holds no
+ * token, only the device cookie, and a device never holds admin (core refuses it there).
+ */
+export const usePaired = (): boolean => useContext(Paired)
+
+/** Says whether the page is a paired browser's; Booted provides it, a test may too. */
+export const PairedProvider = Paired.Provider
 
 /** Reads the boot configuration, then renders its children with core available. */
 export function Booted({ plugin, children }: { plugin: string | null; children: ReactNode }) {
@@ -26,7 +37,7 @@ export function Booted({ plugin, children }: { plugin: string | null; children: 
     readBoot().then(
       (boot) => {
         client = clientFor(boot, plugin)
-        setState({ client })
+        setState({ client, paired: boot.token === null })
       },
       (err: unknown) => {
         setState({ error: err instanceof Error ? err.message : String(err) })
@@ -48,7 +59,7 @@ export function Booted({ plugin, children }: { plugin: string | null; children: 
   }
   return (
     <CoreProvider client={state.client} queryClient={queryClient}>
-      {children}
+      <PairedProvider value={state.paired}>{children}</PairedProvider>
     </CoreProvider>
   )
 }

@@ -304,10 +304,14 @@ export function createApp(deps: AppDeps): Hono {
     }
   }
   app.route('/v1', v1)
-  // The UI's pages and files, for every GET outside /v1, without a token (ui.ts).
-  if (screens === undefined) {
-    serveUi(app, { dir: deps.uiDir ?? UI_DIR, port: deps.port, key: deps.uiKey ?? null })
-  }
+  // The UI's pages and files, for every GET outside /v1, without a token (ui.ts); on the screens
+  // listener to paired browsers too, with the pair page for one that isn't yet (#99).
+  serveUi(app, {
+    dir: deps.uiDir ?? UI_DIR,
+    port: deps.port,
+    key: screens === undefined ? (deps.uiKey ?? null) : null,
+    ...(screens === undefined ? {} : { screensHost: screens.host }),
+  })
 
   app.notFound((c) => c.json({ error: 'not_found' }, 404))
   app.onError((err, c) => {
