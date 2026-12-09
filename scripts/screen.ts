@@ -48,7 +48,8 @@ async function writeIconPng(): Promise<void> {
   let best: { size: number; data: Buffer } | undefined
   for (let i = 0; i < ico.readUInt16LE(4); i++) {
     const entry = 6 + i * 16
-    const size = ico[entry] || 256
+    // A width byte of 0 means 256.
+    const size = ico.readUInt8(entry) === 0 ? 256 : ico.readUInt8(entry)
     const offset = ico.readUInt32LE(entry + 12)
     const data = ico.subarray(offset, offset + ico.readUInt32LE(entry + 8))
     const png = data.subarray(0, 4).toString('hex') === '89504e47'

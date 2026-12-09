@@ -474,10 +474,11 @@ jobs:
           manifest-path: apps/desktop/src-tauri/Cargo.toml
           command: check
           command-arguments: advisories
-      # The screen app's lock (apps/screen/src-tauri, its own deny.toml), the same way.
-      - if: ${{ vars.CI_RUNNER }}
+      # The screen app's lock (apps/screen/src-tauri, its own deny.toml), the same way, and even
+      # when the shell's step failed, so one run tells about both locks.
+      - if: ${{ !cancelled() && vars.CI_RUNNER }}
         run: cargo-deny --log-level warn --manifest-path apps/screen/src-tauri/Cargo.toml --all-features check advisories
-      - if: ${{ !vars.CI_RUNNER }}
+      - if: ${{ !cancelled() && !vars.CI_RUNNER }}
         uses: EmbarkStudios/cargo-deny-action@81891abc19297b21343b15ef67dc61e4aea74fda # v2.1.4
         with:
           manifest-path: apps/screen/src-tauri/Cargo.toml

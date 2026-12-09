@@ -13,7 +13,7 @@ tauri-build = { version = "=2.7.6", features = [] }
 keyring = { version = "=3.6.3", features = ["apple-native", "windows-native"] }
 # ring, not ureq's default aws-lc-rs: lighter to build here, and the same TLS (src/client.rs).
 rustls = { version = "=0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 tauri = { version = "=2.12.5", features = ["tray-icon"] }
 tauri-plugin-autostart = "=2.7.0"
