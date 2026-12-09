@@ -119,13 +119,13 @@ export function screensToken(
   }
 }
 
+/** What ends the device cookie in the browser: the same name and attributes, gone at once. */
+export const CLEARED_DEVICE_COOKIE = `${DEVICE_COOKIE}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict`
+
 /**
  * The cookie /v1/pair sets for a browser: the device token, until its end. HttpOnly, so no script
  * reads it; SameSite=Strict and the Origin rules above, so no other site uses it.
  */
-/** What ends the device cookie in the browser: the same name and attributes, gone at once. */
-export const CLEARED_DEVICE_COOKIE = `${DEVICE_COOKIE}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict`
-
 export const deviceCookie = (token: string, expiresAt: string, now: Date): string =>
   [
     `${DEVICE_COOKIE}=${token}`,
