@@ -1,6 +1,6 @@
 // Where the device token lives: only in the OS key store (the Keychain on macOS, Credential
-// Manager on Windows). Never in a file, the log or a page's script. Tests use the memory store.
-#[cfg(test)]
+// Manager on Windows). Never in a file, the log or a page's script. Tests and dev runs with
+// --memory-store use the memory store.
 use std::sync::Mutex;
 
 pub trait TokenStore: Send + Sync {
@@ -52,12 +52,10 @@ impl TokenStore for KeyStore {
     }
 }
 
-/// For tests: the token in memory.
-#[cfg(test)]
+/// The token in memory only: the tests, and a dev run with --memory-store (loopback hubs only).
 #[derive(Default)]
 pub struct MemoryStore(Mutex<Option<String>>);
 
-#[cfg(test)]
 impl TokenStore for MemoryStore {
     fn get(&self) -> Result<Option<String>, String> {
         Ok(self.0.lock().unwrap().clone())
@@ -71,5 +69,20 @@ impl TokenStore for MemoryStore {
     fn clear(&self) -> Result<(), String> {
         *self.0.lock().unwrap() = None;
         Ok(())
+    }
+}
+
+/// A shared store is a store: the app hands one out per hub (main.rs).
+impl<T: TokenStore + ?Sized> TokenStore for std::sync::Arc<T> {
+    fn get(&self) -> Result<Option<String>, String> {
+        (**self).get()
+    }
+
+    fn set(&self, token: &str) -> Result<(), String> {
+        (**self).set(token)
+    }
+
+    fn clear(&self) -> Result<(), String> {
+        (**self).clear()
     }
 }

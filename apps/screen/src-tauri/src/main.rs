@@ -18,10 +18,10 @@ use session::{OpenError, Status};
 use settings::Settings;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
-use store::{KeyStore, TokenStore};
+use store::{KeyStore, MemoryStore, TokenStore};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::webview::NewWindowResponse;
@@ -37,6 +37,10 @@ const HOTKEY: &str = "Ctrl+Alt+KeyH";
 const POLL: Duration = Duration::from_secs(20);
 /// Passed by the login item, so a start at login opens no window.
 const AT_LOGIN: &str = "--at-login";
+/// Dev only, with a loopback hub: pair at start with this code, no pair window.
+const PAIR_CODE: &str = "--pair-code";
+/// Dev only, with a loopback hub: the device token in memory, not the OS key store.
+const MEMORY_STORE: &str = "--memory-store";
 
 struct Screen {
     /// The app's own data folder: settings.json and screen.log.
@@ -48,6 +52,8 @@ struct Screen {
     /// The open hub window's child token id, and its hub.
     child: Mutex<Option<(String, Hub)>>,
     opening: AtomicBool,
+    /// --memory-store: the token held here, and nothing saved to settings.json.
+    memory: Option<Arc<MemoryStore>>,
 }
 
 struct Tray {
@@ -69,8 +75,22 @@ fn current_hub(app: &AppHandle) -> Option<Hub> {
     Hub::parse(&hub).ok()
 }
 
-fn store_for(app: &AppHandle, hub: &Hub) -> KeyStore {
-    KeyStore::new(&app.config().identifier, &hub.origin())
+fn store_for(app: &AppHandle, hub: &Hub) -> Arc<dyn TokenStore> {
+    match &screen(app).memory {
+        Some(memory) => memory.clone(),
+        None => Arc::new(KeyStore::new(&app.config().identifier, &hub.origin())),
+    }
+}
+
+/// Saves the settings, unless this is a --memory-store run.
+fn save_settings(app: &AppHandle) {
+    let s = screen(app);
+    if s.memory.is_some() {
+        return;
+    }
+    if let Err(e) = lock(&s.settings).save(&s.dir) {
+        log::line(&e);
+    }
 }
 
 fn set_status(app: &AppHandle, status: Status) {
@@ -106,9 +126,13 @@ fn open_pair(app: &AppHandle) {
     }
 }
 
-/// Shows the hub window, opening it with a fresh child token when there is none.
-fn open_hub(app: &AppHandle) {
+/// Shows the hub window, opening it with a fresh child token when there is none. With `home`
+/// (the menu's Open hub), a window that went to a portal's page goes back to hub.html.
+fn open_hub(app: &AppHandle, home: bool) {
     if let Some(w) = app.get_webview_window(HUB) {
+        if home {
+            go_home(app, &w);
+        }
         show(&w);
         return;
     }
@@ -123,7 +147,10 @@ fn open_hub(app: &AppHandle) {
     thread::spawn(move || {
         let store = store_for(&app, &hub);
         match session::mint_child(&HubClient::new(hub.clone()), &store) {
-            Ok(child) => build_hub(&app, &hub, child),
+            Ok(child) => {
+                log::line("window token minted");
+                build_hub(&app, &hub, child);
+            }
             Err(OpenError::NotPaired) => open_pair(&app),
             Err(OpenError::Unpaired) => unpaired(&app),
             Err(OpenError::Other(e)) => {
@@ -159,6 +186,7 @@ fn build_hub(app: &AppHandle, hub: &Hub, child: session::Child) {
         .build();
     match built {
         Ok(w) => {
+            log::line("hub window opened");
             *lock(&screen(app).child) = Some((child.id, hub.clone()));
             let app = app.clone();
             w.on_window_event(move |e| {
@@ -181,7 +209,22 @@ fn revoke_child(app: &AppHandle) {
         return;
     };
     let store = store_for(app, &hub);
-    thread::spawn(move || session::revoke_child(&HubClient::new(hub), &store, &id));
+    thread::spawn(move || {
+        if session::revoke_child(&HubClient::new(hub), &store, &id) {
+            log::line("hub window closed and token revoked");
+        }
+    });
+}
+
+/// The menu's Open hub takes a window that went to a portal's page back to hub.html.
+fn go_home(app: &AppHandle, w: &tauri::WebviewWindow) {
+    let Some(hub) = current_hub(app) else { return };
+    let at_home = w
+        .url()
+        .is_ok_and(|u| hub.allows(&u) && u.path() == contract::HUB_PAGE);
+    if !at_home && let Ok(home) = url::Url::parse(&hub.at(contract::HUB_PAGE)) {
+        let _ = w.navigate(home);
+    }
 }
 
 /// Shows the hub window, or hides it when it is in front.
@@ -190,7 +233,7 @@ fn toggle_hub(app: &AppHandle) {
         Some(w) if w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false) => {
             let _ = w.hide();
         }
-        _ => open_hub(app),
+        _ => open_hub(app, false),
     }
 }
 
@@ -221,13 +264,8 @@ fn unpair(app: &AppHandle) {
         {
             log::line(&format!("unpair: {e}"));
         }
-        let s = screen(&app);
-        let mut settings = lock(&s.settings);
-        settings.device_name = None;
-        if let Err(e) = settings.save(&s.dir) {
-            log::line(&e);
-        }
-        drop(settings);
+        lock(&screen(&app).settings).device_name = None;
+        save_settings(&app);
         log::line("unpaired from the menu");
         set_status(&app, Status::NotPaired);
     });
@@ -244,9 +282,17 @@ fn quit(app: &AppHandle) {
 }
 
 /// Asks the hub how things stand every POLL; first revokes what an earlier run left.
-fn watch(app: &AppHandle, open_at_start: bool) {
+fn watch(app: &AppHandle, open_at_start: bool, pair_code: Option<String>) {
     let app = app.clone();
     thread::spawn(move || {
+        // --pair-code (dev, loopback hubs only): pair first, as the pair window would.
+        if let (Some(code), Some(hub)) = (pair_code, current_hub(&app)) {
+            let store = store_for(&app, &hub);
+            match session::pair(&hub, &code, store.as_ref()) {
+                Ok(device) => paired(&app, &hub, &device.name),
+                Err(e) => log::line(&format!("--pair-code: {e}")),
+            }
+        }
         let mut swept = false;
         let mut opened = !open_at_start;
         loop {
@@ -274,7 +320,7 @@ fn watch(app: &AppHandle, open_at_start: bool) {
                 if !opened {
                     opened = true;
                     if paired {
-                        open_hub(&app);
+                        open_hub(&app, true);
                     } else {
                         open_pair(&app);
                     }
@@ -316,7 +362,7 @@ fn create_tray(app: &tauri::App) -> tauri::Result<()> {
         .tooltip("Silas Portals")
         .menu(&menu)
         .on_menu_event(move |app, e| match e.id.as_ref() {
-            "hub" => open_hub(app),
+            "hub" => open_hub(app, true),
             "pair" => {
                 if screen(app).status.lock().is_ok_and(|s| s.paired()) {
                     unpair(app);
@@ -378,35 +424,54 @@ async fn pair(app: AppHandle, hub: String, code: String) -> Result<String, Strin
         tauri::async_runtime::spawn_blocking(move || session::pair(&target, &code, &store))
             .await
             .map_err(|e| e.to_string())??;
-    log::line("paired");
-    let previous = current_hub(&app);
-    {
-        let s = screen(&app);
-        let mut settings = lock(&s.settings);
-        settings.hub = Some(hub.origin());
-        settings.device_name = Some(device.name.clone());
-        if let Err(e) = settings.save(&s.dir) {
-            log::line(&e);
-        }
-        *lock(&s.notice) = None;
-    }
-    // Another hub's token, if there was one, goes.
-    if let Some(old) = previous.filter(|old| *old != hub) {
-        let _ = store_for(&app, &old).clear();
-    }
-    set_status(&app, Status::Connected);
+    paired(&app, &hub, &device.name);
     if let Some(w) = app.get_webview_window(PAIR) {
         let _ = w.close();
     }
-    open_hub(&app);
+    open_hub(&app, true);
     Ok(device.name)
+}
+
+/// After a pairing (the pair window or --pair-code): the hub and the device's name are saved,
+/// and another hub's token, if there was one, goes.
+fn paired(app: &AppHandle, hub: &Hub, device_name: &str) {
+    log::line(&format!("paired as {device_name}"));
+    let previous = current_hub(app);
+    {
+        let s = screen(app);
+        let mut settings = lock(&s.settings);
+        settings.hub = Some(hub.origin());
+        settings.device_name = Some(device_name.to_string());
+        *lock(&s.notice) = None;
+    }
+    save_settings(app);
+    if let Some(old) = previous.filter(|old| old != hub) {
+        let _ = store_for(app, &old).clear();
+    }
+    set_status(app, Status::Connected);
+}
+
+/// The value after `flag` on the command line.
+fn argument(flag: &str) -> Option<String> {
+    let args: Vec<String> = std::env::args().collect();
+    let i = args.iter().position(|a| a == flag)?;
+    args.get(i + 1).cloned()
+}
+
+/// --pair-code and --memory-store are for a dev run against a core on this machine only.
+fn dev_flags_allowed(hub: Option<&Hub>) -> Result<(), String> {
+    match hub {
+        Some(hub) if hub.is_loopback() => Ok(()),
+        _ => Err(format!(
+            "{PAIR_CODE} and {MEMORY_STORE} work only with a hub on this machine: \
+             --hub http://127.0.0.1:<port> (or localhost, or [::1])."
+        )),
+    }
 }
 
 /// `--hub <url>`: the hub for this run (dev), before anything saved.
 fn hub_argument() -> Option<Hub> {
-    let args: Vec<String> = std::env::args().collect();
-    let i = args.iter().position(|a| a == "--hub")?;
-    match Hub::parse(args.get(i + 1)?) {
+    match Hub::parse(&argument("--hub")?) {
         Ok(hub) => Some(hub),
         Err(e) => {
             eprintln!("--hub: {e}");
@@ -418,10 +483,19 @@ fn hub_argument() -> Option<Hub> {
 fn main() {
     let hub_arg = hub_argument();
     let at_login = std::env::args().any(|a| a == AT_LOGIN);
+    let pair_code = argument(PAIR_CODE);
+    let memory = std::env::args().any(|a| a == MEMORY_STORE);
+    // The dev flags take the hub from --hub, never from saved settings.
+    if (pair_code.is_some() || memory)
+        && let Err(e) = dev_flags_allowed(hub_arg.as_ref())
+    {
+        eprintln!("{e}");
+        std::process::exit(2);
+    }
     let app = tauri::Builder::default()
         // First, so a second launch hands over before anything else starts.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            open_hub(app);
+            open_hub(app, true);
         }))
         .plugin(
             tauri_plugin_autostart::Builder::new()
@@ -450,6 +524,9 @@ fn main() {
             if let Some(hub) = &hub_arg {
                 settings.hub = Some(hub.origin());
             }
+            if pair_code.is_some() || memory {
+                log::line("dev run: --pair-code or --memory-store");
+            }
             app.manage(Screen {
                 dir,
                 settings: Mutex::new(settings),
@@ -457,6 +534,7 @@ fn main() {
                 notice: Mutex::new(None),
                 child: Mutex::new(None),
                 opening: AtomicBool::new(false),
+                memory: memory.then(|| Arc::new(MemoryStore::default())),
             });
             create_tray(app)?;
             // A taken hotkey must not stop the app.
@@ -468,7 +546,7 @@ fn main() {
                 }
                 Err(e) => log::line(&format!("hotkey {HOTKEY}: {e}")),
             }
-            watch(app.handle(), !at_login);
+            watch(app.handle(), !at_login, pair_code.clone());
             Ok(())
         })
         .build(tauri::generate_context!());
@@ -496,5 +574,15 @@ mod tests {
     #[test]
     fn the_hotkey_parses() {
         assert!(HOTKEY.parse::<Shortcut>().is_ok());
+    }
+
+    #[test]
+    fn the_dev_flags_want_a_hub_on_this_machine() {
+        let local = Hub::parse("http://127.0.0.1:4321").unwrap();
+        assert!(dev_flags_allowed(Some(&local)).is_ok());
+        let remote = Hub::parse("https://hub.example.test").unwrap();
+        let refused = dev_flags_allowed(Some(&remote)).unwrap_err();
+        assert!(refused.contains("this machine"));
+        assert!(dev_flags_allowed(None).is_err());
     }
 }

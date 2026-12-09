@@ -19,6 +19,46 @@ pub enum HubError {
     Unreadable(String),
 }
 
+impl HubError {
+    /// What the owner reads for a refusal, by core's error code.
+    pub fn plain(&self, hub: &Hub) -> String {
+        let code = match self {
+            HubError::Unreachable(_) => return format!("Can't reach the hub at {}.", hub.origin()),
+            HubError::Unreadable(_) => {
+                return "The hub's answer can't be read: update this app.".into();
+            }
+            HubError::RateLimited => {
+                return "Too many tries. Wait a minute, then try again.".into();
+            }
+            HubError::Unauthorized(code) | HubError::Refused(_, code) => code.as_deref(),
+        };
+        match code {
+            Some(contract::INVALID_CODE) => {
+                "That code didn't work: it is wrong, used or expired. Make a new one on the hub."
+                    .into()
+            }
+            Some(contract::TOO_MANY_ATTEMPTS) => {
+                "Too many tries. Wait a minute, then try again.".into()
+            }
+            Some(contract::HUB_ONLY) => {
+                "The hub refused: that token works only on the hub itself.".into()
+            }
+            Some(contract::FORBIDDEN_ORIGIN | contract::FORBIDDEN_SITE) => format!(
+                "The hub refused this address: use its private name as set on the hub, not {}.",
+                hub.origin()
+            ),
+            Some(contract::FORBIDDEN) => "The hub refused: this device may not do that.".into(),
+            Some(contract::INVALID_REQUEST) => {
+                "The hub didn't understand the request: check the code, or update this app.".into()
+            }
+            Some(contract::TOO_MANY) => {
+                "This device holds too many window tokens: unpair it and pair it again.".into()
+            }
+            _ => format!("The hub refused: {self}."),
+        }
+    }
+}
+
 impl std::fmt::Display for HubError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -120,7 +160,7 @@ impl HubClient {
             client: contract::CLIENT,
         })
         .map_err(|e| HubError::Unreadable(e.to_string()))?;
-        Self::json(&self.call(Method::Post(body), contract::PAIR, None, &[200, 201])?)
+        Self::json(&self.call(Method::Post(body), contract::PAIR, None, contract::PAIR_OK)?)
     }
 
     pub fn whoami(&self, token: &str) -> Result<WhoAmI, HubError> {
@@ -137,7 +177,7 @@ impl HubClient {
             Method::Post(body),
             contract::TOKENS,
             Some(token),
-            &[200, 201],
+            contract::MINT_OK,
         )?)
     }
 
@@ -148,7 +188,7 @@ impl HubClient {
     /// Revokes one child. One that is gone already (404) counts as revoked.
     pub fn revoke(&self, token: &str, id: &str) -> Result<(), HubError> {
         let path = contract::token_path(id);
-        self.call(Method::Delete, &path, Some(token), &[200, 204, 404])
+        self.call(Method::Delete, &path, Some(token), contract::REVOKE_OK)
             .map(|_| ())
     }
 }

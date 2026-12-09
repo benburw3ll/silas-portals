@@ -42,17 +42,10 @@ pub fn pair(hub: &Hub, code: &str, store: &dyn TokenStore) -> Result<Device, Str
     if code.is_empty() {
         return Err("Type the pairing code the hub shows.".into());
     }
-    let answer = HubClient::new(hub.clone())
-        .pair(code)
-        .map_err(|e| match e {
-            HubError::Unauthorized(_) => {
-                "That code didn't work: it is wrong, used or expired. Make a new one on the hub."
-                    .into()
-            }
-            HubError::RateLimited => "Too many tries. Wait a minute, then try again.".into(),
-            HubError::Unreachable(_) => format!("Can't reach the hub at {}.", hub.origin()),
-            other => format!("The hub refused the pairing: {other}."),
-        })?;
+    let answer = HubClient::new(hub.clone()).pair(code).map_err(|e| {
+        crate::log::line(&format!("pair: {e}"));
+        e.plain(hub)
+    })?;
     if answer.token.is_empty() {
         return Err("The hub's answer had no token.".into());
     }
@@ -125,10 +118,10 @@ pub fn mint_child(client: &HubClient, store: &dyn TokenStore) -> Result<Child, O
             unpaired(store);
             OpenError::Unpaired
         }
-        HubError::Unreachable(_) => {
-            OpenError::Other(format!("Can't reach the hub at {}.", client.hub().origin()))
+        other => {
+            crate::log::line(&format!("window token: {other}"));
+            OpenError::Other(other.plain(client.hub()))
         }
-        other => OpenError::Other(format!("The hub refused a window token: {other}.")),
     };
     let me = client.whoami(&token).map_err(refused)?;
     if me.kind != "device" {
@@ -144,12 +137,17 @@ pub fn mint_child(client: &HubClient, store: &dyn TokenStore) -> Result<Child, O
     })
 }
 
-pub fn revoke_child(client: &HubClient, store: &dyn TokenStore, id: &str) {
+/// Revokes one window's token; whether the hub took it.
+pub fn revoke_child(client: &HubClient, store: &dyn TokenStore, id: &str) -> bool {
     let Ok(Some(token)) = store.get() else {
-        return;
+        return false;
     };
-    if let Err(e) = client.revoke(&token, id) {
-        crate::log::line(&format!("revoke a window token: {e}"));
+    match client.revoke(&token, id) {
+        Ok(()) => true,
+        Err(e) => {
+            crate::log::line(&format!("revoke a window token: {e}"));
+            false
+        }
     }
 }
 
@@ -175,6 +173,8 @@ pub fn boot_script(hub: &Hub, child: &Child) -> String {
         "coreUrl": hub.origin(),
         "token": child.token,
         "apiVersion": child.api_version,
+        // The hub's page runs on a screen, not on the hub itself.
+        "screen": true,
     });
     format!("window.{} = Object.freeze({boot});", contract::BOOT_GLOBAL)
 }
@@ -271,7 +271,7 @@ mod tests {
                 200,
                 serde_json::json!({
                     "device": { "id": "d-1", "name": "Zorbulon's laptop" },
-                    "scopes": ["admin"],
+                    "scopes": ["plugin:*"],
                     "expiresAt": "2099-01-01T00:00:00Z",
                     "token": device_value(),
                 })
@@ -295,12 +295,14 @@ mod tests {
 
     #[test]
     fn a_refused_code_stores_nothing_and_says_why() {
-        let (hub, _) = fake_hub(Box::new(|_| (401, r#"{"error":"code_expired"}"#.into())));
+        let (hub, _) = fake_hub(Box::new(|_| (401, r#"{"error":"invalid_code"}"#.into())));
         let store = MemoryStore::default();
         let e = pair(&hub, "123-456", &store).unwrap_err();
         assert!(e.contains("expired"), "{e}");
         assert_eq!(store.get().unwrap(), None);
-        let (hub, _) = fake_hub(Box::new(|_| (429, String::new())));
+        let (hub, _) = fake_hub(Box::new(|_| {
+            (429, r#"{"error":"too_many_attempts"}"#.into())
+        }));
         assert!(
             pair(&hub, "123-456", &store)
                 .unwrap_err()
@@ -328,7 +330,7 @@ mod tests {
             contract::HEALTH => (200, r#"{"ok":true,"apiVersion":1}"#.into()),
             _ => (
                 200,
-                r#"{"kind":"device","scopes":["admin"],"apiVersion":1}"#.into(),
+                r#"{"kind":"device","scopes":["plugin:*"],"apiVersion":1}"#.into(),
             ),
         }));
         let store = MemoryStore::default();
@@ -357,7 +359,7 @@ mod tests {
             match (r.method.as_str(), r.path.as_str()) {
             ("GET", contract::WHOAMI) => (
                 200,
-                r#"{"kind":"device","device":{"id":"d-1","name":"x"},"scopes":["admin"],"apiVersion":1}"#.into(),
+                r#"{"kind":"device","device":{"id":"d-1","name":"x"},"scopes":["plugin:*"],"apiVersion":1}"#.into(),
             ),
             ("POST", contract::TOKENS) => (
                 201,
@@ -384,7 +386,15 @@ mod tests {
         );
         let script = boot_script(&hub, &child);
         assert!(script.starts_with("window.__WB__ = Object.freeze({"));
-        assert!(script.contains(&format!("\"coreUrl\":\"{}\"", hub.origin())));
+        let boot: serde_json::Value = serde_json::from_str(
+            script
+                .trim_start_matches("window.__WB__ = Object.freeze(")
+                .trim_end_matches(");"),
+        )
+        .unwrap();
+        assert_eq!(boot["coreUrl"], hub.origin());
+        assert_eq!(boot["apiVersion"], 1);
+        assert_eq!(boot["screen"], true);
         assert!(!script.contains(&device_value()));
 
         revoke_child(&client, &store, "c-9");
@@ -396,7 +406,7 @@ mod tests {
         let sent: serde_json::Value = serde_json::from_str(&mint.body).unwrap();
         assert_eq!(
             sent,
-            serde_json::json!({ "name": "screen:hub", "scopes": ["admin"] })
+            serde_json::json!({ "name": "screen:hub", "scopes": ["plugin:*"] })
         );
         let deleted: Vec<&str> = seen
             .iter()
@@ -404,5 +414,45 @@ mod tests {
             .map(|r| r.path.as_str())
             .collect();
         assert_eq!(deleted, ["/v1/auth/tokens/c-9", "/v1/auth/tokens/c-1"]);
+    }
+
+    /// The whole flow against a running core's screens listener, with the app's own client and
+    /// session code and the memory store. Ignored by default; `pnpm screen real-hub` runs it with
+    /// SILAS_SCREEN_TEST_HUB (such as http://127.0.0.1:<screensPort>) and SILAS_SCREEN_TEST_CODE
+    /// (a code from `cli devices pair <name>`). It prints no token.
+    #[test]
+    #[ignore = "needs a running core: SILAS_SCREEN_TEST_HUB and SILAS_SCREEN_TEST_CODE"]
+    fn real_hub() {
+        let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("set {name}"));
+        let hub = Hub::parse(&var("SILAS_SCREEN_TEST_HUB")).unwrap();
+        let store = MemoryStore::default();
+        let device = pair(&hub, &var("SILAS_SCREEN_TEST_CODE"), &store).unwrap();
+        println!("paired as {}", device.name);
+
+        let client = HubClient::new(hub.clone());
+        let held = store.get().unwrap().expect("a device token in the store");
+        let me = client.whoami(&held).unwrap();
+        assert_eq!(me.kind, "device");
+        assert_eq!(me.device.map(|d| d.id), Some(device.id));
+        assert_eq!(check(&client, &store), Status::Connected);
+
+        let Ok(child) = mint_child(&client, &store) else {
+            panic!("no window token")
+        };
+        assert_eq!(client.whoami(&child.token).unwrap().kind, "child");
+        let listed = client.children(&held).unwrap();
+        assert!(
+            listed
+                .tokens
+                .iter()
+                .any(|t| t.id == child.id && t.name == contract::CHILD_NAME)
+        );
+
+        assert!(revoke_child(&client, &store, &child.id));
+        assert!(matches!(
+            client.whoami(&child.token),
+            Err(HubError::Unauthorized(_))
+        ));
+        println!("minted, listed and revoked a window token");
     }
 }
