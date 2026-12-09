@@ -236,7 +236,9 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
                                        the name (from Tailscale when left out) and the port
                                        (47100 by default). Restart the shell after.
   screens off                          Close the screens listener at core's next start.
-  devices pair <name>                  A one-time code (5 minutes) and its link for a new device.
+  devices pair <name> [--portals <id,id>]
+                                       A one-time code (5 minutes) and its link for a new device;
+                                       with --portals, only those portals (and the layout).
   devices list                         The paired devices: state, paired, last used.
   devices revoke <id>                  Revoke a device and its window tokens; a running core
                                        drops them within seconds.
@@ -579,7 +581,14 @@ async function run(args: readonly string[]): Promise<number> {
     return 0
   }
   if (command === 'devices' && sub === 'pair' && rest.length >= 1) {
-    console.log(formatPairCode(await devicesPair(config, rest.join(' '))).join('\n'))
+    // `--portals <id,id>`: only those portals, and the layout (#75).
+    const at = rest.indexOf('--portals')
+    const list = at === -1 ? undefined : rest[at + 1]
+    if (at !== -1 && list === undefined)
+      throw new CliError('Name the portals after --portals: a,b.')
+    const name = (at === -1 ? rest : [...rest.slice(0, at), ...rest.slice(at + 2)]).join(' ')
+    if (name.trim() === '') throw new CliError('Name the device: devices pair <name>.')
+    console.log(formatPairCode(await devicesPair(config, name, list?.split(','))).join('\n'))
     return 0
   }
   if (command === 'devices' && sub === 'list' && rest.length === 0) {

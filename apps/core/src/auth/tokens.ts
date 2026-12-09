@@ -372,6 +372,8 @@ export class TokenRegistry {
    * their open sockets close. Returns the ids reported.
    */
   async sync(): Promise<string[]> {
+    // No device in memory, nothing to catch up with: every device is paired through this core.
+    if (this.list().every((info) => info.kind === 'api')) return []
     const rows = await this.#db.orm
       .select({ id: tokens.id })
       .from(tokens)

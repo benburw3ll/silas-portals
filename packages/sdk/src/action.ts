@@ -204,6 +204,12 @@ export function defineAction<I extends z.ZodType, O extends z.ZodType>(def: {
   if (internal && (def.tool === true || def.automatable === true)) {
     throw new Error(`Action "${def.name}" is internal: it can't be a tool or automatable.`)
   }
+  // Only the HTTP route reads `hubOnly`: neither Silas (a tool) nor an automation may run one (#75).
+  if (def.hubOnly === true && !internal && (def.tool !== false || def.automatable !== false)) {
+    throw new Error(
+      `Action "${def.name}" is hubOnly: it must set tool: false and automatable: false.`,
+    )
+  }
   if (def.check === true) {
     const problem = checkProblem({ ...def, internal })
     if (problem !== null) throw new Error(`Action "${def.name}" is a check: ${problem}.`)

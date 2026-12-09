@@ -29,12 +29,18 @@ export const isLoopbackHost = (host: string): boolean =>
 export const screensOrigin = (host: string): string =>
   `${isLoopbackHost(host) ? 'http' : 'https'}://${host}`
 
-/** Host and Origin, before anything else on the screens listener. */
+/** The header `tailscale serve` adds to a request that came through Funnel. */
+export const FUNNEL_HEADER = 'tailscale-funnel-request'
+
+/** Host, Funnel and Origin, before anything else on the screens listener. */
 export function screensGuard(host: string): MiddlewareHandler {
   const origin = screensOrigin(host)
   return async (c, next) => {
     // @hono/node-server builds the request URL from the Host header.
     if (new URL(c.req.url).host !== host) return c.json({ error: 'forbidden_host' }, 403)
+    // `tailscale serve` marks a request that came in through Funnel, from the open internet: the
+    // screens are for the owner's tailnet only (docs/setup/private-network.md).
+    if (c.req.header(FUNNEL_HEADER) !== undefined) return c.json({ error: 'forbidden_funnel' }, 403)
     const sent = c.req.header('origin')
     if (sent !== undefined && sent !== origin) return c.json({ error: 'forbidden_origin' }, 403)
     await next()
@@ -117,6 +123,9 @@ export function screensToken(
  * The cookie /v1/pair sets for a browser: the device token, until its end. HttpOnly, so no script
  * reads it; SameSite=Strict and the Origin rules above, so no other site uses it.
  */
+/** What ends the device cookie in the browser: the same name and attributes, gone at once. */
+export const CLEARED_DEVICE_COOKIE = `${DEVICE_COOKIE}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict`
+
 export const deviceCookie = (token: string, expiresAt: string, now: Date): string =>
   [
     `${DEVICE_COOKIE}=${token}`,

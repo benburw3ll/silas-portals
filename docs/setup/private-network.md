@@ -50,11 +50,14 @@ On the hub, make a code: **Settings → Devices**, type the device's name and pr
 - **A browser:** open the link the hub shows, `https://<hub>/pair#<code>`, on the device, or open `https://<hub>/pair` and type the code. Press **Pair this browser**. The hub page opens.
 - **The Mac app:** type the hub's name and the code when it asks.
 
-A paired device reaches every portal and the desktop's layout. It never reaches a portal's sign-in or connect (Ring's sign-in, WHOOP's connect): those stay on the hub.
+A paired device reaches every portal and the desktop's layout. It never reaches a portal's sign-in or connect (Ring's sign-in, WHOOP's connect), nor Silas, its rules and memory, or the hub's settings: those stay on the hub.
+
+To leave portals out, name the ones the device may reach: `cli devices pair "Kitchen tablet" --portals lights,todo` gives it those two portals and the layout, nothing else. `cli plugins list` shows the ids; a name it doesn't know is refused.
 
 ## Paired devices
 
 - **Settings → Devices** or `cli devices list` shows each device: when it was paired, when it was last used, and whether it still works.
 - A device's token ends 90 days after pairing, and after 30 days without use. Pair it again then.
 - **Revoke** (or `cli devices revoke <id>`) ends a device at once, its window tokens with it, and closes its open connections. From the command line, a running core catches up within seconds.
+- A device can also end its own token, its window tokens with it; the hub then no longer lists it.
 - A lost device: revoke it, then remove it from the tailnet in the Tailscale admin console.

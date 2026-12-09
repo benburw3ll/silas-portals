@@ -178,19 +178,23 @@ export function createApp(deps: AppDeps): Hono {
   // The only API route without a token: the shell polls it while core starts, and `cli install`
   // reads it to see that a new build runs and its Telegram poller is up. Of the poller it shows
   // the state, core's own words for the cause and since when (`cli doctor`, the hub's notice).
+  // On the screens listener, which any peer of the tailnet reaches (#75), only what a screen needs:
+  // that core answers and the API it speaks. No build, uptime or Telegram state.
   app.get('/v1/health', (c) =>
-    c.json({
-      ok: true,
-      version: APP_VERSION,
-      apiVersion: API_VERSION,
-      build: deps.build ?? BUILD,
-      telegram: deps.telegram.status().state,
-      // The poller's cause and since when (#195), for `cli doctor` and the hub's notice. Core's
-      // own words, never the token or the chat.
-      telegramReason: deps.telegram.status().reason,
-      telegramSince: deps.telegram.status().stateSince,
-      uptimeMs: Date.now() - deps.startedAt,
-    }),
+    screens !== undefined
+      ? c.json({ ok: true, apiVersion: API_VERSION })
+      : c.json({
+          ok: true,
+          version: APP_VERSION,
+          apiVersion: API_VERSION,
+          build: deps.build ?? BUILD,
+          telegram: deps.telegram.status().state,
+          // The poller's cause and since when (#195), for `cli doctor` and the hub's notice. Core's
+          // own words, never the token or the chat.
+          telegramReason: deps.telegram.status().reason,
+          telegramSince: deps.telegram.status().stateSince,
+          uptimeMs: Date.now() - deps.startedAt,
+        }),
   )
 
   // A screen trades its one-time code here, with no token (#75): on the screens listener only.

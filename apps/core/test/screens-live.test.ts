@@ -4,13 +4,19 @@
 // sockets included, the moment the hub revokes it; a browser's cookie works on the screens port
 // alone, and its socket needs the Origin. Over loopback only: the private network itself is the
 // owner's step on the real machine (docs/setup/private-network.md).
+import { mkdir, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { join } from 'node:path'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import WebSocket from 'ws'
 import { startCore, type RunningCore } from '../src/core.ts'
 import { BEARER_PROTOCOL_PREFIX } from '../src/http/middleware/auth.ts'
 import { EVENTS_PROTOCOL } from '../src/http/routes/events.ts'
-import { devicesRevoke } from '../src/ops/screens.ts'
+import { PairingCodes } from '../src/auth/pairing.ts'
+import { TokenRegistry } from '../src/auth/tokens.ts'
+import { withDatabase } from '../src/ops/database.ts'
+import { devicesPair, devicesRevoke } from '../src/ops/screens.ts'
+import { Scrubber } from '../src/secrets/scrubber.ts'
 import { examplePlugin, randomToken, tempHome, testConfig } from './helpers.ts'
 
 let core: RunningCore
@@ -44,11 +50,17 @@ beforeAll(async () => {
     bootstrapToken: admin,
     screens: { host, port },
   })
+  // A small built UI (#99): the hub page and the widget page, as apps/ui/dist has them.
+  const uiDir = join(home.home, 'ui-fixture')
+  await mkdir(uiDir)
+  await writeFile(join(uiDir, 'hub.html'), '<!doctype html><title>Zorbulon hub</title>')
+  await writeFile(join(uiDir, 'widget.html'), '<!doctype html><title>Zorbulon widget</title>')
   core = await startCore(config, {
     stdout: false,
     plugins: [examplePlugin],
     widgets: new Set(['example']),
     devicesSyncMs: 50,
+    uiDir,
   })
 })
 
@@ -164,9 +176,33 @@ describe('a paired screen over both listeners (#75)', () => {
     })
     expect(loopback.status).toBe(401)
 
+    // The hub page and a widget page, from core's own screens app (#99).
+    for (const [page, title] of [
+      ['/hub.html', 'Zorbulon hub'],
+      ['/widget.html', 'Zorbulon widget'],
+    ] as const) {
+      const res = await screen(page, { cookie })
+      expect(res.status, page).toBe(200)
+      expect(res.headers.get('content-security-policy')).toContain(`ws://${host}`)
+      expect(await res.text()).toContain(title)
+    }
+
     expect(await socket([EVENTS_PROTOCOL], { cookie })).toBe(403)
     const live = await socket([EVENTS_PROTOCOL], { cookie, origin: `http://${host}` })
     if (typeof live === 'number') throw new Error(`socket refused: ${String(live)}`)
+    // Live data: a portal's event reaches the cookie's socket; Silas's and core's own topics never
+    // do through the wildcard, only the layout's.
+    live.ws.send(JSON.stringify({ type: 'subscribe', topics: ['assistant.*'] }))
+    expect(await live.next()).toMatchObject({ type: 'error', error: 'forbidden' })
+    live.ws.send(JSON.stringify({ type: 'subscribe', topics: ['core.*'] }))
+    expect(await live.next()).toMatchObject({ type: 'error', error: 'forbidden' })
+    live.ws.send(JSON.stringify({ type: 'subscribe', topics: ['example.*', 'core.sceneChanged'] }))
+    expect(await live.next()).toMatchObject({ type: 'subscribed' })
+    core.bus.publish('example.zorbulonGlow', { n: 2 }, { retain: false })
+    let event: unknown
+    do event = await live.next()
+    while ((event as { topic?: string }).topic !== 'example.zorbulonGlow')
+    expect(event).toMatchObject({ type: 'event', payload: { n: 2 } })
 
     // Revoked from the command line while core runs: core catches up and closes the socket.
     expect(await devicesRevoke(config, device.id)).toBe(true)
@@ -195,6 +231,42 @@ describe('a screens port another program holds (#75)', () => {
       await busy.stop('test done')
       await other.cleanup()
       await new Promise((resolve) => held.close(resolve))
+    }
+  })
+})
+
+describe('a device revoked from the command line, with the screens listener off (#75)', () => {
+  it("leaves the running core's list within seconds", async () => {
+    const own = await tempHome()
+    const token = randomToken()
+    const plain = testConfig(own.home, { bootstrapToken: token })
+    const opts = { stdout: false, plugins: [], devicesSyncMs: 50 }
+    // A device paired while the listener was on: made before this core starts.
+    await (await startCore(plain, opts)).stop('test done')
+    const { code: made } = await devicesPair(plain, 'Zorbulon tablet')
+    const device = await withDatabase(plain, async (db) =>
+      new PairingCodes(db).redeem(made, await TokenRegistry.open(db, new Scrubber())),
+    )
+    if (device === null) throw new Error('no device')
+    const running = await startCore(plain, opts)
+    const list = async () =>
+      (
+        (await (
+          await fetch(`http://127.0.0.1:${String(running.port)}/v1/devices`, {
+            headers: { authorization: `Bearer ${token}` },
+          })
+        ).json()) as { devices: { id: string }[] }
+      ).devices.map((d) => d.id)
+    try {
+      expect(running.screensPort).toBeNull()
+      expect(await list()).toEqual([device.id])
+      expect(await devicesRevoke(plain, device.id)).toBe(true)
+      await vi.waitFor(async () => {
+        expect(await list()).toEqual([])
+      })
+    } finally {
+      await running.stop('test done')
+      await own.cleanup()
     }
   })
 })

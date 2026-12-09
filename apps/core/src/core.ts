@@ -114,6 +114,8 @@ export interface StartOptions {
   now?: () => Date
   /** How often core catches up with devices revoked from the command line (#75); 2 s. */
   devicesSyncMs?: number
+  /** The built UI core serves; apps/ui/dist unless a test gives a small one. */
+  uiDir?: string
 }
 
 /** core's exit code when it stops to restart (the portals changed), so the shell starts it again. */
