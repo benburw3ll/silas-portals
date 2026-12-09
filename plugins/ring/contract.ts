@@ -205,6 +205,8 @@ export const liveEnd = defineAction({
 
 export const signIn = defineAction({
   name: 'ring.signIn',
+  // Only the hub's own windows: a paired screen never signs in, connects or unpairs (#75).
+  hubOnly: true,
   label: 'Sign in to Ring',
   description:
     'Signs in to Ring when the token was refused: the email and password first, then the 2FA code Ring sends. Nothing but the new token is kept.',

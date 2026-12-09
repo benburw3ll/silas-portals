@@ -2,7 +2,7 @@
 // nothing user-specific is hard-coded (ADR-0007). The shell passes its environment on when it
 // spawns core, and dev and tests set it explicitly. A shell started from Explorer or at login
 // has no SILAS_* variables, so a data home can keep those few settings itself.
-import { readFileSync, realpathSync, statSync } from 'node:fs'
+import { readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { z } from 'zod'
@@ -51,7 +51,37 @@ export interface Config {
   switchSettleMs: number
   /** Synthetic stand-ins of the example portal for the scene's tests (#395); 0 on the real home. */
   syntheticPortals: number
+  /**
+   * The screens listener (#75, ADR-0019): the hub's private name and the loopback port the private
+   * network passes requests to. Set in config.json only, never the environment; null unless both are.
+   */
+  screens: ScreensConfig | null
 }
+
+export interface ScreensConfig {
+  /** The hub's private name, like hub.example.ts.net: the only Host the listener answers. */
+  host: string
+  /** The port on 127.0.0.1 that `tailscale serve` passes requests to. */
+  port: number
+}
+
+const HOST_LABEL = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
+const PRIVATE_HOST = new RegExp(`^(${HOST_LABEL}(?:\\.${HOST_LABEL})*)(?::(\\d{1,5}))?$`)
+
+/**
+ * A private name as config.json holds it: a host name, with a port when it isn't 443, lowercase.
+ * No scheme, path, user or query. `127.0.0.1:<port>` and `localhost:<port>` are for dev and tests.
+ */
+export function isPrivateHost(value: string): boolean {
+  const m = PRIVATE_HOST.exec(value)
+  if (m === null || (m[1] ?? '').length > 253) return false
+  return m[2] === undefined || (Number(m[2]) >= 1 && Number(m[2]) <= 65535)
+}
+
+const PrivateHost = z.string().trim().toLowerCase().refine(isPrivateHost, {
+  message: 'must be a host name with an optional port, like hub.example.ts.net (no scheme or path)',
+})
+export const ScreensPort = z.number().int().min(1).max(65535)
 
 export class ConfigError extends Error {
   override name = 'ConfigError'
@@ -116,6 +146,9 @@ const HomeSettings = z.strictObject({
   logLevel: z.string().optional(),
   // A JSON number, or a string like the variable; the variable's own check then applies to both.
   logRetentionDays: z.union([z.number(), z.string()]).optional(),
+  // The screens listener (#75): both, or it stays off. Settings only, never the environment.
+  screensPort: ScreensPort.optional(),
+  privateHost: PrivateHost.optional(),
   // v0.1's checkout and hub, which core used until M8: still accepted, so an older file loads,
   // and ignored whatever they hold.
   legacyRoot: z.unknown().optional(),
@@ -134,8 +167,10 @@ function parseJsonOrUndefined(text: string): unknown {
   }
 }
 
-/** <home>\config.json as environment variables; none when there's no file. */
-function readHomeSettings(home: string): Record<string, string> {
+type HomeFile = z.infer<typeof HomeSettings>
+
+/** <home>\config.json as written, unchecked; {} when there's no file. */
+function readHomeRaw(home: string): unknown {
   const file = join(home, CONFIG_FILE)
   let raw: string
   try {
@@ -144,17 +179,70 @@ function readHomeSettings(home: string): Record<string, string> {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return {}
     throw new ConfigError(`Can't read ${file}: ${(err as Error).message}`)
   }
-  const parsed = HomeSettings.safeParse(parseJsonOrUndefined(stripBom(raw)))
+  return parseJsonOrUndefined(stripBom(raw))
+}
+
+function checkHomeFile(home: string, value: unknown): HomeFile {
+  const parsed = HomeSettings.safeParse(value)
   if (!parsed.success) {
     const problems = parsed.error.issues.map((i) => `${i.path.join('.') || '(file)'}: ${i.message}`)
-    throw new ConfigError(`${file} is invalid:\n  ${problems.join('\n  ')}`)
+    throw new ConfigError(`${join(home, CONFIG_FILE)} is invalid:\n  ${problems.join('\n  ')}`)
   }
+  return parsed.data
+}
+
+/** <home>\config.json, checked; {} when there's no file. */
+const readHomeFile = (home: string): HomeFile => checkHomeFile(home, readHomeRaw(home))
+
+/** The settings that stand for environment variables, as those variables. */
+function settingsVars(data: HomeFile): Record<string, string> {
   const vars: Record<string, string> = {}
   for (const [key, name] of Object.entries(FILE_SETTINGS)) {
-    const value = parsed.data[key as keyof typeof FILE_SETTINGS]
+    const value = data[key as keyof typeof FILE_SETTINGS]
     if (value !== undefined) vars[name] = String(value)
   }
   return vars
+}
+
+/** The screens listener's settings: null unless both are set. */
+const screensOf = (data: HomeFile): ScreensConfig | null =>
+  data.screensPort === undefined || data.privateHost === undefined
+    ? null
+    : { host: data.privateHost, port: data.screensPort }
+
+/** What config.json says about the screens listener, as `cli screens status` shows it. */
+export function readScreensSettings(home: string): {
+  host: string | null
+  port: number | null
+} {
+  const data = readHomeFile(home)
+  return { host: data.privateHost ?? null, port: data.screensPort ?? null }
+}
+
+/**
+ * Changes settings in <home>\config.json (`cli screens`): `undefined` removes one, everything else
+ * stays as written. The whole file is checked before it is written, through a temp file and a
+ * rename, so a bad value or a failed write leaves the file as it was.
+ */
+export function writeHomeSettings(home: string, changes: Record<string, unknown>): void {
+  const current = readHomeRaw(home)
+  if (typeof current !== 'object' || current === null || Array.isArray(current)) {
+    throw new ConfigError(`${join(home, CONFIG_FILE)} isn't a JSON object: fix or remove it first.`)
+  }
+  const next: Record<string, unknown> = Object.fromEntries(
+    Object.entries({ ...(current as Record<string, unknown>), ...changes }).filter(
+      ([key, value]) => !(key in changes && value === undefined),
+    ),
+  )
+  const checked = checkHomeFile(home, next)
+  for (const key of Object.keys(changes)) {
+    const value = checked[key as keyof HomeFile]
+    if (value !== undefined) next[key] = value
+  }
+  const file = join(home, CONFIG_FILE)
+  const tmp = `${file}.${String(process.pid)}.tmp`
+  writeFileSync(tmp, JSON.stringify(next, null, 2) + '\n', 'utf8')
+  renameSync(tmp, file)
 }
 
 function parseEnv(env: Readonly<Record<string, string | undefined>>, source: string) {
@@ -252,7 +340,8 @@ export function loadConfig(
   if (home === undefined) {
     throw new ConfigError('Set SILAS_HOME (or LOCALAPPDATA) to choose the data home.')
   }
-  const settings = readHomeSettings(home)
+  const file = readHomeFile(home)
+  const settings = settingsVars(file)
   const e =
     Object.keys(settings).length === 0
       ? fromEnv
@@ -294,6 +383,7 @@ export function loadConfig(
     telegramKey: e.SILAS_TELEGRAM_KEY,
     switchSettleMs: e.SILAS_SWITCH_SETTLE_MS,
     syntheticPortals: e.SILAS_SYNTHETIC_PORTALS,
+    screens: screensOf(file),
   }
 }
 

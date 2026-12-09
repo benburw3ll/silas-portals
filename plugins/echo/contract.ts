@@ -131,6 +131,8 @@ export const setSwitch = defineAction({
 
 export const pair = defineAction({
   name: 'echo.pair',
+  // Only the hub's own windows: a paired screen never signs in, connects or unpairs (#75).
+  hubOnly: true,
   label: 'Pair',
   description:
     "Opens the bridge's pairing window for 15 minutes, so the Echo's app can scan its code. The owner's button only.",
@@ -143,6 +145,8 @@ export const pair = defineAction({
 
 export const forgetPairing = defineAction({
   name: 'echo.forgetPairing',
+  // Only the hub's own windows: a paired screen never signs in, connects or unpairs (#75).
+  hubOnly: true,
   risk: 'delete',
   label: 'Forget pairing',
   description:
@@ -156,6 +160,8 @@ export const forgetPairing = defineAction({
 
 export const setAdapter = defineAction({
   name: 'echo.setAdapter',
+  // The hub machine's own network: only its windows set it (#75).
+  hubOnly: true,
   label: 'Pin the bridge to an adapter',
   description:
     "Pins the Echo bridge to one network adapter (mDNS and the Matter socket both), or to every adapter with null, and restarts the bridge. The owner's pick only.",

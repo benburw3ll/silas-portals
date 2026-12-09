@@ -43,6 +43,14 @@ export const CORE_DATA: readonly CoreDataEntry[] = [
     readBy: [],
   },
   {
+    name: 'pairing_codes',
+    kind: 'table',
+    about: 'One-time codes that pair a screen, as a SHA-256 hash only (#75)',
+    granularity: 'latest',
+    class: 'general',
+    readBy: [],
+  },
+  {
     name: 'jobs',
     kind: 'table',
     about: "Each scheduled job's last run: when, how long, its status and masked error",

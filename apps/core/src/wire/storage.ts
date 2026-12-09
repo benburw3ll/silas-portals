@@ -98,7 +98,7 @@ export async function wireStorage(base: CoreBase, registry: PluginRegistry): Pro
   const secrets = await SecretStore.open(db, masterKey, scrubber)
   log.info({ keyProvider: keys.kind, secrets: scrubber.size }, 'secrets unlocked')
 
-  const tokens = await TokenRegistry.open(db, scrubber)
+  const tokens = await TokenRegistry.open(db, scrubber, base.opts.now)
   if (config.bootstrapToken !== null) tokens.addEphemeral(config.bootstrapToken, 'shell', [ADMIN])
 
   const layout = new LayoutStore(db)

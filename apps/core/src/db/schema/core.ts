@@ -40,11 +40,39 @@ export const secrets = sqliteTable('secrets', {
 /** API tokens. Only a SHA-256 hash is stored; the token itself is shown once, at creation. */
 export const tokens = sqliteTable('tokens', {
   id: text('id').primaryKey(),
-  /** Who holds it, e.g. "cli" or "widget:usage". */
+  /** Who holds it, e.g. "cli" or "widget:usage"; a paired device's name (#75). */
   name: text('name').notNull(),
   hash: text('hash').notNull().unique(),
   scopes: text('scopes', { mode: 'json' }).$type<string[]>().notNull(),
   createdAt: text('created_at').notNull(),
+  /**
+   * `api` for a token an admin made (every row from before #75), `device` for a paired screen's,
+   * `child` for one a device minted (a window of the Mac app, #76).
+   */
+  kind: text('kind', { enum: ['api', 'device', 'child'] })
+    .notNull()
+    .default('api'),
+  /** A child's device; null for the other kinds. */
+  parentId: text('parent_id'),
+  /** A device's end, 90 days after pairing; null for the other kinds (a child ends with it). */
+  expiresAt: text('expires_at'),
+  /** When a device or child was last used, to the hour at most (no write per request). */
+  lastUsedAt: text('last_used_at'),
+})
+
+/**
+ * One-time pairing codes (#75): an admin makes one for a named device, and the device trades it
+ * for its own token on the screens listener. Only a SHA-256 hash of the code is kept; a code works
+ * once, for five minutes.
+ */
+export const pairingCodes = sqliteTable('pairing_codes', {
+  hash: text('hash').primaryKey(),
+  deviceName: text('device_name').notNull(),
+  scopes: text('scopes', { mode: 'json' }).$type<string[]>().notNull(),
+  createdAt: text('created_at').notNull(),
+  expiresAt: text('expires_at').notNull(),
+  /** Set once, by the one request that traded it. */
+  usedAt: text('used_at'),
 })
 
 export const JOB_STATUSES = ['ok', 'error', 'timeout', 'aborted'] as const

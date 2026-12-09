@@ -1,7 +1,7 @@
 import type { GlanceView, PortalSizes } from '@silas/sdk'
 import { Hono } from 'hono'
 import { z } from 'zod'
-import { ADMIN, SCENE } from '../../auth/scopes.ts'
+import { ADMIN, LAYOUT, SCENE } from '../../auth/scopes.ts'
 import type { EventBus } from '../../events/bus.ts'
 import { publishScene } from '../../layout/scene.ts'
 import {
@@ -25,7 +25,7 @@ import {
   type LayoutStore,
 } from '../../layout/store.ts'
 import type { BriefMark } from '../../coach/brief.ts'
-import { requireScope, type AuthVariables } from '../middleware/auth.ts'
+import { requireAnyScope, requireScope, type AuthVariables } from '../middleware/auth.ts'
 
 const KeptBody = z.strictObject({ kept: z.boolean() })
 const DesktopBody = z.strictObject({ show: DesktopShow, view: ViewId.optional() })
@@ -82,7 +82,7 @@ export function layoutRoutes(
   // `bar` is the command bar's keys and whether the shell could register them, for the console's
   // control to say (the owner's finding, 2026-11-20); `state` is null until the shell reports.
   // `brief` says whether the desktop chat has a weekly brief not read yet (#147), for the ticker.
-  r.get('/scene', requireScope(SCENE), async (c) =>
+  r.get('/scene', requireAnyScope(SCENE, LAYOUT), async (c) =>
     c.json({
       scene: await store.scene(portals()),
       bar: { keys: (await store.hotkeys()).bar, state: (await store.hotkeyStatus()).bar },
@@ -90,7 +90,10 @@ export function layoutRoutes(
     }),
   )
 
-  r.use(requireScope(ADMIN))
+  // A paired screen's `layout` (#75) too: it shows and arranges the portals like the hub. The hub
+  // shell's own state (its hotkeys, their report and its monitors) stays admin only.
+  r.use(requireAnyScope(ADMIN, LAYOUT))
+  const hubShell = requireScope(ADMIN)
 
   // Every scene write is admin only, and each publishes the retained core.sceneChanged; none
   // restarts core. `mode` isn't a part since ADR-0039, so PATCH /scene/mode answers 404. Before
@@ -136,7 +139,7 @@ export function layoutRoutes(
   // #504: the owner's keys for the command bar (the hub), and the shell's report of each hotkey.
   // A change to the bar's keys or to its report publishes the scene, so the console's command bar
   // control reads them again.
-  r.patch('/hotkeys', async (c) => {
+  r.patch('/hotkeys', hubShell, async (c) => {
     try {
       const hotkeys = await store.setHotkeys(await c.req.json().catch(() => null))
       publishScene(bus, await store.scene(portals()), new Date(), true)
@@ -149,7 +152,7 @@ export function layoutRoutes(
     }
   })
 
-  r.put('/hotkeys/status', async (c) => {
+  r.put('/hotkeys/status', hubShell, async (c) => {
     const body = HotkeysReport.safeParse(await c.req.json().catch(() => null))
     if (!body.success) return c.json({ error: 'invalid_request', issues: body.error.issues }, 400)
     const before = (await store.hotkeyStatus()).bar
@@ -202,7 +205,7 @@ export function layoutRoutes(
     return answer
   }
 
-  r.put('/monitors', async (c) => {
+  r.put('/monitors', hubShell, async (c) => {
     const body = MonitorsReport.safeParse(await c.req.json().catch(() => null))
     if (!body.success) return c.json({ error: 'invalid_request', issues: body.error.issues }, 400)
     return c.json({ monitors: await store.setMonitors(body.data) })

@@ -64,7 +64,15 @@ export function actionRoutes(host: PluginHost): Hono<{ Variables: AuthVariables 
   // Its plugins' own actions, or exactly an action one of them `uses` (an old alias of it too).
   // Core's actions a portal names only through their own door.
   const allowed = (c: Ctx, name: string) => {
-    const { scopes } = c.get('auth')
+    const { scopes, kind } = c.get('auth')
+    // A sign-in, a connect or the hub's own setup stays on the hub (#75): a paired screen's
+    // token never reaches one.
+    if (
+      kind !== 'api' &&
+      host.action(host.registry.resolveAction(name))?.contract.hubOnly === true
+    ) {
+      return false
+    }
     if (isCoreForPortals(name)) {
       return coreActionDoor(scopes, host.registry.resolveAction(name), host.registry) !== null
     }

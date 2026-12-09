@@ -94,7 +94,17 @@ describe('the glance list', () => {
     const { db, store } = await freshStore()
     const app = new Hono<{ Variables: AuthVariables }>()
     app.use(async (c, next) => {
-      c.set('auth', { id: 't', name: 'test', scopes: [ADMIN], ephemeral: true, createdAt: '' })
+      c.set('auth', {
+        id: 't',
+        name: 'test',
+        scopes: [ADMIN],
+        ephemeral: true,
+        createdAt: '',
+        kind: 'api',
+        parentId: null,
+        expiresAt: null,
+        lastUsedAt: null,
+      })
       await next()
     })
     const bus = new EventBus(silentLogger())

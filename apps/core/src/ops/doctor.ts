@@ -3,6 +3,7 @@
 // Safe to run while core is running. Each portal that is on says its state (#206) through its
 // own status hook, which reads only what the portal stored.
 import { describeStatus, type PluginDef, type PortalStatus } from '@silas/sdk'
+import { screensChecks } from './screens.ts'
 import { existsSync } from 'node:fs'
 import { access, constants, readdir, stat } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
@@ -459,6 +460,8 @@ export async function doctor(config: Config, opts: DoctorOptions = {}): Promise<
   }
 
   checkRunningCore(probe, build, add)
+  // The screens listener (#75): its name and port, and Funnel never on.
+  checks.push(...(await screensChecks(config, opts.runCommand ?? execRunCommand)))
   return checks
 }
 

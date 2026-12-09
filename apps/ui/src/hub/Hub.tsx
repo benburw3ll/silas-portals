@@ -2,7 +2,9 @@
 // a server-side router. The pages' rail down the left, the page on the wall beside it
 // (docs/design/v1-screens.md, section 7, "The rail and the seven pages"). The hub draws in the
 // console's skin always (#702, ADR-0039): the console is the desktop's only look.
-import { invoke, isTauri } from '@tauri-apps/api/core'
+import { invoke } from '@tauri-apps/api/core'
+import { usePaired } from '../Booted.tsx'
+import { inShell, noteRefusal } from '../shell.ts'
 import { Button } from '@silas/ui'
 import {
   Component,
@@ -16,7 +18,7 @@ import {
   useState,
 } from 'react'
 import { AlertsPage } from './AlertsPage.tsx'
-import { Health, ProposalsView, useCoreGet } from './api.ts'
+import { Health, Plugins, ProposalsView, useCoreGet } from './api.ts'
 import { SilasPage } from './AssistantPage.tsx'
 import { AutomationsPage } from './AutomationsPage.tsx'
 import { DesktopPage } from './DesktopPage.tsx'
@@ -129,6 +131,29 @@ class PageBoundary extends Component<{ children: ReactNode }, { failed: boolean 
   }
 }
 
+/**
+ * Every hub page on a paired screen (#99): the pages need admin, which only the hub machine holds
+ * (ADR-0019), so each says so instead of failing, and lists the portals this browser can open.
+ */
+export function OnTheHub() {
+  const plugins = useCoreGet('/v1/plugins', Plugins)
+  const open = (plugins.data?.plugins ?? []).filter((p) => p.widget)
+  return (
+    <div className={sk.broken} role="status">
+      <p>Open this on the hub. Its settings change only on the hub machine itself.</p>
+      {open.length > 0 && (
+        <ul aria-label="Portals on this screen">
+          {open.map((p) => (
+            <li key={p.id}>
+              <a href={`/widget.html#/${encodeURIComponent(p.id)}?view=focus`}>{p.name}</a>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 /** How long the poller may be down before every hub page says so (#195). */
 export const TELEGRAM_NOTICE_AFTER_MS = 5 * 60_000
 
@@ -182,11 +207,12 @@ export function desktopFault(hash: string): string | null {
 
 /** Leaves the hub screen: the shell closes the scene's hub; outside the app, this window. */
 function leave() {
-  if (!isTauri()) {
+  if (!inShell()) {
     if (window.opener !== null) window.close()
     return
   }
   invoke('hub_leave').catch((err: unknown) => {
+    noteRefusal(err)
     console.error('The shell refused hub_leave', err)
   })
 }
@@ -238,6 +264,8 @@ export function Hub({ scene = false }: { scene?: boolean }) {
     }
   }, [scene])
   const { Page } = PAGES[page] ?? OWNER_PAGES.portals
+  // On a paired screen (#99) every page needs admin, which stays on the hub machine.
+  const paired = usePaired()
   const fault = desktopFault(hash)
   // The console skin (#702): the root carries the console family and the mark, whatever gate
   // style core answers.
@@ -265,7 +293,7 @@ export function Hub({ scene = false }: { scene?: boolean }) {
                 <PageIcon page={id as PageId} />
               </span>
               <span className={styles.navLabel}>{label}</span>
-              {id === 'automations' && <WaitingCount />}
+              {id === 'automations' && !paired && <WaitingCount />}
             </a>
           ))}
         </nav>
@@ -297,7 +325,13 @@ export function Hub({ scene = false }: { scene?: boolean }) {
         <main className={page === 'gallery' ? undefined : styles.main} data-wb-family="console">
           <PageBoundary key={portal === null ? page : `portals/${portal}`}>
             <Suspense fallback={null}>
-              {portal === null ? <Page /> : <PortalPage key={portal} id={portal} />}
+              {paired ? (
+                <OnTheHub />
+              ) : portal === null ? (
+                <Page />
+              ) : (
+                <PortalPage key={portal} id={portal} />
+              )}
             </Suspense>
           </PageBoundary>
         </main>

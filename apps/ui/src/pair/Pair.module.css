@@ -1,0 +1,25 @@
+.page {
+  max-width: 28rem;
+  margin: 4rem auto;
+  padding: 0 1.25rem;
+  color: var(--wb-text, #e8e8ee);
+  font-family: var(--wb-font, system-ui, sans-serif);
+}
+
+.form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: end;
+  margin-top: 1.5rem;
+}
+
+.form input {
+  font: inherit;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.error {
+  color: var(--wb-danger, #ff8a80);
+}
