@@ -485,6 +485,13 @@ fn main() {
     let at_login = std::env::args().any(|a| a == AT_LOGIN);
     let pair_code = argument(PAIR_CODE);
     let memory = std::env::args().any(|a| a == MEMORY_STORE);
+    // The dev flags take the hub from --hub, never from saved settings.
+    if (pair_code.is_some() || memory)
+        && let Err(e) = dev_flags_allowed(hub_arg.as_ref())
+    {
+        eprintln!("{e}");
+        std::process::exit(2);
+    }
     let app = tauri::Builder::default()
         // First, so a second launch hands over before anything else starts.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -518,8 +525,6 @@ fn main() {
                 settings.hub = Some(hub.origin());
             }
             if pair_code.is_some() || memory {
-                let hub = settings.hub.as_deref().and_then(|h| Hub::parse(h).ok());
-                dev_flags_allowed(hub.as_ref())?;
                 log::line("dev run: --pair-code or --memory-store");
             }
             app.manage(Screen {
