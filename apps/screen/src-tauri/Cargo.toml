@@ -1,0 +1,30 @@
+[package]
+name = "silas-screen"
+version = "0.1.0"
+description = "Silas Portals as a screen: a small remote-only app that reaches the hub over the private network (ADR-0092)"
+edition = "2024"
+publish = false
+
+# The Tauri pins are the Windows shell's (apps/desktop/src-tauri/Cargo.toml): move them together.
+[build-dependencies]
+tauri-build = { version = "=2.7.6", features = [] }
+
+[dependencies]
+keyring = { version = "=3.6.3", features = ["apple-native", "windows-native"] }
+# ring, not ureq's default aws-lc-rs: lighter to build here, and the same TLS (src/client.rs).
+rustls = { version = "=0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.157"
+tauri = { version = "=2.12.5", features = ["tray-icon"] }
+tauri-plugin-autostart = "=2.7.0"
+tauri-plugin-global-shortcut = "=2.4.1"
+tauri-plugin-single-instance = "=2.5.5"
+ureq = { version = "=3.6.0", default-features = false, features = [
+  "rustls-no-provider",
+  "rustls-webpki-roots",
+] }
+url = "=2.5.9"
+
+# As the Windows shell: no fat LTO or single codegen unit (ADR-0010).
+[profile.release]
+panic = "abort"

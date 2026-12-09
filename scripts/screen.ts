@@ -1,0 +1,129 @@
+// `pnpm screen <check|dev|build> [app arguments]`: the screen app (apps/screen, ADR-0092), the
+// small app a Mac uses to reach the hub. It builds on macOS and Windows.
+//   check  cargo fmt --check, clippy with warnings as errors, and the Rust tests (as CI does).
+//   dev    runs the app from source; `pnpm screen dev --hub <url>` sets the hub for this run,
+//          such as a dev core's http://127.0.0.1:<port>.
+//   build  a release build. On macOS it assembles apps/screen/dist/Silas Portals.app (the binary,
+//          an Info.plist with LSUIElement, an .icns from the placeholder icon), signs it ad hoc
+//          and zips it to apps/screen/dist/Silas-Portals-mac.zip; on Windows it stages the .exe.
+// The Rust target folder: CARGO_TARGET_DIR, by default %LOCALAPPDATA%\cargo-target\silas-portals
+// (shared with the Windows shell, whose Tauri crates it reuses) or ~/Library/Caches on macOS.
+import { spawnSync } from 'node:child_process'
+import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const repo = fileURLToPath(new URL('..', import.meta.url))
+const tauriDir = join(repo, 'apps', 'screen', 'src-tauri')
+const out = join(repo, 'apps', 'screen', 'dist')
+const mac = process.platform === 'darwin'
+const localAppData = process.env.LOCALAPPDATA
+const targetDir =
+  process.env.CARGO_TARGET_DIR ??
+  (mac
+    ? join(homedir(), 'Library', 'Caches', 'silas-portals', 'cargo-target')
+    : localAppData === undefined
+      ? join(tauriDir, 'target')
+      : join(localAppData, 'cargo-target', 'silas-portals'))
+const env = { ...process.env, CARGO_TARGET_DIR: targetDir }
+
+function run(cmd: string, args: string[], cwd = tauriDir): void {
+  const result = spawnSync(cmd, args, { cwd, env, stdio: 'inherit' })
+  if (result.error !== undefined) throw result.error
+  if (result.status !== 0) process.exit(result.status ?? 1)
+}
+
+const APP = 'Silas Portals.app'
+const BIN = 'silas-screen'
+
+/** The bundle's Info.plist: no Dock icon (LSUIElement), the app's own identifier. */
+const infoPlist = (version: string): string => `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleDisplayName</key><string>Silas Portals</string>
+  <key>CFBundleExecutable</key><string>${BIN}</string>
+  <key>CFBundleIconFile</key><string>icon</string>
+  <key>CFBundleIdentifier</key><string>com.silasportals.screen</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleName</key><string>Silas Portals</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>${version}</string>
+  <key>CFBundleVersion</key><string>${version}</string>
+  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>LSUIElement</key><true/>
+  <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+`
+
+/** icon.icns from the placeholder icon's 256 px PNG, with the Mac's own sips and iconutil. */
+async function makeIcns(dest: string): Promise<void> {
+  const work = join(out, 'icon.iconset')
+  await rm(work, { recursive: true, force: true })
+  await mkdir(work, { recursive: true })
+  const source = join(tauriDir, 'icons', 'icon.png')
+  for (const size of [16, 32, 64, 128, 256]) {
+    const s = String(size)
+    run('sips', ['-z', s, s, source, '--out', join(work, `icon_${s}x${s}.png`)])
+    if (size <= 128) {
+      const d = String(size * 2)
+      run('sips', ['-z', d, d, source, '--out', join(work, `icon_${s}x${s}@2x.png`)])
+    }
+  }
+  run('iconutil', ['-c', 'icns', work, '-o', dest])
+  await rm(work, { recursive: true, force: true })
+}
+
+async function bundleMac(): Promise<void> {
+  const app = join(out, APP)
+  const contents = join(app, 'Contents')
+  await mkdir(join(contents, 'MacOS'), { recursive: true })
+  await mkdir(join(contents, 'Resources'), { recursive: true })
+  await copyFile(join(targetDir, 'release', BIN), join(contents, 'MacOS', BIN))
+  const meta = spawnSync('cargo', ['pkgid'], { cwd: tauriDir, env, encoding: 'utf8' })
+  const version = /[@#](\d+\.\d+\.\d+)\s*$/.exec(meta.stdout)?.[1] ?? '0.1.0'
+  await writeFile(join(contents, 'Info.plist'), infoPlist(version))
+  await makeIcns(join(contents, 'Resources', 'icon.icns'))
+  // Ad hoc: Apple silicon runs nothing unsigned. Not notarized, so Gatekeeper still asks once.
+  run('codesign', ['--force', '--deep', '--sign', '-', app])
+  run('codesign', ['--verify', '--verbose', app])
+  const zip = join(out, 'Silas-Portals-mac.zip')
+  run('ditto', ['-c', '-k', '--keepParent', app, zip])
+  console.log(`Built ${app} and ${zip}.`)
+}
+
+const [command = '', ...appArgs] = process.argv.slice(2)
+switch (command) {
+  case 'check': {
+    run('cargo', ['fmt', '--check'])
+    run('cargo', ['clippy', '--all-targets', '--', '-D', 'warnings'])
+    run('cargo', ['test'])
+    break
+  }
+  case 'dev': {
+    run('cargo', ['run', '--', ...appArgs])
+    break
+  }
+  case 'build': {
+    run('cargo', ['build', '--release'])
+    await rm(out, { recursive: true, force: true })
+    await mkdir(out, { recursive: true })
+    if (mac) {
+      await bundleMac()
+    } else if (process.platform === 'win32') {
+      const exe = join(out, 'SilasPortalsScreen.exe')
+      await copyFile(join(targetDir, 'release', `${BIN}.exe`), exe)
+      console.log(`Built ${exe}.`)
+    } else {
+      console.error('pnpm screen build: macOS and Windows only.')
+      process.exit(2)
+    }
+    break
+  }
+  default:
+    console.error('Usage: pnpm screen <check|dev|build> [app arguments]')
+    process.exit(2)
+}

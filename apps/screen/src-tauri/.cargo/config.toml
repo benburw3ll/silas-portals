@@ -1,0 +1,4 @@
+# At most 6 build jobs: the PC hard-reset at the end of a full-speed release build during the
+# Windows shell's spike (ADR-0010), and this app builds beside it.
+[build]
+jobs = 6
