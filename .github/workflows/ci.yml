@@ -240,11 +240,14 @@ jobs:
   # read action and job works or asks for its connection, and nothing logs an error. The home
   # lock's test (apps/core/test/home-lock.test.ts, #230) runs here too, since file locking differs
   # by OS. On Linux and Windows, since the hub can be either; macOS joins with #73. The job keeps
-  # its name: the ruleset's required checks name it.
+  # its name: the ruleset's required checks name it ("empty home (ubuntu-latest)" and "(windows-
+  # latest)"). So a docs-only PR skips its steps, not the job: a skipped matrix job never expands
+  # and reports as "empty home (${{ matrix.os }})", and the public repo's ruleset then waits for
+  # the two names forever (#1457).
   empty-home:
     name: empty home (${{ matrix.os }})
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
@@ -254,24 +257,28 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ needs.changes.outputs.code != 'false' }}
         with:
           persist-credentials: false
           clean: ${{ !vars.CI_RUNNER }}
       - name: Clean the kept workspace, keeping node_modules and the Rust target
-        if: ${{ vars.CI_RUNNER }}
+        if: ${{ vars.CI_RUNNER && needs.changes.outputs.code != 'false' }}
         run: git -c core.longpaths=true clean -ffdx -e node_modules -e target
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         # The owner's runners have pnpm 12 on their PATH; downloading it again cost 8 to 15 s a job.
-        if: ${{ !vars.CI_RUNNER }}
+        if: ${{ !vars.CI_RUNNER && needs.changes.outputs.code != 'false' }}
         with:
           # Its own folder per runner: several self-hosted runners share one home directory.
           dest: ${{ runner.tool_cache }}/setup-pnpm
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: ${{ needs.changes.outputs.code != 'false' }}
         with:
           node-version-file: .node-version
           cache: ${{ !vars.CI_RUNNER && 'pnpm' || '' }}
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm vitest run apps/core/test/empty-home.test.ts apps/core/test/home-lock.test.ts apps/core/test/restore.test.ts
+      - if: ${{ needs.changes.outputs.code != 'false' }}
+        run: pnpm install --frozen-lockfile
+      - if: ${{ needs.changes.outputs.code != 'false' }}
+        run: pnpm vitest run apps/core/test/empty-home.test.ts apps/core/test/home-lock.test.ts apps/core/test/restore.test.ts
 
   secrets:
     name: gitleaks (full history)
