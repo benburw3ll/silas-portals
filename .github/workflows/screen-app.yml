@@ -3,6 +3,9 @@
 # (apps/screen/README.md). CI's "screen app (macOS)" job builds the same on pull requests.
 name: Mac app
 
+# Run by hand only: GitHub lets only people with write access to the repo run a workflow_dispatch
+# workflow, so no stranger's pull request ever builds the app to install. It builds the branch
+# picked under "Run workflow", main by default; take the app only from a run on main.
 on:
   workflow_dispatch:
 
@@ -19,6 +22,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The ref the run was started on (main by default), never anything else.
+          ref: ${{ github.ref }}
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:

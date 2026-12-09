@@ -137,6 +137,28 @@ pub fn mint_child(client: &HubClient, store: &dyn TokenStore) -> Result<Child, O
     })
 }
 
+/// Unpair this device: the hub revokes the device token, then the app forgets it. When the hub
+/// can't be told, the app still forgets it and says where the owner revokes it.
+pub fn unpair_device(client: &HubClient, store: &dyn TokenStore) -> Result<(), String> {
+    let told = match store.get() {
+        Ok(Some(token)) => match client.revoke_self(&token) {
+            // A 401: the hub has revoked it already.
+            Ok(()) | Err(HubError::Unauthorized(_)) => Ok(()),
+            Err(e) => {
+                crate::log::line(&format!("unpair: {e}"));
+                Err(
+                    "This device is forgotten here, but the hub could not be told: \
+                     revoke it on the hub, in Settings → Devices."
+                        .into(),
+                )
+            }
+        },
+        _ => Ok(()),
+    };
+    store.clear()?;
+    told
+}
+
 /// Revokes one window's token; whether the hub took it.
 pub fn revoke_child(client: &HubClient, store: &dyn TokenStore, id: &str) -> bool {
     let Ok(Some(token)) = store.get() else {
@@ -176,7 +198,12 @@ pub fn boot_script(hub: &Hub, child: &Child) -> String {
         // The hub's page runs on a screen, not on the hub itself.
         "screen": true,
     });
-    format!("window.{} = Object.freeze({boot});", contract::BOOT_GLOBAL)
+    // Only in a document of the hub's own origin, even if the navigation lock ever missed.
+    let origin = serde_json::Value::String(hub.origin());
+    format!(
+        "if (location.origin === {origin}) window.{} = Object.freeze({boot});",
+        contract::BOOT_GLOBAL
+    )
 }
 
 #[cfg(test)]
@@ -385,13 +412,13 @@ mod tests {
             ("c-9", child_value().as_str())
         );
         let script = boot_script(&hub, &child);
-        assert!(script.starts_with("window.__WB__ = Object.freeze({"));
-        let boot: serde_json::Value = serde_json::from_str(
-            script
-                .trim_start_matches("window.__WB__ = Object.freeze(")
-                .trim_end_matches(");"),
-        )
-        .unwrap();
+        let guard = format!(
+            "if (location.origin === \"{}\") window.__WB__ = Object.freeze(",
+            hub.origin()
+        );
+        assert!(script.starts_with(&guard), "{script}");
+        let boot: serde_json::Value =
+            serde_json::from_str(script.trim_start_matches(&guard).trim_end_matches(");")).unwrap();
         assert_eq!(boot["coreUrl"], hub.origin());
         assert_eq!(boot["apiVersion"], 1);
         assert_eq!(boot["screen"], true);
@@ -414,6 +441,39 @@ mod tests {
             .map(|r| r.path.as_str())
             .collect();
         assert_eq!(deleted, ["/v1/auth/tokens/c-9", "/v1/auth/tokens/c-1"]);
+    }
+
+    #[test]
+    fn unpair_tells_the_hub_then_forgets_the_token() {
+        let (hub, seen) = fake_hub(Box::new(|r| match (r.method.as_str(), r.path.as_str()) {
+            ("DELETE", contract::TOKEN_SELF) => (204, String::new()),
+            _ => (404, String::new()),
+        }));
+        let store = MemoryStore::default();
+        store.set(&device_value()).unwrap();
+        assert_eq!(unpair_device(&HubClient::new(hub), &store), Ok(()));
+        assert_eq!(store.get().unwrap(), None);
+        let seen = seen.lock().unwrap();
+        assert_eq!(
+            (seen[0].method.as_str(), seen[0].path.as_str()),
+            ("DELETE", "/v1/auth/tokens/self")
+        );
+        assert_eq!(seen[0].auth, bearer(&device_value()));
+    }
+
+    #[test]
+    fn unpair_forgets_the_token_even_when_the_hub_is_unreachable() {
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let gone = Hub::parse(&format!("127.0.0.1:{port}")).unwrap();
+        let store = MemoryStore::default();
+        store.set(&device_value()).unwrap();
+        let said = unpair_device(&HubClient::new(gone), &store).unwrap_err();
+        assert!(said.contains("Settings → Devices"), "{said}");
+        assert_eq!(store.get().unwrap(), None);
     }
 
     /// The whole flow against a running core's screens listener, with the app's own client and
