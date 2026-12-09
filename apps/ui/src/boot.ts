@@ -16,6 +16,9 @@ const Injected = z.object({
   coreUrl: z.url(),
   token: z.string().min(1),
   apiVersion: z.int(),
+  // The Mac app's web view on the hub's pages says it is a screen (#99); the Windows shell never
+  // sends it.
+  screen: z.boolean().optional(),
 })
 
 export interface Boot {
@@ -23,6 +26,12 @@ export interface Boot {
   /** Null on a paired browser: the device cookie stands in for it (#99). */
   token: string | null
   apiVersion: number
+  /**
+   * The page is a screen's, not the hub machine's (#99): a paired browser (no token), or a window
+   * whose injected boot says `screen: true` (the Mac app, with a child of its device's token). A
+   * screen never holds admin, so it shows the portals and leaves settings to the hub.
+   */
+  screen: boolean
 }
 
 const WhoAmI = z.object({ scopes: z.array(z.string()), apiVersion: z.int() })
@@ -71,7 +80,8 @@ export async function readBoot(opts: BootOptions = {}): Promise<Boot> {
   const boot = Injected.safeParse(raw)
   if (!boot.success) throw new BootError('The app gave this window an unreadable configuration.')
   checkVersion(boot.data.apiVersion)
-  return boot.data
+  const { coreUrl, token, apiVersion } = boot.data
+  return { coreUrl, token, apiVersion, screen: boot.data.screen === true }
 }
 
 function checkVersion(apiVersion: number): void {
@@ -99,7 +109,21 @@ async function screenBoot(go: (path: string) => void): Promise<Boot> {
   const who = WhoAmI.safeParse(await res.json().catch(() => null))
   if (!who.success) throw new BootError('The hub answered in a way this page can’t read.')
   checkVersion(who.data.apiVersion)
-  return { coreUrl: location.origin, token: null, apiVersion: who.data.apiVersion }
+  return { coreUrl: location.origin, token: null, apiVersion: who.data.apiVersion, screen: true }
+}
+
+/** Whether core no longer knows this screen (#99): its device was revoked or ended. */
+export async function unpaired(boot: Boot): Promise<boolean> {
+  try {
+    const res = await fetch(`${boot.coreUrl}/v1/auth/whoami`, {
+      credentials: 'same-origin',
+      headers: authHeaders(boot),
+    })
+    return res.status === 401
+  } catch {
+    // The hub is out of reach, which isn't being unpaired: the socket keeps trying.
+    return false
+  }
 }
 
 export const clientFor = (boot: Boot, plugin: string | null): CoreClient =>

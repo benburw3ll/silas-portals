@@ -3,7 +3,7 @@
 // (docs/design/v1-screens.md, section 7, "The rail and the seven pages"). The hub draws in the
 // console's skin always (#702, ADR-0039): the console is the desktop's only look.
 import { invoke } from '@tauri-apps/api/core'
-import { usePaired } from '../Booted.tsx'
+import { useScreen } from '../Booted.tsx'
 import { inShell, noteRefusal } from '../shell.ts'
 import { Button } from '@silas/ui'
 import {
@@ -18,7 +18,7 @@ import {
   useState,
 } from 'react'
 import { AlertsPage } from './AlertsPage.tsx'
-import { Health, Plugins, ProposalsView, useCoreGet } from './api.ts'
+import { Health, ProposalsView, useCoreGet } from './api.ts'
 import { SilasPage } from './AssistantPage.tsx'
 import { AutomationsPage } from './AutomationsPage.tsx'
 import { DesktopPage } from './DesktopPage.tsx'
@@ -30,6 +30,7 @@ import { MemoryPage } from './MemoryPage.tsx'
 import { PageIcon } from './PageIcon.tsx'
 import { PortalPage } from './PortalPage.tsx'
 import { PortalsPage } from './PortalsPage.tsx'
+import { ScreenHome } from './ScreenHome.tsx'
 import { hubRoute, type OwnerPageId, type PageId } from './route.ts'
 import { SettingsPage } from './SettingsPage.tsx'
 import { SystemPage } from './SystemPage.tsx'
@@ -131,29 +132,6 @@ class PageBoundary extends Component<{ children: ReactNode }, { failed: boolean 
   }
 }
 
-/**
- * Every hub page on a paired screen (#99): the pages need admin, which only the hub machine holds
- * (ADR-0019), so each says so instead of failing, and lists the portals this browser can open.
- */
-export function OnTheHub() {
-  const plugins = useCoreGet('/v1/plugins', Plugins)
-  const open = (plugins.data?.plugins ?? []).filter((p) => p.widget)
-  return (
-    <div className={sk.broken} role="status">
-      <p>Open this on the hub. Its settings change only on the hub machine itself.</p>
-      {open.length > 0 && (
-        <ul aria-label="Portals on this screen">
-          {open.map((p) => (
-            <li key={p.id}>
-              <a href={`/widget.html#/${encodeURIComponent(p.id)}?view=focus`}>{p.name}</a>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  )
-}
-
 /** How long the poller may be down before every hub page says so (#195). */
 export const TELEGRAM_NOTICE_AFTER_MS = 5 * 60_000
 
@@ -228,7 +206,15 @@ function settledHash(): string {
   return redirect
 }
 
+/**
+ * hub.html: the hub's pages on the hub machine; on a screen (#99), whose token never holds admin
+ * (ADR-0019), the screen's home in their place (ScreenHome.tsx): the portals it can open.
+ */
 export function Hub({ scene = false }: { scene?: boolean }) {
+  return useScreen() ? <ScreenHome /> : <OwnerHub scene={scene} />
+}
+
+function OwnerHub({ scene }: { scene: boolean }) {
   const [hash, setHash] = useState(settledHash)
   const { page, portal } = hubRoute(hash, PAGE_IDS)
   const nav = useRef<HTMLElement>(null)
@@ -264,8 +250,6 @@ export function Hub({ scene = false }: { scene?: boolean }) {
     }
   }, [scene])
   const { Page } = PAGES[page] ?? OWNER_PAGES.portals
-  // On a paired screen (#99) every page needs admin, which stays on the hub machine.
-  const paired = usePaired()
   const fault = desktopFault(hash)
   // The console skin (#702): the root carries the console family and the mark, whatever gate
   // style core answers.
@@ -293,7 +277,7 @@ export function Hub({ scene = false }: { scene?: boolean }) {
                 <PageIcon page={id as PageId} />
               </span>
               <span className={styles.navLabel}>{label}</span>
-              {id === 'automations' && !paired && <WaitingCount />}
+              {id === 'automations' && <WaitingCount />}
             </a>
           ))}
         </nav>
@@ -325,13 +309,7 @@ export function Hub({ scene = false }: { scene?: boolean }) {
         <main className={page === 'gallery' ? undefined : styles.main} data-wb-family="console">
           <PageBoundary key={portal === null ? page : `portals/${portal}`}>
             <Suspense fallback={null}>
-              {paired ? (
-                <OnTheHub />
-              ) : portal === null ? (
-                <Page />
-              ) : (
-                <PortalPage key={portal} id={portal} />
-              )}
+              {portal === null ? <Page /> : <PortalPage key={portal} id={portal} />}
             </Suspense>
           </PageBoundary>
         </main>

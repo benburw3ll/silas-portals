@@ -1,0 +1,91 @@
+/* A portal's page on a screen (#99, screen.tsx). widget.html is transparent and never scrolls, for
+   the console's windows; this page is its own: the console's surface without its alpha over the
+   whole page, which scrolls, a slim bar on top and the body at a comfortable width. */
+.page {
+  position: fixed;
+  inset: 0;
+  overflow: auto;
+  background: #0d0d11;
+  color: var(--wb-text);
+  font: 13px/1.45 var(--wb-font-ui);
+}
+
+.bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--wb-card-border);
+  background: #0d0d11;
+}
+
+.back {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  margin-left: -8px;
+  padding: 4px 8px;
+  border-radius: var(--wb-control-radius);
+  color: var(--wb-text-secondary);
+  text-decoration: none;
+}
+
+.back span {
+  font-size: 16px;
+  line-height: 1;
+}
+
+.back:hover {
+  background: var(--wb-control-bg);
+  color: var(--wb-text);
+}
+
+.back:focus-visible {
+  outline: 2px solid var(--wb-tone-info);
+  outline-offset: 1px;
+}
+
+.name {
+  overflow: hidden;
+  padding-left: 14px;
+  border-left: 1px solid var(--wb-card-border);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.body {
+  box-sizing: border-box;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 20px 20px 40px;
+}
+
+/* The frame fills the column, as it fills the console's pane (focus.module.css): no margin kept
+   for a shadow on a transparent window, and the width its portal gave it gives way to the
+   column's. Its hairline plate stays, so the body reads as one window on the page. */
+.body > [data-wb-family] {
+  --wb-window-shadow: none;
+
+  display: block;
+  padding: 0;
+}
+
+.body > [data-wb-family] > section > div {
+  width: auto !important;
+}
+
+@media (max-width: 599.98px) {
+  .bar {
+    padding: 0 14px;
+  }
+
+  .body {
+    padding: 12px 8px 32px;
+  }
+}

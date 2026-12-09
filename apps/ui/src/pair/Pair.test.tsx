@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { Pair, takeCode } from './Pair.tsx'
 
@@ -13,6 +13,18 @@ describe('the pair page (#99)', () => {
     window.history.replaceState(null, '', '/pair#%E0')
     expect(takeCode(location, history)).toBe('%E0')
     expect(location.hash).toBe('')
+  })
+
+  it('takes a pair link opened while the page is already open, and clears it too', async () => {
+    window.history.replaceState(null, '', '/pair')
+    render(<Pair initial="" />)
+    window.history.replaceState(null, '', '/pair#WXYZ-2345')
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+    await vi.waitFor(() => {
+      expect(screen.getByRole<HTMLInputElement>('textbox').value).toBe('WXYZ-2345')
+    })
+    expect(location.hash).toBe('')
+    cleanup()
   })
 
   it('trades the code as a browser, then opens the hub; says why when the hub refuses', async () => {
