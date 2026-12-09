@@ -131,6 +131,8 @@ export const setSwitch = defineAction({
 
 export const pair = defineAction({
   name: 'echo.pair',
+  // Only the hub's own windows: a paired screen never signs in or connects (#75).
+  signIn: true,
   label: 'Pair',
   description:
     "Opens the bridge's pairing window for 15 minutes, so the Echo's app can scan its code. The owner's button only.",

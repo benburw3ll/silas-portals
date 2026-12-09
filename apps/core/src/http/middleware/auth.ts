@@ -42,8 +42,18 @@ export function requireToken(
 
 /** 403 unless the authenticated token has `scope` (or admin). Use after requireToken. */
 export function requireScope(scope: string): MiddlewareHandler<{ Variables: AuthVariables }> {
+  return requireAnyScope(scope)
+}
+
+/** 403 unless the token has one of `scopes` (or admin); the first is the one the 403 names. */
+export function requireAnyScope(
+  ...scopes: [string, ...string[]]
+): MiddlewareHandler<{ Variables: AuthVariables }> {
   return async (c, next) => {
-    if (!hasScope(c.get('auth').scopes, scope)) return c.json({ error: 'forbidden', scope }, 403)
+    const granted = c.get('auth').scopes
+    if (!scopes.some((s) => hasScope(granted, s))) {
+      return c.json({ error: 'forbidden', scope: scopes[0] }, 403)
+    }
     await next()
     return undefined
   }

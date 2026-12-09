@@ -31,10 +31,27 @@ export const COMMANDS = 'commands'
 export const RETIRED_SCOPES: readonly string[] = Object.freeze(['browser'])
 
 /**
- * Scopes the screens listener (ADR-0019, not built yet) must refuse: they belong to programs on
- * the hub machine itself, never to a paired screen.
+ * The desktop's layout (#75): /v1/layout, its reads and writes, besides `admin`, and what the
+ * `scene` scope reads. A paired screen gets it, so a screen can show and arrange the portals.
+ */
+export const LAYOUT = 'layout'
+
+/**
+ * Scopes the screens listener (ADR-0019, #75) refuses, whatever the route: they belong to
+ * programs on the hub machine itself, never to a paired screen. No device or child may hold one.
  */
 export const HUB_ONLY_SCOPES: readonly string[] = Object.freeze([ADMIN])
+
+/**
+ * A paired screen's scopes unless the owner picks fewer (#75): every portal and the layout.
+ * Never `admin`; a portal's sign-in and connect actions stay on the hub whatever the scopes
+ * (`signIn` in the action's contract).
+ */
+export const DEVICE_SCOPES: readonly string[] = Object.freeze(['plugin:*', LAYOUT])
+
+/** Whether a device may be paired with `scope`: a portal's, the layout, or the scene's read. */
+export const deviceMayHold = (scope: string): boolean =>
+  scope === LAYOUT || scope === SCENE || /^plugin:([a-z][a-z0-9-]*|\*)$/.test(scope)
 
 export const Scope = z
   .string()

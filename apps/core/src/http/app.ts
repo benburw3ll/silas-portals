@@ -18,6 +18,10 @@ import type { ProfileStore } from '../profile/store.ts'
 import { API_VERSION, APP_VERSION, BUILD, type BuildInfo } from '../version.ts'
 import { requireToken, type AuthVariables } from './middleware/auth.ts'
 import { hostOriginGuard } from './middleware/host-origin.ts'
+import { noStore, screensGuard, screensToken } from './middleware/screens.ts'
+import type { PairingCodes, Throttle } from '../auth/pairing.ts'
+import { deviceRoutes, type ScreensSetting } from './routes/devices.ts'
+import { pairRoutes } from './routes/pair.ts'
 import { actionRoutes } from './routes/actions.ts'
 import { aiRoutes } from './routes/ai.ts'
 import { alertRoutes } from './routes/alerts.ts'
@@ -119,6 +123,13 @@ export interface AppDeps {
   uiDir?: string
   /** The shell's bootstrap token, which signs the UI's answers for it (ui.ts); null without one. */
   uiKey?: string | null
+  /** The hub's Settings → Devices (#75): pairing codes, and the screens setting for the link. */
+  devices?: { pairing: PairingCodes; screens: ScreensSetting }
+  /**
+   * Set for the screens listener's app only (#75, ADR-0019): the hub's private name, the codes a
+   * screen trades, and the throttle on pairing and failed credentials. Its clock is the tokens'.
+   */
+  screens?: { host: string; pairing: PairingCodes; throttle: Throttle; now: () => Date }
 }
 
 export function createApp(deps: AppDeps): Hono {
@@ -138,7 +149,14 @@ export function createApp(deps: AppDeps): Hono {
       'request',
     )
   })
-  app.use(hostOriginGuard({ port: deps.port, allowedOrigins: deps.allowedOrigins }))
+  const screens = deps.screens
+  if (screens === undefined) {
+    app.use(hostOriginGuard({ port: deps.port, allowedOrigins: deps.allowedOrigins }))
+  } else {
+    // The screens listener (#75): its own Host and Origin, and no API answer kept anywhere.
+    app.use(screensGuard(screens.host))
+    app.use('/v1/*', noStore)
+  }
 
   // The only API route without a token: the shell polls it while core starts, and `cli install`
   // reads it to see that a new build runs and its Telegram poller is up. Of the poller it shows
@@ -158,16 +176,42 @@ export function createApp(deps: AppDeps): Hono {
     }),
   )
 
+  // A screen trades its one-time code here, with no token (#75): on the screens listener only.
+  if (screens !== undefined) {
+    app.route(
+      '/v1/pair',
+      pairRoutes({
+        pairing: screens.pairing,
+        tokens: deps.tokens,
+        throttle: screens.throttle,
+        log: deps.log,
+        now: screens.now,
+      }),
+    )
+  }
+
   const v1 = new Hono<{ Variables: AuthVariables }>()
   // Every /v1 route needs a known token; one that names a retired scope reaches none (ADR-0091).
-  v1.use(requireToken(deps.tokens))
+  // On the screens listener, a device's or child's only, and never one with admin (#75).
+  v1.use(
+    screens === undefined
+      ? requireToken(deps.tokens)
+      : screensToken(deps.tokens, {
+          host: screens.host,
+          throttle: screens.throttle,
+          log: deps.log,
+        }),
+  )
   v1.route('/auth', authRoutes(deps.tokens))
   v1.route(
     '/plugins',
     pluginRoutes(deps.host.registry.plugins, deps.widgets, deps.switches, deps.standIns),
   )
   v1.route('/actions', actionRoutes(deps.host))
-  v1.route('/events', eventRoutes(deps.bus, deps.log, deps.host.registry))
+  v1.route('/events', eventRoutes(deps.bus, deps.log, deps.host.registry, deps.tokens))
+  if (deps.devices !== undefined) {
+    v1.route('/devices', deviceRoutes({ tokens: deps.tokens, ...deps.devices }))
+  }
   v1.route('/jobs', jobRoutes(deps.scheduler))
   v1.route('/ai', aiRoutes(deps.budget, deps.caps))
   v1.route('/profile', profileRoutes(deps.profile))
@@ -261,7 +305,9 @@ export function createApp(deps: AppDeps): Hono {
   }
   app.route('/v1', v1)
   // The UI's pages and files, for every GET outside /v1, without a token (ui.ts).
-  serveUi(app, { dir: deps.uiDir ?? UI_DIR, port: deps.port, key: deps.uiKey ?? null })
+  if (screens === undefined) {
+    serveUi(app, { dir: deps.uiDir ?? UI_DIR, port: deps.port, key: deps.uiKey ?? null })
+  }
 
   app.notFound((c) => c.json({ error: 'not_found' }, 404))
   app.onError((err, c) => {

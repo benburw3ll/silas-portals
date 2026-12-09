@@ -56,7 +56,8 @@ import {
   AUTOMATION_STOPPED,
   AutomationEngine,
 } from '../src/automations/engine.ts'
-import { createApp } from '../src/http/app.ts'
+import { createApp, type AppDeps } from '../src/http/app.ts'
+import { PairingCodes, screensThrottle, type Throttle } from '../src/auth/pairing.ts'
 import { QuietSwitch } from '../src/coach/quiet.ts'
 import { BriefMark } from '../src/coach/brief.ts'
 import { memoryOn } from '../src/masters/masters.ts'
@@ -135,6 +136,7 @@ export function testConfig(home: string, overrides: Partial<Config> = {}): Confi
     telegramKey: 'dev',
     switchSettleMs: 3_000,
     syntheticPortals: 0,
+    screens: null,
     ...overrides,
   }
 }
@@ -266,6 +268,10 @@ export interface TestApp {
   fakeTelegram: FakeTelegramClient
   /** An admin token, like the shell's bootstrap token. */
   admin: string
+  /** Pairing codes (#75), on the test's clock. */
+  pairing: PairingCodes
+  /** The screens listener's app (#75), when the test asked for it, with its own request helper. */
+  screens?: { app: Hono; call: TestApp['call']; throttle: Throttle }
   /** Request helper: JSON body, Host set, optional bearer token. */
   call: (
     method: string,
@@ -300,6 +306,8 @@ export async function testApp(
     standIns?: readonly StandIn[]
     /** Where plugins keep their blobs (ctx.blobs); without it, a plugin that asks gets an error. */
     blobsDir?: string
+    /** Also the screens listener's app (#75), for this private name; its clock is `now`. */
+    screens?: { host: string }
   } = {},
 ): Promise<TestApp> {
   const log = opts.log ?? silentLogger()
@@ -307,7 +315,7 @@ export async function testApp(
   const db = openDatabase(':memory:')
   const registry = new PluginRegistry(opts.plugins ?? [examplePlugin], opts.off)
   await migrate(db.sqlite, [CORE_MIGRATIONS, ...registry.migrationSources()])
-  const tokens = await TokenRegistry.open(db, scrubber)
+  const tokens = await TokenRegistry.open(db, scrubber, opts.now)
   const admin = randomToken()
   tokens.addEphemeral(admin, 'shell', [ADMIN])
   // An automations test's events carry its clock, so a latest value's age follows it.
@@ -655,7 +663,11 @@ export async function testApp(
     // A proposal kept off Telegram goes as a neutral line (#112), as core builds it.
     consent,
   })
-  const app = createApp({
+  const pairing = new PairingCodes(db, {
+    scrubber,
+    ...(opts.now === undefined ? {} : { now: opts.now }),
+  })
+  const deps: AppDeps = {
     log,
     tokens,
     host,
@@ -701,7 +713,33 @@ export async function testApp(
     allowedOrigins: [...APP_ORIGINS, ...(opts.extraOrigins ?? [])],
     port: () => TEST_PORT,
     startedAt: Date.now(),
-  })
+    devices: {
+      pairing,
+      screens: opts.screens === undefined ? null : { host: opts.screens.host, port: TEST_PORT + 1 },
+    },
+  }
+  const app = createApp(deps)
+  const request =
+    (on: Hono, host: string): TestApp['call'] =>
+    async (method, path, o = {}) =>
+      await on.request(`http://${o.host ?? host}${path}`, {
+        method,
+        headers: {
+          ...(o.token === undefined ? {} : { authorization: `Bearer ${o.token}` }),
+          ...(o.body === undefined ? {} : { 'content-type': 'application/json' }),
+          ...o.headers,
+        },
+        ...(o.body === undefined ? {} : { body: JSON.stringify(o.body) }),
+      })
+  let screens: TestApp['screens']
+  if (opts.screens !== undefined) {
+    const throttle = screensThrottle(opts.now)
+    const screensApp = createApp({
+      ...deps,
+      screens: { host: opts.screens.host, pairing, throttle, now: opts.now ?? (() => new Date()) },
+    })
+    screens = { app: screensApp, call: request(screensApp, opts.screens.host), throttle }
+  }
   const call: TestApp['call'] = async (method, path, opts = {}) =>
     await app.request(`http://${opts.host ?? TEST_HOST}${path}`, {
       method,
@@ -747,6 +785,8 @@ export async function testApp(
     fakeTelegram,
     admin,
     call,
+    pairing,
+    ...(screens === undefined ? {} : { screens }),
   }
 }
 

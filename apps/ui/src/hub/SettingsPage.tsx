@@ -10,6 +10,7 @@ import { ABOUT_ME_FACTS, ABOUT_ME_LINE } from './aboutMe.ts'
 import { coreKey, Hotkeys, Layout, Profile, useCoreGet } from './api.ts'
 import styles from './Hub.module.css'
 import { ConsentCard } from './ConsentCard.tsx'
+import { DevicesCard } from './DevicesCard.tsx'
 import { LoadLine } from './LoadLine.tsx'
 import { useAboutMeConverted } from './memoryApi.ts'
 
@@ -35,6 +36,7 @@ export function SettingsPage() {
         )}
         <HotkeysCard />
         <ConsentCard />
+        <DevicesCard />
       </div>
     </>
   )

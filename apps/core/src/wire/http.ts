@@ -5,6 +5,7 @@ import { serve, type ServerType, type WebSocketServerLike } from '@hono/node-ser
 import type { AddressInfo } from 'node:net'
 import { WebSocketServer } from 'ws'
 import { CapsStore } from '../ai/caps.ts'
+import { PairingCodes, screensThrottle } from '../auth/pairing.ts'
 import type { AiService } from '../ai/service.ts'
 import type { AlertService } from '../alerts/service.ts'
 import { QuietSwitch } from '../coach/quiet.ts'
@@ -48,6 +49,8 @@ export interface HttpDeps {
 export interface HttpWiring {
   /** The loopback port core listens on. */
   port: number
+  /** The screens listener's port (#75), also on loopback; null while screens are off. */
+  screensPort: number | null
   /** When this start began to serve (ms), as /v1/health and core.json say it. */
   startedAt: number
   /**
@@ -80,7 +83,10 @@ export async function wireHttp(base: CoreBase, deps: HttpDeps): Promise<HttpWiri
       'SILAS_SYNTHETIC_PORTALS needs the example portal on (SILAS_DEV_PLUGINS=1): none listed',
     )
   }
-  const app = createApp({
+  const now = opts.now ?? (() => new Date())
+  const pairing = new PairingCodes(db, { now, scrubber: base.scrubber })
+  const screensSetting = config.screens
+  const appDeps = {
     log,
     tokens: stores.tokens,
     host: deps.host,
@@ -115,20 +121,45 @@ export async function wireHttp(base: CoreBase, deps: HttpDeps): Promise<HttpWiri
     startedAt,
     build: opts.build ?? BUILD,
     uiKey: config.bootstrapToken,
-  })
-  const wss = new WebSocketServer({
-    noServer: true,
-    maxPayload: MAX_SOCKET_MESSAGE_BYTES,
-    // Echo only our protocol back, never the "bearer.<token>" one.
-    handleProtocols: (offered) => (offered.has(EVENTS_PROTOCOL) ? EVENTS_PROTOCOL : false),
-  })
+    devices: { pairing, screens: screensSetting },
+  }
+  const app = createApp(appDeps)
+  const wss = socketServer()
   const server = await listen(app.fetch, config.port, wss).catch((err: unknown) => {
     db.close()
     throw err
   })
   port = (server.address() as AddressInfo).port
+  // The screens listener (#75, ADR-0019): a second server on loopback, on the port the private
+  // network passes requests to. Only when config.json sets both the port and the private name.
+  let screens: { server: ServerType; wss: WebSocketServer; sync: NodeJS.Timeout } | null = null
+  if (screensSetting !== null) {
+    const screensApp = createApp({
+      ...appDeps,
+      uiKey: null,
+      screens: { host: screensSetting.host, pairing, throttle: screensThrottle(now), now },
+    })
+    const screensWss = socketServer()
+    const screensServer = await listen(screensApp.fetch, screensSetting.port, screensWss).catch(
+      async (err: unknown) => {
+        await closeServer(server, wss)
+        db.close()
+        throw err
+      },
+    )
+    // A device `cli devices revoke` removed, or one that ran out, loses its sockets within seconds.
+    const sync = setInterval(() => {
+      stores.tokens.sync().catch((err: unknown) => {
+        log.warn({ err: err instanceof Error ? err.name : 'unknown' }, "couldn't sync the devices")
+      })
+    }, opts.devicesSyncMs ?? 2_000)
+    sync.unref()
+    screens = { server: screensServer, wss: screensWss, sync }
+    log.info({ port: screensSetting.port }, 'screens listening')
+  }
   return {
     port,
+    screensPort: screensSetting?.port ?? null,
     startedAt,
     watchScene: () =>
       watchScene({
@@ -140,12 +171,11 @@ export async function wireHttp(base: CoreBase, deps: HttpDeps): Promise<HttpWiri
         log,
       }),
     close: async () => {
-      await closeSockets(wss)
-      await new Promise<void>((resolve) => {
-        server.close(() => {
-          resolve()
-        })
-      })
+      if (screens !== null) {
+        clearInterval(screens.sync)
+        await closeServer(screens.server, screens.wss)
+      }
+      await closeServer(server, wss)
     },
   }
 }
@@ -164,6 +194,24 @@ function listen(
       resolve(server)
     })
     server.once('error', reject)
+  })
+}
+
+function socketServer(): WebSocketServer {
+  return new WebSocketServer({
+    noServer: true,
+    maxPayload: MAX_SOCKET_MESSAGE_BYTES,
+    // Echo only our protocol back, never the "bearer.<token>" one.
+    handleProtocols: (offered) => (offered.has(EVENTS_PROTOCOL) ? EVENTS_PROTOCOL : false),
+  })
+}
+
+async function closeServer(server: ServerType, wss: WebSocketServer): Promise<void> {
+  await closeSockets(wss)
+  await new Promise<void>((resolve) => {
+    server.close(() => {
+      resolve()
+    })
   })
 }
 

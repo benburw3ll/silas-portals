@@ -209,10 +209,12 @@ describe('doctor', () => {
       'Disk encryption': 'warn',
       'Master key': 'warn',
       Core: 'warn',
+      // No screens listener on a new home (#75).
+      Screens: 'ok',
     })
     expect(detail(checks, 'Build')).toBe('dev (run from source)')
     // Still nothing there afterwards. With every plugin, the doctor also lists experimental ones (ring).
-    expect(await doctor(testConfig(fresh), { platform: 'linux' })).toHaveLength(9)
+    expect(await doctor(testConfig(fresh), { platform: 'linux' })).toHaveLength(10)
     await expect(import('node:fs/promises').then((fs) => fs.stat(fresh))).rejects.toThrow()
   })
 
