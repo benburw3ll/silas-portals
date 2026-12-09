@@ -59,24 +59,25 @@ beforeAll(async () => {
   await import('@silas/ui/gallery')
 }, 60_000)
 
-async function renderHub(hash: string, { dev = false, waiting = 0, paired = false } = {}) {
+async function renderHub(hash: string, { dev = false, waiting = 0, onScreen = false } = {}) {
   vi.stubEnv('DEV', dev)
   vi.resetModules()
   // After the reset, the provider must come from the same module graph as the hub's hooks.
   const { Hub, sceneFromHash } = await import('./Hub.tsx')
   const { CoreProvider } = await import('@silas/sdk/react')
-  const { PairedProvider } = await import('../Booted.tsx')
+  const { ScreenProvider } = await import('../Booted.tsx')
   // The dev hub's Design page is lazy: its chunk is loaded into this graph first, so findBy waits
   // only for the page to come out from behind its Suspense, never for the chunk itself.
   if (dev) await import('@silas/ui/gallery')
   location.hash = hash
   render(
     <CoreProvider client={client(waiting)}>
-      <PairedProvider value={paired}>
+      <ScreenProvider value={onScreen}>
         <Hub scene={sceneFromHash(hash)} />
-      </PairedProvider>
+      </ScreenProvider>
     </CoreProvider>,
   )
+  if (onScreen) return within(document.body)
   return within(screen.getByRole('navigation', { name: 'Hub pages' }))
 }
 
@@ -144,12 +145,13 @@ describe('the hub rail', () => {
 })
 
 describe('the hub routes', () => {
-  it('on a paired browser, says each page is the hub machine’s and links the portals (#99)', async () => {
-    for (const hash of ['#/settings', '#/desktop', '#/portals/zorbulon']) {
-      await renderHub(hash, { paired: true })
-      expect((await screen.findByRole('status')).textContent).toMatch(/^Open this on the hub/)
-      const link = await screen.findByRole('link', { name: 'Zorbulon' })
+  it('on a screen, is the screen’s home at every address, with no rail (#99)', async () => {
+    for (const hash of ['#/settings', '#/portals/zorbulon']) {
+      await renderHub(hash, { onScreen: true })
+      const link = await screen.findByRole('link', { name: /Zorbulon/ })
       expect(link.getAttribute('href')).toBe('/widget.html#/zorbulon?view=focus')
+      expect(screen.queryByRole('navigation', { name: 'Hub pages' })).toBeNull()
+      expect(screen.queryByText(/Open this on the hub/)).toBeNull()
       cleanup()
     }
   })

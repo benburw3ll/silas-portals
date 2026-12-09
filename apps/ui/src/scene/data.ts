@@ -158,6 +158,8 @@ export interface SceneData {
   brief?: boolean
   online: boolean
   error: string | null
+  /** The portal list's read alone (a screen's home, #99, may not read the layout). */
+  list?: 'loading' | 'ready' | 'failed'
 }
 
 /** A ready line's value, unless it is the free line's '--'. */
@@ -239,5 +241,16 @@ export function useSceneData(): SceneData {
   const keys = scene.data?.bar
   const bar = keys === undefined ? null : { keys: keys.keys, taken: keys.state === 'taken' }
   const brief = scene.data?.brief?.unread === true
-  return { portals, belt, slots, kept, bar, brief, online, error: error?.message ?? null }
+  const listed = plugins.isSuccess ? 'ready' : plugins.isError ? 'failed' : 'loading'
+  return {
+    portals,
+    belt,
+    slots,
+    kept,
+    bar,
+    brief,
+    online,
+    error: error?.message ?? null,
+    list: listed,
+  }
 }
