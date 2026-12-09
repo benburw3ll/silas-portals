@@ -1,8 +1,11 @@
-// `pnpm screen <check|dev|build> [app arguments]`: the screen app (apps/screen, ADR-0092), the
-// small app a Mac uses to reach the hub. It builds on macOS and Windows.
-//   check  cargo fmt --check, clippy with warnings as errors, and the Rust tests (as CI does).
-//   dev    runs the app from source; `pnpm screen dev --hub <url>` sets the hub for this run,
-//          such as a dev core's http://127.0.0.1:<port>.
+// `pnpm screen <check|dev|real-hub|build> [app arguments]`: the screen app (apps/screen,
+// ADR-0092), the small app a Mac uses to reach the hub. It builds on macOS and Windows.
+//   check     cargo fmt --check, clippy with warnings as errors, and the Rust tests (as CI does).
+//   dev       runs the app from source; `pnpm screen dev --hub <url>` sets the hub for this run,
+//             such as a dev core's http://127.0.0.1:<port>. With a loopback hub, --pair-code
+//             <code> pairs at start and --memory-store keeps the token out of the OS key store.
+//   real-hub  the ignored test against a running core: SILAS_SCREEN_TEST_HUB and
+//             SILAS_SCREEN_TEST_CODE (apps/screen/README.md).
 //   build  a release build. On macOS it assembles apps/screen/dist/Silas Portals.app (the binary,
 //          an Info.plist with LSUIElement, an .icns from the placeholder icon), signs it ad hoc
 //          and zips it to apps/screen/dist/Silas-Portals-mac.zip; on Windows it stages the .exe.
@@ -131,6 +134,10 @@ switch (command) {
     run('cargo', ['run', '--', ...appArgs])
     break
   }
+  case 'real-hub': {
+    run('cargo', ['test', '--', '--ignored', 'real_hub', '--nocapture'])
+    break
+  }
   case 'build': {
     run('cargo', ['build', '--release'])
     await rm(out, { recursive: true, force: true })
@@ -148,6 +155,6 @@ switch (command) {
     break
   }
   default:
-    console.error('Usage: pnpm screen <check|dev|build> [app arguments]')
+    console.error('Usage: pnpm screen <check|dev|real-hub|build> [app arguments]')
     process.exit(2)
 }
