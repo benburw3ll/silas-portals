@@ -37,6 +37,9 @@ export interface BuildInfo {
 /** The stamp's file name, beside core.mjs and cli.mjs. */
 export const BUILD_FILE = 'build.json'
 
+/** The id of a build whose stamp can't be read, or that git couldn't name when it was built. */
+export const UNKNOWN_BUILD_ID = 'unknown'
+
 /** A run from source. It never counts as a new build (build-start.ts). */
 export const DEV_BUILD: BuildInfo = Object.freeze({
   id: 'dev',
@@ -56,7 +59,7 @@ const text = (value: unknown): string | null =>
 export function readBuild(dir: string): BuildInfo {
   const file = join(dir, BUILD_FILE)
   if (!existsSync(file)) return DEV_BUILD
-  const unknown: BuildInfo = { ...DEV_BUILD, id: 'unknown' }
+  const unknown: BuildInfo = { ...DEV_BUILD, id: UNKNOWN_BUILD_ID }
   try {
     const stamp: unknown = JSON.parse(readFileSync(file, 'utf8'))
     if (typeof stamp !== 'object' || stamp === null) return unknown

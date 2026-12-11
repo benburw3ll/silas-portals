@@ -54,7 +54,14 @@ import { z } from 'zod'
 import { backupDatabase, pruneBackups, verifiedSnapshotAt } from '../db/backup.ts'
 import { openDatabase } from '../db/client.ts'
 import { resolvePaths } from '../paths.ts'
-import { BUILD_FILE, DEV_BUILD, readBuild, sameBuild, type BuildInfo } from '../version.ts'
+import {
+  BUILD_FILE,
+  DEV_BUILD,
+  readBuild,
+  sameBuild,
+  UNKNOWN_BUILD_ID,
+  type BuildInfo,
+} from '../version.ts'
 import { CliError } from './database.ts'
 
 export const SHELL_EXE = 'SilasPortals.exe'
@@ -904,10 +911,13 @@ export async function install(opts: InstallOptions, sys: InstallSystem): Promise
     const stagedShell = await readShell(stage)
     const installedShell = await readShell(dir)
     // An install with no stamp is from before builds had one, so it differs. So does one whose
-    // shell isn't proven the same: no shell.json on either side counts as another shell.
+    // shell isn't proven the same: no shell.json on either side counts as another shell. A stage
+    // of an unknown build is never proven the same either: two stamps a reset cut off both read
+    // as unknown, with no build time.
     if (
       installed !== null &&
       installed.id !== DEV_BUILD.id &&
+      staged.id !== UNKNOWN_BUILD_ID &&
       sameBuild(staged, installed) &&
       stagedShell !== null &&
       installedShell !== null &&
