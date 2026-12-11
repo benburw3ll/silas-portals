@@ -57,6 +57,19 @@ const zorbulon = definePlugin({
           ],
           window: 120,
         },
+        {
+          // A second nudge, off unless a test turns it on.
+          name: 'zorbulon.right',
+          title: 'Right',
+          description: 'Says what is right on the list.',
+          text: 'Something on the list is **right**.',
+          startAt: { want: 'leftBy' },
+          ladder: [
+            { kind: 'message', afterMinutes: 0 },
+            { kind: 'message', afterMinutes: 30 },
+          ],
+          window: 120,
+        },
       ],
       learns: { memory: false, outcomes: ['zorbulon.left'] },
     }),
@@ -170,6 +183,63 @@ describe('a nudge’s text from its portal', () => {
     expect(lines).toContainEqual(
       expect.objectContaining({ nudge: 'zorbulon.left', step: 'message', status: 'ended' }),
     )
+  })
+
+  it('a Snooze pressed while the hook runs holds the step until the snooze is over', async () => {
+    const { t, lines } = await setup()
+    await tick(t)
+    expect(sent(t)).toHaveLength(1)
+    let pressed: unknown = null
+    answer = async () => {
+      // Snooze on the 09:00 message, pressed while the 09:30 step is on its way.
+      pressed = await t.nudges?.press('zorbulon.left', DAY, 'snooze')
+      return null
+    }
+    at('09:30')
+    await tick(t)
+    expect(pressed).toEqual({ text: '💤 Snoozed for 30 minutes: Left' })
+    expect(sent(t)).toHaveLength(1)
+    expect(await row(t)).toMatchObject({
+      state: 'open',
+      step: 1,
+      snoozedUntil: `${DAY}T10:00:00.000Z`,
+    })
+    expect(lines).toContainEqual(
+      expect.objectContaining({ nudge: 'zorbulon.left', step: 'message', status: 'snoozed' }),
+    )
+    // The snooze is over: the held step goes.
+    answer = () => null
+    at('10:00')
+    await tick(t)
+    expect(sent(t)).toHaveLength(2)
+  })
+
+  it('a Snooze pressed after the tick read the run holds its due step', async () => {
+    const { t } = await setup()
+    await t.masters.update(zorbulon, {
+      wants: { leftBy: '09:00' },
+      nudges: { 'zorbulon.left': { on: true }, 'zorbulon.right': { on: true } },
+    })
+    await tick(t)
+    expect(sent(t)).toHaveLength(2)
+    // The first run's hook at 09:30 presses Snooze on the other run, whose row this tick has
+    // already read.
+    let other = ''
+    answer = async (run) => {
+      if (other !== '') return null
+      other = run.nudge === 'zorbulon.left' ? 'zorbulon.right' : 'zorbulon.left'
+      await t.nudges?.press(other, DAY, 'snooze')
+      return null
+    }
+    at('09:30')
+    await tick(t)
+    expect(sent(t)).toHaveLength(3)
+    const [snoozed] = await t.db.orm.select().from(nudges).where(eq(nudges.name, other))
+    expect(snoozed).toMatchObject({ step: 1, dueAt: `${DAY}T10:00:00.000Z` })
+    answer = () => null
+    at('10:00')
+    await tick(t)
+    expect(sent(t)).toHaveLength(4)
   })
 
   it('a hook that throws or is late sends the declared text and logs the id and error name only', async () => {

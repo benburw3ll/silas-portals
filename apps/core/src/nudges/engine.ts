@@ -30,7 +30,7 @@ import {
   type NudgeStartAnswer,
   type PluginDef,
 } from '@silas/sdk'
-import { and, eq, lt, or, sql } from 'drizzle-orm'
+import { and, eq, isNull, lt, lte, or, sql } from 'drizzle-orm'
 import type { AlertService } from '../alerts/service.ts'
 import type { Db } from '../db/client.ts'
 import { nudges } from '../db/schema/core.ts'
@@ -695,10 +695,18 @@ export class NudgeEngine {
             lockLights: target.lights.length === 0 ? null : JSON.stringify(target.lights),
             unlockAction: s.unlockAction,
           }
+    // A Snooze pressed since the tick read the row wins: the step waits it out.
     const [written] = await this.#db.orm
       .update(nudges)
       .set({ step: i + 1, dueAt, counted: true, ...lockOn, updatedAt: now.toISOString() })
-      .where(and(eq(nudges.id, row.id), eq(nudges.state, 'open'), eq(nudges.step, i)))
+      .where(
+        and(
+          eq(nudges.id, row.id),
+          eq(nudges.state, 'open'),
+          eq(nudges.step, i),
+          or(isNull(nudges.snoozedUntil), lte(nudges.snoozedUntil, now.toISOString())),
+        ),
+      )
       .returning()
     if (written === undefined) return null
     if (!row.counted) {
@@ -711,12 +719,22 @@ export class NudgeEngine {
     if (step.kind === 'message') {
       const first = ladder.findIndex((x) => x.kind === 'message') === i
       const text = await this.#nudgeText(d, row)
+      const pressed = text === '' ? null : await this.#pressedSince(row, now)
       if (text === '') {
         // Nothing to say now (#780): the step didn't go, and the ladder goes on.
         this.#steps.skip(row, 'message', 'nothing to say')
-      } else if (text !== null && !(await this.#stillOpen(row))) {
+      } else if (pressed === 'ended') {
         // A press while the hook ran (up to a second) ended the run: nothing goes out after it.
         this.#steps.skip(row, 'message', 'ended')
+      } else if (pressed === 'snoozed') {
+        // A Snooze pressed while the hook ran: this step goes once the snooze is over, as it would
+        // have had the press come a moment earlier.
+        await this.#db.orm
+          .update(nudges)
+          .set({ step: i })
+          .where(and(eq(nudges.id, row.id), eq(nudges.state, 'open'), eq(nudges.step, i + 1)))
+        this.#steps.skip(row, 'message', 'snoozed')
+        return null
       } else {
         const def = this.#defs.get(row.name)
         const status = await this.#steps.message(row, def, text ?? d.nudge.text, step, first)
@@ -756,14 +774,19 @@ export class NudgeEngine {
     return null
   }
 
-  /** Whether the run is still open now (a press may have ended it while a hook ran). */
-  async #stillOpen(row: Row): Promise<boolean> {
-    const [open] = await this.#db.orm
-      .select({ id: nudges.id })
+  /**
+   * What a press while the hook ran did to the run: 'ended' it, 'snoozed' it past `now`, or null
+   * for nothing.
+   */
+  async #pressedSince(row: Row, now: Date): Promise<'ended' | 'snoozed' | null> {
+    const [current] = await this.#db.orm
+      .select({ state: nudges.state, snoozedUntil: nudges.snoozedUntil })
       .from(nudges)
-      .where(and(eq(nudges.id, row.id), eq(nudges.state, 'open')))
+      .where(eq(nudges.id, row.id))
       .limit(1)
-    return open !== undefined
+    if (current?.state !== 'open') return 'ended'
+    const until = current.snoozedUntil
+    return until !== null && Date.parse(until) > now.getTime() ? 'snoozed' : null
   }
 
   /**
@@ -918,28 +941,36 @@ export class NudgeEngine {
     // The ladder picks up from the same step once the snooze is over; a lock stays on. With no
     // message left on it, its last message goes again then, so Done and Not today come back.
     const ladder = ladderOf(this.#declared().get(name)?.nudge ?? {})
-    const ahead = ladder.slice(row.step).some((x) => x.kind === 'message')
     const last = ladder.map((x) => x.kind).lastIndexOf('message')
-    const again = !ahead && last >= 0
-    const due = again || row.dueAt === null || row.dueAt < until ? until : row.dueAt
-    this.#db.orm.transaction(
+    // The run is read again inside the write: a step may have moved it on, or a press ended it,
+    // since the read above, and the snooze always lands on the run as it is now.
+    const snoozed = this.#db.orm.transaction(
       (tx) => {
-        const moved = tx
-          .update(nudges)
+        const [current] = tx
+          .select()
+          .from(nudges)
+          .where(and(eq(nudges.id, row.id), eq(nudges.state, 'open')))
+          .all()
+        if (current === undefined) return false
+        const ahead = ladder.slice(current.step).some((x) => x.kind === 'message')
+        const again = !ahead && last >= 0
+        const due = again || current.dueAt === null || current.dueAt < until ? until : current.dueAt
+        tx.update(nudges)
           .set({
             snoozedUntil: until,
-            dueAt: row.dueAt === null && !again ? null : due,
+            dueAt: current.dueAt === null && !again ? null : due,
             ...(again ? { step: last } : {}),
             updatedAt: now.toISOString(),
           })
-          .where(and(eq(nudges.id, row.id), eq(nudges.state, 'open'), eq(nudges.step, row.step)))
-          .returning({ id: nudges.id })
-          .all()
+          .where(eq(nudges.id, current.id))
+          .run()
         // Counted with the snooze itself (#146): its run ends `snoozed`, not `ignored`.
-        if (moved.length > 0) this.#track('snooze', (sp) => this.#tracking.snoozed(sp, row.id), tx)
+        this.#track('snooze', (sp) => this.#tracking.snoozed(sp, current.id), tx)
+        return true
       },
       { behavior: 'immediate' },
     )
+    if (!snoozed) return { text: `⌛ ${title} is over.`, resolve: true }
     this.#log.info({ nudge: name, button }, 'nudge snoozed')
     return { text: `💤 Snoozed for ${String(snoozeMinutes)} minutes: ${title}` }
   }
