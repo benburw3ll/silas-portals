@@ -64,7 +64,7 @@ Nobody but the owner can do these. They are done once, not per build; a tick car
 **Regression checks** (run on the release commit):
 
 - [ ] `pnpm check`, the e2e smoke test, the desktop self-test and `docs/testing/desktop-checklist.md` by hand.
-- [ ] O22: the console's acceptance table (`docs/design/desktop-console.md`, section 12) passes with ten and twenty portals (#703), with a Results entry for the release commit.
+- [ ] O22: the console's acceptance table (`docs/design/desktop-console.md`, section 12) passes with the dev home's portals and with ten stand-ins on top (#703), with a Results entry for the release commit.
 - [ ] Every S1 and S2 bug has a test that fails on the old code.
 - [ ] The backup round-trip, the log-redaction test, the route-walk test (every `/v1` route answers 401 without a token and 403 without its scope or with a bad Host) and `pnpm audit --prod` are green.
 - [ ] A staged build installs on a dev home from the previous release's data (migrations forward), and `cli doctor` shows no ✗.
