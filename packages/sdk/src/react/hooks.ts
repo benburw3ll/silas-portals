@@ -123,15 +123,32 @@ export function useQuery<C extends ActionContract>(
     if (topics === '') return
     const offs = topics.split(' ').map((topic) =>
       client.events.subscribe(topic, (msg) => {
-        // A replayed value is old news, unless it is newer than the data: after core restarts,
-        // the reconnect replays what changed while this window wasn't listening.
+        // A replayed value is old news, unless it is newer than the data (a widget opened again
+        // after missing it). The data's time is this screen's clock and the event's is core's,
+        // so a reconnect reads again below without comparing them, and a replay never restarts
+        // a read already running.
         const at = msg.at.getTime()
-        void queryClient.invalidateQueries({
-          queryKey: actionKey(action),
-          ...(msg.retained
-            ? { predicate: (q) => q.state.dataUpdatedAt > 0 && q.state.dataUpdatedAt < at }
-            : {}),
-        })
+        void queryClient.invalidateQueries(
+          {
+            queryKey: actionKey(action),
+            ...(msg.retained
+              ? { predicate: (q) => q.state.dataUpdatedAt > 0 && q.state.dataUpdatedAt < at }
+              : {}),
+          },
+          msg.retained ? { cancelRefetch: false } : {},
+        )
+      }),
+    )
+    // Read again once after every reconnect (not the first connect: the query was just read).
+    // What changed while this window wasn't listening comes back only as replays, and a paired
+    // screen whose clock runs ahead would count those as older than its data.
+    let last = client.events.status
+    offs.push(
+      client.events.onStatus((status) => {
+        if (status === 'open' && last === 'offline') {
+          void queryClient.invalidateQueries({ queryKey: actionKey(action) })
+        }
+        last = status
       }),
     )
     return () => {

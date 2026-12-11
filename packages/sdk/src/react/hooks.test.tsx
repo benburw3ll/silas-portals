@@ -105,6 +105,52 @@ describe('useQuery', () => {
     await waitFor(() => {
       expect(result.current.data).toEqual({ count: 5 })
     })
+    // Once: the reconnect's read, which the newer replay doesn't restart.
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(mock.calls).toHaveLength(2)
+  })
+
+  it('refetches after a reconnect on a screen whose clock runs a minute ahead of core', async () => {
+    // TanStack stamps the data with Date.now(); the mock stamps events with core's own clock.
+    const coreNow = Date.now.bind(Date)
+    const ahead = vi.spyOn(Date, 'now').mockImplementation(() => coreNow() + 60_000)
+    try {
+      let count = 3
+      const mock = new MockCore().handle(history, () => ({ count }))
+      mock.emit(logged, { lbs: 170 })
+      const client = mock.client({ plugin: 'weight', retry: { minMs: 10, maxMs: 20 } })
+      clients.push(client)
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <CoreProvider client={client}>{children}</CoreProvider>
+      )
+      const { result } = renderHook(
+        () => useQuery(history, { days: 30 }, { refreshOn: [logged] }),
+        { wrapper },
+      )
+      await waitFor(() => {
+        expect(result.current.data).toEqual({ count: 3 })
+        expect(client.connection).toBe('open')
+      })
+      expect(mock.calls).toHaveLength(1)
+      act(() => {
+        mock.disconnect({ stayDown: true })
+      })
+      await waitFor(() => {
+        expect(client.connection).toBe('offline')
+      })
+      count = 5
+      mock.emit(logged, { lbs: 172 })
+      act(() => {
+        mock.up()
+      })
+      await waitFor(() => {
+        expect(result.current.data).toEqual({ count: 5 })
+      })
+      // Once per reconnect.
+      expect(mock.calls).toHaveLength(2)
+    } finally {
+      ahead.mockRestore()
+    }
   })
 
   it('reports core’s error without retrying a 4xx', async () => {
