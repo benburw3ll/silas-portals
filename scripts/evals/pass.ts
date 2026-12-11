@@ -131,15 +131,17 @@ export const answeredSince = (file: string, from: number): Answered[] =>
 
 /**
  * One turn as core logged it since `from`: its last answer's tools, model, rounds and stop. A
- * turn a cap refused before Silas answered (the door logs the code `ai_cap_reached`, and nothing
- * answered) stops on `cap` too.
+ * turn a cap refused before Silas answered (the door's "telegram message" line has the code
+ * `ai_cap_reached`, and nothing answered) stops on `cap` too. A job's or an action's refusal in
+ * the same window is not the turn's.
  */
 export function turnLogged(file: string, from: number): Answered {
   const lines = logSince(file, from)
   const answered = lines.filter((l) => l.msg === 'assistant answered').at(-1) as
     Answered | undefined
   if (answered !== undefined) return answered
-  return lines.some((l) => l.code === 'ai_cap_reached') ? { stop: 'cap' } : {}
+  const capped = lines.some((l) => l.msg === 'telegram message' && l.code === 'ai_cap_reached')
+  return capped ? { stop: 'cap' } : {}
 }
 
 /**

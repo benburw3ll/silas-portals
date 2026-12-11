@@ -148,6 +148,19 @@ describe("core's log since the mark", () => {
       const from = statSync(file).size
       appendFileSync(file, '{"msg":"assistant answered","stop":"answered","tools":[]}\n')
       expect(turnLogged(file, from)).toMatchObject({ stop: 'answered' })
+      // A job's or an action's refusal in the same window is not the turn's: the door failed
+      // for its own reason.
+      const later = statSync(file).size
+      appendFileSync(
+        file,
+        [
+          '{"msg":"job refused","job":"deals.runHunts","code":"ai_cap_reached"}',
+          '{"msg":"action refused","action":"meal.estimate","code":"ai_cap_reached"}',
+          '{"msg":"telegram message","ok":false,"code":"ai_unavailable"}',
+          '',
+        ].join('\n'),
+      )
+      expect(turnLogged(file, later)).toEqual({})
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
