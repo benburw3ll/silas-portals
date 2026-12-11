@@ -1,6 +1,6 @@
 # The desktop scene
 
-> **Superseded on 2026-11-19** by [`desktop-console.md`](desktop-console.md) and [ADR-0039](../adr/0039-the-console-is-the-only-desktop.md): the console is the only desktop, and the `door` and `classic` styles and the `windows` mode this page describes are removed. It is kept for history.
+> **Superseded on 2026-11-19** by [`desktop-console.md`](desktop-console.md) and [ADR-0039](../adr/0039-the-console-is-the-only-desktop.md): the console is the only desktop, and the `door` and `classic` styles and the `windows` mode this page describes are removed. It is kept for history. The prototypes, the scene's art under the UI's public folder and the art's layer list that sections 11, 15 and 16 name were removed with the gate (#738, #861).
 
 What the desktop looks like once it is one scene instead of nine windows (O12): a gate, a belt of orbs, a few glance slots, one focus view, and the hub's pages reached through the gate, on a screen of their own beside it (ADR-0031, the owner, 2026-11-14). The owner drew the direction on 2026-11-08 in four concept images, kept with the owner's files (they carry sample data and generated copy, so they stay out of the repo). This page turns the owner's decisions into decisions on the system the repo has, keeps the session's proposals as proposals to validate, and lists what is still open. Where it departs from a concept, it says so and why. The story's name for the place behind the gate is the Overlord Watchtower ([lore](../lore/chronicle.md), 2026-11-08); this page uses the system's terms.
 
