@@ -226,6 +226,8 @@ export function everyPortal(
   const groups = toolGroups({
     plugins,
     actions,
+    // The shipped settings, only measured and never stored: their rules' `added` day is unread,
+    // so it needn't be the owner's.
     settings: defaultSettings(new Date().toISOString().slice(0, 10)),
   })
   return { groups, action: (name) => byName.get(name) }

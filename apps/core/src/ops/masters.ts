@@ -13,11 +13,15 @@ import {
 } from '../masters/masters.ts'
 import { PLUGINS } from '../plugins/plugins.gen.ts'
 import { PortalSwitches } from '../plugins/switches.ts'
+import { ProfileStore } from '../profile/store.ts'
+import { dayKey } from '../time.ts'
 import { CliError, withDatabase } from './database.ts'
 
 async function open(db: Db, config: Config, plugins: readonly PluginDef[]) {
   const on = await new PortalSwitches(db, plugins, config.devPlugins).on()
   const store = await MasterStore.open(db)
+  // Only the tool switch-offs are read here and nothing is written, so no day is needed: the day
+  // only fills in a rule's missing `added` date, which lasts only if the settings are written.
   const tools = (await AssistantStore.open(db, pino({ level: 'silent' }), () => '')).get().tools
   const off = new Set(Object.keys(tools))
   const mastered = on.filter((p) => p.manifest.master !== undefined)
@@ -66,8 +70,11 @@ export function setMaster(
       await store.update(plugin, patch.data)
       // The owner's choice replaces a stored tool switch-off, as in the hub.
       const changed = Object.keys(patch.data.may ?? {})
-      const assistant = await AssistantStore.open(db, pino({ level: 'silent' }), () =>
-        new Date().toISOString().slice(0, 10),
+      // This store may write, so its day is the owner's, in the home's zone (as core's own).
+      const log = pino({ level: 'silent' })
+      const profile = await ProfileStore.open(db, log)
+      const assistant = await AssistantStore.open(db, log, () =>
+        dayKey(new Date(), profile.timeZone()),
       )
       const tools = assistant.get().tools
       if (changed.some((name) => name in tools)) {
