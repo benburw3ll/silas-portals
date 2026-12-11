@@ -17,11 +17,13 @@ import { HUNT_EXTRAS } from './defaults.ts'
 vi.mock('../server/store.ts', () => ({
   queueHunt: vi.fn(),
   listHunts: vi.fn(),
+  openHuntFor: vi.fn(() => Promise.resolve(null)),
   emitUpdated: vi.fn(() => Promise.resolve()),
 }))
 vi.mock('../server/staples.ts', () => ({ notePurchase: vi.fn() }))
 vi.mock('../server/budget.ts', () => ({
   fits: vi.fn(),
+  huntCeilingUsd: vi.fn(() => Promise.resolve(0.05)),
   RECEIPT_CEILING_USD: 0.02,
   IDENTIFY_CEILING_USD: 0.01,
 }))

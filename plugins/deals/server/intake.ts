@@ -10,11 +10,11 @@ import {
   type PluginContext,
 } from '@silas/sdk'
 import { RECEIPT_TYPES, type Depth, type Hunt } from '../contract.ts'
-import { fits, IDENTIFY_CEILING_USD } from './budget.ts'
+import { fits, huntCeilingUsd, IDENTIFY_CEILING_USD } from './budget.ts'
 import { identifyPhoto } from './identify.ts'
 import { formatMoney } from './money.ts'
 import { readAndNote } from './receipts.ts'
-import { emitUpdated, listHunts, queueHunt } from './store.ts'
+import { emitUpdated, listHunts, openHuntFor, queueHunt } from './store.ts'
 
 export const INTAKE_TIMEOUT_MS = 60_000
 
@@ -55,6 +55,12 @@ function failed(err: unknown, what: string, ctx: PluginContext): CommandReply {
   return { text: 'Something went wrong there; try again in a moment.' }
 }
 
+/** Whether a hunt of this depth fits in what the caps leave now; the hunts job waits when not. */
+const huntFits = async (depth: Depth, ctx: PluginContext): Promise<boolean> =>
+  fits(await ctx.ai.usage(), await huntCeilingUsd(ctx.ai, depth, true), { sweep: false }).ok
+
+const ON_ITS_WAY = 'is already on its way; the results come by message.'
+
 /** "/cheaper <words>": queues a quick hunt, or a deep one after a leading "deep". */
 async function cheaper(arg: string, ctx: PluginContext): Promise<CommandReply> {
   let query = arg.trim().replace(/\s+/g, ' ')
@@ -66,9 +72,13 @@ async function cheaper(arg: string, ctx: PluginContext): Promise<CommandReply> {
   }
   if (query.length < 2) return { text: USAGE }
   if (query.length > 300) return { text: 'That is too long to hunt for; keep it to one product.' }
-  let hunt: Hunt
+  let room: boolean
   try {
-    hunt = await queueHunt(
+    // Asking twice queues one hunt, as deals.find does: a second could spend the budget again.
+    if ((await openHuntFor(query, ctx)) !== null) {
+      return { text: `A hunt for **${query}** ${ON_ITS_WAY}` }
+    }
+    await queueHunt(
       {
         query,
         baseline: { price: null, store: null, size: null },
@@ -78,10 +88,11 @@ async function cheaper(arg: string, ctx: PluginContext): Promise<CommandReply> {
       },
       ctx,
     )
+    room = await huntFits(depth, ctx)
   } catch (err) {
     return failed(err, 'hunt', ctx)
   }
-  if (hunt.status === 'waiting') {
+  if (!room) {
     return {
       text: `Queued a hunt for **${query}**. It waits for AI budget and runs when there is room.`,
     }
@@ -135,7 +146,11 @@ async function huntPhoto(photo: IncomingPhoto, ctx: PluginContext): Promise<Comm
     const fit = fits(await ctx.ai.usage(), IDENTIFY_CEILING_USD, { sweep: false })
     if (!fit.ok) return { text: fit.reason }
     const product = await identifyPhoto({ mediaType: photo.mediaType, data: photo.data }, ctx)
-    const hunt = await queueHunt(
+    const tag = product.price === null ? '' : ` (${formatMoney(product.price)} on the tag)`
+    if ((await openHuntFor(product.query, ctx)) !== null) {
+      return { text: `That looks like **${product.query}**${tag}. A hunt for it ${ON_ITS_WAY}` }
+    }
+    await queueHunt(
       {
         query: product.query,
         baseline: { price: product.price, store: null, size: product.size },
@@ -145,11 +160,9 @@ async function huntPhoto(photo: IncomingPhoto, ctx: PluginContext): Promise<Comm
       },
       ctx,
     )
-    const tag = product.price === null ? '' : ` (${formatMoney(product.price)} on the tag)`
-    const next =
-      hunt.status === 'waiting'
-        ? 'The hunt waits for AI budget and runs when there is room.'
-        : 'Hunting for it for less; the results come by message.'
+    const next = (await huntFits('quick', ctx))
+      ? 'Hunting for it for less; the results come by message.'
+      : 'The hunt waits for AI budget and runs when there is room.'
     return { text: `That looks like **${product.query}**${tag}. ${next}` }
   } catch (err) {
     return failed(err, 'photo', ctx)
