@@ -213,15 +213,20 @@ describe("Deals's widget", () => {
     const recent: Hunt[] = []
     const core = mockCore(recent)
     const queued = hunt({ status: 'queued', offers: [], best: null, finishedAt: null })
+    let asks = 0
     core.handle(find, () => {
-      recent.push(queued)
+      // The first ask queues it; asked again while open, the server answers the same hunt.
+      if (asks++ === 0) recent.push(queued)
       return { hunt: queued, note: '' }
     })
     show(core)
-    fireEvent.change(screen.getByRole('textbox', { name: 'Product, or a product link' }), {
-      target: { value: 'Oat drink 6 x 1 L' },
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'Find' }))
+    const ask = () => {
+      fireEvent.change(screen.getByRole('textbox', { name: 'Product, or a product link' }), {
+        target: { value: 'Oat drink 6 x 1 L' },
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Find' }))
+    }
+    ask()
     await screen.findByText('Queued. It shows under Hunts when it is done.')
     // Five newer hunts fill Hunts while the asked one still waits its turn.
     recent.splice(
@@ -236,6 +241,12 @@ describe("Deals's widget", () => {
     core.emit(updated, { items: 0, watching: 0, queued: 6, at: AT })
     await screen.findByText('Item 6')
     expect(screen.queryByText('Queued. It shows under Hunts when it is done.')).toBeNull()
+    // Asked again while it is still open, off Hunts: the line says it is on its way.
+    ask()
+    await waitFor(() => {
+      expect(asks).toBe(2)
+    })
+    await screen.findByText('Queued. It shows under Hunts when it is done.')
   })
 
   it('says "fees unknown" in amber for an unknown fee, never a total (#1165)', async () => {

@@ -227,6 +227,8 @@ function FindForm({ recent }: { recent: readonly Hunt[] }) {
           return
         }
         setProblem(null)
+        // A new ask: the server may answer an open hunt Hunts listed once, then lost.
+        setSeen(null)
         run.mutate(
           {
             query: q,
