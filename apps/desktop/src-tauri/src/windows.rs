@@ -521,8 +521,8 @@ pub(crate) fn open_widget(
     owner: Option<&WebviewWindow>,
 ) -> Result<(), String> {
     // The focus view is the same page in its focus view: expanded, a close control, no pin (#392),
-    // laid out for the console's pane when it opens there (#695), or as the portal's page on the
-    // hub screen (#468).
+    // laid out for the place it opens in: the console's pane (#695), the grown console (ADR-0069)
+    // or, before the console is placed, a slot (#472) or the stage.
     let view = focus_address(owner.map(|_| scene::opening_place(app)));
     open_widget_at(app, core, plugin, owner, view).map(|_| ())
 }

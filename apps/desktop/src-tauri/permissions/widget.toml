@@ -4,7 +4,7 @@
 
 [[permission]]
 identifier = "allow-widget-page"
-description = "Enables the widget_page command: the scene's open focus view moves itself between the console's pane and the hub screen (#468)."
+description = "Enables the widget_page command: the body in the console's pane grows the console around itself, or sinks it back (ADR-0069, decision 2)."
 commands.allow = ["widget_page"]
 
 [[permission]]

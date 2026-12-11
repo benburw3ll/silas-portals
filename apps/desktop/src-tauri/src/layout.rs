@@ -124,7 +124,7 @@ pub mod scene {
         pub focus_right: bool,
         /// The collection's place, the stage's: the console has no collection to open there.
         pub collection: LRect,
-        /// The hub screen (ADR-0031): the hub's window and a portal's page open here.
+        /// The hub screen (ADR-0031): the hub's window opens here, never a body (ADR-0069).
         pub screen: LRect,
         /// Under each slot, in the slots' order, the most a portal's body opened from it takes
         /// (#472): the cap on its size. The window is the body's own size, placed by

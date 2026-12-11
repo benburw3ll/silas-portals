@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "widget",
-  "description": "Widget windows (the scene's bodies) may only ask the shell about their own window: fit it to the body; as the scene's open focus view only, move itself between the console's pane and the hub screen (#468); as the body in the console's pane or a body kept open beside it, keep its own portal open or let it go (#700; the shell checks the caller and core holds the cap); and, as a kept body only, unlock itself, be dragged while unlocked and put back in the flow (#949; the shell checks the caller, core saves the place). No file, shell, window or plugin APIs.",
+  "description": "Widget windows (the scene's bodies) may only ask the shell about their own window: fit it to the body; as the scene's open focus view only, grow the console around itself or sink it back (ADR-0069); as the body in the console's pane or a body kept open beside it, keep its own portal open or let it go (#700; the shell checks the caller and core holds the cap); and, as a kept body only, unlock itself, be dragged while unlocked and put back in the flow (#949; the shell checks the caller, core saves the place). No file, shell, window or plugin APIs.",
   "windows": ["w-*"],
   "permissions": [
     "allow-widget-fit",
