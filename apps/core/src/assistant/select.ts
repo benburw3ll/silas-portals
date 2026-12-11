@@ -27,17 +27,17 @@ export const MAX_PORTALS = 4
 /** The last turn's portals stay with a follow-up this long after it. */
 export const RECENT_MS = 10 * 60_000
 /** Words this long or longer match through one typo ("ligfhts" is "lights"). */
-export const FUZZY_MIN = 5
+const FUZZY_MIN = 5
 /** The router: the cheapest model, a short answer, and its own feature in the ledger. */
-export const ROUTER_MODEL: AiModel = DEFAULT_MODEL
+const ROUTER_MODEL: AiModel = DEFAULT_MODEL
 /**
  * Room for an answer that lists every portal's id once (#1193): about 5 tokens an id, so 100 cut
  * a wide answer short. Still a fraction of a cent a call on Haiku.
  */
 export const ROUTER_MAX_TOKENS = 300
-export const ROUTE_FEATURE = 'route'
+const ROUTE_FEATURE = 'route'
 /** How long a plugin's terms hook may take before the last terms it gave are used. */
-export const TERMS_TIMEOUT_MS = 1_000
+const TERMS_TIMEOUT_MS = 1_000
 /** The most terms kept per portal, and the longest one. */
 const MAX_TERMS = 500
 const MAX_TERM_CHARS = 80
@@ -168,7 +168,7 @@ export const words = (s: string): string[] =>
 const singular = (w: string): string => (w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : w)
 
 /** At most one insertion, deletion, substitution or swap of neighbours between a and b. */
-export function oneEdit(a: string, b: string): boolean {
+function oneEdit(a: string, b: string): boolean {
   if (a === b) return true
   if (Math.abs(a.length - b.length) > 1) return false
   let i = 0
@@ -191,7 +191,7 @@ export const wordMatches = (word: string, term: string): boolean =>
   (term.length >= FUZZY_MIN && word.startsWith(term.charAt(0)) && oneEdit(word, term))
 
 /** The shortest term word whose endings match (#1066): "lb" and "ate" stay exact. */
-export const INFLECT_MIN = 4
+const INFLECT_MIN = 4
 /**
  * The common English endings a term word may carry (#1066). Not "er" or "ers": they make other
  * words of a portal's keywords ("lighter", "dealer", "strainer").
@@ -204,13 +204,13 @@ const VOWEL_ENDINGS = ['ed', 'ing'] as const
  * its portal on everyday words ("living", "saving", "rated"), and a message naming only that
  * portal never reaches the router.
  */
-export const DROP_E_MIN = 5
+const DROP_E_MIN = 5
 
 /**
  * The word is the term with a common ending (#1066): "weighed", "weighing", "craved",
  * "journaling". Deterministic, no AI.
  */
-export function inflected(word: string, term: string): boolean {
+function inflected(word: string, term: string): boolean {
   if (term.length < INFLECT_MIN) return false
   const rest = (stem: string, endings: readonly string[]) =>
     word.startsWith(stem) && endings.includes(word.slice(stem.length))
@@ -223,7 +223,7 @@ export function inflected(word: string, term: string): boolean {
 }
 
 /** The message's words contain the term's words, in order and next to each other. */
-export function hasTerm(message: readonly string[], term: readonly string[]): boolean {
+function hasTerm(message: readonly string[], term: readonly string[]): boolean {
   if (term.length === 0) return false
   for (let i = 0; i + term.length <= message.length; i++) {
     if (term.every((t, k) => wordMatches(message[i + k] ?? '', t))) return true
@@ -258,9 +258,9 @@ const ownerTermsOf = (owned: readonly string[]): string[][] =>
   owned.map(words).filter((t) => t.length > 1 || (t.length === 1 && !COMMON_WORDS.has(t[0] ?? '')))
 
 /** How many of a quote's first words must run on in a kept message for it to be that message. */
-export const QUOTE_WORDS = 8
+const QUOTE_WORDS = 8
 /** A quote shorter than this ("ok", "done") could be any message: it matches none. */
-export const QUOTE_MIN_WORDS = 3
+const QUOTE_MIN_WORDS = 3
 
 /**
  * Whether a reply's quote is this kept message (an answer, or a note of what was sent): the
@@ -425,7 +425,7 @@ export function leftForFollowUp(picked: Selection, called: readonly string[]): s
 }
 
 /** What the router is told: the portals, one line each, and how to answer. */
-export const routerSystem = (portals: readonly PortalInfo[]): string =>
+const routerSystem = (portals: readonly PortalInfo[]): string =>
   `You sort messages to an assistant by the areas of the owner's life ("portals") they need tools from. The portals:
 ${portals.map((p) => `- ${p.id}: ${p.name}, ${p.about}`).join('\n')}
 

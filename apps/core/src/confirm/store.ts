@@ -10,7 +10,7 @@ export type ConfirmRow = typeof confirms.$inferSelect
 /** A press counts this long after the question was sent. */
 export const CONFIRM_TTL_MS = 30 * 60_000
 /** Rows are kept this long after they were made, answered or not, and never before they expire. */
-export const CONFIRM_KEEP_MS = 7 * 24 * 60 * 60_000
+const CONFIRM_KEEP_MS = 7 * 24 * 60 * 60_000
 
 export class ConfirmStore {
   readonly #db: Db

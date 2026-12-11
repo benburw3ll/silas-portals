@@ -23,7 +23,7 @@ export const LIMITS = {
 } as const
 
 /** The owner of tables that carry no portal's prefix: core's own. */
-export const CORE_OWNER = 'core'
+const CORE_OWNER = 'core'
 
 export interface TableStats {
   name: string
@@ -73,7 +73,7 @@ export interface DbStatsOptions {
   quickCheck?: ((sqlite: DatabaseSync) => string[]) | undefined
 }
 
-export const runQuickCheck = (sqlite: DatabaseSync): string[] =>
+const runQuickCheck = (sqlite: DatabaseSync): string[] =>
   (sqlite.prepare('PRAGMA quick_check(10)').all() as { quick_check: string }[]).map(
     (r) => r.quick_check,
   )
@@ -212,11 +212,11 @@ export const mb = (bytes: number): string => `${(bytes / 1e6).toFixed(1)} MB`
 const counted = (n: number, word: string): string =>
   `${n.toLocaleString('en')} ${word}${n === 1 ? '' : 's'}`
 
-export const quickCheckOk = (answer: readonly string[]): boolean =>
+const quickCheckOk = (answer: readonly string[]): boolean =>
   answer.length === 1 && answer[0] === 'ok'
 
 /** Plain tables past the row limit with no index besides their key. */
-export const unindexedTables = (stats: DbStats): TableStats[] =>
+const unindexedTables = (stats: DbStats): TableStats[] =>
   stats.tables.filter(
     (t) => t.kind === 'table' && t.indexed === false && (t.rows ?? 0) > LIMITS.unindexedRows,
   )

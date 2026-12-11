@@ -113,7 +113,7 @@ export interface ListReads {
 }
 
 export const LIST_UNREAD = 'it could not be read now'
-export const LIST_CUT = 'cut to fit'
+const LIST_CUT = 'cut to fit'
 /** Why a list the owner's consent keeps back is left out: where it may not go, never its class. */
 export const listKept = (to: string): string =>
   to === 'ai'

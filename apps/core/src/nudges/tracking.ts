@@ -27,7 +27,7 @@ export const hourOf = (at: Date, timeZone: string): number =>
   )
 
 /** Rows are kept this many days, then pruned by `core.auditTrim`. */
-export const OUTCOME_KEEP_DAYS = 400
+const OUTCOME_KEEP_DAYS = 400
 
 /** What a run's end recorded: its outcome, or why it was held. */
 type Recorded = Pick<typeof nudgeOutcomes.$inferSelect, 'outcome' | 'held' | 'steps' | 'snoozes'>

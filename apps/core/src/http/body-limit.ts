@@ -120,7 +120,7 @@ function typeBound(s: JsonSchema, type: unknown): number {
  * nothing. A key the schema doesn't name isn't counted: no caller sends one, and the action's
  * zod check drops it.
  */
-export function jsonBytesBound(schema: unknown): number {
+function jsonBytesBound(schema: unknown): number {
   if (schema === false) return 0
   if (!isSchema(schema)) return Infinity
   const bounds: number[] = []
