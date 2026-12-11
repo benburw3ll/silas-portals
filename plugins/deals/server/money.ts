@@ -173,12 +173,16 @@ export const parseSize = (text: string | null): Size | null => {
   return Number.isFinite(amount) && amount > 0 ? { amount, unit } : null
 }
 
-/** A size's words in a product's title: "6 x", "pack of 2", and a number with its unit. */
+/**
+ * A size's words in a product's title: "6 x", "pack of 2", and a number with its unit, with a
+ * trailing "x 24" ("500 ml x 24"). The trailing count rides on a measure only, so a model number
+ * ("Model X 12") is no size.
+ */
 const TITLE_SIZE = new RegExp(
   [
     '\\b\\d+(?:[.,]\\d+)?\\s*[x×]\\s*(?=\\d)',
     '\\b(?:pack|case|set|box)\\s+of\\s+\\d+\\b',
-    `\\b\\d+(?:[.,]\\d+)?\\s*-?\\s*(?:fl\\.?\\s*oz|fluid\\s+ounces?|ounces?|pounds?|kilo(?:gram)?s?|grams?|millilit(?:er|re)s?|lit(?:er|re)s?|gallons?|quarts?|pints?|${UNIT_WORDS})\\b`,
+    `\\b\\d+(?:[.,]\\d+)?\\s*-?\\s*(?:fl\\.?\\s*oz|fluid\\s+ounces?|ounces?|pounds?|kilo(?:gram)?s?|grams?|millilit(?:er|re)s?|lit(?:er|re)s?|gallons?|quarts?|pints?|${UNIT_WORDS})\\b(?:\\s*[x×]\\s*\\d+\\b)?`,
   ].join('|'),
   'gi',
 )

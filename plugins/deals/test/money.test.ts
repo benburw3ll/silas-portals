@@ -9,6 +9,7 @@ import {
   parseSize,
   rankOffers,
   savings,
+  sizeOf,
   toMinor,
   unitPrice,
   yearlyOf,
@@ -70,6 +71,16 @@ describe('parseSize', () => {
   it('answers null for what it cannot read', () => {
     expect(parseSize(null)).toBeNull()
     expect(parseSize('family size')).toBeNull()
+  })
+})
+
+describe('sizeOf', () => {
+  it('keeps a trailing "x 24" with its measure, and reads no model number as a size', () => {
+    expect(sizeOf('Example Sparkling Water 500 ml x 24')).toBe('500 ml x 24')
+    expect(sizeOf('Example Sparkling Water 0.5 L × 24')).toBe('0.5 L × 24')
+    expect(parseSize(sizeOf('Example Sparkling Water 500 ml x 24'))?.amount).toBe(12000)
+    expect(sizeOf('Example Kibble, 5 lb Bag')).toBe('5 lb')
+    expect(sizeOf('Example Case for Model X 12')).toBeNull()
   })
 })
 
