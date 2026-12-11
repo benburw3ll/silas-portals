@@ -2,12 +2,14 @@
 // coverage check counts is on, the six everyday portals have their rows, Red Light's rule is on
 // its goal's master, each past day's daily lines were built with those portals on, and the
 // shared timeline holds what the pattern scenarios ask about (#107).
+import { existsSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import { CapsStore } from '../../apps/core/src/ai/caps.ts'
 import { AI_KEY_SECRETS } from '../../apps/core/src/ai/client.ts'
+import { DEFAULT_HOME_DIR } from '../../apps/core/src/config.ts'
 import { openDatabase } from '../../apps/core/src/db/client.ts'
 import { createLogger } from '../../apps/core/src/log.ts'
 import { MasterStore } from '../../apps/core/src/masters/masters.ts'
@@ -143,6 +145,21 @@ describe('the eval home', () => {
     expect(await devKey()).toBe('synthetic-zorbulon-key')
     await dropDevKey(config.home)
     expect(await devKey()).toBeNull()
+  })
+
+  it('refuses a home in the real data home before it makes any folder', async () => {
+    const local = await mkdtemp(join(tmpdir(), 'silas-evals-local-'))
+    dirs.push(local)
+    vi.stubEnv('LOCALAPPDATA', local)
+    try {
+      const real = join(local, DEFAULT_HOME_DIR)
+      await expect(
+        makeEvalHome(join(real, 'evals', 'home-opus-1'), { capUsd: 1, devKey: null }),
+      ).rejects.toThrow(/real data home/)
+      expect(existsSync(real)).toBe(false)
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it('caps a pass at what the run has left, the daily caps within their limit', () => {

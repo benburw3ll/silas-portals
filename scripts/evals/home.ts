@@ -126,6 +126,8 @@ export async function makeEvalHome(
 ): Promise<EvalHome> {
   if (existsSync(home)) throw new EvalHomeError(`${home} already exists: an eval home is new.`)
   if (!(opts.capUsd > 0)) throw new EvalHomeError('No budget left for another pass.')
+  // Before the folder is made: not even an empty one lands in the real data home.
+  assertDevHome(home, process.env.LOCALAPPDATA ?? null)
   await mkdir(home, { recursive: true })
   const env = { ...process.env, SILAS_HOME: home, SILAS_LOG_LEVEL: 'info' }
   const { config } = devChatEnv(env, join(home, 'unused'), { realAi: opts.devKey !== null })

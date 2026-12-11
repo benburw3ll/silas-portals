@@ -23,6 +23,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { AI_EFFORTS, type AiEffort, type AiModel } from '../../packages/sdk/src/index.ts'
+import { assertDevHome } from '../../apps/core/src/ops/dev-door.ts'
 import { dropDevKey, makeEvalHome, readDevKey } from './home.ts'
 import { nextPassCap, runPass, toolCheck, type ScenarioResult } from './pass.ts'
 import { renderReport, type RunInfo } from './report.ts'
@@ -111,6 +112,12 @@ const scenarios = pick(only)
 
 const started = new Date().toISOString()
 const out = resolve(values.out ?? join(repo, '.evals', started.replace(/[:.]/g, '-')))
+// Before the folder is made: not even an empty one lands in the real data home.
+try {
+  assertDevHome(out, process.env.LOCALAPPDATA ?? null)
+} catch {
+  fail(`--out ${out} is the real data home or inside it: give a folder outside it.`)
+}
 mkdirSync(out, { recursive: true })
 const devKey = values.fake ? null : await readDevKey(resolve(values['key-home']))
 
