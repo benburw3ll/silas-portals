@@ -24,7 +24,7 @@ Only the first row is tested: `apps/core/test/brain-proof.test.ts` asks it on a 
 
 ## Where it falls short
 
-- **Daily lines that say little.** Weight's says only whether you weighed in, and WHOOP's only when its data was last refreshed. The numbers come from their tools, so Silas has to call them.
-- **No history for some portals.** The lights keep only now, so a past day has no line for them.
+- **Daily lines that say little.** Weight's says only whether you weighed in. The numbers come from its tools, so Silas has to call them.
+- **No history for some portals.** WHOOP's line reads only its latest snapshot (its past days are in its tools and the timeline), and the lights keep only now, so a past day has no line for them.
 - **The last 7 days only, in the message.** Anything older comes from a portal's own tool, if it has one that reads a range.
 - **A few statistics, on request.** The daily lines are read by eye; for a pattern Silas has the stats tools (trend, compare, correlate: #107), which say when there is too little data. Remembering what it learned is O6.
