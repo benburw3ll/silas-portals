@@ -291,7 +291,11 @@ export function RuleChips(props: {
 }
 
 /** The open chip's detail, a room's timer, or the builder, for the row RuleChips names. */
-export function RulePanels(props: { target: RuleTarget; room?: Room; light?: Light }) {
+export function RulePanels(props: {
+  target: RuleTarget
+  room?: Room | undefined
+  light?: Light | undefined
+}) {
   const { rules, open, setOpen, building, setBuilding, reload } = useRules()
   const { target, room, light } = props
   const where = `${target.kind}:${target.id}`
