@@ -69,7 +69,7 @@ Tasks added through an action are recorded with the source `widget`; the bot's a
 
 No job carries tasks over: carry-over is a view of each task's `day` (ADR-0055), so it cannot miss a night when the hub is off and never sends anything.
 
-`todo.tick`, every 30 seconds (quiet, no catch-up). A running block past its end gets its time-up (the alert and the light cue); ten minutes past it, one check-in; past twice its plan (an hour over at most) it ends by itself as `ranLong`. Each step is marked on the block's row first, so nothing sends twice, and a timer survives a restart: it lives in `todo_sessions`, not in memory.
+`todo.tick`, every 30 seconds (quiet, no catch-up). A running block past its end gets its time-up (the alert and the light cue); ten minutes past it, one check-in; past twice its plan (an hour over at most) it ends by itself as `ranLong`, at that limit (a tick late after core was down never counts the outage as worked). Each step is marked on the block's row first, so nothing sends twice, and a timer survives a restart: it lives in `todo_sessions`, not in memory. A time-up or check-in message that didn't go (Telegram refused it, or the raise failed) goes on the next tick; the event and the cue still go once.
 
 ## Alerts
 

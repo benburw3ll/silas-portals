@@ -366,6 +366,35 @@ describe('To-do on the server', () => {
     expect(b.today).toMatchObject({ done: 1, focusMinutes: 17 })
   })
 
+  it("sends a time's-up that failed on the next tick, and the event and the cue only once", async () => {
+    const first = at(0)
+    await action(add).run({ title: 'sort the mail', minutes: 15 }, first.ctx)
+    const block = Session.parse(await action(start).run({}, first.ctx))
+    // The first raise throws: the job still ends, with the event and the cue.
+    const down = at(15.5)
+    const raise = vi.fn(() => Promise.reject(new Error('down')))
+    await tick?.run({ ...down.job, alerts: { ...down.job.alerts, raise } })
+    expect(raise).toHaveBeenCalledTimes(1)
+    expect(down.emitted.map((e) => e.topic)).toContain('todo.timeUp')
+    expect(down.nudgesStarted).toMatchObject([{ nudge: 'todo.timeUpCue', key: block.id }])
+    // Telegram refuses the next: it is tried again after that.
+    const refused = at(16)
+    const refuse = vi.fn(() => Promise.resolve('failed' as const))
+    await tick?.run({ ...refused.job, alerts: { ...refused.job.alerts, raise: refuse } })
+    expect(refuse).toHaveBeenCalledTimes(1)
+    const back = at(16.5)
+    await tick?.run(back.job)
+    expect(back.raised.map((r) => [r.alert, r.key, r.status])).toEqual([
+      ['todo.timeUp', block.id, 'sent'],
+    ])
+    expect(back.emitted.map((e) => e.topic)).not.toContain('todo.timeUp')
+    expect(back.nudgesStarted).toEqual([])
+    // Sent: nothing more.
+    const again = at(17)
+    await tick?.run(again.job)
+    expect(again.raised).toEqual([])
+  })
+
   it('offers what is next after Stop here, as a second alert', async () => {
     const { ctx } = at(0)
     await action(add).run({ title: 'sort the mail', area: 'Home' }, ctx)
