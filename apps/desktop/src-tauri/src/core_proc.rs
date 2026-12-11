@@ -132,7 +132,8 @@ fn supervise(app: &AppHandle) {
         // This start answers any restart asked for before it (also one asked while core was
         // held): only a restart asked while this core runs skips the next backoff.
         proc.restarting.store(false, Ordering::SeqCst);
-        if config.core.is_file() {
+        let missing = !config.core.is_file();
+        if !missing {
             said_missing = false;
             tray::set_status(app, "Core: starting");
         } else {
@@ -148,8 +149,8 @@ fn supervise(app: &AppHandle) {
             }
         }
         let started = Instant::now();
-        match spawn(&config, &token) {
-            Ok(mut child) => {
+        match (!missing).then(|| spawn(&config, &token)) {
+            Some(Ok(mut child)) => {
                 let pid = child.id();
                 if let Some(job) = &job
                     && let Err(e) = job.assign(&child)
@@ -187,12 +188,18 @@ fn supervise(app: &AppHandle) {
                     Err(e) => warn!("core {pid} is gone, exit status unknown: {e}"),
                 }
             }
-            Err(e) => error!("could not start core with {}: {e}", config.node.display()),
+            Some(Err(e)) => error!("could not start core with {}: {e}", config.node.display()),
+            // Nothing to start: Node would only fail to find it, and log that, at every retry.
+            // The backoff below looks again until the install puts core\ back; the tray keeps
+            // saying what to do.
+            None => {}
         }
         if proc.stopping.load(Ordering::SeqCst) {
             break;
         }
-        tray::set_status(app, "Core: restarting");
+        if !missing {
+            tray::set_status(app, "Core: restarting");
+        }
         if proc.restarting.swap(false, Ordering::SeqCst) {
             failures = 0;
             info!("restarting core, as asked");
@@ -203,7 +210,9 @@ fn supervise(app: &AppHandle) {
         }
         let wait = BACKOFF[failures.min(BACKOFF.len() - 1)];
         failures += 1;
-        info!("restarting core in {} ms", wait.as_millis());
+        if !missing {
+            info!("restarting core in {} ms", wait.as_millis());
+        }
         // A restart asked for meanwhile cuts the wait short.
         let until = Instant::now() + wait;
         while Instant::now() < until && !proc.restarting.load(Ordering::SeqCst) {
