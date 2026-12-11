@@ -12,6 +12,7 @@ import {
   hintedPortals,
   namedPortals,
   planPortals,
+  PortalTermsCache,
   ROUTER_MAX_TOKENS,
   touchedPortals,
   wordMatches,
@@ -35,7 +36,7 @@ let rooms = ['Den']
 const portal = (
   id: string,
   name: string,
-  extra: { keywords?: string[]; terms?: () => readonly string[] } = {},
+  extra: { keywords?: string[]; terms?: () => readonly string[] | Promise<readonly string[]> } = {},
 ) =>
   definePlugin({
     manifest: defineManifest({
@@ -351,6 +352,26 @@ describe('lean context (#140)', () => {
       'meals_status',
       'sleep_status',
     ])
+  })
+})
+
+describe('the owner’s terms on core’s first messages', () => {
+  it('gives a message that comes during a portal’s first terms load the terms it loads', async () => {
+    let asked = 0
+    const slow = portal('zorb', 'Zorb', {
+      terms: () => {
+        asked++
+        return new Promise((resolve) => setTimeout(() => resolve(['Blue room']), 50))
+      },
+    })
+    const app = await testApp({ plugins: [slow] })
+    const cache = new PortalTermsCache({ host: app.host, log: silentLogger() })
+    // Two messages at once, before the first load ends: both wait for it, and it runs once.
+    const first = cache.get()
+    const second = cache.get()
+    expect((await second).get('zorb')).toEqual(['Blue room'])
+    expect((await first).get('zorb')).toEqual(['Blue room'])
+    expect(asked).toBe(1)
   })
 })
 

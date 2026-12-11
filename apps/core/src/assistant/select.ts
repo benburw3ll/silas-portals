@@ -472,13 +472,17 @@ export function aiRouter(deps: {
 /**
  * Terms from the owner's data per portal (the plugins' `terms` hooks): asked for once, kept in
  * memory, and asked for again at the next message after the plugin emits "<id>.updated". A hook
- * that fails or takes too long keeps the terms it gave last. Never logged.
+ * that fails or takes too long keeps the terms it gave last. A message that comes while a load
+ * runs waits for it too, so none in core's first second goes without the owner's terms. Never
+ * logged.
  */
 export class PortalTermsCache {
   readonly #host: PluginHost
   readonly #log: Logger
   readonly #terms = new Map<string, readonly string[]>()
   readonly #stale = new Set<string>()
+  /** The loads running now, by portal id. */
+  readonly #loading = new Map<string, Promise<void>>()
 
   constructor(deps: { host: PluginHost; log: Logger; bus?: EventBus }) {
     this.#host = deps.host
@@ -491,11 +495,20 @@ export class PortalTermsCache {
     }
   }
 
-  /** Every portal's terms, the changed ones asked for first. */
+  /**
+   * Every portal's terms, the changed ones asked for first, after any load already running. A
+   * portal that changes while its load runs stays stale, and is asked again once that one ends.
+   */
   async get(): Promise<ReadonlyMap<string, readonly string[]>> {
-    const ids = [...this.#stale]
-    this.#stale.clear()
-    await Promise.all(ids.map((id) => this.#load(id)))
+    for (const id of [...this.#stale]) {
+      if (this.#loading.has(id)) continue
+      this.#stale.delete(id)
+      this.#loading.set(
+        id,
+        this.#load(id).finally(() => this.#loading.delete(id)),
+      )
+    }
+    await Promise.all(this.#loading.values())
     return this.#terms
   }
 
