@@ -62,13 +62,18 @@ export const pct = (n: number): string => `${String(Math.round(n))}%`
 
 /**
  * What the owner typed as "I pay", in the currency's main unit: "12.99", "$12.99" and "12,99" all
- * read as 12.99. undefined for an empty field, null for one that isn't an amount.
+ * read as 12.99. A comma before groups of three digits separates thousands ("1,299" and
+ * "1,299.99"), and so do dots before a decimal comma ("1.299,00"). undefined for an empty field,
+ * null for one that isn't an amount.
  */
 export function parsePaid(text: string): number | undefined | null {
   const t = text.trim()
   if (t === '') return undefined
   let digits = t.replace(/[^\d.,]/g, '')
-  digits = digits.includes('.') ? digits.replaceAll(',', '') : digits.replace(',', '.')
+  if (/^[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(digits)) digits = digits.replaceAll(',', '')
+  else if (/^[1-9]\d{0,2}(\.\d{3})+,\d+$/.test(digits))
+    digits = digits.replaceAll('.', '').replace(',', '.')
+  else digits = digits.includes('.') ? digits.replaceAll(',', '') : digits.replace(',', '.')
   if (!/^\d+(\.\d+)?$/.test(digits)) return null
   const n = Number(digits)
   return n > 1_000_000 ? null : n
