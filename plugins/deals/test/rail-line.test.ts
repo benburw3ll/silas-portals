@@ -70,6 +70,15 @@ describe("Deals's rail line", () => {
     expect((await railLine(fake.ctx)).value).toBe('1 hunt on the way')
   })
 
+  it('counts only a finished hunt as the last hunt, never a failed or cancelled one', async () => {
+    const fake = fakeContext({ now: NOW, db: testDb(plugin.migrations) })
+    const db = fake.ctx.db
+    await db.insert(hunts).values(hunt('hunt-1', 'done', T))
+    await db.insert(hunts).values(hunt('hunt-2', 'cancelled', NOW.toISOString()))
+    await db.insert(hunts).values(hunt('hunt-3', 'failed', NOW.toISOString()))
+    expect((await railLine(fake.ctx)).value).toBe('Last hunt 3 days ago')
+  })
+
   it("says the day's own line when a hunt ended today", async () => {
     const fake = fakeContext({ now: NOW, db: testDb(plugin.migrations) })
     await fake.ctx.db.insert(hunts).values(hunt('hunt-1', 'done', NOW.toISOString()))
