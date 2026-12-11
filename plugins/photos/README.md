@@ -19,7 +19,7 @@ Each new item is also copied into the profile's export folders, when the owner s
 cli plugins folder photos "D:\Pictures\From phone"
 ```
 
-From then on each new item is also written there as `2026-01-02 09.05.07-3fa1.jpg` (when it came, in the owner's time zone, and four random characters; a file keeps its own extension, `.pdf`, `.zip`). `cli plugins folder photos --clear` stops it; `cli doctor` shows it. The originals stay in the portal's blobs, which the backups seal.
+From then on each new item is also written there as `2026-01-02 09.05.07-3fa1c2d9.jpg` (when it came, in the owner's time zone, and eight random characters, so an album landing in one second doesn't share a name; names kept before have four; a file keeps its own extension, `.pdf`, `.zip`). `cli plugins folder photos --clear` stops it; `cli doctor` shows it. The originals stay in the portal's blobs, which the backups seal.
 
 ## To the phone
 

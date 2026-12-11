@@ -73,9 +73,11 @@ export const extensionOf = (name: string): string => {
 }
 
 /**
- * A kept item's file name: when it came, in the owner's time zone, then four hex characters so
- * two in the same second differ ("2026-01-02 09.05.07-3fa1.jpg"). Sorts by time in a folder. A
- * file that isn't a photo or MP4 keeps its own extension (`ext`), so it opens as what it is.
+ * A kept item's file name: when it came, in the owner's time zone, then eight hex characters so
+ * two in the same second differ ("2026-01-02 09.05.07-3fa1c2d9.jpg"): with four, an album of ten
+ * landing in one second shared a name once in about 1,500 albums, and the second file replaced
+ * the first one's folder copy. Sorts by time in a folder. A file that isn't a photo or MP4 keeps
+ * its own extension (`ext`), so it opens as what it is. Names already kept stay as they are.
  */
 export function fileNameOf(at: Date, timeZone: string, mediaType: string, ext?: string): string {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -90,7 +92,7 @@ export function fileNameOf(at: Date, timeZone: string, mediaType: string, ext?: 
   }).formatToParts(at)
   const part = (type: string) => parts.find((p) => p.type === type)?.value ?? '00'
   const stamp = `${part('year')}-${part('month')}-${part('day')} ${part('hour')}.${part('minute')}.${part('second')}`
-  return `${stamp}-${randomBytes(2).toString('hex')}.${ext ?? EXTENSIONS[mediaType] ?? 'jpg'}`
+  return `${stamp}-${randomBytes(4).toString('hex')}.${ext ?? EXTENSIONS[mediaType] ?? 'jpg'}`
 }
 
 const toItem = (r: typeof items.$inferSelect): Item => ({

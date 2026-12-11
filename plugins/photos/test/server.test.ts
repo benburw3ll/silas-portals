@@ -240,8 +240,9 @@ describe('photos on the server', () => {
     expect(await action(send).run({ id }, off.ctx)).toEqual({ status: 'off' })
   })
 
-  it('names a file by when it came, in the owner’s time zone', () => {
-    expect(fileNameOf(NOW, 'UTC', 'image/png')).toMatch(/^2026-01-02 03\.04\.05-[0-9a-f]{4}\.png$/)
+  it('names a file by when it came, in the owner’s time zone, with 8 random hex characters', () => {
+    // Eight, not four: ten photos landing in one second must not share a folder file.
+    expect(fileNameOf(NOW, 'UTC', 'image/png')).toMatch(/^2026-01-02 03\.04\.05-[0-9a-f]{8}\.png$/)
     // A file keeps its own extension, unless Windows would run it on a double-click.
     expect([extensionOf('form.PDF'), extensionOf('setup.exe'), extensionOf('noext')]).toEqual([
       'pdf',
