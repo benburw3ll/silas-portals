@@ -101,14 +101,29 @@ function openTags(html: string): { name: string; tag: string }[] {
   return open
 }
 
+/** How far back from a cut a piece may end early, at a space, so no word is split. */
+const WORD_ROOM = 200
+
 /**
- * The next piece of `rest`, at most PART_CHARS with the closing tags it needs: cut clean (see
- * cleanCut), with any opening tags at its very end left for the next piece. Shorter while the
- * tags it leaves open don't fit after it.
+ * `whole`, the start of `rest`, ended after its last space when it would otherwise end inside a
+ * word that goes on in `rest`, and that space is near its end; else `whole` as it is.
+ */
+function atWordEnd(whole: string, rest: string): string {
+  if (whole.length >= rest.length || /\s$/.test(whole) || /\s/.test(rest.charAt(whole.length))) {
+    return whole
+  }
+  const space = whole.search(/\s\S*$/)
+  return space > 0 && space > whole.length - WORD_ROOM ? whole.slice(0, space + 1) : whole
+}
+
+/**
+ * The next piece of `rest`, at most PART_CHARS with the closing tags it needs: ended at a word's
+ * end when one is near, cut clean (see cleanCut), with any opening tags at its very end left for
+ * the next piece. Shorter while the tags it leaves open don't fit after it.
  */
 function nextPiece(rest: string): { piece: string; open: { name: string; tag: string }[] } {
   for (let room = PART_CHARS; room > 0;) {
-    const whole = head(rest, room)
+    const whole = atWordEnd(head(rest, room), rest)
     const clean = whole.slice(0, cleanCut(whole))
     const bare = clean.replace(TRAILING_OPENERS, '')
     const piece = bare === '' ? clean : bare

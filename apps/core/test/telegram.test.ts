@@ -786,6 +786,18 @@ describe('Telegram messages', () => {
     expect(parts.every((p) => p.length <= PART_CHARS && p.isWellFormed())).toBe(true)
   })
 
+  it('ends a part of a long paragraph at a word’s end, never inside a word', () => {
+    const para = 'The glimmer lamp in the zorb room hums softly while the velvet hamster naps. '
+      .repeat(60)
+      .trim()
+    const parts = split(md2html(para))
+    expect(parts).toHaveLength(2)
+    expect(parts.join('')).toBe(para)
+    expect(parts.every((p) => p.length <= PART_CHARS)).toBe(true)
+    expect(parts[0]).toMatch(/\s$/)
+    expect(parts[1]).toMatch(/^\S/)
+  })
+
   it('never cuts a long line inside an HTML entity or a tag', () => {
     // The cut would fall inside "&amp;", and inside "<b>".
     for (const html of [
