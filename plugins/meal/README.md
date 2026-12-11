@@ -74,12 +74,13 @@ Every table is class `health`.
 
 ## AI
 
-All three calls are Sonnet 5.5, charged to `core:meal` under the shared caps and the per-plugin cap. They set `aboutOwner: true`, so the profile's "About me" goes with them. They serve the widget and `/plan` only: Silas's tools never call AI (#138), and core refuses `ctx.ai` during an assistant tool call. Silas answers adherence questions from `meal.history` and changes the plan with `meal.change_plan`, which names foods as `/check` does but refuses a name that fits more than one, listing them.
+Four calls, charged to `core:meal` under the shared caps and the per-plugin cap: three on Sonnet 5.5 that set `aboutOwner: true` (the profile's "About me" goes with them), and the extra-food estimate on Haiku 5.5 without it. They serve the widget, `/plan` and `/extra` only: Silas's tools never call AI (#138), and core refuses `ctx.ai` during an assistant tool call. Silas answers adherence questions from `meal.history` and changes the plan with `meal.change_plan`, which names foods as `/check` does but refuses a name that fits more than one, listing them.
 
 - **The prompts are neutral.** v0.1's had personal details written into them (who the plan is for, which foods to keep), which hard rule 2 forbids in code. The owner's food rules now come from "About me". So add them there, for example which carbs you eat when a plan offers a choice.
 - **Plan edits** (effort low, at most 8,000 tokens out): Claude sees the list with its ids and folders and keeps each kept or moved food's id; a new food gets `id: null` and the folder the request puts it in, or null. Ids it invents are replaced, a folder a food names but the list leaves out is kept, and ticks for foods it removed go (v0.1's Remap-Checks).
 - **The PDF** (effort medium, at most 8,000 tokens out) goes to Claude as a PDF, which it reads whole, text and pages, at up to 10 MB; its meals become folders ("Training" too), and items outside any meal go on the list. v0.1 rendered up to 8 pages to images with Windows' PDF reader. Telegram can't send one, as in v0.1.
 - **Questions** (effort low, at most 2,000 tokens out) send what v0.1 sends: the plan in v0.1's shape (a group per folder, the loose foods under `""`), up to 120 history lines, the week's state and the question.
+- **Extra food** (`meal.estimate_extras`, Haiku 5.5, at most 4,000 tokens out): splits what was eaten off the plan into foods with calories; the same words as before get the same estimate with no AI.
 
 ## The reminder
 
