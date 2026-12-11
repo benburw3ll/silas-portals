@@ -378,6 +378,11 @@ describe('the To-do widget at the pane width', () => {
       expect(callsOf(core, 'todo.plan')).toEqual([{ id: 't2', day: TOMORROW }])
     })
     row = await more()
+    // A year being typed: Chromium's field holds "0002-03-10" after its first digit. Not sent.
+    fireEvent.change(row.getByLabelText('Move Second example to a day'), {
+      target: { value: '0002-03-10' },
+    })
+    expect(callsOf(core, 'todo.plan')).toHaveLength(1)
     fireEvent.change(row.getByLabelText('Move Second example to a day'), {
       target: { value: '2026-03-10' },
     })

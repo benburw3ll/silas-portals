@@ -45,6 +45,14 @@ export function durationWords(minutes: number): string {
 /** "1 block", "5 blocks". */
 export const blocksWord = (n: number) => (n === 1 ? '1 block' : `${String(n)} blocks`)
 
+/**
+ * A date field's value as a day to move to, or null: only a whole day from `today` on. Typing a
+ * year, Chromium's field changes with each digit ("0002-12-25", then "0020-12-25"…), and each
+ * of those would be sent and refused as gone by.
+ */
+export const pickedDay = (value: string, today: string): string | null =>
+  /^\d{4}-\d{2}-\d{2}$/.test(value) && value >= today ? value : null
+
 /** The day `days` after a "YYYY-MM-DD" day. */
 export const addDays = (day: string, days: number) =>
   new Date(Date.parse(`${day}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10)

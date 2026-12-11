@@ -48,7 +48,7 @@ import {
   secondary,
   stack,
 } from './styles.ts'
-import { addDays } from './time.ts'
+import { addDays, pickedDay } from './time.ts'
 
 /** Where a placed row goes, as todo.suggestionAdd takes it: no day is today. */
 interface Where {
@@ -382,8 +382,8 @@ function LooseLine(props: {
               min={b.day}
               disabled={busy}
               onChange={(e) => {
-                const day = e.currentTarget.value
-                if (/^\d{4}-\d{2}-\d{2}$/.test(day)) props.onPlace({ day })
+                const day = pickedDay(e.currentTarget.value, b.day)
+                if (day !== null) props.onPlace({ day })
               }}
               style={{ ...field, padding: '2px 6px', fontSize: 12, colorScheme: 'dark' }}
             />
