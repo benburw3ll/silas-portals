@@ -312,7 +312,11 @@ export function RuleBuilder(props: {
     >
       <div style={{ ...line, justifyContent: 'space-between' }}>
         <span style={{ fontWeight: 600 }}>
-          {rule === null ? `New rule for ${props.name}` : 'Change rule'}
+          {savedOff !== null
+            ? shownTitle.trim()
+            : rule === null
+              ? `New rule for ${props.name}`
+              : 'Change rule'}
         </span>
         <button
           type="button"
@@ -405,7 +409,8 @@ export function RuleBuilder(props: {
         ) : (
           <>
             {check.summary !== null && <p style={{ margin: 0 }}>{check.summary}</p>}
-            {check.verdict !== null && (
+            {/* A rule that saves off and wouldn't run: the off line below says why, once. */}
+            {check.verdict !== null && (check.on || check.fires !== false) && (
               <p style={{ ...muted, margin: '2px 0 0' }}>Dry run: {check.verdict}</p>
             )}
             {check.problems.map((p) => (
@@ -418,9 +423,12 @@ export function RuleBuilder(props: {
                 {w}
               </p>
             ))}
-            {!check.on && check.problems.length === 0 && check.reason !== null && (
-              <p style={{ ...muted, margin: '2px 0 0' }}>Saves off: {check.reason}</p>
-            )}
+            {savedOff === null &&
+              !check.on &&
+              check.problems.length === 0 &&
+              check.reason !== null && (
+                <p style={{ ...muted, margin: '2px 0 0' }}>Saves off: {check.reason}</p>
+              )}
           </>
         )}
       </div>
