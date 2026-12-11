@@ -186,7 +186,8 @@ export function readCondition(c: AutomationCondition, s: Situation): Reading {
     if (from === null || to === null) return { holds: false, value, why: 'a param has no value' }
     const a = from.h * 60 + from.m
     const b = to.h * 60 + to.m
-    return { holds: a <= b ? minutes >= a && minutes < b : minutes >= a || minutes < b, value }
+    // The same two times are the whole day, as `inTimeRange` (time.ts) reads them.
+    return { holds: a < b ? minutes >= a && minutes < b : minutes >= a || minutes < b, value }
   }
   if ('days' in c) {
     const { day } = local(s.now, s.timeZone)

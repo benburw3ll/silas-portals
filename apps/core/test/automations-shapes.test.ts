@@ -14,9 +14,11 @@ import {
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { sunIsUp, sunTimes } from '../src/automations/sun.ts'
+import { readCondition } from '../src/automations/when.ts'
 import type { BusEvent } from '../src/events/bus.ts'
 import { ALERT_ANSWERED } from '../src/events/core-events.ts'
 import { PluginRegistry } from '../src/plugins/registry.ts'
+import { inTimeRange } from '../src/time.ts'
 import { testApp } from './helpers.ts'
 
 const minutesFrom = (at: Date | null, iso: string): number =>
@@ -41,6 +43,28 @@ describe('the sun', () => {
     expect(sunIsUp(new Date('2026-03-20T12:00:00Z'), at, 'UTC')).toBe(true)
     expect(sunIsUp(new Date('2026-03-20T19:00:00Z'), at, 'UTC')).toBe(false)
     expect(sunIsUp(new Date('2026-03-20T05:00:00Z'), at, 'UTC')).toBe(false)
+  })
+})
+
+describe('a time range condition', () => {
+  const holds = (between: [string, string], iso: string): boolean =>
+    readCondition(
+      { between },
+      { now: new Date(iso), timeZone: 'UTC', location: null, values: {}, latest: () => undefined },
+    ).holds
+
+  it('reads the same two times as the whole day, as core’s other range does', () => {
+    expect(holds(['08:00', '08:00'], '2026-03-20T12:00:00Z')).toBe(true)
+    expect(holds(['08:00', '08:00'], '2026-03-20T08:00:00Z')).toBe(true)
+    expect(holds(['00:00', '00:00'], '2026-03-20T03:00:00Z')).toBe(true)
+    expect(
+      inTimeRange({ start: '08:00', end: '08:00' }, new Date('2026-03-20T12:00:00Z'), 'UTC'),
+    ).toBe(true)
+    // A range in one day, and one past midnight, read as before: the end is not in it.
+    expect(holds(['08:00', '09:00'], '2026-03-20T08:59:00Z')).toBe(true)
+    expect(holds(['08:00', '09:00'], '2026-03-20T09:00:00Z')).toBe(false)
+    expect(holds(['22:00', '06:00'], '2026-03-20T23:00:00Z')).toBe(true)
+    expect(holds(['22:00', '06:00'], '2026-03-20T06:00:00Z')).toBe(false)
   })
 })
 
