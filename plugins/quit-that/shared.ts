@@ -212,7 +212,11 @@ export function lastLine(s: StatusData, timeZone: string, now?: Date): string {
   const ago = now === undefined ? (s.minutesSinceLast ?? 0) : (minutesSince(s.lastAt, now) ?? 0)
   // Without a clock of its own, "now" is the time the status was read: the last use plus its age.
   const at = now ?? new Date(Date.parse(s.lastAt) + ago * 60_000)
-  const usual = s.usualGapMinutes === null ? '' : ` · usually ${duration(s.usualGapMinutes)} apart`
+  // Uses logged together have no gap worth a word: "usually 0 min apart" says nothing.
+  const usual =
+    s.usualGapMinutes === null || s.usualGapMinutes < 1
+      ? ''
+      : ` · usually ${duration(s.usualGapMinutes)} apart`
   return `Last: ${clockWithDay(s.lastAt, timeZone, at)} (${duration(ago)} ago)${usual}`
 }
 
