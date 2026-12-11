@@ -593,6 +593,39 @@ describe('the Ring plugin', () => {
     expect(await db.select().from(t.cameras)).toHaveLength(1)
   })
 
+  it('keeps one snapshot blob per camera when a forced and a due snapshot land together', async () => {
+    let taken = 0
+    const camera: SourceCamera = {
+      id: CAMERA_ID,
+      name: CAMERA_NAME,
+      model: null,
+      battery: null,
+      onBattery: false,
+    }
+    const source: RingSource = {
+      cameras: () => Promise.resolve([camera]),
+      history: () => Promise.resolve([]),
+      snapshot: () => Promise.resolve({ data: jpeg(taken++), takenAt: T0 }),
+      clip: () => Promise.resolve(null),
+    }
+    const plugin = ringPlugin({ source })
+    const db = testDb(plugin.migrations)
+    const blobs = new Map<string, Uint8Array>()
+    const [poll] = plugin.jobs
+    await poll?.run(fakeContext({ now: T0, db, blobs }).job)
+    const { ctx } = fakeContext({ now: new Date(T0.getTime() + 60_000), db, blobs })
+    const run = (name: string, input: unknown) =>
+      plugin.actions.find((a) => a.contract.name === name)?.run(input, ctx)
+    // The widget's Snapshot button while the dashboard takes its due one.
+    await Promise.all([
+      run('ring.takeSnapshot', { cameraId: CAMERA_ID }),
+      run('ring.dashboard', {}),
+    ])
+    expect(taken).toBe(2)
+    const [row] = await db.select().from(t.snapshots)
+    expect([...blobs.keys()]).toEqual([row?.blobId])
+  })
+
   it('asks a home that never had Ring to connect, with no alert; a sign-in lost later alerts', async () => {
     const s = setup()
     s.secrets.delete('token')

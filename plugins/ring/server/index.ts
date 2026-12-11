@@ -417,7 +417,32 @@ export function ringPlugin(opts: RingOptions = {}) {
       .onConflictDoUpdate({ target: t.snapshots.cameraId, set })
   }
 
+  /**
+   * One camera's photos are kept one at a time: each reads the row it replaces, so a forced and a
+   * due snapshot landing together would leave the first one's blob with no row, for good.
+   */
+  const keeping = new Map<string, Promise<unknown>>()
+
   async function keepPhoto(
+    ctx: PluginContext,
+    cam: SourceCamera,
+    photo: { data: Uint8Array; takenAt: Date },
+  ): Promise<SnapRow | null> {
+    const before = keeping.get(cam.id) ?? Promise.resolve()
+    const mine = before.then(() => keepPhotoNow(ctx, cam, photo))
+    const settled = mine.then(
+      () => undefined,
+      () => undefined,
+    )
+    keeping.set(cam.id, settled)
+    try {
+      return await mine
+    } finally {
+      if (keeping.get(cam.id) === settled) keeping.delete(cam.id)
+    }
+  }
+
+  async function keepPhotoNow(
     ctx: PluginContext,
     cam: SourceCamera,
     photo: { data: Uint8Array; takenAt: Date },
