@@ -15,6 +15,7 @@ import {
   type DetailKind,
 } from '../contract.ts'
 import { birthdayLabel, fullDay } from '../dates.ts'
+import { keptValue } from '../detail-values.ts'
 import { bareSet, cap, field, muted, number, plainList, quiet, select, stack } from './card-look.ts'
 
 /** Each kind's group heading on the card, in DETAIL_KINDS' order. */
@@ -204,22 +205,10 @@ export interface DetailInput {
 }
 
 /**
- * The value as it will be saved: an address keeps its lines (each trimmed, empty ones dropped);
- * anything else is one line.
- */
-export function settledValue(kind: DetailKind, value: string): string {
-  if (kind !== 'address') return value.replace(/\s+/g, ' ').trim()
-  return value
-    .split(/\r?\n/)
-    .map((l) => l.replace(/[ \t]+/g, ' ').trim())
-    .filter((l) => l !== '')
-    .join('\n')
-}
-
-/**
  * What Save sends, from the form's details and the stored ones: a stored detail that is gone
  * from the form, or whose value was emptied, is removed; one that changed, or a new one with a
- * value, is set. A new row left empty sends nothing.
+ * value, is set. A new row left empty sends nothing. Values are compared as the server keeps
+ * them (keptValue), so a stored "other" detail on several lines that nobody touched stays as it is.
  */
 export function detailChanges(
   personId: string,
@@ -232,10 +221,10 @@ export function detailChanges(
   for (const d of drafts) if (d.id !== null) kept.set(d.id, d)
   for (const s of stored) {
     const d = kept.get(s.id)
-    if (d === undefined || settledValue(d.kind, d.value) === '') remove.push(s.id)
+    if (d === undefined || keptValue(d.kind, d.value) === '') remove.push(s.id)
   }
   for (const d of drafts) {
-    const value = settledValue(d.kind, d.value)
+    const value = keptValue(d.kind, d.value)
     if (value === '') continue
     const label = d.label.replace(/\s+/g, ' ').trim() || null
     const was = d.id === null ? undefined : stored.find((s) => s.id === d.id)

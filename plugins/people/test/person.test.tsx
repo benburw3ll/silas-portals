@@ -300,6 +300,32 @@ describe("a person's card", () => {
     expect(screen.getByRole('form', { name: 'Edit Person A' })).toBeTruthy()
   })
 
+  it('leaves an untouched "other" detail on its lines when Save sends another change', async () => {
+    let stored = person()
+    const details = [detailOf('d1', 'other', null, 'Line one\nLine two')]
+    const core = new MockCore()
+      .handle(get, () => ({ ...stored, details, notes: [], noteCount: 0 }))
+      .handle(circles, () => ({ circles: [], noCircle: 1 }))
+      .handle(update, ({ nickname }) => (stored = { ...stored, nickname: nickname ?? null }))
+      .handle(setDetail, () => {
+        throw new Error('no detail changed')
+      })
+    show(core)
+    await screen.findByRole('heading', { name: 'Person A' })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Nickname' }), {
+      target: { value: 'Nick A' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => {
+      expect(screen.queryByRole('form', { name: 'Edit Person A' })).toBeNull()
+    })
+    expect(callsOf(core, 'people.update')).toEqual([{ id: 'p1', nickname: 'Nick A' }])
+    expect(callsOf(core, 'people.setDetail')).toEqual([])
+  })
+
   it('asks before Delete, saying how many notes go, then deletes and closes the card', async () => {
     const onGone = vi.fn()
     const core = new MockCore()
