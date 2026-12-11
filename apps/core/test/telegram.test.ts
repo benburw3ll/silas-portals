@@ -649,10 +649,13 @@ describe('Plugin commands (ADR-0014)', () => {
     expect((await say('/broken long'))?.text).toBe(
       '⚠️ /broken ran, but its reply could not be shown.',
     )
-    expect((await say('/broken'))?.text).toBe(FAULT_LINE)
+    // A fault may come after the command wrote: the line says so (BR-4), never the fault line.
+    expect((await say('/broken'))?.text).toBe(
+      '⚠️ /broken failed, and may have saved part of it. Check before sending it again.',
+    )
   })
 
-  it('never offers Try again for a command that ran but whose reply could not be shown', async () => {
+  it('never offers Try again for a command that ran: its reply could not be shown, or it failed', async () => {
     let runs = 0
     const counted = definePlugin({
       manifest: manifest('counted'),
@@ -660,8 +663,10 @@ describe('Plugin commands (ADR-0014)', () => {
         defineCommand({
           command: 'counted',
           description: 'x',
-          run: () => {
+          run: (arg) => {
             runs++
+            // A fault after the write: a later read that fails, a bug after the insert.
+            if (arg === 'fail') throw new TypeError('synthetic fault after the write')
             // A button built from data that came out too long.
             return { text: 'Saved.', buttons: [[{ text: 'Undo', command: `/${'x'.repeat(100)}` }]] }
           },
@@ -682,6 +687,13 @@ describe('Plugin commands (ADR-0014)', () => {
     expect(runs).toBe(1)
     // No button under it: a press would run the command, and its write, a second time.
     expect(client.sent.at(-1)?.text).toBe('⚠️ /counted ran, but its reply could not be shown.')
+    expect(client.sent.at(-1)?.reply_markup).toBeUndefined()
+
+    await dispatch.message(CHAT, '/counted fail', new AbortController().signal)
+    expect(runs).toBe(2)
+    expect(client.sent.at(-1)?.text).toBe(
+      '⚠️ /counted failed, and may have saved part of it. Check before sending it again.',
+    )
     expect(client.sent.at(-1)?.reply_markup).toBeUndefined()
   })
 })

@@ -278,7 +278,15 @@ export class PluginCommands {
       if (timedOut(limited)) {
         throw new ActionError('timeout', `/${def.command} took too long to answer.`, 503)
       }
-      throw err
+      if (err instanceof ActionError || signal.aborted) throw err
+      // A fault, maybe after the command wrote: an expected failure that says so, so the door
+      // offers no Try again, which would run the command, and its write, a second time.
+      this.#log.error({ err, command: def.command }, 'a command failed')
+      throw new ActionError(
+        'command_failed',
+        `/${def.command} failed, and may have saved part of it. Check before sending it again.`,
+        500,
+      )
     }
     return reply
   }
