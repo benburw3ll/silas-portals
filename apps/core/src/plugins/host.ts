@@ -10,10 +10,12 @@ import {
   failing,
   DEFAULT_ACTION_TIMEOUT_MS,
   MAX_AFTER_MS,
+  MAX_NAME_LENGTH,
   MAX_NUDGE_KEY_CHARS,
   needsSetup,
   ownerOf,
   mayRunService,
+  QUALIFIED_NAME,
   SERVICE_STOP_TIMEOUT_MS,
   type ActionImpl,
   type EventContract,
@@ -213,6 +215,9 @@ const UNDER_OK = Symbol('under the owner’s OK')
 
 /** The audit row's outcome for a call that ran under its automation's OK (ADR-0082 decision 8). */
 export const RAN_UNDER_OK = 'ok:under-ok'
+
+/** The audit row's action for a refused ctx.call whose name isn't name-shaped. */
+export const NOT_A_NAME = '(not an action name)'
 
 /** Chains whose contexts get no AI (ADR-0026): Silas or an automation does the thinking. */
 const NO_AI_CHAINS: ReadonlySet<CauseKind> = new Set(['assistant', 'mcp', 'automation'])
@@ -636,6 +641,20 @@ export class PluginHost {
     const callOther = async (name: string, input: object, opts?: { output?: z.ZodType }) => {
       const target = this.registry.resolveAction(name)
       if (!this.registry.usesOf(pluginId).has(target)) {
+        // A refused call leaves its row too (ADR-0026). The name can be built at run time, so
+        // it is kept only when it is name-shaped, as anything else could be the owner's words.
+        const next = called(chain)
+        await this.#record({
+          at: this.#now().toISOString(),
+          callerKind: 'plugin',
+          callerId: pluginId,
+          action:
+            QUALIFIED_NAME.test(target) && target.length <= MAX_NAME_LENGTH ? target : NOT_A_NAME,
+          outcome: 'not_in_uses',
+          ms: 0,
+          causeId: next.origin,
+          depth: next.depth,
+        })
         throw new Error(
           `"${pluginId}" can't call "${name}": add it to the manifest's "uses" first.`,
         )

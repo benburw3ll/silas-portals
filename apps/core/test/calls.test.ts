@@ -16,7 +16,7 @@ import { startCore } from '../src/core.ts'
 import { EventBus } from '../src/events/bus.ts'
 import { freshCause } from '../src/events/cause.ts'
 import type { AuditRow, CallAudit } from '../src/plugins/audit.ts'
-import { PluginHost } from '../src/plugins/host.ts'
+import { NOT_A_NAME, PluginHost } from '../src/plugins/host.ts'
 import { PluginRegistry } from '../src/plugins/registry.ts'
 import {
   fakeAi,
@@ -210,10 +210,18 @@ describe('ctx.call (#157)', () => {
   })
 
   it("throws for a name not in uses, and passes on a target's ActionError with its code", async () => {
-    const { host } = setup()
+    const { host, rows } = setup()
     const ctx = host.context('alpha', new AbortController().signal)
     await expect(ctx.call('beta.other', {})).rejects.toThrow(/add it to the manifest's "uses"/)
     await expect(ctx.call('alpha.relay', {})).rejects.toThrow(/uses/)
+    // Each refusal leaves a row (ADR-0026), and a name built from words keeps none of them.
+    await expect(ctx.call('synthetic words, not a name', {})).rejects.toThrow(/uses/)
+    expect(rows.map((r) => [r.callerKind, r.callerId, r.action, r.outcome, r.depth])).toEqual([
+      ['plugin', 'alpha', 'beta.other', 'not_in_uses', 1],
+      ['plugin', 'alpha', 'alpha.relay', 'not_in_uses', 1],
+      ['plugin', 'alpha', NOT_A_NAME, 'not_in_uses', 1],
+    ])
+    expect(JSON.stringify(rows)).not.toContain('synthetic words')
     await expect(ctx.call('beta.refuse', {})).rejects.toMatchObject({
       code: 'no_room',
       status: 422,
