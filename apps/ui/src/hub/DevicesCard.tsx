@@ -89,7 +89,7 @@ export function DevicesCard() {
       <div className={styles.form}>
         <p className={styles.hint}>
           {screens === null
-            ? 'Other devices reach the hub over the private network once it is set up: see docs/setup/private-network.md ("cli screens set").'
+            ? 'Other devices reach the hub over the private network once it is set up with "cli screens set".'
             : `Paired devices open https://${screens.host} over the private network.`}
         </p>
         <form

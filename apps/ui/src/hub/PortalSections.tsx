@@ -194,7 +194,7 @@ function GoalInput(props: {
       <input
         type={w.kind === 'time' ? 'time' : 'number'}
         defaultValue={saved}
-        placeholder="No goal"
+        placeholder="None"
         disabled={props.disabled}
         onBlur={(e) => {
           const input = e.currentTarget

@@ -280,7 +280,7 @@ describe('the Nudges card', () => {
     // The card shows the lock action's `may` and never sets it.
     expect(screen.getByText(/is Ask now/)).toBeTruthy()
     // The lock action's `may` is set on its portal's own page (#616).
-    const page = screen.getByRole('link', { name: /’s page$/ })
+    const page = screen.getByRole('link', { name: /^the .+ page$/ })
     expect(page.getAttribute('href')).toBe('#/portals/hue')
     // The hub's link look, never the browser's blue on the dark card.
     expect(page.className.split(/\s+/)).toContain(hubStyles.link)
