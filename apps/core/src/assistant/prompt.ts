@@ -525,7 +525,7 @@ const moreNames = (names: readonly string[]): string =>
 
 /** What Claude gets for a call of a tool the fallback left out (ADR-0058): the portal must be named. */
 export const needsNaming = (portal: string): string =>
-  `${portal}'s tools that change something are not on this message, because the message doesn't name ${portal}. Nothing was changed. Don't guess and don't answer from memory: say the change needs ${portal} named, and ask the owner to say it again naming it.`
+  `${portal}'s tools that change something are not on this message, because the message doesn't name ${portal}. Nothing was changed. Don't guess and don't answer from memory: say this change needs ${portal} named in the message.`
 
 /**
  * The system prompt, from the groups and settings (#144): Silas's name and tone, the frame (a

@@ -602,7 +602,7 @@ describe('where tool search is off, the rest send read tools only (ADR-0058, the
       plugins: GADGETS,
       respond: script(
         { content: [use('gorm_status'), use('gorm_glow', { level: 5 })] },
-        { text: 'Say it again naming Gorm.' },
+        { text: 'That change needs Gorm named in the message.' },
       ),
     })
     const assistant = new Assistant({
