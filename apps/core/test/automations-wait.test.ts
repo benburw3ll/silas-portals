@@ -442,4 +442,20 @@ describe('summarize (ADR-0068)', () => {
       'When a synthetic bell rings: zorbulon glow, then after 60 min (or stop when the synthetic timer ends and level is at least the set least), zorbulon glow',
     )
   })
+
+  it('names the action that ends a hold (ADR-0088): whatever is given the key is in the line', async () => {
+    const t = await app()
+    const spec = AutomationSpec.parse({
+      trigger: { event: 'zorbulon.rang' },
+      actions: [
+        { call: 'zorbulon.glow', input: { lamp: 'on', key: 'k1' } },
+        { wait: { minutes: 60, until: { event: 'zorbulon.timerEnded' }, onEvent: 'continue' } },
+        // Any action given the same key and nothing else reads as the hold's end.
+        { call: 'zorbulon.ping', input: { key: 'k1' } },
+      ],
+    })
+    expect(summarize(spec, t.engine.targets)).toBe(
+      'When a synthetic bell rings: zorbulon glow until the synthetic timer ends, at most 1 hour, then zorbulon ping',
+    )
+  })
 })
