@@ -3,7 +3,7 @@ import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
 import { ringPlugin } from '../server/index.ts'
-import { events } from '../server/schema.ts'
+import { events, state } from '../server/schema.ts'
 
 const DAY = '2026-03-05'
 
@@ -20,9 +20,19 @@ function setup() {
 }
 
 describe('the ring master', () => {
-  it('counts the day’s camera events', async () => {
+  it('counts the day’s camera events, and says no events only for a day Ring was read', async () => {
     const { ctx, line } = setup()
+    // Never read (no sign-in): no zero it never measured.
+    expect(await line()).toBeNull()
+    // Last read the day before, down since.
+    await ctx.db
+      .insert(state)
+      .values({ id: 1, connection: 'down', readAt: '2026-03-04T23:00:00.000Z' })
+    expect(await line()).toBeNull()
+    await ctx.db.update(state).set({ connection: 'ok', readAt: '2026-03-05T13:59:00.000Z' })
     expect(await line()).toBe('No camera events.')
+    // An event kept for the day counts, even when Ring went down after.
+    await ctx.db.update(state).set({ connection: 'down', readAt: '2026-03-04T23:00:00.000Z' })
     await ctx.db.insert(events).values([
       { id: 'e1', cameraId: 'c1', kind: 'motion', at: '2026-03-05T10:00:00.000Z', source: 'core' },
       { id: 'e2', cameraId: 'c1', kind: 'motion', at: '2026-03-04T10:00:00.000Z', source: 'core' },

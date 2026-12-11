@@ -7,7 +7,7 @@ import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
 import { manifest } from '../manifest.ts'
 import { ringPlugin } from '../server/index.ts'
-import { events } from '../server/schema.ts'
+import { events, state } from '../server/schema.ts'
 
 const plugin = ringPlugin()
 const home = () =>
@@ -54,7 +54,11 @@ describe("Ring's rail line", () => {
         event('e1', 'ding', '2026-03-01T10:00:00.000Z'),
         event('e2', 'motion', '2026-03-04T18:00:00.000Z', 'human'),
       ])
-    // A quiet day: the daily summary's line says so, and the rail says when the last one was.
+    // A quiet day Ring was read: the daily summary's line says so, and the rail says when the
+    // last one was.
+    await ctx.db
+      .insert(state)
+      .values({ id: 1, connection: 'ok', readAt: '2026-03-05T13:59:00.000Z' })
     expect(await plugin.knows?.dailyLine('2026-03-05', ctx)).toBe('No camera events.')
     expect(await railLine(ctx)).toEqual({
       value: 'Last person seen yesterday',
