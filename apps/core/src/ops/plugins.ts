@@ -6,7 +6,8 @@ import type { PluginDef } from '@silas/sdk'
 import { randomUUID } from 'node:crypto'
 import { rm, stat, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, resolve } from 'node:path'
-import { isInside } from './inside.ts'
+import { realHomes } from './dev-door.ts'
+import { leadsIntoHome } from './inside.ts'
 import type { Config } from '../config.ts'
 import { resolvePaths } from '../paths.ts'
 import { readPortalFolders, writePortalFolder } from '../plugins/folders.ts'
@@ -66,7 +67,8 @@ export function formatPlugin(p: PortalState): string[] {
 /**
  * `cli plugins folder <id> [<folder> | --clear]` (ADR-0041): shows a portal's own folder, or sets
  * or clears it. Only the owner runs this. The folder must exist, be writable and lie outside the
- * data home; it is never created here. A running core uses it from the portal's next write.
+ * data home, with links and junctions followed; it is never created here. A running core uses it
+ * from the portal's next write.
  */
 export function pluginFolder(
   config: Config,
@@ -85,7 +87,7 @@ export function pluginFolder(
     }
     if (!isAbsolute(arg)) throw new CliError(`Give the folder's full path, like D:\\Pictures.`)
     const folder = resolve(arg)
-    if (isInside(folder, config.home) || isInside(config.home, folder)) {
+    if (leadsIntoHome(folder, config.home, realHomes(config.localAppData))) {
       throw new CliError('Pick a folder outside the data home, and not one that holds it.')
     }
     const s = await stat(folder).catch(() => null)

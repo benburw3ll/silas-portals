@@ -15,8 +15,9 @@ import { resolvePaths } from '../paths.ts'
 import { PLUGINS } from '../plugins/plugins.gen.ts'
 import { Scrubber } from '../secrets/scrubber.ts'
 import { CliError, withDatabase } from './database.ts'
-import { canonical, realHomes } from './dev-door.ts'
-import { landsIn, NETWORK, writeOver } from './findings.ts'
+import { realHomes } from './dev-door.ts'
+import { NETWORK, writeOver } from './findings.ts'
+import { canonical, landsIn } from './inside.ts'
 
 const silent = pino({ level: 'silent' })
 
