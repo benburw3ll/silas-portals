@@ -486,4 +486,32 @@ describe('the Quit That widget', () => {
       ])
     })
   })
+
+  it('takes a plan in a small unit, above 100, and saves a habit that has one (#1358)', async () => {
+    const habit = { ...HABIT, plan: { startLimit: 400, goal: 200, stepBy: 50, stepEveryDays: 7 } }
+    const mock = new MockCore()
+      .handle(dashboard, () => board(habit))
+      .handle(updateHabit, () => habit)
+    show(mock)
+    await openRow('Habit A')
+    await userEvent.click(await screen.findByRole('button', { name: 'Settings for Habit A' }))
+    expect(screen.getByLabelText<HTMLInputElement>('Starting daily limit').value).toBe('400')
+    await userEvent.clear(screen.getByLabelText('Daily goal'))
+    await userEvent.type(screen.getByLabelText('Daily goal'), '250')
+    expect(screen.getByLabelText<HTMLInputElement>('Daily goal').value).toBe('250')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await vi.waitFor(() => {
+      expect(mock.calls.filter((c) => c.action === 'quit-that.updateHabit')).toEqual([
+        {
+          action: 'quit-that.updateHabit',
+          input: {
+            habit: HABIT.id,
+            name: 'Habit A',
+            aliases: ['ha'],
+            plan: { mode: 'step-down', startLimit: 400, goal: 250, stepBy: 50, stepEveryDays: 7 },
+          },
+        },
+      ])
+    })
+  })
 })

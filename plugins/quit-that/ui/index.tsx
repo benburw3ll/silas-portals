@@ -49,6 +49,8 @@ import {
   MAX_ALIASES,
   MAX_BENEFITS,
   MAX_HALF_LIFE,
+  MAX_LIMIT,
+  MAX_STEP,
   MIN_HALF_LIFE,
   setBenefits,
   undo,
@@ -1168,11 +1170,11 @@ function StepDownFields({
             aria-label="Starting daily limit"
             type="number"
             min={0}
-            max={100}
+            max={MAX_LIMIT}
             style={number}
             value={plan.startLimit ?? 0}
             onChange={(e) => {
-              onChange({ ...plan, startLimit: num(e.currentTarget.value, 0, 100) })
+              onChange({ ...plan, startLimit: num(e.currentTarget.value, 0, MAX_LIMIT) })
             }}
           />
           a day
@@ -1185,11 +1187,11 @@ function StepDownFields({
             aria-label="Step size"
             type="number"
             min={1}
-            max={20}
+            max={MAX_STEP}
             style={number}
             value={plan.stepBy}
             onChange={(e) => {
-              onChange({ ...plan, stepBy: num(e.currentTarget.value, 1, 20) })
+              onChange({ ...plan, stepBy: num(e.currentTarget.value, 1, MAX_STEP) })
             }}
           />
         </label>
@@ -1214,11 +1216,11 @@ function StepDownFields({
             aria-label="Daily goal"
             type="number"
             min={0}
-            max={100}
+            max={MAX_LIMIT}
             style={number}
             value={plan.goal}
             onChange={(e) => {
-              onChange({ ...plan, goal: num(e.currentTarget.value, 0, 100) })
+              onChange({ ...plan, goal: num(e.currentTarget.value, 0, MAX_LIMIT) })
             }}
           />
           a day
