@@ -178,6 +178,8 @@ export async function runNextHunt(deps: HuntDeps, ctx: PluginContext): Promise<s
   if (row === null || !(await startHunt(row.id, ctx))) return null
   await emitUpdated(ctx)
   const baseline = baselineOf(row)
+  // Whether its search came back: paid for, so a later break fails it rather than buy it again.
+  let searched = false
   try {
     const [{ avoid, wrong }, shopping, found, everyDays] = await Promise.all([
       avoidLists(ctx),
@@ -201,6 +203,7 @@ export async function runNextHunt(deps: HuntDeps, ctx: PluginContext): Promise<s
       },
       ctx,
     )
+    searched = true
     const seenAt = ctx.now().toISOString()
     const offers = rankOffers(row.id, baseline, outcome.offers, seenAt, uuidv7, everyDays)
     // The cart math and the one button (#1170), worked out now: what is due depends on the day.
@@ -228,7 +231,15 @@ export async function runNextHunt(deps: HuntDeps, ctx: PluginContext): Promise<s
       ctx,
     )
   } catch (err) {
-    if (isCap(err)) {
+    if (searched) {
+      ctx.log.error(
+        { huntId: row.id, name: err instanceof Error ? err.name : typeof err },
+        'a hunt broke after its search',
+      )
+      const error = 'Something went wrong while saving what it found.'
+      if (await failHunt(row.id, error, ctx, ['running'])) await failedForGood(row, error, ctx)
+      await emitUpdated(ctx)
+    } else if (isCap(err)) {
       await hold({ ...row, status: 'running' }, err.message, ctx)
     } else if (err instanceof ActionError) {
       ctx.log.warn({ huntId: row.id, code: err.code }, 'a hunt failed')

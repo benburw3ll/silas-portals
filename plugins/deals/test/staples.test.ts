@@ -249,7 +249,7 @@ describe('learning what the owner buys', () => {
   })
 })
 
-describe('the sweep', () => {
+describe('the sweep and the hunts job', () => {
   const cheaperOffer: HuntOutcome = {
     summary: 'Store B has it for less.',
     offers: [
@@ -383,5 +383,43 @@ describe('the sweep', () => {
     // The owner hears once, for each hunt they asked for, that it failed.
     const failed = fake.raised.filter((r) => r.message.text.includes('The hunt failed'))
     expect(failed.map((r) => r.key)).toEqual(['deep-1', 'deep-2', 'deep-3', 'deep-4', 'deep-5'])
+  })
+
+  it('a hunt that breaks after its search is paid for fails, and its search is not bought again', async () => {
+    const db = testDb(plugin.migrations)
+    const fake = fakeContext({ now: day(0), db })
+    const at = day(0).toISOString()
+    await db.insert(hunts).values({
+      id: 'hunt-1',
+      query: 'Example Oats',
+      depth: 'quick',
+      status: 'queued',
+      askedVia: 'silas',
+      createdAt: at,
+      updatedAt: at,
+    })
+    let ran = 0
+    const deps: HuntDeps = {
+      runHunt: () => {
+        ran++
+        // An offer with no price stands in for anything that breaks once the search is paid for.
+        const [offer] = cheaperOffer.offers
+        return Promise.resolve({
+          ...cheaperOffer,
+          offers: [{ ...offer, price: undefined }],
+        }) as Promise<HuntOutcome>
+      },
+      fitsHunt: () => Promise.resolve({ ok: true }),
+    }
+    await runNextHunt(deps, fake.ctx)
+    await runNextHunt(deps, fake.ctx)
+    expect(ran).toBe(1)
+    expect((await db.select().from(hunts))[0]).toMatchObject({
+      status: 'failed',
+      error: 'Something went wrong while saving what it found.',
+    })
+    expect(fake.raised.map((r) => r.message.text)).toEqual([
+      expect.stringContaining('The hunt failed'),
+    ])
   })
 })
