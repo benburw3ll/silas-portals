@@ -66,7 +66,7 @@ The helper that talks to Apple is a Python program that ships with the app (`hel
 Every table is class `activity` (ADR-0036), with UUIDv7 ids and ISO times (ADR-0020):
 
 - `presence_sightings`: raw, when each kept device was last seen (`device_id`, `seen_at`); pruned after 24 hours.
-- `presence_changes`: derived, each arrival home and departure (`kind`, `at`, `day`); pruned after 400 days.
+- `presence_changes`: derived, each arrival home and departure (`kind`, `at`, `day`); pruned after 400 days. A home that lasts longer keeps one arrival dated at the 400-day edge, moved on by each prune, so the state holds and no arrival is made up.
 - `presence_settings`: one row: the away time, the pause, and the Apple sign-in's state (`apple_phone_reauth`, `apple_since`, `apple_ended_at`).
 
 The devices' addresses live only in the secret `presence.devices`, the Apple session only in `presence.apple-phone`. `presence.prune` runs every hour; one that fails puts the portal in `failing` until one works.

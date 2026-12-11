@@ -184,6 +184,26 @@ describe('the Presence portal', () => {
     expect(after.recent.map((r) => r.kind)).toEqual(['left', 'arrived', 'arrived'])
   })
 
+  it('keeps a home that outlasts 400 days home, with no row older and no second arrival', async () => {
+    const h = home()
+    h.probe.here = true
+    await h.run('presence.check', T0)
+    const later = minutes(401 * 24 * 60)
+    const cutoff = new Date(later.getTime() - DERIVED_KEEP_MS).toISOString()
+    await h.run('presence.check', later)
+    h.emitted.length = 0
+    await h.run('presence.prune', later)
+    await h.run('presence.check', new Date(later.getTime() + 60_000))
+    // Nothing came or went: no event, and the state on the bus is the one it already had.
+    expect(h.emitted).toEqual([])
+    expect(await h.call(status, {}, later)).toMatchObject({ home: true, since: cutoff })
+    expect((await h.call(kept, {}, later)).changes).toEqual({
+      count: 1,
+      oldest: cutoff,
+      newest: cutoff,
+    })
+  })
+
   it('counts the away time from the end of a pause or of failed looks, never across them', async () => {
     const h = home()
     h.probe.here = true

@@ -438,11 +438,32 @@ export function presencePlugin(options: PresenceOptions = {}) {
 
   const prune = async (ctx: PluginContext): Promise<void> => {
     const now = ctx.now().getTime()
+    const cutoff = iso(now - DERIVED_KEEP_MS)
     try {
+      // Home for longer than the limit: the arrival goes like any older row, and an arrival
+      // dated at the limit takes its place, so the state holds and the next check sees no new
+      // one (ADR-0036 decision 3: no row older than the limit is kept). Nothing is published.
+      const last = await currentState(ctx)
+      const carried = last.home && last.since !== null && last.since < cutoff
+      const at = iso(now)
       await ctx.db.batch([
         ctx.db.delete(sightings).where(lt(sightings.seenAt, iso(now - RAW_KEEP_MS))),
-        ctx.db.delete(changes).where(lt(changes.at, iso(now - DERIVED_KEEP_MS))),
+        ctx.db.delete(changes).where(lt(changes.at, cutoff)),
+        ...(carried
+          ? [
+              ctx.db.insert(changes).values({
+                id: randomUUIDv7(),
+                kind: 'arrived',
+                at: cutoff,
+                day: ctx.dayOf(new Date(cutoff)),
+                createdAt: at,
+                updatedAt: at,
+              }),
+            ]
+          : []),
       ])
+      // The state on the bus already says home: the moved arrival isn't put there again.
+      if (carried && published === `true|${String(last.since)}`) published = `true|${cutoff}`
       pruneFailed = false
     } catch (err) {
       // The portal is failing until a prune works (ADR-0036 decision 3); reads still ignore
