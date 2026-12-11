@@ -158,6 +158,34 @@ describe('useQuery', () => {
       vi.useRealTimers()
     }
   })
+
+  it('reads the owner once for every day-turn query: their checks poll core for nothing', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      vi.setSystemTime(new Date('2026-03-03T12:00:00.000Z'))
+      const mock = new MockCore().handle(history, () => ({ count: 3 }))
+      const fetched = vi.spyOn(mock, 'fetch')
+      const profileReads = () =>
+        fetched.mock.calls.filter(([input]) =>
+          (input instanceof Request ? input.url : input.toString()).endsWith('/v1/profile'),
+        ).length
+      const { wrapper } = setup(mock)
+      renderHook(
+        () => [
+          useQuery(history, { days: 30 }, { refreshOnDayTurn: true }),
+          useQuery(history, { days: 7 }, { refreshOnDayTurn: true }),
+        ],
+        { wrapper },
+      )
+      await waitFor(() => {
+        expect(profileReads()).toBe(1)
+      })
+      await act(() => vi.advanceTimersByTimeAsync(10 * 60_000))
+      expect(profileReads()).toBe(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 describe('useAction', () => {

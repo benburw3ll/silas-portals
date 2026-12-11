@@ -42,17 +42,21 @@ const OWNER_EVERY_MS = 5 * 60_000
  * again never reaches it, and a time zone changed in the hub would otherwise stay old there.
  */
 export function useOwner(): OwnerInfo | undefined {
-  return useOwnerQuery(true)
+  return useOwnerQuery(true, true)
 }
 
-/** useOwner's read; off (`enabled` false), it fetches nothing and gives what is cached. */
-function useOwnerQuery(enabled: boolean): OwnerInfo | undefined {
+/**
+ * useOwner's read. Off (`enabled` false), it fetches nothing and gives what is cached; without
+ * `poll` it reads on mount when stale but adds no timer of its own. TanStack runs one interval
+ * per observer, so a reader that polled would send its own read every few minutes.
+ */
+function useOwnerQuery(enabled: boolean, poll: boolean): OwnerInfo | undefined {
   const client = useCore()
   const q = useTanstackQuery({
     queryKey: ['wb-owner'],
     queryFn: ({ signal }) => client.request('GET', '/v1/profile', OwnerResponse, { signal }),
     staleTime: OWNER_EVERY_MS,
-    refetchInterval: OWNER_EVERY_MS,
+    refetchInterval: poll ? OWNER_EVERY_MS : false,
     enabled,
   })
   return q.data?.profile
@@ -148,7 +152,8 @@ export function useQuery<C extends ActionContract>(
     }
   }, [onFocus, queryClient, action])
   const dayTurn = opts.refreshOnDayTurn === true
-  const timeZone = useOwnerQuery(dayTurn)?.timeZone
+  // The owner's zone, read once: the check polls nothing (useOwner, where a body uses it, does).
+  const timeZone = useOwnerQuery(dayTurn, false)?.timeZone
   const readAt = result.dataUpdatedAt
   useEffect(() => {
     // Never the browser's own zone: until the owner's is known, nothing is checked.
