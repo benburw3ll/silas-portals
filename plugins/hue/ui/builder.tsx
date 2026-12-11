@@ -2,7 +2,7 @@
 // that light, room or zone, in three parts. When: a time and days, sunrise or sunset, this room
 // turned on or off, a Hue motion sensor or button, or another portal's event from those that are
 // on (core's automations.eventsFor), by what it says. Only if: dark out, between two times, some
-// days, someone home or nobody (Presence's check), this light on or off (hue.isOn). Do: a
+// days, this light on or off (hue.isOn). Do: a
 // routine (on or off, a brightness and colour, a theme or an animation, then off after a while
 // or on an event) or a signal (a colour, steady, pulse or flash, until cleared, for a while or
 // until an event). Under the parts, core's automations.checkOwn says the rule in one line and its
@@ -188,7 +188,6 @@ export function RuleBuilder(props: {
   }, [client])
   const others = (events ?? []).filter((e) => e.portal !== 'hue')
   const topics = new Set((events ?? []).map((e) => e.topic))
-  const presence = (events ?? []).some((e) => e.portal === 'presence')
   const words = (topic: string) => {
     const e = events?.find((x) => x.topic === topic)
     // A label reads after "When"; a description is cut to the same clause.
@@ -368,7 +367,6 @@ export function RuleBuilder(props: {
           <OnlyIfPart
             only={parts.only}
             name={props.name}
-            presence={presence}
             onChange={(only) => {
               change({ only })
             }}
@@ -701,12 +699,7 @@ function WhenPart(props: {
   )
 }
 
-function OnlyIfPart(props: {
-  only: OnlyIf
-  name: string
-  presence: boolean
-  onChange: (o: OnlyIf) => void
-}) {
+function OnlyIfPart(props: { only: OnlyIf; name: string; onChange: (o: OnlyIf) => void }) {
   const { only: o } = props
   const set = (next: Partial<OnlyIf>) => {
     props.onChange({ ...o, ...next })
@@ -782,21 +775,6 @@ function OnlyIfPart(props: {
           />
         )}
       </div>
-      {props.presence && (
-        <select
-          aria-label="Home or away"
-          value={o.home === null ? '' : o.home ? 'home' : 'away'}
-          onChange={(e) => {
-            const v = e.currentTarget.value
-            set({ home: v === '' ? null : v === 'home' })
-          }}
-          style={select}
-        >
-          <option value="">Home or not</option>
-          <option value="home">Someone is home</option>
-          <option value="away">Nobody is home</option>
-        </select>
-      )}
       <select
         aria-label={`${props.name} on or off`}
         value={o.state === null ? '' : o.state ? 'on' : 'off'}

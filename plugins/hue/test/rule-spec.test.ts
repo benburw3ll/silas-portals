@@ -43,7 +43,7 @@ const cases: [string, Parts, RuleTarget][] = [
     'an animation on weekdays until another portal says so',
     {
       when: { kind: 'time', at: '07:00', days: ['mon', 'tue', 'wed', 'thu', 'fri'] },
-      only: { ...NO_CONDITIONS, home: true, state: false },
+      only: { ...NO_CONDITIONS, state: false },
       act: {
         kind: 'routine',
         on: true,
@@ -163,31 +163,27 @@ describe('the rule builder’s parts (#1262)', () => {
     expect(partsOf(dim, room)?.act).toMatchObject({ kind: 'routine', on: true, bri: 79 })
   })
 
-  it('holds "nobody home" only while Presence knows, and reads an older rule without it', () => {
-    const parts: Parts = {
-      when: { kind: 'time', at: '23:00', days: [] },
-      only: { ...NO_CONDITIONS, home: false, state: true },
-      act: {
-        kind: 'routine',
-        on: false,
-        bri: 100,
-        colour: null,
-        theme: null,
-        effect: null,
-        then: { kind: 'none' },
-      },
+  it('reads an older rule with the retired Presence check, and Save leaves the check out', () => {
+    const isOn = {
+      check: 'hue.isOn',
+      input: { kind: 'room', id: '1' },
+      path: 'on',
+      op: 'eq',
+      value: true,
     }
-    const spec = specOf(parts, room, 'k') ?? fail()
-    expect(spec.conditions).toEqual([
-      { check: 'presence.now', path: 'home', op: 'eq', value: false },
-      { check: 'presence.now', path: 'known', op: 'eq', value: true },
-      { check: 'hue.isOn', input: { kind: 'room', id: '1' }, path: 'on', op: 'eq', value: true },
-    ])
-    expect(AutomationSpec.safeParse(spec).success).toBe(true)
-    expect(partsOf(spec, room)).toEqual(parts)
-    // Saved before the known check: Change reads it, and Save adds the check.
-    const older = { ...spec, conditions: [(spec.conditions as unknown[])[0]] }
-    expect(partsOf(older, room)?.only.home).toBe(false)
+    const older = {
+      trigger: { at: '23:00' },
+      conditions: [
+        { sun: 'down' },
+        { check: 'presence.now', path: 'home', op: 'eq', value: false },
+        { check: 'presence.now', path: 'known', op: 'eq', value: true },
+        isOn,
+      ],
+      actions: [{ call: 'hue.apply', input: { kind: 'room', id: '1', on: false } }],
+    }
+    const parts = partsOf(older, room) ?? fail()
+    expect(parts.only).toEqual({ ...NO_CONDITIONS, dark: true, state: true })
+    expect(specOf(parts, room, 'k')?.conditions).toEqual([{ sun: 'down' }, isOn])
   })
 
   it('reads a rule stored with all seven days as every day', () => {
