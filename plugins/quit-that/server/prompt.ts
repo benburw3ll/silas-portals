@@ -85,8 +85,8 @@ export async function startButtonCheckIn(
     text,
     buttons: promptButtons(checkInId, await offered(ctx, row)),
   })
-  // The inspiring line counts as shown only once the message went (#446).
-  if (status === 'sent' && line !== null) await rememberLine(ctx, row, line)
+  // The inspiring line, or that none showed, counts only once the message went (#446).
+  if (status === 'sent') await rememberLine(ctx, row, line)
   // A check-in the owner opened with a button resolves the habit's cue too (#514).
   if (status === 'sent') checkedInOn(ctx, row.id)
   ctx.log.info({ habit: row.id, status }, 'button check-in')
