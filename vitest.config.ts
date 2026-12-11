@@ -25,8 +25,10 @@ export default defineConfig({
           // A test that really hangs still fails, after 30 s.
           testTimeout: 30_000,
           hookTimeout: 60_000,
-          // The same allowance for testing-library's findBy and waitFor.
+          // The same allowance for testing-library's findBy and waitFor, vitest's vi.waitFor and
+          // vi.waitUntil (in the setup file) and expect.poll: ten times their 1 s.
           setupFiles: ['scripts/vitest-ci.setup.ts'],
+          expect: { poll: { timeout: 10_000 } },
         }
       : {}),
   },
