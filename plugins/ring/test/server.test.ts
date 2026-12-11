@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { dashboard as dashboardContract } from '../contract.ts'
 import { ringPlugin, type RingOptions } from '../server/index.ts'
 import {
+  CoreRing,
   createRingApi,
   tokenJson,
   type RingApiFactory,
@@ -16,6 +17,7 @@ import {
   type RingLogSink,
 } from '../server/ring-client.ts'
 import * as t from '../server/schema.ts'
+import { ATTEMPT_MS, SignIns, type RestClientFactory } from '../server/sign-in.ts'
 import { SourceError, type RingSource, type SourceCamera } from '../server/source.ts'
 
 const T0 = new Date('2026-03-01T12:00:00.000Z')
@@ -135,6 +137,41 @@ class FakeApi implements RingApiLike {
   disconnect(): void {
     this.disconnected = true
   }
+}
+
+// ---- a fake Ring sign-in ----
+
+const EMAIL = 'owner@example.com'
+const PASSWORD = ['synthetic', 'pass', 'word'].join('-')
+const CODE = ['48', '15', '16'].join('')
+
+/**
+ * Ring's sign-in, which asks for a 2FA code and takes only `code`. It logs what it is given, so
+ * the tests can see the plugin's log never carries it.
+ */
+function fakeSignIn(code: string, token: string) {
+  const out = { cleared: 0 }
+  const factory: RestClientFactory = (auth, log) => {
+    const client = {
+      promptFor2fa: undefined as string | undefined,
+      getCurrentAuth: () => {
+        log('info', [`signing in as ${auth.email} with ${auth.password}`])
+        client.promptFor2fa = 'Please enter the code sent to your text/email'
+        return Promise.reject(new Error('Your Ring account is configured to use 2fa.'))
+      },
+      getAuth: (given?: string) => {
+        log('error', [`code ${String(given)} for ${auth.email}`])
+        return given === code
+          ? Promise.resolve({ refresh_token: token })
+          : Promise.reject(new Error(`Verification code ${String(given)} is not valid`))
+      },
+      clearTimeouts: () => {
+        out.cleared++
+      },
+    }
+    return Promise.resolve(client)
+  }
+  return { factory, out }
 }
 
 // ---- setup ----
@@ -653,4 +690,32 @@ describe('the Ring plugin', () => {
     // with every runner on the machine busy (PR #526), and past 60 s with several runs at once
     // (PR #609).
   }, 120_000)
+})
+
+describe('the Ring sign-in', () => {
+  const signIns = (factory: RestClientFactory) => {
+    const core = new CoreRing({
+      factory: new FakeRing().factory,
+      fetch: () => Promise.reject(new Error('not used here')),
+    })
+    return new SignIns(factory, core)
+  }
+
+  it('lets a sign-in left waiting for its code go after 10 minutes, with no other call', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const ring = fakeSignIn(CODE, TOKEN_2)
+      const s = signIns(ring.factory)
+      const { ctx } = fakeContext({ now: T0 })
+      const first = await s.run(ctx, { email: EMAIL, password: PASSWORD })
+      expect(first).toMatchObject({ status: 'code_needed' })
+      expect(s.waiting).toBe(1)
+      // The client holding the email and password is let go, not kept until the next sign-in.
+      await vi.advanceTimersByTimeAsync(ATTEMPT_MS + 1_000)
+      expect(s.waiting).toBe(0)
+      expect(ring.out.cleared).toBe(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

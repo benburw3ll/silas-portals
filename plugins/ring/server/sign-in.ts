@@ -110,6 +110,14 @@ export class SignIns {
         if (prompt !== undefined && prompt !== '' && !(err instanceof RingTimeout)) {
           const attempt = randomUUID()
           this.#attempts.set(attempt, { client, expires: now + ATTEMPT_MS })
+          // The client holds the email and password: one never finished goes at 10 minutes, not
+          // at the next sign-in (which sweeps by the clock too).
+          setTimeout(() => {
+            const a = this.#attempts.get(attempt)
+            if (a === undefined) return
+            a.client.clearTimeouts()
+            this.#attempts.delete(attempt)
+          }, ATTEMPT_MS).unref()
           ctx.log.info({}, 'Ring asked for a 2FA code')
           return { status: 'code_needed', attempt, prompt }
         }
