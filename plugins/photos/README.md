@@ -47,7 +47,7 @@ From then on each new item is also written there as `2026-01-02 09.05.07-3fa1.jp
 - `photos.add` (not a tool, not automatable): `{ data, width?, height? }` → `{ id, added, total }`; `data` is base64, a JPEG, PNG, GIF or WebP of at most 20 MB. The same bytes as a kept photo answer its `id` with `added: false`.
 - `photos.send` (not a tool, not automatable): `{ id, copy? }` → `{ status }`, the alert's status (`sent`, `off`, `no-telegram`, `cooldown`, `failed`); `copy` is the widget's JPEG of a photo Telegram would not take as it is. A video or a file is refused.
 - Alert: `photos.toPhone`, raised only by `photos.send`, closed as it goes.
-- `photos.delete` (not a tool, not automatable, `risk: 'delete'`, may `ask`): up to 100 ids; removes the rows, their blobs and their copies in the folders.
+- `photos.delete` (not a tool, not automatable, `risk: 'delete'`, may `ask`): up to 100 ids; removes their blobs and their copies in the folders, then the rows of the items whose blob went. An item whose blob can't be removed (a file held open) keeps its row, and the delete fails saying how many, so trying again finishes it.
 - `/photos`: what is kept, by kind, and when the newest came.
 - Events: `photos.updated` (`total`, `at`; retained) for the widget; the named event `photos.kept` (`id`, `at`), once per new item.
 

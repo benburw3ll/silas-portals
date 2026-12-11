@@ -399,23 +399,34 @@ export default definePlugin({
     }),
     implement(remove, async ({ ids }, ctx) => {
       const rows = await ctx.db.select().from(items).where(inArray(items.id, ids))
-      if (rows.length > 0) {
-        await ctx.db.delete(items).where(
-          inArray(
-            items.id,
-            rows.map((r) => r.id),
-          ),
+      // The files first, then the rows of the items whose bytes went: an item whose blob can't be
+      // deleted (a file held open) keeps its row for the next try, and no blob or folder copy is
+      // ever left with no row, which every later backup would carry.
+      const gone: string[] = []
+      for (const r of rows) {
+        try {
+          // A blob is one row's: the same bytes are never two rows.
+          await ctx.blobs.delete(r.blobId)
+          await ctx.exports.remove(r.fileName)
+          gone.push(r.id)
+        } catch (err) {
+          const code = err instanceof Error && 'code' in err ? String(err.code) : 'unknown'
+          ctx.log.warn({ item: r.id, error: code }, 'item delete failed')
+        }
+      }
+      if (gone.length > 0) await ctx.db.delete(items).where(inArray(items.id, gone))
+      const total = await totalOf(ctx)
+      ctx.log.info({ deleted: gone.length, failed: rows.length - gone.length }, 'items deleted')
+      if (gone.length > 0) ctx.emit(updated, { total, at: ctx.now().toISOString() })
+      const failed = rows.length - gone.length
+      if (failed > 0) {
+        throw new ActionError(
+          'delete_failed',
+          `${String(failed)} of ${String(rows.length)} couldn't be deleted; try again.`,
+          503,
         )
       }
-      for (const r of rows) {
-        // A blob is one row's: the same bytes are never two rows.
-        await ctx.blobs.delete(r.blobId)
-        await ctx.exports.remove(r.fileName)
-      }
-      const total = await totalOf(ctx)
-      ctx.log.info({ deleted: rows.length }, 'items deleted')
-      if (rows.length > 0) ctx.emit(updated, { total, at: ctx.now().toISOString() })
-      return { deleted: rows.length, total }
+      return { deleted: gone.length, total }
     }),
   ],
   events: [updated, kept],

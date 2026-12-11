@@ -56,6 +56,31 @@ describe('photos on the server', () => {
     expect(fake.files.size).toBe(0)
   })
 
+  it('keeps the row of an item whose bytes could not be deleted, and deletes the rest', async () => {
+    const fake = fakeContext({ now: NOW, db: testDb(plugin.migrations) })
+    for (let i = 0; i < 3; i++) await plugin.keepPhoto?.(photoOf(), fake.ctx)
+    const rows = await fake.ctx.db.select().from(items)
+    const held = rows[0]
+    if (held === undefined) throw new Error('no rows')
+    // A file held open (an antivirus scan, say) can't be removed.
+    const ctx = {
+      ...fake.ctx,
+      blobs: {
+        ...fake.ctx.blobs,
+        delete: (blob: string) =>
+          blob === held.blobId
+            ? Promise.reject(Object.assign(new Error('busy'), { code: 'EBUSY' }))
+            : fake.ctx.blobs.delete(blob),
+      },
+    }
+    await expect(action(remove).run({ ids: rows.map((r) => r.id) }, ctx)).rejects.toMatchObject({
+      code: 'delete_failed',
+    })
+    expect((await fake.ctx.db.select().from(items)).map((r) => r.id)).toEqual([held.id])
+    expect([...fake.blobs.keys()]).toEqual([held.blobId])
+    expect([...fake.files.keys()]).toEqual([held.fileName])
+  })
+
   it('keeps one file when the same photo arrives twice at once', async () => {
     const fake = fakeContext({ now: NOW, db: testDb(plugin.migrations) })
     const photo = photoOf()
