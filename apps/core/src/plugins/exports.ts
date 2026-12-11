@@ -1,11 +1,13 @@
 // Plugins' one-way exports (ADR-0012, ADR-0013): readable copies in the owner's export folders,
 // which are none until the owner sets some: the database is the only copy by default. Under
 // "<folder>\<plugin name>\", and straight into the portal's own folder when the owner set one
-// (ADR-0041); a portal removes its copies with remove(). Each write is atomic (a .tmp beside the file, then a rename), keeps
-// the previous copy as .bak, and is skipped when the bytes haven't changed. A missing or failing
-// folder is reported and logged by its index, never its path, and doesn't stop the others. A
-// portal with a class the owner keeps from the export folders (#112) writes nothing at all.
+// (ADR-0041); a portal removes its copies with remove(). Each write is atomic (a .tmp of its own
+// beside the file, then a rename), keeps the previous copy as .bak, and is skipped when the bytes
+// haven't changed; writes of one file take turns, so the later one's bytes win. A missing or
+// failing folder is reported and logged by its index, never its path, and doesn't stop the others.
+// A portal with a class the owner keeps from the export folders (#112) writes nothing at all.
 import { exportPathSegments, OWN_FOLDER, type ExportResult, type PluginExports } from '@silas/sdk'
+import { randomUUID } from 'node:crypto'
 import { copyFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { Consent } from '../consent/consent.ts'
@@ -56,6 +58,8 @@ export class ExportService {
   readonly #portalFolder: (id: string) => Promise<string | null>
   readonly #log: Logger
   readonly #consent: Pick<Consent, 'forPortal'> | undefined
+  /** The last write of each file, so the next write of it waits for that one. */
+  readonly #queue = new Map<string, Promise<unknown>>()
 
   constructor(opts: {
     folders: () => readonly string[]
@@ -142,7 +146,26 @@ export class ExportService {
     }
   }
 
+  /** One file's write, after the write of the same file before it, so the later bytes win. */
   async #writeOne(
+    folder: number,
+    root: string,
+    file: string,
+    bytes: Uint8Array,
+    log: Logger,
+  ): Promise<ExportResult> {
+    const before = this.#queue.get(file) ?? Promise.resolve()
+    const run = before.then(() => this.#writeNow(folder, root, file, bytes, log))
+    const turn: Promise<unknown> = run
+      .catch(() => undefined)
+      .finally(() => {
+        if (this.#queue.get(file) === turn) this.#queue.delete(file)
+      })
+    this.#queue.set(file, turn)
+    return await run
+  }
+
+  async #writeNow(
     folder: number,
     root: string,
     file: string,
@@ -163,10 +186,16 @@ export class ExportService {
       })
       if (old !== null && same(old, bytes)) return { folder, status: 'unchanged' }
       await mkdir(dirname(file), { recursive: true })
-      const tmp = `${file}.tmp`
-      await writeFile(tmp, bytes)
-      if (old !== null) await copyFile(file, `${file}.bak`)
-      await replace(tmp, file)
+      const tmp = `${file}.${randomUUID()}.tmp`
+      try {
+        await writeFile(tmp, bytes)
+        if (old !== null) await copyFile(file, `${file}.bak`)
+        await replace(tmp, file)
+      } catch (err) {
+        // Its own name, so nothing else would ever replace or remove it: it goes now.
+        await rm(tmp, { force: true }).catch(() => undefined)
+        throw err
+      }
       return { folder, status: 'written' }
     } catch (err) {
       const error = codeOf(err)
