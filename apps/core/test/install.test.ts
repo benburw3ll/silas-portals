@@ -299,6 +299,23 @@ describe('install', () => {
     expect(await readFile(join(opts.install, STAGE_FILES[0] ?? ''), 'utf8')).toContain(NEW)
   })
 
+  it('has nothing to do for the same build made without git, proven by its build time', async () => {
+    await shareShell()
+    const noGit = JSON.stringify({
+      ...stamp('unknown'),
+      commit: null,
+      commitTime: null,
+      dirty: null,
+    })
+    for (const dir of [opts.stage, opts.install]) {
+      await writeFile(join(dir, 'core', BUILD_FILE), noGit)
+    }
+    const { sys, said, calls } = fakeSystem()
+    expect(await install(opts, sys)).toBe(0)
+    expect(said.at(-1)).toBe('Build unknown is already installed and healthy: nothing to do.')
+    expect(calls).toEqual([])
+  })
+
   it('backs the database up after the app has quit', async () => {
     // The app writes while it is being asked to quit: the backup must hold that write.
     const { sys } = fakeSystem({

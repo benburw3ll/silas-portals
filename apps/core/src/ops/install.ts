@@ -911,13 +911,13 @@ export async function install(opts: InstallOptions, sys: InstallSystem): Promise
     const stagedShell = await readShell(stage)
     const installedShell = await readShell(dir)
     // An install with no stamp is from before builds had one, so it differs. So does one whose
-    // shell isn't proven the same: no shell.json on either side counts as another shell. A stage
-    // of an unknown build is never proven the same either: two stamps a reset cut off both read
-    // as unknown, with no build time.
+    // shell isn't proven the same: no shell.json on either side counts as another shell. So does
+    // a stage whose stamp can't be read: two stamps a reset cut off both read as unknown with no
+    // build time. One built without git is unknown too, but its build time still proves it.
     if (
       installed !== null &&
       installed.id !== DEV_BUILD.id &&
-      staged.id !== UNKNOWN_BUILD_ID &&
+      !(staged.id === UNKNOWN_BUILD_ID && staged.builtAt === null) &&
       sameBuild(staged, installed) &&
       stagedShell !== null &&
       installedShell !== null &&
