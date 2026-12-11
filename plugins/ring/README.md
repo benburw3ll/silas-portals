@@ -60,7 +60,7 @@ Core's own `ring-client-api` client, made once per core run from `ring.token`, w
 
 ## The token and a new sign-in
 
-- **Rotation:** Ring hands out a new refresh token with every sign-in refresh. Each one is stored at once with `ctx.secrets.rotate`, from `onRefreshTokenUpdated`.
+- **Rotation:** Ring hands out a new refresh token with every sign-in refresh. Each one is stored at once with `ctx.secrets.rotate`, from `onRefreshTokenUpdated`. A client dropped for failing is still heard (the last three): a refresh it had out that answers later is stored, unless a sign-in's or a newer client's token was stored since.
 - **Refused token:** when Ring answers the refresh with an error, `ring-client-api` drops the token and throws "Refresh token is not valid". If Ring's answer was a 4xx, the connection becomes `reauth_needed` and Ring isn't called again until a different token is stored; a 5xx or 429 counts as Ring being down. The widget offers the sign-in (`ring.signIn`): the email and password go to Ring only, Ring sends a 2FA code, the second call brings it, and only the new token is kept. The half-done sign-in waits in memory for 10 minutes; email, password and code are never logged or stored.
 
 ## Snapshots and the battery

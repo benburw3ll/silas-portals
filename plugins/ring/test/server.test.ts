@@ -24,6 +24,7 @@ const CAMERA_NAME = 'Test Porch'
 // Assembled, so no token-shaped string sits in the source.
 const TOKEN_1 = ['synthetic', 'refresh', 'one'].join('-')
 const TOKEN_2 = ['synthetic', 'refresh', 'two'].join('-')
+const TOKEN_3 = ['synthetic', 'refresh', 'three'].join('-')
 
 /** A tiny JPEG-looking byte array (the blob store tells images by their first bytes). */
 const jpeg = (n: number) => new Uint8Array([0xff, 0xd8, 0xff, 0xe0, n, 1, 2, 3])
@@ -127,9 +128,12 @@ class FakeApi implements RingApiLike {
 
   disconnected = false
 
+  /**
+   * ring-client-api's disconnect() ends its own subscriptions, not its subscribers': a token
+   * refresh it had out can still hand out a new token after it.
+   */
   disconnect(): void {
     this.disconnected = true
-    this.#listeners.clear()
   }
 }
 
@@ -279,6 +283,32 @@ describe('the Ring plugin', () => {
     await s.job('ring.poll').run(s.make().job)
     expect(JSON.parse(s.secrets.get('token') ?? '{}')).toMatchObject({ refreshToken: TOKEN_2 })
     expect(s.ring.made).toEqual([TOKEN_1])
+  })
+
+  it('stores a token a dropped client still hands out, unless another was stored since', async () => {
+    const s = setup()
+    const stored = () => JSON.parse(s.secrets.get('token') ?? '{}') as { refreshToken?: string }
+    await s.job('ring.poll').run(s.make().job)
+    // The camera list fails and the client is dropped; the token refresh it had out answers later.
+    s.ring.mode = 'unavailable'
+    await s.job('ring.poll').run(s.make().job)
+    expect(s.ring.apis[0]?.disconnected).toBe(true)
+    s.ring.apis[0]?.rotate(TOKEN_2)
+    await vi.waitFor(() => {
+      expect(stored().refreshToken).toBe(TOKEN_2)
+    })
+    // The next client starts from it, not from the token Ring has rotated away.
+    s.ring.mode = 'ok'
+    await s.job('ring.poll').run(s.make().job)
+    expect(s.ring.made).toEqual([TOKEN_1, TOKEN_2])
+
+    // A token stored since (a sign-in) wins over a late one from the client it replaced.
+    s.secrets.set('token', tokenJson(TOKEN_3, T0))
+    await s.job('ring.poll').run(s.make().job)
+    s.ring.apis[1]?.rotate(['synthetic', 'refresh', 'late'].join('-'))
+    await s.job('ring.poll').run(s.make().job)
+    expect(stored().refreshToken).toBe(TOKEN_3)
+    expect(s.ring.made).toEqual([TOKEN_1, TOKEN_2, TOKEN_3])
   })
 
   it('answers the stored dashboard at once, with no read of Ring and no snapshot (#1301)', async () => {

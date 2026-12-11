@@ -8,10 +8,11 @@
 //   answered the refresh with an error) sets reauth_needed: the client is dropped and Ring isn't
 //   called again until a different token is stored (ring.signIn).
 // - ring-client-api retries a request that gets no answer forever, so every call here has its own
-//   time limit; after a timeout (or repeated failures) the client is disconnected, which stops
-//   the retries it left behind, and the next call makes a new one, after a wait that grows while
-//   Ring keeps failing (restartWaitMs, #1207) instead of a new client a minute. It's only ever imported
-//   lazily: loading it costs memory and runs system probes.
+//   time limit; after a timeout (or repeated failures) the client is disconnected and the next
+//   call makes a new one, after a wait that grows while Ring keeps failing (restartWaitMs, #1207)
+//   instead of a new client a minute. disconnect() clears the retry waits it has pending, not a
+//   try already out: a token that try hands out after the drop is still stored. It's only ever
+//   imported lazily: loading it costs memory and runs system probes.
 // - Its push receiver is switched off (it fails on Node 26, and v0.1 never used it): alerts come
 //   from the minute poll of the event history, as v0.1's did.
 // - Its log lines go to the plugin log, without tokens, emails, URLs or camera names.
@@ -50,6 +51,8 @@ const END_MS = 10_000
 export const LIVE_MAX_MS = 15 * 60_000
 /** Failed reads in a row before the client is made afresh. */
 const RESTART_AFTER = 3
+/** Dropped clients still heard for a token they hand out late; older ones are let go. */
+const DROPPED_HEARD = 3
 /**
  * How long a client dropped for failing waits before the next is made (#1207): none after the
  * first restart, so one glitch costs one poll, then 2, 4, 8 and 16 minutes, and 30 at most,
@@ -230,7 +233,12 @@ export class CoreRing implements RingSource {
   #api: RingApiLike | null = null
   #creating: Promise<RingApiLike> | null = null
   #subscription: { unsubscribe(): void } | null = null
-  /** Every token the current client has had: a stored one among them is still its own. */
+  /**
+   * The last few dropped clients, still heard: disconnect() doesn't stop a try already out, and a
+   * token refresh that answers after the drop is the token Ring now expects (#drop).
+   */
+  #dropped: { unsubscribe(): void }[] = []
+  /** Every token the newest client has had: a stored one among them is still its own. */
   #known = new Set<string>()
   /** The stored token Ring refused; nothing is sent to Ring while it's still the stored one. */
   #refused: string | null = null
@@ -312,6 +320,8 @@ export class CoreRing implements RingSource {
   /** Drops the client and forgets a refused token: the next call starts from the stored one. */
   reset(): void {
     this.#drop()
+    // A sign-in's token wins over anything a dropped client still has out.
+    for (const s of this.#dropped.splice(0)) s.unsubscribe()
     this.#refused = null
     this.#failures = 0
     this.#restarts = 0
@@ -328,8 +338,10 @@ export class CoreRing implements RingSource {
   }
 
   #drop(): void {
-    this.#subscription?.unsubscribe()
+    // Still heard: a refresh it has out can answer after this, once Ring has rotated the token.
+    if (this.#subscription !== null) this.#dropped.push(this.#subscription)
     this.#subscription = null
+    while (this.#dropped.length > DROPPED_HEARD) this.#dropped.shift()?.unsubscribe()
     const api = this.#api
     this.#api = null
     this.#cameras = new Map()
@@ -375,28 +387,40 @@ export class CoreRing implements RingSource {
 
   async #create(ctx: PluginContext, token: string): Promise<RingApiLike> {
     this.#log = ctx.log
-    this.#known = new Set([token])
+    const mine = new Set([token])
+    this.#known = mine
     const api = await this.#factory({ refreshToken: token, ...RING_OPTIONS }, this.sink)
     this.made++
     this.#api = api
     this.#failures = 0
     const { secrets, log } = ctx
     const now = () => ctx.now()
+    /** No newer client was made since: #known and #unsaved are still this one's. */
+    const newest = () => this.#known === mine
     this.#subscription = api.onRefreshTokenUpdated.subscribe(({ newRefreshToken }) => {
-      if (this.#api !== api || this.#known.has(newRefreshToken)) return
-      this.#known.add(newRefreshToken)
+      if (mine.has(newRefreshToken)) return
+      mine.add(newRefreshToken)
       this.#rotation = this.#rotation
         .then(() =>
-          secrets.rotate(TOKEN_SECRET, () => Promise.resolve(tokenJson(newRefreshToken, now()))),
+          secrets.rotate(TOKEN_SECRET, (current) => {
+            // A dropped client's token is stored only while the stored one is still its own: a
+            // sign-in's, or a newer client's, wins.
+            if (this.#api !== api) {
+              const stored = Token(current)
+              if (stored === null || !mine.has(stored)) return Promise.reject(new Superseded())
+            }
+            return Promise.resolve(tokenJson(newRefreshToken, now()))
+          }),
         )
         .then(
           () => {
-            this.#unsaved = null
+            if (newest()) this.#unsaved = null
             log.info({}, 'stored the rotated Ring token')
           },
           (err: unknown) => {
+            if (err instanceof Superseded) return
             // Ring no longer takes the stored token: this one is stored before the next call.
-            this.#unsaved = newRefreshToken
+            if (newest()) this.#unsaved = newRefreshToken
             log.warn(
               { kind: err instanceof Error ? err.name : typeof err },
               "couldn't store the rotated Ring token",
@@ -512,9 +536,9 @@ export class CoreRing implements RingSource {
         ? `Ring answered HTTP ${String(status)}.`
         : short(this.scrub(err instanceof Error ? err.message : String(err)), 120)
     if (opts.read === true) this.#failures++
-    // An unanswered call keeps retrying inside the client forever: disconnect() stops that, and
-    // the next call makes a new client. So does a failed camera list (it keeps its failure), and
-    // repeated failures.
+    // An unanswered call keeps retrying inside the client: the client is dropped (disconnect()
+    // clears the waits it has pending), and the next call makes a new one. So does a failed
+    // camera list (it keeps its failure), and repeated failures.
     const restart =
       timeout ||
       (opts.read === true && (opts.restartOnFailure === true || this.#failures >= RESTART_AFTER))
