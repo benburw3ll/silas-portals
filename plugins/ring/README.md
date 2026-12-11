@@ -56,7 +56,7 @@ In the desktop scene (#388) its orb is the `door` glyph and its glance view `sti
 
 ## The Ring client
 
-Core's own `ring-client-api` client, made once per core run from `ring.token`, with v0.1's options (cameras re-read every 5 minutes, debug off). Every call has its own time limit (the library retries unanswered requests forever), and the client is made afresh after three failed reads in a row. Its log lines go to the plugin log without tokens, emails, URLs or camera names.
+Core's own `ring-client-api` client, made once per core run from `ring.token`, with v0.1's options (cameras re-read every 5 minutes, debug off). Every call has its own time limit (the library retries unanswered requests forever), and the client is made afresh after three failed reads in a row; while Ring keeps failing, the next client waits 2, 4, 8 and 16 minutes, then 30 at most (#1207), and a read in that time says when it tries again. A good read or a new sign-in starts the count over. Its log lines go to the plugin log without tokens, emails, URLs or camera names.
 
 ## The token and a new sign-in
 
