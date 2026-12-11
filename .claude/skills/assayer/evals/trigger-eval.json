@@ -8,5 +8,6 @@
   {"query":"give me a few milestones to choose from that other sessions arent working on now","should_trigger":true},
   {"query":"whats another important one we can auto run with fable","should_trigger":true},
   {"query":"any milestones or issues you think ive forgotten about that would be quick for an agent","should_trigger":true},
-  {"query":"pick an important milestone and work till youre done","should_trigger":false}
+  {"query":"pick an important milestone and work till youre done","should_trigger":false},
+  {"query":"are you clashing with the other session, which one has the inbox milestone","should_trigger":false}
 ]
