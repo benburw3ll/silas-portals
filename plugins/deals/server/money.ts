@@ -20,8 +20,11 @@ export interface Size {
 
 const digitsCache = new Map<string, number>()
 
-/** How many minor-unit digits a currency has: 2 for USD, 0 for JPY, 2 when Intl doesn't know it. */
-const minorDigits = (currency: string): number => {
+/**
+ * How many minor-unit digits a currency has: 2 for USD, 0 for JPY, 2 when Intl doesn't know it.
+ * The one answer for stored minor units and for the amounts the prompts write.
+ */
+export const minorDigits = (currency: string): number => {
   const code = currency.toUpperCase()
   const cached = digitsCache.get(code)
   if (cached !== undefined) return cached

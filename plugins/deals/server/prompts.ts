@@ -3,6 +3,7 @@
 // Then one call with no web tools turns the angles' notes into offers. Nothing here names a
 // country: the stores are the ones that sell in the owner's currency.
 import type { Money } from '../contract.ts'
+import { minorDigits } from './money.ts'
 import type { Angle } from './plan.ts'
 import type { HuntRequest, OwnFind } from './types.ts'
 
@@ -65,19 +66,9 @@ const fitter = (room: number): Fitter => {
   return { lines, line, list }
 }
 
-/** Digits after the point in a currency's main unit: 2 for USD, 0 for JPY. */
-export const currencyDigits = (currency: string): number => {
-  try {
-    const opts = new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions()
-    return opts.maximumFractionDigits ?? 2
-  } catch {
-    return 2
-  }
-}
-
-/** "23.99 USD" for 2399 USD. */
+/** "23.99 USD" for 2399 USD, by the same digits the minor units were stored with. */
 export const amountText = (m: Money): string => {
-  const digits = currencyDigits(m.currency)
+  const digits = minorDigits(m.currency)
   return `${(m.minor / 10 ** digits).toFixed(digits)} ${m.currency}`
 }
 
