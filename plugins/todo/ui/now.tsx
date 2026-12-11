@@ -86,8 +86,8 @@ const shell = (over: boolean): CSSProperties => ({
 const clockAt = (s: Session, now: number) => (s.pausedAt === null ? now : Date.parse(s.pausedAt))
 
 /**
- * The countdown (or the count up of an untimed block) and the time it ends or began; paused, the
- * clock stands still and says so.
+ * The countdown and the time it ends, or the count up of an untimed block; paused, the clock
+ * stands still and says so.
  */
 function Clock({ s, now, timeZone }: { s: Session; now: number; timeZone: string | undefined }) {
   const face: CSSProperties = { ...number, fontSize: 18, lineHeight: '22px' }
@@ -101,14 +101,9 @@ function Clock({ s, now, timeZone }: { s: Session; now: number; timeZone: string
         <span role="timer" data-countup="" style={{ ...face, ...still }}>
           {clockFace(elapsed)}
         </span>
+        {/* No "since 14:30": a pause moves the block's start on by its length (server/timers.ts). */}
         <span style={muted} data-until="">
-          {paused ? (
-            'paused'
-          ) : (
-            <>
-              since <Num>{timeOfDay(s.startedAt, timeZone)}</Num>
-            </>
-          )}
+          {paused ? 'paused' : 'counting up'}
         </span>
       </span>
     )

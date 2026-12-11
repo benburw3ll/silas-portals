@@ -722,7 +722,8 @@ describe('the timer strip', () => {
     })
     const { container } = show(core, createElement(Widget))
     expect((await screen.findByRole('timer')).textContent).toBe('02:05')
-    expect(container.querySelector('[data-until]')?.textContent).toMatch(/^since \d\d:\d\d$/)
+    // No "since 14:18": a pause moves the start on, so the time would be wrong after one (WG-22).
+    expect(container.querySelector('[data-until]')?.textContent).toBe('counting up')
     expect(screen.queryByRole('button', { name: '+5 min' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Done' })).toBeTruthy()
   })

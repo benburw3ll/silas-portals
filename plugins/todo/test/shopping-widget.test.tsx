@@ -17,6 +17,7 @@ import {
   type ShopPrices,
   type Shopping,
 } from '../contract.ts'
+import { seenAgo } from '../money.ts'
 import { ShoppingSection } from '../ui/shopping.tsx'
 
 const AT = '2026-03-02T14:20:00.000Z'
@@ -194,6 +195,15 @@ describe("the Shopping section's prices", () => {
     expect(screen.getByRole('button', { name: 'Look up 1 · 1 wait for tomorrow' })).toBeTruthy()
     // No basket button: Amazon is no source (ADR-0091).
     expect(screen.queryByRole('button', { name: /basket/i })).toBeNull()
+  })
+
+  it("counts a price's age in the owner's calendar days, not 24-hour spans (WG-22)", () => {
+    const now = Date.parse('2026-03-02T08:00:00.000Z')
+    // Ten hours ago, across the owner's midnight: yesterday.
+    expect(seenAgo('2026-03-01T22:00:00.000Z', now, 'UTC')).toBe('seen yesterday')
+    // The same seven hours are one day in UTC, and yesterday where the day is five hours behind.
+    expect(seenAgo('2026-03-02T01:00:00.000Z', now, 'UTC')).toBe('seen today')
+    expect(seenAgo('2026-03-02T01:00:00.000Z', now, 'Etc/GMT+5')).toBe('seen yesterday')
   })
 
   it('says to turn on Deals when its prices are not available, and the list still works', async () => {

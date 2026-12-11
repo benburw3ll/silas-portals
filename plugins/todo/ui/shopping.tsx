@@ -5,6 +5,7 @@
 // Prices (#983), read from Deals at the time (todo.shopPrices): each line's cheapest store and
 // price with a quiet age, "Where to buy" with each store's subtotal, "Look up prices" within
 // today's budget. With Deals off, one quiet line says so.
+import { useOwner } from '@silas/sdk/react'
 import { Button, Num } from '@silas/ui'
 import { useState, type CSSProperties } from 'react'
 import {
@@ -126,6 +127,7 @@ const link: CSSProperties = { color: 'var(--wb-text-secondary)', textDecoration:
 
 /** Under a line's name: its cheapest store and price, "Looking…" or "No price yet". */
 function PriceLine({ price, now }: { price: ShopPriceLine | undefined; now: number }) {
+  const timeZone = useOwner()?.timeZone
   if (price === undefined) return null
   if (price.looking) {
     return (
@@ -152,7 +154,7 @@ function PriceLine({ price, now }: { price: ShopPriceLine | undefined; now: numb
         </a>
       )}{' '}
       <span style={number}>{formatMoney(times(c.landed, price.quantity))}</span> ·{' '}
-      {seenAgo(c.seenAt, now)}
+      {seenAgo(c.seenAt, now, timeZone)}
     </span>
   )
 }

@@ -35,9 +35,33 @@ export const times = (m: ShopMoney, n: number): ShopMoney => ({
   currency: m.currency,
 })
 
-/** "seen today", "seen yesterday", "seen 3 days ago": quiet, never a warning. */
-export function seenAgo(seenAt: string, now: number): string {
-  const days = Math.max(0, Math.floor((now - Date.parse(seenAt)) / DAY_MS))
+/** The calendar day (YYYY-MM-DD) an instant falls on in `timeZone`; the machine's when unknown. */
+function dayIn(ms: number, timeZone: string | undefined): string {
+  const at = new Date(ms)
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(at)
+    const part = (type: string) => parts.find((p) => p.type === type)?.value ?? ''
+    return `${part('year')}-${part('month')}-${part('day')}`
+  } catch {
+    const month = String(at.getMonth() + 1).padStart(2, '0')
+    return `${String(at.getFullYear())}-${month}-${String(at.getDate()).padStart(2, '0')}`
+  }
+}
+
+/**
+ * "seen today", "seen yesterday", "seen 3 days ago": quiet, never a warning. Counted in the
+ * owner's calendar days (`timeZone`), so a price seen late last evening is yesterday's.
+ */
+export function seenAgo(seenAt: string, now: number, timeZone?: string): string {
+  const seen = Date.parse(seenAt)
+  if (!Number.isFinite(seen) || !Number.isFinite(now)) return 'seen today'
+  const midnight = (ms: number) => Date.parse(`${dayIn(ms, timeZone)}T00:00:00Z`)
+  const days = Math.max(0, Math.round((midnight(now) - midnight(seen)) / DAY_MS))
   if (!Number.isFinite(days) || days === 0) return 'seen today'
   return days === 1 ? 'seen yesterday' : `seen ${String(days)} days ago`
 }
