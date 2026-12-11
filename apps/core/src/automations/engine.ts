@@ -1037,10 +1037,12 @@ export class AutomationEngine {
       this.#skip(id, 'condition', now)
     }
     // A parked run whose turn came while the portal answered (the event it waits for can be the
-    // one that asked) carries on now, unless the new run replaced it.
+    // one that asked, or come during the asking) carries on now, unless the new run replaced it.
+    // Its turn is weighed against the time the asking ended, not the trigger's.
+    const after = this.#now()
     const waiting = this.#parked.get(id)
-    if (waiting !== undefined && waiting.resumeAt <= now.getTime()) {
-      this.#resume(waiting, waiting.came, now)
+    if (waiting !== undefined && waiting.resumeAt <= after.getTime()) {
+      this.#resume(waiting, waiting.came, after)
     }
   }
 

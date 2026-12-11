@@ -14,7 +14,7 @@ import {
   SDK_API_VERSION,
   type PluginDef,
 } from '@silas/sdk'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import {
   CHECK_AS_OF_NOW,
@@ -88,6 +88,8 @@ const later = (minutes: number) => {
 const pet = { hungry: false, meals: 2 as number | undefined, fails: false }
 const asked: string[] = []
 const glows: string[] = []
+/** While set, the check answers only once it settles, so an event can come during the asking. */
+let held: Promise<void> | null = null
 
 const zorbulon: PluginDef = definePlugin({
   manifest: defineManifest({
@@ -121,8 +123,9 @@ const zorbulon: PluginDef = definePlugin({
     }),
     implement(wipe, () => ({ ok: true })),
     implement(pets, () => ({ choices: [{ id: 'p1', label: 'Example Pet' }] })),
-    implement(hungry, (input) => {
+    implement(hungry, async (input) => {
       asked.push(input.pet)
+      if (held !== null) await held
       if (pet.fails) throw new ActionError('pet_away', 'The synthetic pet is away.')
       return { hungry: pet.hungry, ...(pet.meals === undefined ? {} : { meals: pet.meals }) }
     }),
@@ -133,6 +136,7 @@ const zorbulon: PluginDef = definePlugin({
 async function app(): Promise<TestApp & { engine: AutomationEngine }> {
   asked.length = 0
   glows.length = 0
+  held = null
   Object.assign(pet, { hungry: false, meals: 2, fails: false })
   clock = new Date('2026-03-20T07:00:00.000Z')
   const t = await testApp({ plugins: [zorbulon], now, automations: true })
@@ -363,6 +367,49 @@ describe('a check condition (ADR-0088)', () => {
     expect(glows).toEqual(['red', 'back'])
     expect(t.db.sqlite.prepare('SELECT step FROM automation_waits').all()).toEqual([])
     expect((await t.engine.runs('core.again')).map((r) => r.outcome)).toEqual(['done'])
+  })
+
+  it('carries a parked run on when the asking ends, if the event it waits for came meanwhile', async () => {
+    const t = await app()
+    pet.hungry = true
+    const made = await create(t, {
+      slug: 'during',
+      title: 'During',
+      on: true,
+      params: { pet: 'p1' },
+      spec: {
+        trigger: { event: 'zorbulon.rang' },
+        conditions: [{ ...isHungry, op: 'eq', value: true }],
+        actions: [
+          lamp('red'),
+          { wait: { minutes: 60, until: { event: 'zorbulon.fed' }, onEvent: 'continue' } },
+          lamp('back'),
+        ],
+        params: petParam,
+        cooldownSeconds: 0,
+      },
+    })
+    expect(made.status).toBe(201)
+    await ring(t)
+    expect(glows).toEqual(['red'])
+
+    // A new ring asks the check; the pet is fed a second in, before the portal answers.
+    pet.hungry = false
+    later(5)
+    const answer = Promise.withResolvers<void>()
+    held = answer.promise
+    t.bus.publish('zorbulon.rang', { bell: 'front' }, { retain: false })
+    await vi.waitFor(() => {
+      expect(asked).toHaveLength(2)
+    })
+    clock = new Date(clock.getTime() + 1_000)
+    t.bus.publish('zorbulon.fed', { pet: 'p1' }, { retain: false })
+    await t.delivery?.idle()
+    answer.resolve()
+    await settle(t)
+    // The check was false, and the parked run carried on with no tick.
+    expect(glows).toEqual(['red', 'back'])
+    expect(t.db.sqlite.prepare('SELECT step FROM automation_waits').all()).toEqual([])
   })
 
   it('skips the trigger past its asks of a minute without calling the portal', async () => {
