@@ -102,6 +102,11 @@ export const appearance = sqliteTable('physique_appearance', {
    */
   watch: text('watch'),
   previous: text('previous'),
+  /**
+   * What the judge knows about the owner's look as of this check, a list of short lines as JSON:
+   * the next check's judgement starts from it. Null on a check judged before it was kept.
+   */
+  learned: text('learned'),
   judgedAt: text('judged_at'),
   model: text('model'),
 })

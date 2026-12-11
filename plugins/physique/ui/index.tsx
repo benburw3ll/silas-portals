@@ -742,7 +742,6 @@ const LOOKS: [string, string][] = [
   ['facial_hair', 'Facial hair'],
   ['skin', 'Skin'],
   ['clothes_fit', 'Clothes fit'],
-  ['posture', 'Posture'],
 ]
 const LAST_TIME: Record<string, [string, Tone]> = {
   done: ['✅ done', 'good'],
@@ -887,12 +886,23 @@ export function AppearanceSection({ data }: { data: Data }) {
                     <li key={i}>
                       {`${p.item} `}
                       <span style={tone(t)}>{words}</span>
+                      {p.remark !== undefined && <span style={muted}>{` · ${p.remark}`}</span>}
                     </li>
                   )
                 })}
               </ul>
             </Card>
           )}
+        </Card>
+      )}
+      {/* Outside the week's card: a missed week since doesn't hide it. */}
+      {a.learned.length > 0 && (
+        <Card title="Your look so far">
+          <ul aria-label="Your look so far" style={{ margin: 0, paddingLeft: 16 }}>
+            {a.learned.map((l, i) => (
+              <li key={i}>{l}</li>
+            ))}
+          </ul>
         </Card>
       )}
       {/* The earlier weeks only: the newest is the card above. */}

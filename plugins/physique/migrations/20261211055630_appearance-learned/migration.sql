@@ -1,0 +1,1 @@
+ALTER TABLE `physique_appearance` ADD `learned` text;

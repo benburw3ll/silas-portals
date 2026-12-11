@@ -26,7 +26,7 @@ const ON = {
 }
 /** A made-up judgement in the shape Claude answers. */
 const verdict = (over: Record<string, unknown> = {}) => ({
-  scores: { hair: 6.4, facial_hair: 12, skin: 8, clothes_fit: 7, posture: 0, overall: 7.2 },
+  scores: { hair: 6.4, facial_hair: 12, skin: 8, clothes_fit: 0, overall: 7.2 },
   notes: ['Synthetic note one', 'Synthetic note two', 'three', 'four', 'five'],
   do_next: [
     { item: 'Synthetic item A', youtube_search: 'synthetic how-to (A)' },
@@ -35,6 +35,7 @@ const verdict = (over: Record<string, unknown> = {}) => ({
     { item: 'Synthetic item D', youtube_search: 'd' },
   ],
   previous: [],
+  learned: ['Synthetic look line one', ' Synthetic look line two '],
   ...over,
 })
 const jpeg = () => new Uint8Array([0xff, 0xd8, 0xff, 0xe0, ...randomBytes(48)])
@@ -190,6 +191,7 @@ describe('the appearance check (#686)', () => {
     expect((JSON.parse(before) as { appearance: unknown }).appearance).toEqual({
       on: true,
       windowSet: true,
+      learned: [],
       latest: null,
       history: [],
     })
@@ -313,7 +315,7 @@ describe('the appearance check judged (#687)', () => {
     expect(first.text).toBe(
       [
         'Appearance check: **7/10**',
-        'Hair 6 · Facial hair 10 · Skin 8 · Clothes fit 7 · Posture 1',
+        'Hair 6 · Facial hair 10 · Skin 8 · Clothes fit 1',
         '',
         '**Do next**',
         '- Synthetic item A · [▶ how-to videos](https://www.youtube.com/results?search_query=synthetic+how-to+A)',
@@ -334,7 +336,7 @@ describe('the appearance check judged (#687)', () => {
     expect(read.checks[0]).toMatchObject({
       weekOf: MONDAY,
       answeredOn: '2026-11-26',
-      scores: { overall: 7, clothes_fit: 7 },
+      scores: { overall: 7, clothes_fit: 1 },
       notes: ['Synthetic note one', 'Synthetic note two', 'three', 'four'],
       doNext: [
         {
@@ -349,10 +351,10 @@ describe('the appearance check judged (#687)', () => {
 
     next = {
       previous: [
-        { number: 1, state: 'done' },
-        { number: 2, state: 'not_done' },
-        { number: 3, state: 'cant_tell' },
-        { number: 9, state: 'done' },
+        { number: 1, state: 'done', remark: 'Synthetic remark on A' },
+        { number: 2, state: 'not_done', remark: ' ' },
+        { number: 3, state: 'cant_tell', remark: 'Synthetic remark on C' },
+        { number: 9, state: 'done', remark: 'Synthetic remark on nothing' },
       ],
     }
     const second = await answered(h, 1)
@@ -361,15 +363,119 @@ describe('the appearance check judged (#687)', () => {
     expect(second.text).toContain(
       [
         '**Last time**',
-        '- ✅ Synthetic item A',
+        '- ✅ Synthetic item A · Synthetic remark on A',
         '- ❌ Synthetic item B',
-        '- ❔ Synthetic item C',
+        '- ❔ Synthetic item C · Synthetic remark on C',
       ].join('\n'),
     )
     // No score, note or item reaches a log line.
     for (const secret of ['Synthetic', 'synthetic', '7.2', 'note one']) {
       expect(h.lines.join('\n')).not.toContain(secret)
     }
+  })
+
+  it('tells the judge what came before, and keeps what it learned about the look', async () => {
+    let next: Record<string, unknown> = {}
+    const h = harness({ json: () => verdict(next) })
+    const images = (i: number) => {
+      const content = h.requests[i]?.messages[0]?.content
+      return content === undefined || typeof content === 'string'
+        ? []
+        : content.filter((c) => c.type === 'image')
+    }
+    const text = (i: number) => JSON.stringify(h.requests[i]?.messages)
+
+    // The first check: one photo, nothing from before, and never posture or the photo itself.
+    await answered(h)
+    expect(images(0)).toHaveLength(1)
+    expect(text(0)).not.toContain('earlier checks')
+    expect(h.requests[0]?.system).toContain('Never score or advise on posture')
+    expect(JSON.parse((await h.rows())[0]?.learned ?? '[]')).toEqual([
+      'Synthetic look line one',
+      'Synthetic look line two',
+    ])
+
+    // The second: last time's photo to compare with, its scores, its items and the lines learned.
+    next = {
+      previous: [{ number: 1, state: 'done', remark: 'Synthetic remark on A' }],
+      do_next: [{ item: 'Synthetic item E', youtube_search: '' }],
+      // No lines handed back: what was known stays.
+      learned: [],
+    }
+    await answered(h, 1)
+    expect(images(1)).toHaveLength(2)
+    expect(text(1)).toContain('my photo from last time (2026-11-26)')
+    expect(text(1)).toContain(
+      'What you have learned about my look so far:\\n- Synthetic look line one\\n- Synthetic look line two',
+    )
+    expect(text(1)).toContain('I scored: hair 6, facial hair 10, skin 8, clothes fit 1, overall 7.')
+    expect(text(1)).not.toContain('Items from the checks before that')
+    const rows = await h.rows()
+    expect(JSON.parse(rows.at(-1)?.learned ?? '[]')).toHaveLength(2)
+
+    // Judged again: last time is still the first check, and its items' outcome now shows as
+    // earlier history only from the check after.
+    next = { learned: ['Synthetic look line three'] }
+    await h.call('physique.judgeAppearance', { id: rows.at(-1)?.id }, at('2026-12-03', '17:00'))
+    expect(text(2)).toContain('1. Synthetic item A')
+    expect(text(2)).not.toContain('Synthetic item E')
+
+    // What the widget and Silas get: the newest lines, and each last-time item's remark.
+    const read = (await h.call('physique.appearanceChecks', {}, at('2026-12-03', '17:05'))) as {
+      learned: string[]
+      checks: { previous: unknown[] }[]
+    }
+    expect(read.learned).toEqual(['Synthetic look line three'])
+    const dash = (await h.call('physique.dashboard', {}, at('2026-12-03', '17:05'))) as {
+      appearance: { learned: string[] }
+    }
+    expect(dash.appearance.learned).toEqual(['Synthetic look line three'])
+    for (const secret of ['Synthetic', 'look line']) {
+      expect(h.lines.join('\n')).not.toContain(secret)
+    }
+  })
+
+  it('shows the judge the items of the checks before last time, with how each went', async () => {
+    const h = harness({ json: () => verdict() })
+    await answered(h)
+    // Two more judged checks, as rows: the harness's weeks end at the second.
+    const [first] = await h.rows()
+    if (first === undefined) throw new Error('setup')
+    // The first check's row without its id, so each copy gets its own.
+    const base = {
+      attempt: first.attempt,
+      dueAt: first.dueAt,
+      askedAt: first.askedAt,
+      answeredAt: first.answeredAt,
+      state: first.state,
+      photo: first.photo,
+      scores: first.scores,
+      notes: first.notes,
+      watch: first.watch,
+      judgedAt: first.judgedAt,
+      model: first.model,
+    }
+    await h.db.insert(appearance).values([
+      {
+        ...base,
+        week: '2026-W49',
+        doNext: JSON.stringify(['Synthetic item F']),
+        previous: JSON.stringify([
+          { item: 'Synthetic item A', state: 'done', remark: 'Synthetic remark' },
+          { item: 'Synthetic item B', state: 'not_done' },
+        ]),
+        learned: null,
+      },
+      { ...base, week: '2026-W50', scores: null, judgedAt: null, doNext: null, previous: null },
+    ])
+    await h.call('physique.judgeAppearance', { id: 3 }, at('2026-12-10', '12:00'))
+    const sent = JSON.stringify(h.requests.at(-1)?.messages)
+    expect(sent).toContain(
+      'Items from the checks before that, with how each went (never give these again):\\n- Synthetic item A (done)\\n- Synthetic item B (not done)',
+    )
+    expect(sent).toContain("Last time's items, judge each from this photo:\\n1. Synthetic item F")
+    // The lines come from the newest check that kept any.
+    expect(sent).toContain('- Synthetic look line one')
   })
 
   it('judges a kept photo again on Judge again after a cap stopped it', async () => {
