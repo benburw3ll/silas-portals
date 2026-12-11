@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { openDatabase, type Db } from '../src/db/client.ts'
 import { migrate } from '../src/db/migrate.ts'
 import { CORE_MIGRATIONS } from '../src/db/sources.ts'
-import { Scheduler, type ScheduledJob } from '../src/jobs/scheduler.ts'
+import { holdMs, Scheduler, type ScheduledJob } from '../src/jobs/scheduler.ts'
 import { Scrubber } from '../src/secrets/scrubber.ts'
 import { silentLogger } from './helpers.ts'
 
@@ -164,7 +164,7 @@ describe('Scheduler', () => {
     expect(runs).toEqual(['11:00', '12:00'])
   })
 
-  it('records failures with secrets masked, and timeouts', async () => {
+  it('records failures with secrets masked, and timeouts; a job that never ends holds its slot only so long', async () => {
     const scrubber = new Scrubber()
     scrubber.add('super-secret-value-123')
     const s = scheduler(await freshDb(), scrubber)
@@ -175,9 +175,16 @@ describe('Scheduler', () => {
         run: () => Promise.reject(new Error('token super-secret-value-123 was refused')),
       }).job,
     )
+    let starts = 0
     await s.add(
-      hourly({ name: 'test.hangs', timeoutMs: 20, run: () => new Promise<never>(() => undefined) })
-        .job,
+      hourly({
+        name: 'test.hangs',
+        timeoutMs: 20,
+        run: () => {
+          starts++
+          return new Promise<never>(() => undefined)
+        },
+      }).job,
     )
     await tickAt(s, '11:00')
     const states = Object.fromEntries((await s.list()).map((j) => [j.name, j]))
@@ -186,7 +193,51 @@ describe('Scheduler', () => {
       lastError: 'token [secret] was refused',
       nextRunAt: '2026-03-10T12:00:00.000Z',
     })
-    expect(states['test.hangs']).toMatchObject({ lastStatus: 'timeout', lastError: null })
+    // Its run ended at the limit, but the job goes on: it keeps its slot (CI-2)...
+    expect(states['test.hangs']).toMatchObject({
+      running: true,
+      lastStatus: 'timeout',
+      lastError: null,
+    })
+    at('11:09')
+    expect(s.runNow('test.hangs')).toBe('running')
+    // ...for its hold from its start (ten minutes here), not until core restarts.
+    expect(holdMs({ timeoutMs: 20 })).toBe(10 * 60_000)
+    at('11:10')
+    expect(s.runNow('test.hangs')).toBe('started')
+    await s.idle()
+    expect(starts).toBe(2)
+    // Stop waits for the jobs that never end only its grace.
+    const t0 = performance.now()
+    await s.stop(50)
+    expect(performance.now() - t0).toBeLessThan(2_000)
+  })
+
+  it('never starts a second copy of a job going on past its limit, and stop waits for it (CI-2)', async () => {
+    const s = scheduler(await freshDb())
+    let inside = 0
+    let most = 0
+    const { job } = hourly({
+      schedule: '* * * * *',
+      timeoutMs: 20,
+      // A fetch with no signal, say: it runs on past its limit, then ends by itself.
+      run: async () => {
+        inside++
+        most = Math.max(most, inside)
+        await new Promise((resolve) => setTimeout(resolve, 150))
+        inside--
+      },
+    })
+    at('10:30')
+    await s.add(job)
+    await tickAt(s, '11:00') // its run ends at the 20 ms limit
+    expect((await s.list())[0]).toMatchObject({ running: true, lastStatus: 'timeout' })
+    await tickAt(s, '11:01') // 11:00's copy is still inside run()
+    expect(s.runNow('test.hourly')).toBe('running')
+    await s.stop(1_000)
+    expect(most).toBe(1)
+    expect(inside).toBe(0) // stop() returned only once the job had ended
+    expect((await s.list())[0]?.running).toBe(false)
   })
 
   it('logs an ActionError at warn and anything else at error', async () => {
