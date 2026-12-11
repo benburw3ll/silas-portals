@@ -72,16 +72,18 @@ type Rule = AssistantSettings['rules'][number]
 /**
  * The draft's rules after core's went from `before` to `now` elsewhere: a rule core removed goes,
  * one it added joins at the end, and one the draft left as it was takes core's version. A rule the
- * draft changed or removed, or added and not yet saved (no id), stays as the draft has it.
+ * draft changed or removed, or added and not yet saved (no id), stays as the draft has it; one it
+ * changed that core removed stays as a new rule, with no id or date, so Save adds it again.
  */
 function mergeRules(before: readonly Rule[], draft: readonly Rule[], now: readonly Rule[]): Rule[] {
   const was = new Map(before.map((r) => [r.id, r]))
   const is = new Map(now.map((r) => [r.id, r]))
   const kept = draft.flatMap((r) => {
     if (r.id === '') return [r]
+    const untouched = same(r, was.get(r.id))
     const core = is.get(r.id)
-    if (core === undefined) return []
-    return [same(r, was.get(r.id)) ? core : r]
+    if (core === undefined) return untouched ? [] : [{ ...r, id: '', added: '' }]
+    return [untouched ? core : r]
   })
   const have = new Set(draft.map((r) => r.id))
   return [...kept, ...now.filter((r) => !was.has(r.id) && !have.has(r.id))]

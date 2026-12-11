@@ -619,6 +619,35 @@ describe('the Assistant tab', () => {
     ])
   })
 
+  it('keeps a rule being edited when a chat deletes it, as a new rule that Save adds again', async () => {
+    const rule = (id: string, text: string) =>
+      ({ id, text, on: true, from: 'chat', added: '2026-11-01' }) as const
+    const core = show({
+      ...SETTINGS,
+      rules: [rule('r1', 'Keep it short.'), rule('r2', 'Say the time.')],
+    })
+    await open('Your rules')
+    fireEvent.change(screen.getByLabelText('Rule 2'), { target: { value: 'Say the time aloud.' } })
+    // Meanwhile, over Telegram: "delete rule 2".
+    core.elsewhere((s) => ({ ...s, rules: s.rules.filter((r) => r.id !== 'r2') }))
+    await core.queryClient.invalidateQueries()
+    // The saved prompt has lost the rule: the page has read core's rules again.
+    await open('Exact prompt')
+    await waitFor(() => {
+      expect(prompt().textContent).not.toContain('- Say the time.')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => {
+      expect(core.patches).toHaveLength(1)
+    })
+    const sent = core.patches[0] as AssistantSettings
+    expect(sent.rules).toEqual([
+      rule('r1', 'Keep it short.'),
+      // No id or date: core gives it fresh ones, as for a rule added here.
+      { text: 'Say the time aloud.', on: true, from: 'chat' },
+    ])
+  })
+
   it('shows a rule change the answer left, with Confirm and Cancel, and presses it (#290)', async () => {
     const core = show()
     fireEvent.change(await screen.findByLabelText('Message to the assistant'), {
