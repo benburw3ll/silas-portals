@@ -269,8 +269,8 @@ function asKept(spec: unknown): string | null {
 }
 
 /**
- * A rule as the builder would write it: a brightness goes through its percent, and a nobody
- * home saved before the known check gets it, so Save adds it.
+ * A rule as the builder would write it: a brightness goes through its percent, all seven days
+ * are no days, and a nobody home saved before the known check gets it, so Save adds it.
  */
 function asBuilt(spec: Json): Json {
   const actions = (Array.isArray(spec.actions) ? (spec.actions as unknown[]) : []).map((a) => {
@@ -286,10 +286,19 @@ function asBuilt(spec: Json): Json {
     return r.check === 'presence.now' && r.path === path
   }
   const known = conditions.some((c) => presence(c, 'known'))
+  // All seven days is every day, which the builder writes as no days at all.
+  const everyDay = (v: unknown) => new Set(daysIn(v)).size === DAYS.length
+  const trigger = rec(spec.trigger)
+  const { days, ...anyDay } = trigger
   return {
     ...spec,
+    trigger: everyDay(days) ? anyDay : spec.trigger,
     conditions: conditions.flatMap((c) =>
-      !known && presence(c, 'home') && rec(c).value === false ? [c, { ...KNOWN }] : [c],
+      everyDay(rec(c).days)
+        ? []
+        : !known && presence(c, 'home') && rec(c).value === false
+          ? [c, { ...KNOWN }]
+          : [c],
     ),
     actions,
   }

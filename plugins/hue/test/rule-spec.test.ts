@@ -190,6 +190,18 @@ describe('the rule builder’s parts (#1262)', () => {
     expect(partsOf(older, room)?.only.home).toBe(false)
   })
 
+  it('reads a rule stored with all seven days as every day', () => {
+    const week = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']
+    const stored = {
+      trigger: { at: '07:00', days: week },
+      conditions: [{ days: week }],
+      actions: [{ call: 'hue.apply', input: { kind: 'room', id: '1', on: true, bri: 254 } }],
+    }
+    const parts = partsOf(stored, room) ?? fail()
+    // Save writes no days for a full week, which means the same.
+    expect(specOf(parts, room, 'k')).toMatchObject({ trigger: { at: '07:00' }, conditions: [] })
+  })
+
   it('reads as nothing a rule Save would change: another target, a step it drops, its limits', () => {
     // A rule for one light, opened under every light: Save would make it every light's.
     const lampAt7 = {
