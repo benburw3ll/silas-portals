@@ -1,7 +1,7 @@
 // The builder for the owner's own alerts (#937): a name, when it fires (a portal's event with an
 // optional "only if", a time on some days, or sunrise or sunset), the message and how often at
 // most. It saves an owner automation whose one action is a fixed-text alert (alertRule.ts).
-import { type SyntheticEvent, useId, useState } from 'react'
+import { type SyntheticEvent, useEffect, useId, useState } from 'react'
 import { type UseQueryResult, useMutation, useQueryClient } from '@tanstack/react-query'
 import { AUTOMATION_DAYS, MAX_AUTOMATION_ALERT_CHARS, MAX_SUN_OFFSET_MINUTES } from '@silas/sdk'
 import type { CoreError } from '@silas/sdk/client'
@@ -39,10 +39,13 @@ export function AlertBuilder({
   id,
   initial,
   onDone,
+  onForm,
 }: {
   id: string | null
   initial: AlertForm
   onDone: () => void
+  /** Told the form as it changes, so the page can keep the draft while the owner is away. */
+  onForm?: (form: AlertForm) => void
 }) {
   const client = useCore()
   const queryClient = useQueryClient()
@@ -52,6 +55,9 @@ export function AlertBuilder({
   const named = assistant.data?.settings.name.trim() ?? ''
   const sender = named === '' ? 'Silas' : named
   const [form, setForm] = useState(initial)
+  useEffect(() => {
+    onForm?.(form)
+  }, [form, onForm])
   const [refused, setRefused] = useState<string[]>([])
   /** A change to the form, or one worked out from the form as it is then (a day's toggle). */
   const set: Patch = (patch) => {

@@ -26,12 +26,25 @@ export const isOwnAlert = (a: AutomationView): boolean => {
 /** The builder that is open: a new alert (`id` null) or one of the rows, with its form. */
 type Open = { id: string | null; form: AlertForm } | null
 
+/**
+ * The builder left open when the page went (its own link to Settings, the rail): it opens again,
+ * as it was, on the next visit. In memory only, never stored; Save and Cancel forget it.
+ */
+let parked: Open = null
+
 /** "Your alerts": the list, its "New alert" button and the builder. Self-contained. */
 export function YourAlerts() {
   const list = useCoreGet(AUTOMATIONS, AutomationsView)
-  const [open, setOpen] = useState<Open>(null)
+  const [kept, setOpen] = useState<Open>(() => parked)
   const alerts = (list.data?.automations ?? []).filter(isOwnAlert)
+  // A kept edit whose alert has gone since (deleted by asking Silas) opens nothing.
+  const open =
+    kept?.id != null && list.isSuccess && !alerts.some((a) => a.id === kept.id) ? null : kept
+  const park = (form: AlertForm) => {
+    parked = open === null ? null : { id: open.id, form }
+  }
   const close = () => {
+    parked = null
     setOpen(null)
   }
   return (
@@ -53,7 +66,9 @@ export function YourAlerts() {
           </Button>
         </div>
       )}
-      {open?.id === null && <AlertBuilder id={null} initial={open.form} onDone={close} />}
+      {open?.id === null && (
+        <AlertBuilder id={null} initial={open.form} onDone={close} onForm={park} />
+      )}
       {list.isPending && <p className={styles.hint}>Loading…</p>}
       {list.error !== null && <p className={styles.error}>{list.error.message}</p>}
       {alerts.length > 0 && (
@@ -61,7 +76,7 @@ export function YourAlerts() {
           {alerts.map((a) =>
             open !== null && open.id === a.id ? (
               <li key={a.id}>
-                <AlertBuilder id={a.id} initial={open.form} onDone={close} />
+                <AlertBuilder id={a.id} initial={open.form} onDone={close} onForm={park} />
               </li>
             ) : (
               <AlertRow

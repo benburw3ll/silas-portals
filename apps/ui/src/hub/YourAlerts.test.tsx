@@ -105,6 +105,9 @@ const pick = (name: string, value: string) => {
 }
 
 afterEach(() => {
+  // A builder left open is kept for the next visit (UG-1): Cancel forgets it between tests.
+  const cancel = screen.queryByRole('button', { name: 'Cancel' })
+  if (cancel !== null) fireEvent.click(cancel)
   cleanup()
 })
 
@@ -163,6 +166,28 @@ describe('your alerts', () => {
     expect(screen.getByLabelText('Preview').textContent).toBe(
       'On Wed, Thu, Fri, Sat and Sun at 08:00, Silas sends: “…”',
     )
+  })
+
+  it('keeps a draft left for Settings until Cancel forgets it', async () => {
+    show([])
+    fireEvent.click(await screen.findByRole('button', { name: 'New alert' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), {
+      target: { value: 'Zorb dusk' },
+    })
+    fireEvent.click(screen.getByRole('radio', { name: 'Sunrise or sunset' }))
+    // The sun hint's link opens Settings, which takes the Alerts page away.
+    expect(screen.getByRole('link', { name: 'Settings' }).getAttribute('href')).toBe('#/settings')
+    cleanup()
+    show([])
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Name' }).value).toBe('Zorb dusk')
+    expect(screen.getByRole<HTMLInputElement>('radio', { name: 'Sunrise or sunset' }).checked).toBe(
+      true,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    cleanup()
+    show([])
+    expect(await screen.findByRole('button', { name: 'New alert' })).toBeTruthy()
+    expect(screen.queryByRole('textbox', { name: 'Name' })).toBeNull()
   })
 
   it('asks before deleting, then sends DELETE', async () => {
