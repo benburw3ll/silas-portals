@@ -118,6 +118,12 @@ export interface PortalKnows {
    */
   dailyLine: (day: string, ctx: PluginContext) => Promise<string | null> | string | null
   /**
+   * The exact daily lines that mean "nothing that day", such as "No camera events." (#1452):
+   * `/day` counts a portal that gave one as having had nothing, and never lists the line. A
+   * portal whose `dailyLine` answers null on an empty day needs none.
+   */
+  emptyLines?: readonly string[]
+  /**
    * Whether the owner's goal for one of the master's `wants` is met on `day`: `want` names the
    * field and carries the owner's value for it (never "no goal": core asks only about set goals).
    * Null for a want that is a setting and not a goal, so Silas hears neither "met" nor "not yet".

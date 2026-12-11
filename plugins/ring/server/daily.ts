@@ -23,9 +23,12 @@ export async function eventsOn(day: string, ctx: PluginContext): Promise<number>
   return rows.filter((r) => ctx.dayOf(new Date(r.at)) === day).length
 }
 
+/** The line of a day Ring was read with no event: `/day` counts it as nothing (#1452). */
+export const NO_EVENTS_LINE = 'No camera events.'
+
 /** "No camera events.", "1 camera event.", "3 camera events." */
 export const eventsLine = (n: number): string =>
-  n === 0 ? 'No camera events.' : `${String(n)} camera ${n === 1 ? 'event' : 'events'}.`
+  n === 0 ? NO_EVENTS_LINE : `${String(n)} camera ${n === 1 ? 'event' : 'events'}.`
 
 export async function dailyLine(day: string, ctx: PluginContext): Promise<string | null> {
   const n = await eventsOn(day, ctx)

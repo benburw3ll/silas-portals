@@ -51,7 +51,7 @@ import {
 import { manifest } from '../manifest.ts'
 import { automations } from './automations.ts'
 import { checkInPrompt, startButtonCheckIn } from './prompt.ts'
-import { active as usedOn, dailyLine, todayOf } from './daily.ts'
+import { active as usedOn, dailyLine, EMPTY_LINES, todayOf } from './daily.ts'
 import { cleanBenefits, draftRequest, DraftReply, FRESH_TIMEOUT_MS, freshTakeFor } from './ai.ts'
 import { CUE_DAYS, cueCounts, cueKey, dueHours, usualHours, type HourCounts } from './cues.ts'
 import { addDays, daysBetween, minuteOfDay } from './days.ts'
@@ -184,7 +184,7 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
 
   return definePlugin({
     manifest,
-    knows: { dailyLine, active: usedOn },
+    knows: { dailyLine, active: usedOn, emptyLines: EMPTY_LINES },
     // The shared timeline (#105, ADR-0086): each habit's days and moments, by id, from its tables.
     timeline: { backfill },
     // Nothing to connect: it works on an empty home (#206).

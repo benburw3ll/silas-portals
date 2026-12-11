@@ -10,6 +10,13 @@ import { dayStanding, perDay } from '../shared.ts'
 import { active as tracked, daysOf, habitsByIds } from './habits.ts'
 import { entries, habits } from './schema.ts'
 
+/** A past day with nothing logged. */
+export const NOTHING_LOGGED = 'Nothing logged.'
+/** Today with nothing logged and no habit tracked. */
+export const NOTHING_LOGGED_YET = 'Nothing logged yet.'
+/** The lines `/day` counts as nothing (#1452). */
+export const EMPTY_LINES: readonly string[] = [NOTHING_LOGGED, NOTHING_LOGGED_YET]
+
 export async function dailyLine(day: string, ctx: PluginContext): Promise<string | null> {
   const rows = await ctx.db
     .select({ habitId: entries.habitId })
@@ -17,9 +24,9 @@ export async function dailyLine(day: string, ctx: PluginContext): Promise<string
     .where(eq(entries.day, day))
   if (rows.length === 0) {
     // "Yet" only while the day is still going: a past day is over (#108).
-    if (day !== ctx.dayOf()) return 'Nothing logged.'
+    if (day !== ctx.dayOf()) return NOTHING_LOGGED
     const [first] = await tracked(ctx)
-    if (first === undefined) return 'Nothing logged yet.'
+    if (first === undefined) return NOTHING_LOGGED_YET
     const [today] = await daysOf(ctx, first, day, day)
     return `${first.name}: ${dayStanding(today?.total ?? 0, today?.limit ?? null)}.`
   }
