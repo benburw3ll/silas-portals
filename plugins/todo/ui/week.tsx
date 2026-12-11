@@ -158,6 +158,8 @@ function DayAdd({ b, day, name }: { b: Board; day: string; name: string }) {
           e.preventDefault()
           setText('')
           setOpen(false)
+          // Put away: a failed add's line goes with it.
+          adding.reset()
         }}
         onBlur={() => {
           if (text === '') setOpen(false)

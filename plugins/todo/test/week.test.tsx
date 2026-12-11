@@ -415,6 +415,13 @@ describe("To-do's full page, the week", () => {
     expect(col.queryByRole('textbox')).toBeNull()
     fail()
     expect((await col.findByRole('alert')).textContent).toBe('Example add failed.')
+    // "+ Add" opens it again with the line, and Escape puts it all away, the failure too.
+    fireEvent.click(col.getByRole('button', { name: /^Add a task on/ }))
+    expect(col.getByRole<HTMLInputElement>('textbox').value).toBe('Example plan')
+    fireEvent.keyDown(col.getByRole('textbox'), { key: 'Escape' })
+    await waitFor(() => {
+      expect(col.queryByRole('alert')).toBeNull()
+    })
     expect(col.getByRole('button', { name: /^Add a task on/ })).toBeTruthy()
   })
 })
