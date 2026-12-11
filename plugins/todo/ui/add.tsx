@@ -46,7 +46,8 @@ function knownAreaTag(
  */
 export function addInput(text: string, b: Pick<Board, 'day' | 'areas'>, dayInView: string) {
   const tagged = knownAreaTag(text, b.areas)
-  const parsed = parseQuickAdd(tagged?.rest ?? text)
+  // One category a line: once a known one is cut, another "#word" is the title's ("ask #Bob").
+  const parsed = parseQuickAdd(tagged?.rest ?? text, { tag: tagged === null })
   if (parsed === null) return null
   const target =
     parsed.when === null ? (dayInView > b.day ? dayInView : b.day) : whenToDay(parsed.when, b.day)

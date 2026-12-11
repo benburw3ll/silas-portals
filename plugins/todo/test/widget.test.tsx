@@ -853,6 +853,16 @@ describe('the add line', () => {
       area: '3D Prints',
       day: TOMORROW,
     })
+    // One category a line: a second "#word" stays in the title, wherever the known one is.
+    const home = { day: DAY, areas: [{ name: 'Home' }] as Board['areas'] }
+    expect(addInput('Ask #Someone about #Home', home, DAY)).toEqual({
+      title: 'Ask #Someone about',
+      area: 'Home',
+    })
+    expect(addInput('#home ask #Someone', home, DAY)).toEqual({
+      title: 'ask #Someone',
+      area: 'Home',
+    })
   })
 
   it('puts a task on the day its last word names, else on the day in view', async () => {

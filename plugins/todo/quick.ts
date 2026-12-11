@@ -122,13 +122,16 @@ function readWhen(rest: string): { when: QuickWhen | null; rest: string } {
   return { when, rest: cut(rest, day) }
 }
 
-/** Reads one line of quick add; null when nothing is left for a title. */
-export function parseQuickAdd(line: string): QuickAdd | null {
+/**
+ * Reads one line of quick add; null when nothing is left for a title. `tag: false` reads no #tag:
+ * the caller has cut the line's category already, so a second "#word" stays in the title.
+ */
+export function parseQuickAdd(line: string, opts: { tag?: boolean } = {}): QuickAdd | null {
   let rest = ` ${line.trim()} `
   let area: string | null = null
   let minutes: number | null = null
 
-  const tag = TAG.exec(rest)
+  const tag = opts.tag === false ? null : TAG.exec(rest)
   if (tag !== null) {
     area = tag[1] ?? null
     rest = cut(rest, tag)
