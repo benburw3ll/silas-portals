@@ -98,9 +98,9 @@ export const PLACEHOLDER = 'Tell Silas about your day, or type / for commands'
 export const NO_MATCH = 'No command matches. Type / to list them all.'
 export const OFFLINE = 'Offline'
 /** How often the row asks which portals a running turn is in. */
-export const PROGRESS_MS = 800
+const PROGRESS_MS = 800
 /** How often the row asks whether a weekly brief came: core's job looks once a minute. */
-export const BRIEF_MS = 60_000
+const BRIEF_MS = 60_000
 /** The row's Chat control while a weekly brief is unread (#147). */
 export const BRIEF_LABEL = 'Chat · weekly brief'
 
@@ -110,7 +110,7 @@ export const WORKING = 'Silas is working…'
 export const NEW_CHAT_LINE = 'New chat. Nothing is remembered from the last one.'
 
 /** The row's status while Silas works, from the portals' names only: "Silas is working: Meals…". */
-export function workingOn(portals: readonly string[]): string {
+function workingOn(portals: readonly string[]): string {
   const last = portals.at(-1)
   if (last === undefined) return WORKING
   const rest = portals.slice(0, -1)
@@ -125,7 +125,7 @@ export const ROW_H = 44
  * The most the page asks for above its row (layout.rs `PROMPT_ABOVE_MAX`). The shell gives what
  * the console and the work area allow, and what does not fit scrolls.
  */
-export const ABOVE_MAX = 2000
+const ABOVE_MAX = 2000
 /** The field: one line of text, and its padding and border, top and bottom together. */
 export const LINE_H = 20
 const FIELD_EDGE = 12
@@ -212,13 +212,13 @@ export function matching(commands: readonly Command[], line: string): Command[] 
 }
 
 /** A line ("/quit had 3", or a button's) as the command and its arg. */
-export function splitLine(line: string): { command: string; arg: string } {
+function splitLine(line: string): { command: string; arg: string } {
   const [first = '', ...rest] = line.trim().split(/\s+/)
   return { command: first.replace(/^\//, ''), arg: rest.join(' ') }
 }
 
 /** Whether a line is a command's: only a line that starts with a slash is (ADR-0049). */
-export const isSlash = (line: string): boolean => line.trimStart().startsWith('/')
+const isSlash = (line: string): boolean => line.trimStart().startsWith('/')
 
 /** A command's result: above the row, in place of the chat until it goes, and never in the thread. */
 type Shown =
@@ -248,7 +248,7 @@ type Busy = 'command' | 'silas'
  * it is that line's Enter, a new turn, so a correction typed under a plan is never answered by
  * saving the plan as it stood.
  */
-export const savesPlan = (line: string): boolean => line.trim() === ''
+const savesPlan = (line: string): boolean => line.trim() === ''
 
 /** A plan the owner can still save: not saved, not gone. */
 const canSave = (plan: PlanState | null): plan is PlanState =>

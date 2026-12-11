@@ -12,7 +12,7 @@ const Box = z.object({ x: z.number(), y: z.number(), width: z.number(), height: 
  * `prompt` the row under them; `open` and `grown` which one it is. The tiles are anywhere and any
  * width: the shell packs them.
  */
-export const ConsoleAnswer = z.object({
+const ConsoleAnswer = z.object({
   panel: Box,
   strip: Box,
   body: Box,
@@ -31,7 +31,7 @@ export type ConsoleRects = z.infer<typeof ConsoleAnswer>
  * How the change moves (ADR-0069 decisions 5 and 8): `ms` 0 jumps; `seq` grows with every
  * change.
  */
-export const MotionAnswer = z.object({
+const MotionAnswer = z.object({
   ms: z.number(),
   seq: z.number(),
 })

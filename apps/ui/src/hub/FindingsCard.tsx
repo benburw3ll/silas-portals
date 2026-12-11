@@ -27,7 +27,7 @@ const Deleted = z.object({ deleted: z.boolean() })
 
 const FROM: Record<Finding['source'], string> = { hotkey: 'Hotkey', telegram: 'Telegram' }
 /** The newest shown, each fetching its capture: the rest are a line away in the CLI. */
-export const SHOWN = 20
+const SHOWN = 20
 
 /** A capture's PNG, or null when there is none to show; `signal` stops it when its row goes. */
 export type CaptureFetch = (id: number, signal: AbortSignal) => Promise<Blob | null>

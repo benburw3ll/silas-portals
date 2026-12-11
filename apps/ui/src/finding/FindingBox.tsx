@@ -5,7 +5,7 @@
 import { useState, type KeyboardEvent } from 'react'
 import styles from './FindingBox.module.css'
 
-export const MAX_FINDING_CHARS = 2000
+const MAX_FINDING_CHARS = 2000
 
 /** What the page asks of its window: save the line (the shell closes the box), or close it. */
 export interface FindingShell {

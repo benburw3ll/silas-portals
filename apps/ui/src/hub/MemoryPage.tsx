@@ -58,7 +58,7 @@ const SHOW: Record<Show, { label: string; filter: Pick<MemoryFilter, 'pinned' | 
 }
 
 /** The word the owner types to forget every fact. */
-export const FORGET_ALL_WORDS = 'forget all'
+const FORGET_ALL_WORDS = 'forget all'
 
 const dateOf = (iso: string) =>
   new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })

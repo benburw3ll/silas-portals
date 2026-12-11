@@ -21,7 +21,7 @@ export const OUTCOME_REASON: Partial<Record<RunOutcome, string>> = {
 }
 
 /** Core's skip reasons (apps/core/src/automations/store.ts), in words. */
-export const SKIP_TEXT: Record<string, string> = {
+const SKIP_TEXT: Record<string, string> = {
   condition: 'a condition did not hold',
   cooldown: 'still cooling down',
   hourly: 'its hourly limit',
@@ -35,7 +35,7 @@ export const ownerMade = (a: AutomationView) => a.source !== 'default' || a.owne
 
 export const Ok = z.unknown()
 
-export const DOT: Record<Tone, string | undefined> = {
+const DOT: Record<Tone, string | undefined> = {
   good: own.good,
   warn: own.warnTone,
   bad: own.bad,
