@@ -9,6 +9,12 @@
 
 const MIN_LENGTH = 8
 const MASK = '[secret]'
+/**
+ * A UTC time as `toISOString()` writes it, with or without a fraction. A JSON secret keeps one
+ * beside its token ("updatedAt"), and a log line written in that millisecond has the same string
+ * as its own `time`: masking it would hide when the line was written and protect nothing.
+ */
+const UTC_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/
 
 export class Scrubber {
   /** Every masked value, with how many holders have it. */
@@ -24,8 +30,9 @@ export class Scrubber {
   #longestFirst: string[] | null = null
 
   /**
-   * Registers a secret; JSON secrets also register each string inside them. With `name` (the
-   * store's full name), the value is that secret's, which `keepOnly` can later forget.
+   * Registers a secret; JSON secrets also register each string inside them, but for a string
+   * that is only a UTC time. With `name` (the store's full name), the value is that secret's,
+   * which `keepOnly` can later forget.
    */
   add(value: string, name?: string): void {
     const holder = name === undefined ? this.#unnamed : this.#of(name)
@@ -79,9 +86,19 @@ export class Scrubber {
   }
 }
 
-/** The value and each string of a JSON value, MIN_LENGTH characters or more. */
+/**
+ * The value, and each string of a JSON value that isn't only a UTC time: those of MIN_LENGTH
+ * characters or more. The value itself is kept whatever it looks like, a time included. `add`
+ * and `keepOnly` both read a secret through here, so what one masks the other can forget.
+ */
 function strings(value: string): string[] {
-  return [value, ...jsonStrings(value)].filter((v) => v.length >= MIN_LENGTH)
+  const inside = jsonStrings(value).filter((v) => !isUtcTime(v))
+  return [value, ...inside].filter((v) => v.length >= MIN_LENGTH)
+}
+
+/** Whether the whole string is one real UTC time, and nothing more. */
+function isUtcTime(value: string): boolean {
+  return UTC_TIME.test(value) && !Number.isNaN(Date.parse(value))
 }
 
 function jsonStrings(value: string): string[] {
