@@ -338,4 +338,50 @@ describe('the sweep', () => {
     ])
     expect(all.filter((h) => h.itemId === rice.id).map((h) => h.status)).toEqual(['done'])
   })
+
+  it('a hunt that can never fit the caps fails for good, and the waiting hunt behind it runs', async () => {
+    const db = testDb(plugin.migrations)
+    const fake = fakeContext({ now: day(0), db })
+    const hunt = (id: string, depth: string, hoursAgo: number) => {
+      const at = new Date(day(0).getTime() - hoursAgo * 3_600_000).toISOString()
+      return {
+        id,
+        query: `made-up thing ${id}`,
+        depth,
+        status: 'waiting',
+        askedVia: 'silas',
+        createdAt: at,
+        updatedAt: at,
+      }
+    }
+    // Five deep hunts that can never fit, older than a quick one waiting for an ordinary day.
+    await db
+      .insert(hunts)
+      .values([
+        ...[1, 2, 3, 4, 5].map((n) => hunt(`deep-${String(n)}`, 'deep', 10 - n)),
+        hunt('quick-1', 'quick', 1),
+      ])
+    const never =
+      "This could cost up to $0.47, more than Deals may spend on it in a day ($0.45), so it can't run."
+    const deps: HuntDeps = {
+      runHunt: () => Promise.resolve(cheaperOffer),
+      fitsHunt: (h) =>
+        Promise.resolve(
+          h.depth === 'deep' ? { ok: false, reason: never, never: true } : { ok: true },
+        ),
+    }
+    // The first minute fails the five it looked at; the next runs the hunt behind them.
+    expect(await runNextHunt(deps, fake.ctx)).toBeNull()
+    expect(await runNextHunt(deps, fake.ctx)).toBe('quick-1')
+    const rows = await db.select().from(hunts)
+    expect(rows.filter((h) => h.depth === 'deep').map((h) => h.status)).toEqual(
+      Array(5).fill('failed'),
+    )
+    expect(rows.find((h) => h.id === 'deep-1')?.error).toBe(
+      `${never} Ask for a quick hunt instead.`,
+    )
+    // The owner hears once, for each hunt they asked for, that it failed.
+    const failed = fake.raised.filter((r) => r.message.text.includes('The hunt failed'))
+    expect(failed.map((r) => r.key)).toEqual(['deep-1', 'deep-2', 'deep-3', 'deep-4', 'deep-5'])
+  })
 })

@@ -212,7 +212,8 @@ describe('fits', () => {
       reason: "Today's AI budget for Deals is spent, so this waits for tomorrow.",
     })
     const tooBig = fits(usage(), 0.8, { sweep: false })
-    expect(tooBig.ok).toBe(false)
+    // More than a whole day may: no wait makes room, so the hunts job fails it (never).
+    expect(tooBig).toMatchObject({ ok: false, never: true })
     if (!tooBig.ok) expect(tooBig.reason).toMatch(/more than Deals may spend on it in a day/)
   })
 })

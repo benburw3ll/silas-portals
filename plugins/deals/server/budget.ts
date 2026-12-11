@@ -146,13 +146,14 @@ const sentence = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
 /**
  * Whether a call of `cost` US dollars fits now. A hunt the portal starts by itself (the sweep)
  * keeps half of the portal's day for the owner's own asks. The reason is a sentence the owner
- * reads, such as "Today's AI budget for Deals is spent, so this waits for tomorrow."
+ * reads, such as "Today's AI budget for Deals is spent, so this waits for tomorrow." `never`: it
+ * costs more than a whole day may, so no wait makes room for it.
  */
 export const fits = (
   usage: AiUsageStatus,
   cost: number,
   opts: { sweep: boolean },
-): { ok: true } | { ok: false; reason: string } => {
+): { ok: true } | { ok: false; reason: string; never?: true } => {
   const keep = opts.sweep ? usage.caps.callerDailyUsd / 2 : 0
   const r = room(usage)
   const cap = tightest(r)
@@ -164,6 +165,7 @@ export const fits = (
     return {
       ok: false,
       reason: `This could cost up to ${dollars(cost, true)}, more than Deals may spend on it in a day (${dollars(most, false)}), so it can't run.`,
+      never: true,
     }
   }
   const { budget, until } = CAPS[cap]

@@ -551,6 +551,20 @@ export async function retryOrFail(
   return status
 }
 
+/**
+ * Fails a queued or waiting hunt for good, with the reason: one that can never run. False when
+ * it is neither (a cancel or another run got there first).
+ */
+export async function failHunt(id: string, error: string, ctx: PluginContext): Promise<boolean> {
+  const at = iso(ctx)
+  const rows = await ctx.db
+    .update(hunts)
+    .set({ status: 'failed', error, finishedAt: at, updatedAt: at })
+    .where(and(eq(hunts.id, id), inArray(hunts.status, ['queued', 'waiting'])))
+    .returning({ id: hunts.id })
+  return rows.length > 0
+}
+
 /** Holds a hunt for the AI budget, with the reason. */
 export async function holdHunt(id: string, reason: string, ctx: PluginContext): Promise<void> {
   await ctx.db

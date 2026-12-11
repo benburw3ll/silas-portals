@@ -29,6 +29,7 @@ import {
   baselineOf,
   cadenceOf,
   emitUpdated,
+  failHunt,
   getHunt,
   hasOpenHunt,
   holdHunt,
@@ -45,7 +46,8 @@ import type { HuntOutcome, HuntRequest } from './types.ts'
 /** A hunt still 'running' after this long was left behind by a run that died. */
 export const STUCK_MS = 15 * 60_000
 
-export type Fit = { ok: true } | { ok: false; reason: string }
+/** `never`: the hunt costs more than a whole day may, so no wait makes room for it. */
+export type Fit = { ok: true } | { ok: false; reason: string; never?: true }
 
 /** What the hunt jobs run on; tests pass fakes. */
 export interface HuntDeps {
@@ -87,22 +89,32 @@ async function hold(row: HuntRow, reason: string, ctx: PluginContext): Promise<v
   await emitUpdated(ctx)
 }
 
-/** A hunt that failed for good: the owner hears of it when they asked for it. */
-async function tellFailed(row: HuntRow, error: string, ctx: PluginContext): Promise<void> {
+/**
+ * A hunt that failed for good: the owner hears of it when they asked for it. A sweep hunt marks
+ * its item hunted, so it waits its week like one that finished, instead of taking the day's slot
+ * again each morning (two paid tries a day) while every other watched item waits.
+ */
+async function failedForGood(row: HuntRow, error: string, ctx: PluginContext): Promise<void> {
+  if (row.askedVia === 'sweep' && row.itemId !== null) await markHunted(row.itemId, ctx)
   if (unasked(row)) return
   await ctx.alerts.resolve(found, row.id)
   await ctx.alerts.raise(found, row.id, failedMessage(row.query, error))
 }
 
-/**
- * A try that went wrong: queued again, or failed after the second. A sweep hunt that failed for
- * good marks its item hunted, so it waits its week like one that finished, instead of taking the
- * day's slot again each morning (two paid tries a day) while every other watched item waits.
- */
+/** A try that went wrong: queued again, or failed after the second. */
 async function failTry(row: HuntRow, error: string, ctx: PluginContext): Promise<void> {
-  if ((await retryOrFail(row, error, ctx)) !== 'failed') return
-  if (row.askedVia === 'sweep' && row.itemId !== null) await markHunted(row.itemId, ctx)
-  await tellFailed(row, error, ctx)
+  if ((await retryOrFail(row, error, ctx)) === 'failed') await failedForGood(row, error, ctx)
+}
+
+/**
+ * A hunt that costs more than a whole day may: no wait makes room, so it fails for good rather
+ * than wait, never to run, ahead of the hunts behind it.
+ */
+async function cannotRun(row: HuntRow, reason: string, ctx: PluginContext): Promise<void> {
+  const error = row.depth === 'deep' ? `${reason} Ask for a quick hunt instead.` : reason
+  if (!(await failHunt(row.id, error, ctx))) return
+  await failedForGood(row, error, ctx)
+  await emitUpdated(ctx)
 }
 
 /** What a finished hunt sets off: the item's record, the events and the message. */
@@ -160,7 +172,8 @@ export async function runNextHunt(deps: HuntDeps, ctx: PluginContext): Promise<s
       row = candidate
       break
     }
-    await hold(candidate, fit.reason, ctx)
+    if (fit.never === true) await cannotRun(candidate, fit.reason, ctx)
+    else await hold(candidate, fit.reason, ctx)
   }
   if (row === null || !(await startHunt(row.id, ctx))) return null
   await emitUpdated(ctx)
