@@ -11,8 +11,10 @@ describe('scanOldName', () => {
       `the ${old} hub`,
       `${old.toLowerCase()}.db`,
       ['widget', 'butler'].join(' '),
+      ['widget', 'butler'].join('-'),
+      ['WIDGET', 'BUTLER'].join('_'),
     ].join('\n')
-    expect(scanOldName('apps/core/src/x.ts', text).map((f) => f.line)).toEqual([2, 3, 4])
+    expect(scanOldName('apps/core/src/x.ts', text).map((f) => f.line)).toEqual([2, 3, 4, 5, 6])
     expect(scanOldName('README.md', old)).toEqual([{ file: 'README.md', line: 1 }])
   })
 

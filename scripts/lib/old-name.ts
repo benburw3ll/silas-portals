@@ -7,7 +7,7 @@ export interface OldNameFinding {
   line: number
 }
 
-const OLD_NAME = /widget\s?butler/i
+const OLD_NAME = /widget[\s_-]?butler/i
 
 /** Where the old name may stay. Paths use git's forward slashes. */
 export const OLD_NAME_ALLOWED: readonly RegExp[] = [
