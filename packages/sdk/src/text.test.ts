@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { LinePayload, MAX_GLANCE_TEXT_CHARS } from './glance.ts'
 import { exportPathSegments } from './exports.ts'
-import { clamp, dayWords, oneLine, squash } from './index.ts'
+import { clamp, daysAgo, dayWords, oneLine, squash } from './index.ts'
 import { cleanStatus, MAX_STATUS_TEXT_CHARS } from './status.ts'
 
 /** A high surrogate with no low one after it: half an emoji, which shows as a broken glyph. */
@@ -66,6 +66,18 @@ describe('dayWords', () => {
     expect(dayWords('2025-12-31', '2026-01-01')).toBe('yesterday')
     // With no today, a kept line never says yesterday.
     expect(dayWords('2026-11-30')).toBe('Mon, Nov 30')
+  })
+})
+
+describe('daysAgo', () => {
+  it('says days, then weeks from 14, then months from 60', () => {
+    expect(daysAgo(-1)).toBe('today')
+    expect(daysAgo(0)).toBe('today')
+    expect(daysAgo(1)).toBe('yesterday')
+    expect(daysAgo(13)).toBe('13 days ago')
+    expect(daysAgo(14)).toBe('2 weeks ago')
+    expect(daysAgo(59)).toBe('8 weeks ago')
+    expect(daysAgo(60)).toBe('2 months ago')
   })
 })
 

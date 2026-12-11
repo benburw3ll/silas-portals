@@ -1,9 +1,9 @@
 // The SDK's text and number helpers, exported from the index: `squash` (whitespace to one space),
-// `oneLine` (squashed, and cut with "…"), `clamp` (a number kept in a range) and `dayWords` (a day
-// key as "yesterday" or "Mon, Dec 1"). Portals and core
-// import these instead of writing their own: `pnpm check` refuses a plugin file that defines one
-// of the three names (scripts/lib/check-shared-helpers.ts). Nothing is imported here, so a widget
-// can use them as well as a server.
+// `oneLine` (squashed, and cut with "…"), `clamp` (a number kept in a range), `dayWords` (a day
+// key as "yesterday" or "Mon, Dec 1") and `daysAgo` (a count of days as "3 weeks ago"). Portals
+// and core import these instead of writing their own: `pnpm check` refuses a plugin file that
+// defines one of the shared names (SHARED_HELPERS in scripts/lib/check-shared-helpers.ts).
+// Nothing is imported here, so a widget can use them as well as a server.
 
 /**
  * `text` with every run of whitespace (line breaks and tabs too) as one space, and none at either
@@ -60,4 +60,17 @@ export function dayWords(day: string, today?: string): string {
   const weekday = WEEKDAYS[at.getUTCDay()] ?? ''
   const month = MONTHS[at.getUTCMonth()] ?? ''
   return `${weekday}, ${month} ${String(at.getUTCDate())}`
+}
+
+/**
+ * How long ago, from a count of whole owner's days: "today" (0 or less), "yesterday", "4 days
+ * ago", "3 weeks ago" from 14 days, "2 months ago" from 60. A rail line's age ("Last hunt 4 days
+ * ago").
+ */
+export function daysAgo(days: number): string {
+  if (days <= 0) return 'today'
+  if (days === 1) return 'yesterday'
+  if (days < 14) return `${String(days)} days ago`
+  if (days < 60) return `${String(Math.floor(days / 7))} weeks ago`
+  return `${String(Math.floor(days / 30))} months ago`
 }

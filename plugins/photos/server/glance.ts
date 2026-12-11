@@ -4,20 +4,17 @@
 // for the daily summary), else how many photos, videos and files are kept and the day the newest came. Null with
 // none kept, which core shows as "No data yet". It reads the portal's own table and writes
 // nothing; a count and a day only, never a caption.
-import { FREE_LINE_VIEW, type GlanceHook, type LineGlance, type PluginContext } from '@silas/sdk'
+import {
+  daysAgo,
+  FREE_LINE_VIEW,
+  type GlanceHook,
+  type LineGlance,
+  type PluginContext,
+} from '@silas/sdk'
 import { count, max } from 'drizzle-orm'
 import { items } from './schema.ts'
 
 const DAY_MS = 86_400_000
-
-/** How long ago, from whole owner's days: "today", "yesterday", "4 days ago", "3 weeks ago". */
-export function daysAgo(days: number): string {
-  if (days <= 0) return 'today'
-  if (days === 1) return 'yesterday'
-  if (days < 14) return `${String(days)} days ago`
-  if (days < 60) return `${String(Math.floor(days / 7))} weeks ago`
-  return `${String(Math.floor(days / 30))} months ago`
-}
 
 /** Where Files stands on a day with none of its own: the count kept, and when the newest came. */
 export async function standingLine(ctx: PluginContext): Promise<LineGlance | null> {
