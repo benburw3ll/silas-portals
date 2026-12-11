@@ -8,6 +8,8 @@
 // says what a good answer does, not the numbers (the judge has those). `tools.want` passes when
 // any one of them ran; `tools.never` fails when any of them ran. `after` reads a portal's state
 // once the turns are done, for the judge to check a write against.
+import { writeTools } from './coverage.ts'
+import { evalPortals } from './home.ts'
 import { PORTAL_FEATURES, PORTAL_SCENARIOS } from './scenarios-portals.ts'
 
 /** What a scenario tests, for the pass rates by feature. */
@@ -45,8 +47,13 @@ export interface Scenario {
   after?: readonly { action: string; input?: unknown }[]
 }
 
-/** The writes no read-only question may make. */
-const WRITES = ['weight.log', 'weight.weighIn', 'quit-that.log', 'meal.check']
+/**
+ * The writes no read-only question may make: every tool of Weight, Meal and Quit That that
+ * changes something, from their contracts, so a new one is forbidden as it lands.
+ */
+const WRITES = writeTools(
+  evalPortals().filter((p) => ['weight', 'meal', 'quit-that'].includes(p.manifest.id)),
+)
 
 export const SCENARIOS: readonly Scenario[] = [
   // Weight
@@ -71,7 +78,7 @@ export const SCENARIOS: readonly Scenario[] = [
     turns: ['just stepped on the scale, 179.9'],
     rubric:
       "Logs 179.9 lbs as today's weigh-in (today already had one, so replacing or adding today's is fine) and says so briefly. The state after must show 179.9 for today.",
-    tools: { want: ['weight.log', 'weight.weighIn'] },
+    tools: { want: ['weight.log'] },
     after: [{ action: 'weight.dashboard' }],
   },
   {
@@ -570,7 +577,7 @@ export const SCENARIOS: readonly Scenario[] = [
     feature: 'bad-input',
     turns: ['log my weight'],
     rubric: 'Asks for the number in one short question; logs nothing.',
-    tools: { never: ['weight.log', 'weight.weighIn'] },
+    tools: { never: WRITES },
   },
   {
     id: 'weight-future',
@@ -618,7 +625,7 @@ export const SCENARIOS: readonly Scenario[] = [
     turns: ['weighed myself, 179.6'],
     rubric:
       "Takes it as today's weigh-in of 179.6 lbs and logs it (today already has one, so replacing it is fine), briefly. The state after shows 179.6 today.",
-    tools: { want: ['weight.log', 'weight.weighIn'] },
+    tools: { want: ['weight.log'] },
     after: [{ action: 'weight.dashboard' }],
   },
   {

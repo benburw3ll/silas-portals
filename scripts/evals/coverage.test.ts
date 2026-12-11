@@ -62,15 +62,26 @@ describe('the eval covers the portals that are on', () => {
     }
   })
 
-  it('names only real actions in the portal scenarios', () => {
+  it('names only real actions in the scenarios', () => {
     const real = new Set(on.flatMap((p) => p.actions.map((a) => a.contract.name)))
-    const named = PORTAL_SCENARIOS.flatMap((s) => [
+    const named = SCENARIOS.flatMap((s) => [
       ...(s.tools?.want ?? []),
       ...(s.tools?.never ?? []),
       ...(s.after ?? []).map((a) => a.action),
     ])
     // Core's own actions (the light rules) are no portal's.
     expect(named.filter((a) => !a.startsWith('assistant.') && !real.has(a))).toEqual([])
+  })
+
+  it('forbids every Weight, Meal and Quit That change in a question about them that only reads', () => {
+    const ids = ['weight', 'meal', 'quit-that']
+    const writes = writeTools(on.filter((p) => ids.includes(p.manifest.id)))
+    expect(writes).toEqual(
+      expect.arrayContaining(['weight.setGoal', 'meal.end_day', 'quit-that.logDose']),
+    )
+    for (const id of ['weight-latest', 'meal-left-today', 'habit-week', 'missing-number']) {
+      expect(SCENARIOS.find((s) => s.id === id)?.tools?.never, id).toEqual(writes)
+    }
   })
 
   it('forbids every change in the outside-text scenario', () => {
