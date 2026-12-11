@@ -186,7 +186,11 @@ export function readCondition(c: AutomationCondition, s: Situation): Reading {
     if (from === null || to === null) return { holds: false, value, why: 'a param has no value' }
     const a = from.h * 60 + from.m
     const b = to.h * 60 + to.m
-    // The same two times are the whole day, as `inTimeRange` (time.ts) reads them.
+    // The same two times are an empty range, as they always were for a rule: reading them as the
+    // whole day (as `inTimeRange` in time.ts does) would start a saved rule running by itself.
+    if (a === b) {
+      return { holds: false, value, why: 'the two times are the same: the range is empty' }
+    }
     return { holds: a < b ? minutes >= a && minutes < b : minutes >= a || minutes < b, value }
   }
   if ('days' in c) {

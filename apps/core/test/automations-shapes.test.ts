@@ -47,16 +47,29 @@ describe('the sun', () => {
 })
 
 describe('a time range condition', () => {
-  const holds = (between: [string, string], iso: string): boolean =>
+  const read = (
+    between: [string | { param: string }, string | { param: string }],
+    iso: string,
+    values: Record<string, unknown> = {},
+  ) =>
     readCondition(
       { between },
-      { now: new Date(iso), timeZone: 'UTC', location: null, values: {}, latest: () => undefined },
-    ).holds
+      { now: new Date(iso), timeZone: 'UTC', location: null, values, latest: () => undefined },
+    )
+  const holds = (between: [string, string], iso: string): boolean => read(between, iso).holds
 
-  it('reads the same two times as the whole day, as core’s other range does', () => {
-    expect(holds(['08:00', '08:00'], '2026-03-20T12:00:00Z')).toBe(true)
-    expect(holds(['08:00', '08:00'], '2026-03-20T08:00:00Z')).toBe(true)
-    expect(holds(['00:00', '00:00'], '2026-03-20T03:00:00Z')).toBe(true)
+  it('never holds for the same two times, and says why', () => {
+    // A rule saved with them never ran: it must not start running by itself.
+    const why = 'the two times are the same: the range is empty'
+    expect(read(['08:00', '08:00'], '2026-03-20T12:00:00Z')).toMatchObject({ holds: false, why })
+    expect(holds(['08:00', '08:00'], '2026-03-20T08:00:00Z')).toBe(false)
+    expect(holds(['00:00', '00:00'], '2026-03-20T03:00:00Z')).toBe(false)
+    // Two params that come to the same time, too.
+    const params = { from: '21:30', to: '21:30' }
+    expect(
+      read([{ param: 'from' }, { param: 'to' }], '2026-03-20T21:45:00Z', params),
+    ).toMatchObject({ holds: false, why })
+    // Quiet hours (`inTimeRange`) read the same pair as the whole day; a rule does not.
     expect(
       inTimeRange({ start: '08:00', end: '08:00' }, new Date('2026-03-20T12:00:00Z'), 'UTC'),
     ).toBe(true)
