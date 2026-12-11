@@ -677,6 +677,8 @@ export function Bar({ shell }: { shell: BarShell }) {
   // it corrects.
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
+      // The Escape that cancels an input method's composition is the composition's.
+      if (e.isComposing) return
       const saving = e.key === 'Enter' && e.ctrlKey && pending !== null && chatShown
       if (saving && busy === null && savesPlan(line)) {
         e.preventDefault()

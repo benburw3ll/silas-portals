@@ -19,6 +19,8 @@ export function FindingBox({ shell }: { shell: FindingShell }) {
   const [error, setError] = useState<string | null>(null)
 
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    // The Enter or Escape that ends an input method's composition is the composition's.
+    if (e.nativeEvent.isComposing) return
     if (e.key === 'Escape') {
       e.preventDefault()
       shell.close()

@@ -225,6 +225,15 @@ describe('the prompt', () => {
     expect(t.field.value).toBe('')
   })
 
+  it('leaves the Escape of an input method composition to it (UG-4)', () => {
+    const t = show()
+    type(t.field, 'Zorbulon')
+    fireEvent.keyDown(t.field, { key: 'Escape', isComposing: true })
+    expect(t.asked).not.toContain('close')
+    fireEvent.keyDown(t.field, { key: 'Escape' })
+    expect(t.asked).toContain('close')
+  })
+
   it("runs a reply's button and keeps what is typed meanwhile", async () => {
     const t = show()
     type(t.field, '/glow 3')
