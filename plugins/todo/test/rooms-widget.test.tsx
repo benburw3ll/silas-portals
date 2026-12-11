@@ -26,6 +26,7 @@ import {
   suggestionAdd,
   suggestionEdit,
   update,
+  updated,
   type Board,
   type PhotoAdvice,
   type RoomPhoto,
@@ -569,7 +570,7 @@ describe("a photo's loose list", () => {
 
   it('names the rows an open task already has, dropped or pressed, once the list closes too (WG-13)', async () => {
     let open: PhotoAdvice | null = LIST
-    withList(LIST)
+    const core = withList(LIST)
       .handle(suggestion, () => ({ suggestion: open }))
       .handle(suggestionAdd, ({ only }) => {
         const tasks = open?.tasks ?? []
@@ -594,11 +595,15 @@ describe("a photo's loose list", () => {
     await waitFor(() => {
       expect(screen.queryByRole('region', { name: 'From your photo' })).toBeNull()
     })
-    expect(
-      screen.getByText(
-        '"Stack the books" and "File the letters" are already on the list; they stay where they are.',
-      ),
-    ).toBeTruthy()
+    const line =
+      '"Stack the books" and "File the letters" are already on the list; they stay where they are.'
+    expect(screen.getByText(line)).toBeTruthy()
+
+    // The next photo's list shows without the last list's line.
+    open = { ...LIST, id: 's2' }
+    core.emit(updated, { at: iso(NOW) })
+    await screen.findByRole('region', { name: 'From your photo' })
+    expect(screen.queryByText(line)).toBeNull()
   })
 
   it('takes a row off with ×, and Discard the rest puts the list away adding nothing', async () => {

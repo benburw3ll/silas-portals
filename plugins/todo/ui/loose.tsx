@@ -9,11 +9,11 @@
 // photo stays kept). A row placed is todo.suggestionAdd with its number only; the list closes by
 // itself once its last row is placed or taken off. A row whose title an open task already has
 // leaves the list and adds nothing (that task stays where it is): a line names it, even once the
-// list has closed. While one change to the list is on its way (a press here or a dropped row), the
+// list has closed, until the next photo's list shows. While one change to the list is on its way (a press here or a dropped row), the
 // buttons wait and no row lifts. The tips fold under one line.
 import { useAction, useQuery } from '@silas/sdk/react'
 import { Button, Num } from '@silas/ui'
-import { useState, type CSSProperties, type ReactElement } from 'react'
+import { useEffect, useState, type CSSProperties, type ReactElement } from 'react'
 import {
   board,
   days,
@@ -27,7 +27,7 @@ import {
   type Room,
   type SuggestedTask,
 } from '../contract.ts'
-import { alreadyLine, ROOM_ZONE, useDrag, useDropZone } from './drag.tsx'
+import { alreadySaid, ROOM_ZONE, useDrag, useDropZone } from './drag.tsx'
 import { areaColor } from './palette.ts'
 import { messageOf } from './panel-shared.tsx'
 import { PhotoThumb } from './room-photos.tsx'
@@ -73,14 +73,21 @@ const inOrder = (rooms: readonly Room[]) => [...rooms].sort((x, y) => x.sort - y
 
 /**
  * The open photo's list as a loose list. While there is none, nothing at all, or only the line
- * its last placing left (rows already on the list), since that closed it.
+ * its last placing left (rows already on the list), since that closed it. A line about another
+ * list goes once a new photo's list shows: it never names the last list's rows under the next.
  */
 export function LooseList({ b }: { b: Board }) {
   const q = useQuery(suggestion, {}, { refreshOn: [updated] })
-  const said = useDrag()?.said ?? null
+  const drag = useDrag()
+  const said = drag?.said ?? null
+  const say = drag?.say
   const list = q.data?.suggestion ?? null
-  if (list === null) return said === null ? null : <Said line={said} />
-  return <Loose key={list.id} list={list} b={b} said={said} />
+  const stale = list !== null && said !== null && said.list !== list.id
+  useEffect(() => {
+    if (stale) say?.(null)
+  }, [stale, say])
+  if (list === null) return said === null ? null : <Said line={said.line} />
+  return <Loose key={list.id} list={list} b={b} said={said?.list === list.id ? said.line : null} />
 }
 
 /** Rows a placing left untouched, because an open task already had their titles. */
@@ -121,7 +128,7 @@ function Loose({ list, b, said }: { list: PhotoAdvice; b: Board; said: string | 
     adding
       .mutateAsync({ id: list.id, ...(only === undefined ? {} : { only: [only] }), ...where })
       .then((out) => {
-        drag?.say(alreadyLine(out.already))
+        drag?.say(alreadySaid(list.id, out.already))
       }, failed.onError)
   }
   /** Takes a row off the list; the last one puts the list away with it. */

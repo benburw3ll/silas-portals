@@ -64,11 +64,18 @@ interface Drag {
   /** Lifts a row of a photo's list. */
   lift: (row: LooseRow, e: ReactPointerEvent) => void
   /**
-   * What the last placing of a photo's rows said (alreadyLine), dropped or pressed, shown where
-   * the list is even once it has closed; null when there is nothing to say.
+   * What the last placing of a photo's rows said (alreadyLine), dropped or pressed, with the list
+   * it is about: shown under that list, and once it has closed, until another list shows. Null
+   * when there is nothing to say.
    */
-  said: string | null
-  say: (line: string | null) => void
+  said: Said | null
+  say: (said: Said | null) => void
+}
+
+/** A placing's line and the photo's list it is about. */
+export interface Said {
+  list: string
+  line: string
 }
 
 const DragContext = createContext<Drag | null>(null)
@@ -81,13 +88,19 @@ export const useDrag = (): Drag | null => useContext(DragContext)
  * `already`: they leave the list and nothing is added, so the open task stays on its own day and
  * in its own room. Null when there are none.
  */
-export function alreadyLine(already: readonly Pick<Task, 'title'>[]): string | null {
+function alreadyLine(already: readonly Pick<Task, 'title'>[]): string | null {
   const titles = [...new Set(already.map((t) => `"${t.title}"`))]
   if (titles.length === 0) return null
   if (titles.length === 1)
     return `${String(titles[0])} is already on the list; it stays where it is.`
   const last = titles.pop()
   return `${titles.join(', ')} and ${String(last)} are already on the list; they stay where they are.`
+}
+
+/** alreadyLine, kept with the photo's list it is about; null when there is nothing to say. */
+export function alreadySaid(list: string, already: readonly Pick<Task, 'title'>[]): Said | null {
+  const line = alreadyLine(already)
+  return line === null ? null : { list, line }
 }
 
 /**
@@ -173,7 +186,7 @@ export function DragProvider({ children }: { children: ReactNode }) {
   // A loose row being placed now, set the moment it is sent: a second drop before the answer
   // (read in listeners made when its press began) sends nothing.
   const placing = useRef(false)
-  const [said, say] = useState<string | null>(null)
+  const [said, say] = useState<Said | null>(null)
   const plant = planning.mutate
   const add = adding.mutate
 
@@ -194,11 +207,12 @@ export function DragProvider({ children }: { children: ReactNode }) {
         if (placing.current) return
         placing.current = true
         say(null)
+        const list = item.loose.list
         add(
-          { id: item.loose.list, only: [item.loose.n], ...looseTo(zone) },
+          { id: list, only: [item.loose.n], ...looseTo(zone) },
           {
             onSuccess: (out) => {
-              say(alreadyLine(out.already))
+              say(alreadySaid(list, out.already))
             },
             onSettled: () => {
               placing.current = false
