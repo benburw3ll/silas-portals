@@ -334,7 +334,7 @@ export {
   type PortalStatus,
   type PortalStatusHook,
 } from './status.ts'
-export { clamp, daysAgo, dayWords, noLinks, oneLine, squash } from './text.ts'
+export { clamp, daysAgo, dayWords, noLinks, oneLine, squash, toBase64 } from './text.ts'
 export {
   checkTimelineAt,
   checkTimelineDay,

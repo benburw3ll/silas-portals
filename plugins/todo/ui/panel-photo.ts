@@ -2,6 +2,7 @@
 // its long side (as much as Claude looks at), JPEG at 0.85, base64 with no data: prefix. Where
 // the browser can't decode it or has no canvas (as in tests), the original goes as it is, if it
 // is small enough and of a type Claude reads.
+import { toBase64 } from '@silas/sdk'
 import { MAX_PHOTO_BYTES, PHOTO_TYPES } from '../contract.ts'
 
 export const PHOTO_EDGE = 1568
@@ -10,15 +11,6 @@ const QUALITY = 0.85
 export type PhotoType = (typeof PHOTO_TYPES)[number]
 export type PreparedPhoto =
   { ok: true; image: string; mediaType: PhotoType } | { ok: false; error: string }
-
-/** Base64 of bytes, in chunks so a large photo doesn't overflow the call stack. */
-export function toBase64(bytes: Uint8Array): string {
-  let binary = ''
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
-  }
-  return btoa(binary)
-}
 
 const isPhotoType = (type: string): type is PhotoType =>
   (PHOTO_TYPES as readonly string[]).includes(type)

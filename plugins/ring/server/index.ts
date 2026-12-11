@@ -43,7 +43,7 @@ import { latestStill, RING_STILL_VIEW } from '../glance.ts'
 import { manifest } from '../manifest.ts'
 import { automations } from './automations.ts'
 import { dailyLine, NO_EVENTS_LINE } from './daily.ts'
-import { isPerson, label, localFull, localShort, short, toBase64 } from './format.ts'
+import { bufferBase64, isPerson, label, localFull, localShort, short } from './format.ts'
 import { ringLine } from './line.ts'
 import {
   CoreRing,
@@ -856,7 +856,7 @@ export function ringPlugin(opts: RingOptions = {}) {
           camera: cam.name,
           takenAt: photo.row.takenAt,
           battery: cam.battery,
-          chatPhoto: { type: photo.type, data: toBase64(photo.data) },
+          chatPhoto: { type: photo.type, data: bufferBase64(photo.data) },
         }
       }),
 
@@ -886,7 +886,7 @@ export function ringPlugin(opts: RingOptions = {}) {
             404,
           )
         }
-        return { type: blob.type, data: toBase64(blob.data) }
+        return { type: blob.type, data: bufferBase64(blob.data) }
       }),
 
       implement(takeSnapshot, async ({ cameraId }, ctx) => {
@@ -899,7 +899,7 @@ export function ringPlugin(opts: RingOptions = {}) {
         const [cached] = await ctx.db.select().from(t.clips).where(eq(t.clips.eventId, eventId))
         if (cached !== undefined) {
           const blob = await ctx.blobs.get(cached.blobId)
-          if (blob !== null) return { type: 'video/mp4' as const, data: toBase64(blob.data) }
+          if (blob !== null) return { type: 'video/mp4' as const, data: bufferBase64(blob.data) }
         }
         const [event] = await ctx.db.select().from(t.events).where(eq(t.events.id, eventId))
         if (event === undefined) throw new ActionError('not_found', 'No such event.', 404)
@@ -926,7 +926,7 @@ export function ringPlugin(opts: RingOptions = {}) {
             'Ring clip not kept',
           )
         }
-        return { type: 'video/mp4' as const, data: toBase64(bytes) }
+        return { type: 'video/mp4' as const, data: bufferBase64(bytes) }
       }),
 
       implement(liveStart, async ({ cameraId, offer }, ctx) => {

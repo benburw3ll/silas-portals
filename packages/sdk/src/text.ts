@@ -1,7 +1,7 @@
 // The SDK's text and number helpers, exported from the index: `squash` (whitespace to one space),
-// `oneLine` (squashed, and cut with "…"), `noLinks` (web text with its links taken out), `clamp`
-// (a number kept in a range), `dayWords` (a day key as "yesterday" or "Mon, Dec 1") and `daysAgo`
-// (a count of days as "3 weeks ago"). Portals
+// `oneLine` (squashed, and cut with "…"), `noLinks` (web text with its links taken out),
+// `toBase64` (bytes as base64), `clamp` (a number kept in a range), `dayWords` (a day key as
+// "yesterday" or "Mon, Dec 1") and `daysAgo` (a count of days as "3 weeks ago"). Portals
 // and core import these instead of writing their own: `pnpm check` refuses a plugin file that
 // defines one of the shared names (SHARED_HELPERS in scripts/lib/check-shared-helpers.ts).
 // Nothing is imported here, so a widget can use them as well as a server.
@@ -41,6 +41,18 @@ export function noLinks(text: string): string {
     .replace(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)+\/\S*/gi, '')
     .replace(/\s{2,}/g, ' ')
     .trim()
+}
+
+/**
+ * `bytes` as base64 with no `data:` prefix, as an action takes a photo or a file. Built in chunks,
+ * so a large photo doesn't overflow the call stack; `btoa` works in a widget and on a server.
+ */
+export function toBase64(bytes: Uint8Array): string {
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  }
+  return btoa(binary)
 }
 
 /**

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { LinePayload, MAX_GLANCE_TEXT_CHARS } from './glance.ts'
 import { exportPathSegments } from './exports.ts'
-import { clamp, daysAgo, dayWords, noLinks, oneLine, squash } from './index.ts'
+import { clamp, daysAgo, dayWords, noLinks, oneLine, squash, toBase64 } from './index.ts'
 import { cleanStatus, MAX_STATUS_TEXT_CHARS } from './status.ts'
 
 /** A high surrogate with no low one after it: half an emoji, which shows as a broken glyph. */
@@ -54,6 +54,16 @@ describe('noLinks', () => {
       'See or for terms',
     )
     expect(noLinks('Same oats, 24 oz')).toBe('Same oats, 24 oz')
+  })
+})
+
+describe('toBase64', () => {
+  it('gives the base64 of the bytes, past one chunk and from a view into a larger buffer', () => {
+    const decoded = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
+    const bytes = Uint8Array.from({ length: 0x8000 * 2 + 5 }, (_, i) => (i * 7) % 256)
+    expect(decoded(toBase64(bytes))).toEqual(bytes)
+    expect(toBase64(bytes.subarray(1, 4))).toBe('Bw4V')
+    expect(toBase64(new Uint8Array())).toBe('')
   })
 })
 
