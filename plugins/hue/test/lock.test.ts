@@ -833,6 +833,21 @@ describe('a light unreachable through its restore (#656)', () => {
     expect(s.state('21').colormode).toBe('ct')
   })
 
+  it('gives a signal on the light the kept state as its original, not the red it shows', async () => {
+    const s = await givenUp()
+    // Back, still red, and a signal comes before a poll puts it back.
+    s.state('21').reachable = true
+    const target = { kind: 'light', id: '21' }
+    const colour = { hue: 43690, sat: 254 }
+    await s.run('hue.signal', { target, colour, key: 'laundry' }, at(DAY))
+    // The signal owes the kept state now: the poll leaves the light showing it.
+    expect(await s.db.select().from(keptLights)).toEqual([])
+    await s.poll(at(DAY + 1))
+    expect(s.state('21')).toMatchObject({ colormode: 'hs', ...colour })
+    await s.run('hue.clearSignal', { key: 'laundry' }, at(DAY + 2))
+    expect(s.state('21')).toMatchObject(BACK)
+  })
+
   it('tries a refused write back at most three times a process, keeping the row', async () => {
     const s = await givenUp()
     s.state('21').reachable = true

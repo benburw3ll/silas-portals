@@ -137,6 +137,28 @@ function keptSnapOf(row: typeof keptLights.$inferSelect): SnapLight | undefined 
 }
 
 /**
+ * Each light whose restore gave up (#656) and still reads as its lock left it, with its kept
+ * state: a signal that starts on one takes that as its original, as a new lock does, never the
+ * lock's colour it still shows.
+ */
+export async function keptOriginals(
+  ctx: PluginContext,
+  lights: Lights,
+): Promise<Map<string, SnapLight>> {
+  const now = ctx.now().getTime()
+  const out = new Map<string, SnapLight>()
+  for (const row of await ctx.db.select().from(keptLights)) {
+    const snap = keptSnapOf(row)
+    const seen = SnapLightSchema.safeParse(row.seen)
+    const light = lights[row.light]
+    if (snap === undefined || !seen.success || light === undefined) continue
+    if (Date.parse(row.until) <= now || !restored(light.state, snapOf(seen.data))) continue
+    out.set(row.light, snap)
+  }
+  return out
+}
+
+/**
  * A signal's saved state of a light (#1259), as stored: undefined while the signal waits, or
  * when it doesn't read.
  */
