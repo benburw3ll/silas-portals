@@ -358,10 +358,16 @@ export interface BoardBodyProps {
   formats: Formats
   /** The owner's "Look again": reads every board from GitHub again now. */
   look: { again: () => void; pending: boolean; error: CoreError | null }
+  /**
+   * The first look's failure while no look has worked yet ("GitHub refused the token."): the
+   * token's kind is still unknown then, and no board read runs until a look works.
+   */
+  lookError?: string | null
 }
 
 /** The Board view: its states, the repo tabs, and the picked repo's board. */
-export function BoardBody({ data, error, account, now, formats, look }: BoardBodyProps) {
+export function BoardBody(props: BoardBodyProps) {
+  const { data, error, account, now, formats, look } = props
   const ids = useId()
   const repos = data?.boards.map((b) => b.repo) ?? []
   const [repo, setRepo] = useRememberedTab(REPO_KEY, repos, repos[0] ?? '')
@@ -375,7 +381,13 @@ export function BoardBody({ data, error, account, now, formats, look }: BoardBod
     if (error !== null) return <ErrorLine error={error} />
     return <p style={muted}>Reading the boards…</p>
   }
-  if (data.access === 'unknown') return <p style={muted}>Reading the boards…</p>
+  if (data.access === 'unknown') {
+    // Not one look has worked: its failure and the steps that store a token, never "Reading…"
+    // for good.
+    const failed = props.lookError ?? null
+    if (failed !== null) return <TokenSetup need="token" words={failed} />
+    return <p style={muted}>Reading the boards…</p>
+  }
   if (data.access === 'needs-classic' || data.access === 'needs-project') {
     return <TokenSetup need={data.access} words={NEED_WORDS[data.access]} />
   }

@@ -128,6 +128,18 @@ describe('the token’s set-up', () => {
     }
   })
 
+  it('shows the first look’s refusal and the steps on the Board, not "Reading the boards…" for good (WG-12)', async () => {
+    const refused = 'GitHub refused the token.'
+    const mock = boardCore({ access: 'unknown', boards: [], checkedAt: null }).handle(
+      status,
+      () => ({ ...SNAPSHOT, account: null, checkedAt: null, error: refused }),
+    )
+    show(mock)
+    expect((await screen.findByRole('alert')).textContent).toBe(refused)
+    expect(within(steps()).getByRole('button', { name: 'Check again' })).toBeTruthy()
+    expect(screen.queryByText('Reading the boards…')).toBeNull()
+  })
+
   it('shows a failed check as one red line', async () => {
     const mock = boardCore({ access: 'needs-project', boards: [] }).handle(refresh, () => {
       throw new MockActionError('github_failed', 'GitHub refused the stored token.', 502)
