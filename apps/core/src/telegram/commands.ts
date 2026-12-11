@@ -16,7 +16,7 @@ import {
 import { abortable, timedOut } from '../abort.ts'
 import type { SentNote } from '../assistant/notes.ts'
 import { NEUTRAL_LINE, type Consent } from '../consent/consent.ts'
-import type { Logger } from '../log.ts'
+import { errFields, type Logger } from '../log.ts'
 import type { PluginHost } from '../plugins/host.ts'
 import { portalOffMessage, type PluginCommand } from '../plugins/registry.ts'
 import { CORE_CALLBACK, esc, md2html, type Reply } from './format.ts'
@@ -107,7 +107,7 @@ export class PluginCommands {
       } catch (err) {
         if (signal.aborted) throw err
         this.#log.warn(
-          { err: timedOut(limited) ? undefined : err, command: command.def.command },
+          { err: timedOut(limited) ? undefined : errFields(err), command: command.def.command },
           timedOut(limited)
             ? 'a plugin command was too slow to check a message'
             : 'a plugin command failed to check a message',
@@ -141,7 +141,7 @@ export class PluginCommands {
       } catch (err) {
         if (signal.aborted) throw err
         this.#log.warn(
-          { err: timedOut(limited) ? undefined : err, command: command.def.command },
+          { err: timedOut(limited) ? undefined : errFields(err), command: command.def.command },
           timedOut(limited)
             ? 'a plugin command was too slow to check a photo'
             : 'a plugin command failed to check a photo',
@@ -251,7 +251,10 @@ export class PluginCommands {
       return this.#telegram(command, written)
     } catch (err) {
       const name = command.def.command
-      this.#log.error({ err, command: name }, "a command ran, but its reply couldn't be shown")
+      this.#log.error(
+        { err: errFields(err), command: name },
+        "a command ran, but its reply couldn't be shown",
+      )
       throw new ActionError('bad_reply', `/${name} ran, but its reply could not be shown.`, 500)
     }
   }
@@ -281,7 +284,7 @@ export class PluginCommands {
       if (err instanceof ActionError || signal.aborted) throw err
       // A fault, maybe after the command wrote: an expected failure that says so, so the door
       // offers no Try again, which would run the command, and its write, a second time.
-      this.#log.error({ err, command: def.command }, 'a command failed')
+      this.#log.error({ err: errFields(err), command: def.command }, 'a command failed')
       throw new ActionError(
         'command_failed',
         `/${def.command} failed, and may have saved part of it. Check before sending it again.`,
