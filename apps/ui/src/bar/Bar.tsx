@@ -583,7 +583,8 @@ export function Bar({ shell }: { shell: BarShell }) {
 
   /** The owner's Save: the ticked items' numbers, and each one's result back. No AI. */
   const save = async (p: PlanState) => {
-    if (p.saving || p.ticked.length === 0) return
+    // A Cancel waiting on core holds the plan: no Save under it, by button or Ctrl+Enter.
+    if (p.saving || p.ticked.length === 0 || cancelling.current === p.id) return
     const keep = [...p.ticked].sort((a, b) => a - b)
     // The kept items the owner ticked "Without asking" for (ADR-0082): their tick, sent as is.
     const ok = okOf(p)

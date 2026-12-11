@@ -50,8 +50,8 @@ interface Mock {
   chat?: { turns: { who: string; at: string; text: string }[]; plan: unknown }
   /** What a plan's run answers. */
   run?: () => Response
-  /** What a plan's cancel answers; by default that it is cancelled. */
-  cancel?: () => Response
+  /** What a plan's cancel answers; by default that it is cancelled. One that waits, too. */
+  cancel?: () => Response | Promise<Response>
   /** What a command's run answers, instead of the glowing reply; one that waits, too. */
   command?: () => Response | Promise<Response>
   /** The last weekly brief (#147); none by default. Its read marks it read here. */
@@ -752,6 +752,23 @@ describe("Silas's plan in the chat (#976, #1001)", () => {
     expect(screen.getByRole('region', { name: 'Silas’s plan' })).toBe(t.plan)
     expect(t.boxes().map((b) => b.checked)).toEqual([true, true, true])
     expect(screen.queryByText('Cancelled. Nothing was saved.')).toBeNull()
+  })
+
+  it('saves nothing while a Cancel waits on core', async () => {
+    let answer: (res: Response) => void = () => undefined
+    const t = await planned({ cancel: () => new Promise<Response>((done) => (answer = done)) })
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => {
+      expect(t.calls.at(-1)).toEqual({ path: '/v1/commands/plan/7/cancel', body: {} })
+    })
+    const sent = t.calls.length
+    fireEvent.keyDown(t.field, { key: 'Enter', ctrlKey: true })
+    fireEvent.click(within(t.plan).getByRole('button', { name: 'Save' }))
+    expect(t.calls).toHaveLength(sent)
+    answer(json({ cancelled: true }))
+    await waitFor(() => {
+      expect(screen.queryByRole('region', { name: 'Silas’s plan' })).toBeNull()
+    })
   })
 
   it('sends a correction typed under a plan to Silas on Ctrl+Enter, and never saves the old plan', async () => {
