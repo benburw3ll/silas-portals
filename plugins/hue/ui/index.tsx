@@ -309,7 +309,6 @@ function RoomRow(props: {
               set({ kind: 'room', id: r.id, on: true, bri: v })
             }}
           />
-          <RuleChips target={{ kind: 'room', id: r.id }} room={r} add={open} />
         </div>
         <Toggle
           checked={r.anyOn}
@@ -318,6 +317,11 @@ function RoomRow(props: {
             set({ kind: 'room', id: r.id, on })
           }}
         />
+      </div>
+      {/* Under the row, in line with the name, so an open chip or the builder doesn't move the
+          dot and the switch down off the name (the dot's 22 px and the row's 12 px gap). */}
+      <div style={{ paddingLeft: 34 }}>
+        <RuleChips target={{ kind: 'room', id: r.id }} room={r} add={open} />
       </div>
       {open && (
         <div role="group" aria-label={`${r.name} lights and scenes`} style={{ marginTop: 8 }}>
