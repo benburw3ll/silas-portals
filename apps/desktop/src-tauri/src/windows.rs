@@ -5,7 +5,9 @@
 // - Their pages come from core, through the app's own protocol (ui.rs, #204), or are the fallback
 //   page while core is down.
 // - Each window gets a token of its own from core, scoped to what it shows, in an init script
-//   (window.__WB__), never in a URL or the HTML. The tokens live in core's memory only.
+//   (window.__WB__), never in a URL or the HTML. The tokens live in core's memory only. Tauri runs
+//   that script on every page a window loads, so no window ever loads a page that isn't the app's
+//   own: its links and its navigation away go to the browser (builder, own_page, #949).
 // - Widget windows are transparent tool windows pinned below everything (win/subclass.rs),
 //   shown without taking the focus, and sized to their body: the page measures itself and asks
 //   with widget_fit (apps/ui/src/shell.ts). The scene puts them where they go.
@@ -329,8 +331,12 @@ pub fn core(app: &AppHandle) -> Option<Core> {
 }
 
 /// A window with the settings every window shares: its token (none for a hub opened while core
-/// is down, which shows the fallback page), the WebView2 profile in the data home, and the
-/// browser switches (which must be the same for every window).
+/// is down, which shows the fallback page), the WebView2 profile in the data home, the browser
+/// switches (which must be the same for every window), and its links. Tauri runs the init script
+/// that holds the token on every page the window loads, so a window never leaves the app's own
+/// pages (own_page): a new window (a link with target=_blank, window.open) never opens in the
+/// shell, and an outside page never replaces the window's page; either goes to the browser as
+/// open_outside says (#949), on the main thread after the webview's event, never inside it.
 pub(crate) fn builder<'a>(
     app: &'a AppHandle,
     label: &str,
@@ -344,9 +350,22 @@ pub(crate) fn builder<'a>(
     } else {
         BROWSER_ARGS.to_string()
     };
+    let (on_new, on_nav, a) = (label.to_string(), label.to_string(), app.clone());
     let mut b = WebviewWindowBuilder::new(app, label, url)
         .data_directory(config.webview_dir())
-        .additional_browser_args(&args);
+        .additional_browser_args(&args)
+        .on_new_window(move |url, _| {
+            open_outside(&on_new, &url);
+            tauri::webview::NewWindowResponse::Deny
+        })
+        .on_navigation(move |url| {
+            if own_page(url) {
+                return true;
+            }
+            let (l, u) = (on_nav.clone(), url.clone());
+            let _ = a.run_on_main_thread(move || open_outside(&l, &u));
+            false
+        });
     if let Some((core, token)) = core {
         let boot = json!({ "coreUrl": core.url(), "token": token, "apiVersion": core.api_version });
         b = b.initialization_script(format!("window.__WB__ = Object.freeze({boot});"));
@@ -543,23 +562,8 @@ pub(crate) fn open_widget_at(
     let minted = core.mint(&format!("window:{plugin}"), &[&format!("plugin:{plugin}")])?;
     let url = WebviewUrl::App(format!("widget.html#/{plugin}{view}").into());
     let built = (|| {
-        let (on_new, on_nav, a) = (label.clone(), label.clone(), app.clone());
-        let mut b = builder(app, &label, url, Some((core, &minted.token)))
-            // Its links open in the browser (#949): a new window never opens in the shell (this
-            // runs on the main thread after the webview's event), and no outside page ever
-            // replaces the body (own_page; opened after the event, never inside it).
-            .on_new_window(move |url, _| {
-                open_outside(&on_new, &url);
-                tauri::webview::NewWindowResponse::Deny
-            })
-            .on_navigation(move |url| {
-                if own_page(url) {
-                    return true;
-                }
-                let (l, u) = (on_nav.clone(), url.clone());
-                let _ = a.run_on_main_thread(move || open_outside(&l, &u));
-                false
-            });
+        // Its links open in the browser, as every window's do (builder, #949).
+        let mut b = builder(app, &label, url, Some((core, &minted.token)));
         if let Some(owner) = owner {
             b = b.parent(owner)?;
         }
@@ -691,8 +695,8 @@ pub async fn widget_unplace(app: AppHandle, window: WebviewWindow) -> Result<(),
     scene::unplace(&app, &label)
 }
 
-/// What a widget window does with an address its page sends out of itself (#949): a new window
-/// (a link with target=_blank, window.open), or its own navigation away from the app's pages.
+/// What a window does with an address its page sends out of itself (#949): a new window (a link
+/// with target=_blank, window.open), or its own navigation away from the app's pages.
 #[derive(Debug, PartialEq)]
 enum OutsideLink {
     /// An https page: the default browser opens it, never a window of the shell.
@@ -708,20 +712,24 @@ fn outside_link(url: &tauri::Url) -> OutsideLink {
     }
 }
 
-/// Whether a widget window may navigate itself to `url`: only to the app's own pages
-/// (http://tauri.localhost, ui.rs) and about:blank. Its init script holds its token, so no
-/// outside page ever loads in it; such a link is an outside one (open_outside).
+/// Whether a window may navigate itself to `url` (every window, builder): only to the app's own
+/// pages (http://tauri.localhost, ui.rs), about:blank, and a file one of them made for the owner
+/// to save (a `blob:` of the app's own origin, as the hub's download is). Its init script holds
+/// its token, so no outside page ever loads in it; such a link is an outside one (open_outside).
 fn own_page(url: &tauri::Url) -> bool {
     match url.scheme() {
         "http" | "https" => {
             url.host_str().and_then(|h| h.strip_suffix(".localhost")) == Some(crate::ui::SCHEME)
         }
         "about" => url.as_str() == "about:blank",
+        "blob" => tauri::Url::parse(url.path()).is_ok_and(|made_by| {
+            matches!(made_by.scheme(), "http" | "https") && own_page(&made_by)
+        }),
         _ => false,
     }
 }
 
-/// Opens an outside link from the widget window `label` as outside_link says. Never logs the
+/// Opens an outside link from the window `label` as outside_link says. Never logs the
 /// address, which may name the owner's things; only that it opened, or the scheme refused. On
 /// the main thread (ShellExecuteW wants its COM), never inside a webview's event.
 fn open_outside(label: &str, url: &tauri::Url) {
@@ -1446,6 +1454,69 @@ mod tests {
         ] {
             assert!(!own_page(&url(away)), "{away}");
         }
+    }
+
+    #[test]
+    fn every_windows_page_may_load_and_no_outside_page_ever_gets_a_windows_token() {
+        // builder puts every window's token in an init script that runs on every page it loads,
+        // so the one rule holds for them all: the hub (plain, the scene's, a fall back's), the
+        // scene, a slot, the prompt, the finding box and the fallback's reload of its own page.
+        let url = |s: &str| tauri::Url::parse(s).unwrap();
+        for own in [
+            "http://tauri.localhost/hub.html",
+            "http://tauri.localhost/hub.html#/portals?scene=1",
+            "http://tauri.localhost/hub.html#/?desktop=renderer",
+            "http://tauri.localhost/scene.html",
+            "http://tauri.localhost/widget.html#/example?view=slot&card=glance",
+            "http://tauri.localhost/bar.html",
+            "http://tauri.localhost/finding.html",
+            // A file the hub made for the owner to save.
+            "blob:http://tauri.localhost/0f0e0d0c-0000-4000-8000-000000000000",
+        ] {
+            assert!(own_page(&url(own)), "{own}");
+        }
+        for away in [
+            "https://example.com/hub.html",
+            "http://localhost:5173/hub.html",
+            "http://example.localhost/hub.html",
+            "blob:https://example.com/0f0e0d0c-0000-4000-8000-000000000000",
+            "blob:null/0f0e0d0c-0000-4000-8000-000000000000",
+            "blob:blob:http://tauri.localhost/0f0e0d0c",
+            "data:text/html,example",
+            "about:srcdoc",
+        ] {
+            assert!(!own_page(&url(away)), "{away}");
+        }
+    }
+
+    #[test]
+    fn every_window_is_made_by_builder_so_none_misses_its_guard() {
+        // A window made any other way would load an outside page with nothing to stop it. The
+        // words are put together here so this test's own text is not counted.
+        let made = [
+            ["Window", "Builder::new("].concat(),
+            ["Webview", "Builder::new("].concat(),
+        ];
+        let mut found = Vec::new();
+        let mut dirs = vec![std::path::PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src"
+        ))];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    for m in &made {
+                        found.extend(text.matches(m.as_str()).map(|_| path.clone()));
+                    }
+                }
+            }
+        }
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].ends_with("windows.rs"), "{found:?}");
     }
 
     #[test]
