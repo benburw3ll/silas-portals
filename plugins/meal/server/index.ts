@@ -454,6 +454,26 @@ export function mealPlugin() {
   }
 
   /**
+   * Stores the state a tick was made against when no row is there yet, so the day in progress
+   * stays put; never overwrites one, so a meal.train or meal.split that landed while the tick
+   * ran (the same turn's tool calls run together) keeps what it logged.
+   */
+  const keepState = async (ctx: PluginContext, s: StateRow) => {
+    await ctx.db
+      .insert(state)
+      .values({
+        id: 1,
+        week: s.week,
+        cur: s.cur,
+        split: s.split,
+        trained: s.trained,
+        left: s.left,
+        top: s.top,
+      })
+      .onConflictDoNothing()
+  }
+
+  /**
    * Saves the day's training and keeps the split's chips with it: a split day logged is on, one
    * taken off the day is off again, and once every chip is on they start over (v0.1's rule).
    * Sends meal.trained when what is logged changed.
@@ -860,7 +880,7 @@ export function mealPlugin() {
       return `${hit.text} was already ticked for ${on}; nothing changed.`
     }
     await setTick(ctx, s.cur, hit.id, true)
-    await saveState(ctx, s)
+    await keepState(ctx, s)
     ctx.log.info({}, 'item checked')
     return `Ticked ${hit.text} for ${on}.`
   }
@@ -969,7 +989,7 @@ export function mealPlugin() {
     reachable(date, today, s.cur)
     if (date === today) {
       await setTicks(ctx, s.cur, ids, done)
-      await saveState(ctx, s)
+      await keepState(ctx, s)
       return
     }
     const { ended, record, kept } = await pastRecord(ctx, s, date)
@@ -1954,7 +1974,7 @@ export function mealPlugin() {
       implement(toggle, async ({ day, id, done }, ctx) => {
         const s = await readState(ctx)
         await setTick(ctx, day, id, done)
-        await saveState(ctx, s)
+        await keepState(ctx, s)
         await changed(ctx)
         return await dashboardOf(ctx)
       }),

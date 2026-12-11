@@ -56,6 +56,18 @@ describe('meal.train', () => {
     ])
   })
 
+  it('keeps the training a tick in the same turn logged (the tick never writes the state back)', async () => {
+    const s = await setup()
+    const [checked, trained] = await Promise.all([
+      s.run('meal.check', { item: 'eggs' }),
+      s.run('meal.train', { split: ['pull'] }),
+    ])
+    expect(checked.out).toMatchObject({ ok: true })
+    expect(trained.out).toMatchObject({ trained: ['Pull'] })
+    const d = dashboard.output.parse((await s.run('meal.dashboard', {})).out)
+    expect(d.trained).toEqual(['Pull'])
+  })
+
   it('takes a rest word as Rest, and refuses a name that fits no split day', async () => {
     const s = await setup()
     const rest = await s.run('meal.train', { split: ['day off'] })
