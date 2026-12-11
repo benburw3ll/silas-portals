@@ -3,13 +3,12 @@
 import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
-import { find, Hunt, results, type Offer } from '../contract.ts'
+import { find, Hunt, results } from '../contract.ts'
 import { dealsPlugin } from '../server/index.ts'
 import { purchases } from '../server/schema.ts'
 import { notePurchase } from '../server/staples.ts'
 import { timingOf, todayOf, type PricePoint } from '../server/timing.ts'
 import type { HuntOutcome } from '../server/types.ts'
-import { OFFER_EXTRAS } from './defaults.ts'
 
 const NOW = new Date('2026-03-04T10:00:00.000Z')
 const usd = (minor: number) => ({ minor, currency: 'USD' })
@@ -145,18 +144,13 @@ describe('buy now or wait', () => {
       return results.output.parse(await run(results, { huntId: queued.id })).hunt
     }
     // An earlier hunt's only find was a used one at 55.00: not a price of the new item.
-    await hunt()
+    const earlier = await hunt()
     // Today's new 97.00 against what was paid alone: two prices, so nothing is said.
-    expect((await hunt())?.timing).toBeNull()
-
-    const offer = (condition: 'new' | 'used') => ({
-      ...OFFER_EXTRAS,
-      id: condition,
-      kind: 'same' as const,
-      quality: 'same' as const,
-      landedKnown: true,
-      condition,
-    })
-    expect(todayOf([offer('used'), offer('new')] as Offer[])?.id).toBe('new')
+    const today = await hunt()
+    expect(today?.timing).toBeNull()
+    // Ranked with the used one first, today's price is still the new one.
+    const ranked = [...(earlier?.offers ?? []), ...(today?.offers ?? [])]
+    expect(ranked.map((o) => o.condition)).toEqual(['used', 'new'])
+    expect(todayOf(ranked)?.id).toBe(today?.offers[0]?.id)
   })
 })
