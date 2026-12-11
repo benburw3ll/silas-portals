@@ -151,7 +151,7 @@ const NO_YEAR_DATE = /^--(\d{2})-?(\d{2})$/u
  * X-APPLE-OMIT-YEAR) as no year. Null for one that can't be read, an impossible day or a year
  * after `thisYear`.
  */
-export function readBirthday(
+function readBirthday(
   value: string,
   thisYear: number,
   omitYear: string | null = null,

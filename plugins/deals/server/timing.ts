@@ -12,9 +12,9 @@ import { readShopping } from './shopping.ts'
 import { READ_PURCHASE } from './staples.ts'
 
 /** How far back a hunt looks, in days. */
-export const WINDOW_DAYS = 90
+const WINDOW_DAYS = 90
 /** The fewest prices, today's among them, that say anything. */
-export const MIN_PRICES = 3
+const MIN_PRICES = 3
 /** Within this share of its lowest is near its lowest: still buy now. */
 const NEAR_LOW = 0.02
 /** More than this share over its usual price is well above its range: wait. */
@@ -126,7 +126,7 @@ export const todayOf = (ranked: readonly Offer[]): Offer | null =>
   ) ?? null
 
 /** Every price the item had: what the owner paid, earlier hunts' new finds. */
-export async function priceHistory(
+async function priceHistory(
   itemId: string,
   huntId: string,
   ctx: PluginContext,

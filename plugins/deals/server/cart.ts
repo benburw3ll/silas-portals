@@ -7,7 +7,7 @@ import type { CartMath, HuntAct, Item, Offer } from '../contract.ts'
 import { formatMoney } from './money.ts'
 
 /** An item due within this many days, either side of today, may go in the same order. */
-export const DUE_DAYS = 14
+const DUE_DAYS = 14
 /** The most due items the math weighs: the soonest due. */
 const MAX_CANDIDATES = 10
 /** The longest store name a button carries. */
