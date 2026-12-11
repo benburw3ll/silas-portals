@@ -181,8 +181,10 @@ export function dealsPlugin(deps: DealsDeps = {}): PluginDef {
             : given
         let item = same
         if (input.watch) {
+          // The item the owner buys is the one watched, a price given or not; the price and size
+          // given stay the hunt's yardstick and never write over that item's own (another size).
           item =
-            same !== null && price === null
+            same !== null
               ? await setWatch(
                   same.name,
                   { price: null, store: null, size: null, watch: true },

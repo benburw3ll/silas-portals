@@ -4,7 +4,7 @@
 import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
-import { find, Hunt, results } from '../contract.ts'
+import { find, Hunt, items, results } from '../contract.ts'
 import { dealsPlugin } from '../server/index.ts'
 import { formatMoney } from '../server/money.ts'
 import { notePurchase } from '../server/staples.ts'
@@ -100,5 +100,38 @@ describe('what the owner pays, for a hunt', () => {
     expect(done?.answer.find((l) => l.kind === 'compare')?.text).toContain(
       `about ${formatMoney(usd(5475))} a year`,
     )
+  })
+
+  it('with watch and a price, watches the item the owner buys, and adds none', async () => {
+    const plugin = dealsPlugin({
+      runHunt: () => Promise.resolve(outcome),
+      fitsHunt: () => Promise.resolve({ ok: true }),
+    })
+    const fake = fakeContext({ now: NOW, db: testDb(plugin.migrations) })
+    const kibble = await notePurchase(
+      {
+        name: 'Example Kibble Adult Dog Food, Chicken, 5 lb Bag',
+        store: 'Store A',
+        price: usd(2500),
+        boughtAt: new Date(NOW.getTime() - 20 * DAY).toISOString(),
+        source: 'receipt',
+      },
+      fake.ctx,
+    )
+    const run = async (contract: unknown, input: unknown) => {
+      const found = plugin.actions.find((a) => a.contract === contract)
+      if (found === undefined) throw new Error('no such action')
+      return await found.run(input, fake.ctx)
+    }
+    const got = (await run(
+      find,
+      find.input.parse({ query: 'Example Kibble 15 lb', paid: 60, watch: true }),
+    )) as { hunt: unknown }
+    const hunt = Hunt.parse(got.hunt)
+    expect(hunt.itemId).toBe(kibble.id)
+    // The price given is the hunt's yardstick, not the 5 lb bag's own last price.
+    expect(hunt.baseline.price).toEqual(usd(6000))
+    const list = items.output.parse(await run(items, items.input.parse({}))).items
+    expect(list.map((i) => [i.id, i.watch, i.lastPrice])).toEqual([[kibble.id, true, usd(2500)]])
   })
 })
