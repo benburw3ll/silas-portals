@@ -1,5 +1,5 @@
 // Synthetic portals for the scene's validation (#395): SILAS_SYNTHETIC_PORTALS=<n> lists the dev-only
-// example again under `example-02` … so a dev home shows the belt, the slots and the collection
+// example again under `example-02` … so a dev home shows the belt, the rail and the glance tiles
 // with up to 30 portals. A stand-in is a listing, not a plugin: core lists it in GET /v1/plugins
 // and the scene's portals, and its glance views answer from values made here, in memory. It has
 // no actions, events, jobs, listeners, tables, migrations, secrets, settings or switch rows, and
@@ -16,8 +16,8 @@ import {
 /** The most stand-ins a dev home may list. */
 export const MAX_STAND_INS = 30
 /**
- * The plugin whose listing the stand-ins copy. A stand-in's widget window (windows mode) finds no
- * body of its own and says so: there is nothing behind it to call.
+ * The plugin whose listing the stand-ins copy. A stand-in has no body of its own: there is
+ * nothing behind it to call.
  */
 export const STAND_IN_OF = 'example'
 
