@@ -160,6 +160,11 @@ interface SizeDraft {
   /** The figure it opened with, and whether that was the size's own. */
   was: string
   own: boolean
+  /**
+   * The size as stored, and its text when the form opened; null for a new size. A text or a
+   * figure left as it opened sends these, never the thousandths num() shows.
+   */
+  kept: { text: string; size: number; dose: number } | null
 }
 interface Draft {
   name: string
@@ -169,7 +174,14 @@ interface Draft {
   effects: string
 }
 
-const EMPTY_SIZE: SizeDraft = { text: '', name: null, figure: '', was: '', own: false }
+const EMPTY_SIZE: SizeDraft = {
+  text: '',
+  name: null,
+  figure: '',
+  was: '',
+  own: false,
+  kept: null,
+}
 const EMPTY: Draft = { name: '', aliases: '', sizes: [EMPTY_SIZE], potency: '', effects: '' }
 
 /**
@@ -182,12 +194,14 @@ function draftOf(p: Item): Draft {
     aliases: p.aliases.join(', '),
     sizes: p.sizes.map((s, i) => {
       const figure = (i === 0 && p.potencyPercent === null) || s.ownDose ? num(s.dose) : ''
+      const text = `${num(s.size)} ${p.sizeUnit}`
       return {
-        text: `${num(s.size)} ${p.sizeUnit}`,
+        text,
         name: s.name,
         figure,
         was: figure,
         own: s.ownDose,
+        kept: { text, size: s.size, dose: s.dose },
       }
     }),
     potency: p.potencyPercent === null ? '' : num(p.potencyPercent),
@@ -224,7 +238,10 @@ function readFigures(
   sizes: { size: number; name: string | null }[]
   figures: (number | null)[]
 }> {
-  const read = draft.sizes.map((s) => readSize(s.text))
+  const read = draft.sizes.map((s) => {
+    const r = readSize(s.text)
+    return r !== null && s.kept !== null && s.text === s.kept.text ? { ...r, size: s.kept.size } : r
+  })
   if (read.some((r) => r === null)) {
     return { problem: 'Give each size as a number and its unit, such as 12 oz.' }
   }
@@ -233,7 +250,10 @@ function readFigures(
   if (sizes.some((s) => s.unit !== null && s.unit.toLowerCase() !== unit.toLowerCase())) {
     return { problem: sizeUnit === null ? 'Give every size in one unit.' : `Sizes are in ${unit}.` }
   }
-  const figures = draft.sizes.map((s) => (s.figure.trim() === '' ? null : Number(s.figure)))
+  const figures = draft.sizes.map((s) => {
+    if (s.figure.trim() === '') return null
+    return s.kept !== null && s.figure === s.was ? s.kept.dose : Number(s.figure)
+  })
   if (figures.some((f) => f !== null && !(f > 0))) return { problem: 'Each figure is above 0.' }
   return {
     input: {
@@ -264,7 +284,11 @@ function changes(p: Item, draft: Draft): Built<UpdateInput> {
   if (name !== p.name) input.name = name
   const aliases = splitNames(draft.aliases)
   if (JSON.stringify(aliases) !== JSON.stringify(p.aliases)) input.aliases = aliases
-  const potency = potencyOf(draft.potency)
+  // A potency left as it opened is the stored one, not the thousandths shown.
+  const potency =
+    p.potencyPercent !== null && draft.potency === num(p.potencyPercent)
+      ? p.potencyPercent
+      : potencyOf(draft.potency)
   const first = draft.sizes[0] ?? EMPTY_SIZE
   // Each size's own dose: past the default size, any figure typed; the default size's only
   // beside a potency, and only when it was its own or the owner typed a new one.

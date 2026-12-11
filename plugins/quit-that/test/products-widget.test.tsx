@@ -343,4 +343,25 @@ describe('the products in a habit’s settings', () => {
       ])
     })
   })
+
+  it('never resends a size or a figure finer than a thousandth that the owner left alone', async () => {
+    const fine = item(4, 'Product D', {
+      sizeUnit: 'g',
+      sizes: [
+        { size: 1, name: null, dose: 10, ownDose: false },
+        { size: 0.0125, name: null, dose: 0.0375, ownDose: true },
+      ],
+    })
+    const mock = show([...products(), fine])
+    const section = await openProducts()
+    await userEvent.click(within(section).getByRole('button', { name: /^Product D:/ }))
+    const form = within(section).getByRole('group', { name: 'Change Product D' })
+    await userEvent.type(within(form).getByLabelText('Effects'), 'calm')
+    await userEvent.click(within(form).getByRole('button', { name: 'Save' }))
+    await vi.waitFor(() => {
+      expect(callsOf(mock, 'quit-that.updateProduct')).toEqual([
+        { action: 'quit-that.updateProduct', input: { product: '4', effects: 'calm' } },
+      ])
+    })
+  })
 })
