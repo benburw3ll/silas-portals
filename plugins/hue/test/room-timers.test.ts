@@ -1,5 +1,6 @@
 // A room's own timer (#1240): off after a set time, with a warning and Keep on. The fake bridge
 // and a fake clock; invented rooms and lights.
+import type { PluginContext } from '@silas/sdk'
 import { fakeContext, type FakeContextOptions } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
@@ -13,8 +14,11 @@ const at = (minutes: number): FakeContextOptions => ({
   now: new Date(T0.getTime() + minutes * 60_000),
 })
 
-/** Room A (two lights), Room B (one), and a zone over a light of each. */
-function setup() {
+/**
+ * Room A (two lights), Room B (one), and a zone over a light of each. `alerts`, when given, is
+ * the one ctx.alerts every call shares, as core keeps one open alert per key across them.
+ */
+function setup(alerts?: PluginContext['alerts']) {
   const lights: Record<string, FakeLight> = {
     '51': { name: 'Lamp one', state: { on: false, bri: 200, reachable: true } },
     '52': { name: 'Lamp two', state: { on: false, bri: 150, reachable: true } },
@@ -30,8 +34,10 @@ function setup() {
   const db = testDb(plugin.migrations)
   const raised: { alert: string; key: string; text: string; status: string }[] = []
   const resolved: { alert: string; key: string }[] = []
-  const make = (o: FakeContextOptions = {}) =>
-    fakeContext({ now: T0, secrets: secrets(), db, ...o })
+  const make = (o: FakeContextOptions = {}) => {
+    const f = fakeContext({ now: T0, secrets: secrets(), db, ...o })
+    return alerts === undefined ? f : { ...f, ctx: { ...f.ctx, alerts }, job: { ...f.job, alerts } }
+  }
   const run = async (name: string, input: object, o: FakeContextOptions = {}) => {
     const a = plugin.actions.find((x) => x.contract.name === name)
     if (a === undefined) throw new Error(`no action ${name}`)
@@ -139,6 +145,24 @@ describe("a room's own timer (#1240)", () => {
     expect(s.autoOffs()).toHaveLength(2)
     await s.poll(at(280))
     expect(s.isOn('51')).toBe(false)
+  })
+
+  it('ends the open warning when the timer is cleared or changed, so the next warning goes', async () => {
+    const core = fakeContext({ now: T0 })
+    const s = setup(core.ctx.alerts)
+    await s.run('hue.setRoomTimer', { room: '7', offAfterMinutes: 60, warnMinutes: 10 })
+    s.on('51')
+    await s.poll(at(0))
+    await s.poll(at(50))
+    await s.run('hue.setRoomTimer', { room: '7', offAfterMinutes: null }, at(52))
+    expect(core.resolved.map((r) => r.key)).toEqual(['7'])
+    // Set again: its own warning goes. Changed while that one is open: the next goes too.
+    await s.run('hue.setRoomTimer', { room: '7', offAfterMinutes: 30, warnMinutes: 10 }, at(60))
+    await s.poll(at(80))
+    await s.run('hue.setRoomTimer', { room: '7', offAfterMinutes: 45, warnMinutes: 10 }, at(85))
+    await s.poll(at(120))
+    expect(core.raised.map((r) => r.status)).toEqual(['sent', 'sent', 'sent'])
+    expect(s.isOn('51')).toBe(true)
   })
 
   it('Turn off now turns it off; a press once the room is off changes nothing', async () => {
