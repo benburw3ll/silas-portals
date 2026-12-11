@@ -24,8 +24,9 @@
 // two seconds later; a tray click while it is open keeps it, an activation taken right after it
 // came forward is taken back, a click away leaves), sceneFallback, reported as coreSwap too (the
 // fallback page while core is
-// held, no hub then, the page back after and the scene's hub following with core's page), and
-// fallBack last (ADR-0039, decision 5: the renderer failing twice falls back, and the plain hub
+// held, no hub then, the page back after and the scene's hub following with core's page; then
+// afterHeldOk: every scene window a tool window, out of Alt+Tab, at the bottom, the region set),
+// and fallBack last (ADR-0039, decision 5: the renderer failing twice falls back, and the plain hub
 // opens with `desktop=renderer` in its address and no widget window). slotOpen (#472): a tile
 // opens only its own portal's body, in the pane (slot_open_check). grow (#1268, ADR-0069): a body
 // grows the console around it and sinks it back, the same window never reloaded, the console and
@@ -593,7 +594,15 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         hub_screen["ok"] == true && hub_leaves["ok"] == true && hub_outside["ok"] == true;
     let fallback = scene_fallback(app);
     let fallback_ok = fallback["ok"] == true;
-    let mut s = scene_snapshot("after the fallback page", app);
+    // scene_fallback ends with core back and the hub left: the scene after a held core's restart
+    // (an install's swap) keeps the window rules a crash's restart keeps (scene_kept), once a
+    // move started by the hub's leaving is over.
+    sleep(Duration::from_secs(1));
+    let mut s = scene_snapshot("after core was held and came back", app);
+    let after_held_ok = s["allToolWindows"] == true
+        && s["noneInAltTab"] == true
+        && s["allAtBottom"] == true
+        && s["regionSet"] == true;
     s["fallback"] = fallback;
     snaps.push(s);
     let fall_back = fall_back_check(app, user_app);
@@ -603,7 +612,7 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         "mode": "scene",
         "style": style,
         "pass": busy_open["ok"] == true && scene_ok && scene_kept && recovered && entry_ok
-            && fallback_ok && fall_back_ok && finding_ok,
+            && fallback_ok && after_held_ok && fall_back_ok && finding_ok,
         "busyOpen": busy_open,
         "finding": finding,
         "fallBack": fall_back,
@@ -618,6 +627,7 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         "hubFromOutside": hub_outside,
         "sceneFallback": fallback_ok,
         "coreSwap": fallback_ok,
+        "afterHeldOk": after_held_ok,
         "windowsOk": windows_ok,
         "userAppKeptFocus": focus_kept,
         "servedFromCore": served_from_core,
