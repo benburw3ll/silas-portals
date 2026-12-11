@@ -14,10 +14,7 @@ import { timingText } from './timing.ts'
 const MAX_WHY = 240
 
 /** What the answer is built from: what a saved hunt holds. */
-export type AnswerFacts = Pick<
-  Hunt,
-  'offers' | 'baseline' | 'summary' | 'timing' | 'cart' | 'checks'
->
+type AnswerFacts = Pick<Hunt, 'offers' | 'baseline' | 'summary' | 'timing' | 'cart' | 'checks'>
 
 const KIND_WORDS: Partial<Record<OfferKind, string>> = {
   bulk: 'a bigger pack',

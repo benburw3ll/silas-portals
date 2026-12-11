@@ -28,6 +28,7 @@ import {
   useMemoryFacts,
 } from './memoryApi.ts'
 import own from './MemoryPage.module.css'
+import { pageHref } from './route.ts'
 
 /** Where a fact came from, in words. */
 const SOURCE: Record<string, string> = {
@@ -57,13 +58,10 @@ const SHOW: Record<Show, { label: string; filter: Pick<MemoryFilter, 'pinned' | 
 }
 
 /** The word the owner types to forget every fact. */
-export const FORGET_ALL_WORDS = 'forget all'
+const FORGET_ALL_WORDS = 'forget all'
 
 const dateOf = (iso: string) =>
   new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
-
-/** The inbox's page (#148), keeping the hub screen's `?scene=1`. */
-const inboxHref = () => `#/automations${/[?&]scene=1(&|$)/.test(location.hash) ? '?scene=1' : ''}`
 
 /**
  * "About me" in pieces (#150): each line, then each sentence of it, with list marks taken off.
@@ -384,7 +382,7 @@ function FactRow({ fact, portals }: { fact: MemoryFact; portals: PortalNames }) 
             </span>
             {fact.sensitivity !== 'general' && <span>{classWord(fact.sensitivity)}</span>}
             {fact.proposal !== null && (
-              <a className={styles.link} href={inboxHref()}>
+              <a className={styles.link} href={pageHref('automations', location.hash)}>
                 From a proposal
               </a>
             )}
@@ -703,6 +701,8 @@ function AboutMePieces({
   }
   // After a Save that left refused pieces, dropping the rest finishes the turn.
   const finish = kept.length === 0 && saved > 0
+  // The save sends the pieces as they were at the press, so they stay as they are until it ends.
+  const saving = store.isPending || mark.isPending
   return (
     <div className={styles.stack}>
       <p className={styles.hint}>
@@ -716,7 +716,7 @@ function AboutMePieces({
               className={styles.grow}
               aria-label={`Piece ${String(i + 1)}`}
               value={p.text}
-              disabled={!p.keep}
+              disabled={!p.keep || saving}
               onChange={(e) => {
                 change(p.key, { text: e.target.value, refused: undefined })
               }}
@@ -725,7 +725,7 @@ function AboutMePieces({
               <input
                 type="checkbox"
                 checked={p.pin}
-                disabled={!p.keep}
+                disabled={!p.keep || saving}
                 onChange={(e) => {
                   change(p.key, { pin: e.target.checked })
                 }}
@@ -735,6 +735,7 @@ function AboutMePieces({
             <button
               type="button"
               className={own.textButton}
+              disabled={saving}
               onClick={() => {
                 change(p.key, { keep: !p.keep })
               }}
@@ -778,9 +779,7 @@ function AboutMePieces({
       <div className={styles.actions}>
         <Button
           variant="primary"
-          disabled={
-            (kept.length === 0 && !finish) || tooMany || unfit || store.isPending || mark.isPending
-          }
+          disabled={(kept.length === 0 && !finish) || tooMany || unfit || saving}
           onClick={() => {
             if (finish) mark.mutate(saved)
             else store.mutate()

@@ -111,7 +111,7 @@ function actionWords(a: Spec['actions'][number], values: Values, label: ActionLa
  * 'When "zorbulon ding" comes, if the sun is down: glow a lamp (lamp "porch", bright 40)', each
  * action by its label from `label`, else its name as words.
  */
-export function specLine(spec: Spec, params: Values = {}, label: ActionLabel = noLabel): string {
+function specLine(spec: Spec, params: Values = {}, label: ActionLabel = noLabel): string {
   const values: Record<string, unknown> = {}
   for (const [name, def] of Object.entries(spec.params)) {
     const value = params[name] ?? (def as { default?: unknown }).default

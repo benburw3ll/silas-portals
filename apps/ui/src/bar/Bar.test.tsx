@@ -50,6 +50,8 @@ interface Mock {
   chat?: { turns: { who: string; at: string; text: string }[]; plan: unknown }
   /** What a plan's run answers. */
   run?: () => Response
+  /** What a plan's cancel answers; by default that it is cancelled. One that waits, too. */
+  cancel?: () => Response | Promise<Response>
   /** What a command's run answers, instead of the glowing reply; one that waits, too. */
   command?: () => Response | Promise<Response>
   /** The last weekly brief (#147); none by default. Its read marks it read here. */
@@ -99,7 +101,9 @@ function mockCore(mock: Mock = {}) {
         }),
       )
     }
-    if (path.endsWith('/cancel')) return Promise.resolve(json({ cancelled: true }))
+    if (path.endsWith('/cancel')) {
+      return Promise.resolve(mock.cancel?.() ?? json({ cancelled: true }))
+    }
     if (path.endsWith('/run')) {
       const { keep } = body as { keep: number[] }
       const all = { results: keep.map((n) => ({ n, ok: true, message: 'Done' })) }
@@ -219,6 +223,15 @@ describe('the prompt', () => {
     expect(document.querySelector('b')).toBeNull()
     // The run worked, so the line is gone and the reply stays.
     expect(t.field.value).toBe('')
+  })
+
+  it('leaves the Escape of an input method composition to it (UG-4)', () => {
+    const t = show()
+    type(t.field, 'Zorbulon')
+    fireEvent.keyDown(t.field, { key: 'Escape', isComposing: true })
+    expect(t.asked).not.toContain('close')
+    fireEvent.keyDown(t.field, { key: 'Escape' })
+    expect(t.asked).toContain('close')
   })
 
   it("runs a reply's button and keeps what is typed meanwhile", async () => {
@@ -726,6 +739,38 @@ describe("Silas's plan in the chat (#976, #1001)", () => {
     expect(screen.getByText('Cancelled. Nothing was saved.')).toBeTruthy()
   })
 
+  it('keeps the plan, saying so, when core did not cancel it (UG-3)', async () => {
+    const t = await planned({
+      cancel: () => json({ error: 'internal', message: 'Core had a problem.' }, 500),
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(await within(t.plan).findByRole('alert')).toHaveProperty(
+      'textContent',
+      'Not cancelled: Core had a problem.',
+    )
+    expect(t.calls.at(-1)).toEqual({ path: '/v1/commands/plan/7/cancel', body: {} })
+    expect(screen.getByRole('region', { name: 'Silas’s plan' })).toBe(t.plan)
+    expect(t.boxes().map((b) => b.checked)).toEqual([true, true, true])
+    expect(screen.queryByText('Cancelled. Nothing was saved.')).toBeNull()
+  })
+
+  it('saves nothing while a Cancel waits on core', async () => {
+    let answer: (res: Response) => void = () => undefined
+    const t = await planned({ cancel: () => new Promise<Response>((done) => (answer = done)) })
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => {
+      expect(t.calls.at(-1)).toEqual({ path: '/v1/commands/plan/7/cancel', body: {} })
+    })
+    const sent = t.calls.length
+    fireEvent.keyDown(t.field, { key: 'Enter', ctrlKey: true })
+    fireEvent.click(within(t.plan).getByRole('button', { name: 'Save' }))
+    expect(t.calls).toHaveLength(sent)
+    answer(json({ cancelled: true }))
+    await waitFor(() => {
+      expect(screen.queryByRole('region', { name: 'Silas’s plan' })).toBeNull()
+    })
+  })
+
   it('sends a correction typed under a plan to Silas on Ctrl+Enter, and never saves the old plan', async () => {
     const t = await planned()
     type(t.field, 'Make the glow five, not three.')
@@ -1148,6 +1193,10 @@ describe('the chat above the prompt (#1001)', () => {
     // With no plan waiting it asks nothing first.
     await screen.findByRole('region', { name: 'Silas’s plan' })
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    // The plan goes once core has cancelled it (UG-3).
+    await waitFor(() => {
+      expect(screen.queryByRole('region', { name: 'Silas’s plan' })).toBeNull()
+    })
     fireEvent.click(screen.getByRole('button', { name: 'New chat' }))
     expect(screen.queryByText(NEW_CHAT_ASK)).toBeNull()
     await waitFor(() => {

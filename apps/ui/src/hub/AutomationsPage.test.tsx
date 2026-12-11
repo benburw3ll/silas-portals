@@ -260,6 +260,28 @@ describe('the Automations page', () => {
     expect(within(line).getByRole('link', { name: 'Alerts' }).getAttribute('href')).toBe('#/alerts')
   })
 
+  it('keeps the hub screen in its links to Settings (UG-2)', async () => {
+    location.hash = '#/automations?scene=1'
+    try {
+      show([
+        auto({
+          id: 'zorbulon.dusk',
+          title: 'Zorbulon dusk',
+          available: false,
+          reason: 'Needs a location for sunset. Set it in Settings.',
+          spec: { trigger: { sun: 'sunset' }, conditions: [], params: {} },
+        }),
+      ])
+      await screen.findByText(/A sun automation needs a location/)
+      const links = screen.getAllByRole('link', { name: 'Settings' })
+      expect(links.map((a) => a.getAttribute('href'))).toEqual(
+        links.map(() => '#/settings?scene=1'),
+      )
+    } finally {
+      location.hash = ''
+    }
+  })
+
   it('switches one at once, and keeps an unavailable one off with its reason', async () => {
     const core = show([
       auto({}),

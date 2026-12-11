@@ -9,9 +9,9 @@ import type { ConsoleRects } from './rects.ts'
 
 const PAD = 24
 const PANEL_W = 880
-export const STRIP_H = 44
+const STRIP_H = 44
 /** The prompt's row under the panel, and the gap above it (layout.rs `PROMPT_H`, `PROMPT_GAP`, #974). */
-export const PROMPT_H = 44
+const PROMPT_H = 44
 const PROMPT_GAP = 8
 const BODY_H = 632
 const BODY_MIN_H = 360

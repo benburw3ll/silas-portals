@@ -53,6 +53,8 @@ interface Opts {
   converted?: boolean
   /** Core refuses any new fact holding this word, as it refuses a secret. */
   refuse?: string
+  /** Core answers a new fact only once this settles: a save held open. */
+  hold?: Promise<void>
 }
 
 function fakeCore(opts: Opts = {}) {
@@ -86,7 +88,8 @@ function fakeCore(opts: Opts = {}) {
       }
       const made = fact({ id: id(100 + facts.length), ...b, pinned: b.pinned ?? false })
       facts.push(made)
-      return Promise.resolve(json({ fact: made }, 201))
+      const answer = json({ fact: made }, 201)
+      return opts.hold === undefined ? Promise.resolve(answer) : opts.hold.then(() => answer)
     }
     if (path === '/v1/memory/export') {
       return Promise.resolve(json({ exportedAt: EXPORTED_AT, count: facts.length, facts }))
@@ -317,6 +320,30 @@ describe('turn about me into facts', () => {
       ],
       ['PATCH /v1/assistant', { aboutMeConverted: true }],
     ])
+  })
+
+  it('locks the pieces while they save, so no edit is lost (UG-7)', async () => {
+    let release: () => void = () => undefined
+    const hold = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    show({ aboutMe: ABOUT, converted: false, hold })
+    fireEvent.click(await screen.findByRole('button', { name: 'Turn about me into facts' }))
+    const card = screen.getByRole('region', { name: 'About me' })
+    fireEvent.click(within(card).getByRole('button', { name: 'Save 3 facts' }))
+    await waitFor(() => {
+      expect(within(card).getByLabelText('Piece 2')).toHaveProperty('disabled', true)
+    })
+    expect(nth(within(card).getAllByRole('checkbox', { name: 'Pin' }), 1)).toHaveProperty(
+      'disabled',
+      true,
+    )
+    expect(nth(within(card).getAllByRole('button', { name: 'Drop' }), 1)).toHaveProperty(
+      'disabled',
+      true,
+    )
+    release()
+    await screen.findByText(/Saved 3 facts from about me/)
   })
 
   it('keeps a refused piece with its reason and leaves the setting alone; no pin past the limit', async () => {

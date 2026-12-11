@@ -9,7 +9,7 @@ import { z } from 'zod'
 import { hasTable, type Db } from '../db/client.ts'
 import { settings } from '../db/schema/core.ts'
 
-export const PORTAL_FOLDERS_ROW = { owner: 'core', key: 'portal.folders' } as const
+const PORTAL_FOLDERS_ROW = { owner: 'core', key: 'portal.folders' } as const
 
 const Folders = z.record(z.string(), z.string())
 

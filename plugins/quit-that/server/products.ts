@@ -28,7 +28,7 @@ import { addDays } from './days.ts'
 import type { HabitRow } from './habits.ts'
 import { byName, normalize, tidyName } from './names.ts'
 import { entries, habits, products, type PresetRow, type SizeRow } from './schema.ts'
-import { keepDays } from './timeline.ts'
+import { keepDays, keepUnpriced } from './timeline.ts'
 import { massFactor } from './units.ts'
 
 export type ProductRow = typeof products.$inferSelect
@@ -341,6 +341,8 @@ export async function addProductTo(
     { habit: habit.id, product: row.id, sizes: row.sizes.length, basis: from.basis },
     'product added',
   )
+  // A new product goes last, so only a habit's first becomes its default dose (#105).
+  if (list.length === 0) await keepUnpriced(ctx, habit.id)
   changed(ctx, habit.id)
   return row
 }
@@ -384,6 +386,12 @@ export async function changeProduct(
     next.effects = cleanEffects(input.effects)
     next.effectsBy = next.effects === null ? null : 'owner'
   }
+  // The default product's default dose prices each use logged without an amount (amount.ts): a
+  // new place, or the default product's new figures or sizes, may move it on the timeline (#105).
+  const movesDefault =
+    input.sort !== undefined ||
+    ((refigured || input.sizes !== undefined) &&
+      (await productsOf(ctx, [habit.id]))[0]?.id === row.id)
 
   const writes: Write[] = []
   if (input.sort !== undefined) {
@@ -431,7 +439,8 @@ export async function changeProduct(
     },
     'product changed',
   )
-  await keepDays(ctx, fixedDays)
+  if (movesDefault) await keepUnpriced(ctx, habit.id, fixedDays)
+  else await keepDays(ctx, fixedDays)
   changed(ctx, habit.id)
   return next
 }
@@ -444,6 +453,8 @@ export async function archiveProductRow(ctx: PluginContext, row: ProductRow): Pr
     .set({ archivedAt: now, updatedAt: now })
     .where(eq(products.id, row.id))
   ctx.log.info({ habit: row.habitId, product: row.id }, 'product archived')
+  // It may have been the default, whose dose prices a use logged without an amount (#105).
+  await keepUnpriced(ctx, row.habitId)
   changed(ctx, row.habitId)
 }
 
@@ -500,6 +511,8 @@ export async function restoreProductRow(ctx: PluginContext, row: ProductRow): Pr
     .set({ archivedAt: null, updatedAt: now })
     .where(eq(products.id, row.id))
   ctx.log.info({ habit: row.habitId, product: row.id }, 'product restored')
+  // Back in its old place, it may be the default again (#105).
+  await keepUnpriced(ctx, row.habitId)
   changed(ctx, row.habitId)
   return { ...row, archivedAt: null, updatedAt: now }
 }

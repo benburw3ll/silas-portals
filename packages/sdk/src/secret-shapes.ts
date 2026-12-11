@@ -9,6 +9,7 @@ export const SECRET_SHAPES: readonly { kind: string; pattern: RegExp }[] = [
   { kind: 'OpenAI-style API key', pattern: /\bsk-(proj-)?[A-Za-z0-9]{32,}/ },
   { kind: 'Telegram bot token', pattern: /\b\d{8,10}:AA[A-Za-z0-9_-]{30,}/ },
   { kind: 'GitHub token', pattern: /\bgh[pousr]_[A-Za-z0-9]{36,}/ },
+  { kind: 'GitHub token', pattern: /\bgithub_pat_[A-Za-z0-9_]{80,}/ },
   { kind: 'private key', pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----/ },
   { kind: 'JSON web token', pattern: /\beyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}/ },
   { kind: 'Silas Portals API token', pattern: /\bwb_[A-Za-z0-9_-]{40,}/ },

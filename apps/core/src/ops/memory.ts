@@ -88,7 +88,7 @@ export function parseForgetArgs(args: readonly string[]): { portal: string | nul
 }
 
 /** The word the owner types to go on. */
-export const FORGET_WORD = 'forget'
+const FORGET_WORD = 'forget'
 
 /**
  * Forgets every fact, or one portal's, once the owner typed FORGET_WORD to `ask`. Answers how

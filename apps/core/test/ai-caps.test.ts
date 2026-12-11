@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { DEFAULT_CAPS, readCaps } from '../src/ai/caps.ts'
+import { CAP_LIMITS, DEFAULT_CAPS, readCaps } from '../src/ai/caps.ts'
 import { SqliteLedger } from '../src/ai/ledger.ts'
 import { startCore } from '../src/core.ts'
 import { setCaps, showCaps } from '../src/ops/ai.ts'
@@ -19,6 +19,8 @@ describe('the AI caps setting', () => {
   it('reads a stored row field by field: a bad field is its default, never no cap', () => {
     expect(readCaps(undefined)).toEqual(DEFAULT_CAPS)
     expect(readCaps('garbage')).toEqual(DEFAULT_CAPS)
+    // The total's default is no cap, so a stored total that doesn't fit is the tightest cap that
+    // does, never none (a lowered limit, a row edited by hand).
     expect(
       readCaps({
         dailyUsd: null,
@@ -27,7 +29,10 @@ describe('the AI caps setting', () => {
         callerDailyUsd: Infinity,
         warnPct: 0,
       }),
-    ).toEqual(DEFAULT_CAPS)
+    ).toEqual({ ...DEFAULT_CAPS, totalUsd: CAP_LIMITS.totalUsd })
+    expect(readCaps({ totalUsd: CAP_LIMITS.totalUsd + 1000 }).totalUsd).toBe(CAP_LIMITS.totalUsd)
+    // Only a stored null, or no total at all, is no lifetime cap.
+    expect(readCaps({ totalUsd: null }).totalUsd).toBeNull()
     expect(readCaps({ dailyUsd: 0.25, totalUsd: 40, warnPct: 50 })).toEqual({
       ...DEFAULT_CAPS,
       dailyUsd: 0.25,

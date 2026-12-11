@@ -28,7 +28,7 @@ export interface Route {
 /** A follow-up this soon after an escalated turn stays on its model and its cache. */
 export const STICKY_MS = 10 * 60_000
 /** This many portals picked for a message (#140) escalate it. */
-export const MANY_PORTALS = 3
+const MANY_PORTALS = 3
 
 /** The model a chat's last counted turn ran on, and when it ended. */
 export interface LastRoute {
@@ -60,7 +60,7 @@ const wordPattern = (word: string): RegExp =>
     'iu',
   )
 
-export const hasAnalysisWord = (text: string, words: readonly string[]): boolean =>
+const hasAnalysisWord = (text: string, words: readonly string[]): boolean =>
   words.some((w) => w.trim() !== '' && wordPattern(w).test(text))
 
 /** The model for one message, and why. */

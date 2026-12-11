@@ -29,7 +29,7 @@ const Logged = z.object({
 export const recentFrom = (today: string): string => addDays(mondayOf(today), -7 * (WEEKS - 1))
 
 /** Weight's weigh-ins in its unit, by date. */
-export interface WeighIns {
+interface WeighIns {
   unit: 'kg' | 'lb'
   byDate: ReadonlyMap<string, number>
 }
@@ -64,7 +64,7 @@ export async function weighInsOf(
 }
 
 /** A day's recovery %, day strain, hours slept and sleep performance % from WHOOP. */
-export interface WhoopDay {
+interface WhoopDay {
   recovery: number | null
   strain: number | null
   sleepHours: number | null

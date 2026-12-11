@@ -46,6 +46,18 @@ describe('the finding box', () => {
     expect(s.closed()).toBe(1)
   })
 
+  it('leaves the Enter and Escape of an input method composition to it (UG-4)', () => {
+    const s = fakeShell()
+    render(<FindingBox shell={s.shell} />)
+    const field = screen.getByRole('textbox', { name: 'Save a finding' })
+    fireEvent.change(field, { target: { value: 'Zorbulon half-typed' } })
+    fireEvent.keyDown(field, { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(field, { key: 'Escape', isComposing: true })
+    expect(s.saved).toEqual([])
+    expect(s.closed()).toBe(0)
+    expect(screen.queryByText('Saving…')).toBeNull()
+  })
+
   it('keeps the words and says why when the shell refuses', async () => {
     const s = fakeShell('Core is not running.')
     render(<FindingBox shell={s.shell} />)

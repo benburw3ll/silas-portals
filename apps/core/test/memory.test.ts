@@ -23,6 +23,8 @@ import { examplePlugin, silentLogger, tempHome, testApp, testConfig } from './he
 
 // Assembled at runtime, so this file never holds a secret-shaped literal.
 const FAKE_KEY = 'sk-' + 'ant-' + 'z'.repeat(40)
+// A fine-grained GitHub token's shape: github_pat_ and 82 characters.
+const FAKE_PAT = 'github_' + 'pat_' + 'Z'.repeat(22) + '_' + 'q'.repeat(59)
 const TEXT = 'Zorbulon practice usually runs before the evening glow'
 
 type Json = Record<string, unknown>
@@ -88,6 +90,7 @@ describe('/v1/memory (#151)', () => {
     await t.secrets.set('example.zorbulon-code', 'quux-glow-7731')
     const tries = [
       { text: `The zorbulon key is ${FAKE_KEY}` },
+      { text: `The quux token is ${FAKE_PAT}` },
       { text: 'The quux door code is quux-glow-7731' },
       { text: 'The zorbulon card is 4111 1111 1111 1111' },
       { text: 'Quux likes the evening', sensitivity: 'secret' },
@@ -98,6 +101,7 @@ describe('/v1/memory (#151)', () => {
       const answer = await res.text()
       expect(JSON.parse(answer)).toMatchObject({ error: 'secret' })
       expect(answer).not.toContain(FAKE_KEY)
+      expect(answer).not.toContain(FAKE_PAT)
       expect(answer).not.toContain('quux-glow-7731')
     }
     expect(await t.memory.count()).toBe(0)

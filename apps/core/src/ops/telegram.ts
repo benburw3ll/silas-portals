@@ -12,6 +12,7 @@ import { PLUGINS } from '../plugins/plugins.gen.ts'
 import { PluginRegistry } from '../plugins/registry.ts'
 import { PortalSwitches } from '../plugins/switches.ts'
 import { resolvePaths } from '../paths.ts'
+import { ProfileStore } from '../profile/store.ts'
 import { keyProviderFor } from '../secrets/key-provider.ts'
 import { Scrubber } from '../secrets/scrubber.ts'
 import { SecretStore } from '../secrets/store.ts'
@@ -21,6 +22,7 @@ import { checkToken, describeLive, liveOf, type LiveLevel } from '../telegram/li
 import { createTelegramClient } from '../telegram/setup.ts'
 import { probeCore } from '../core-file.ts'
 import { TelegramStore, type TelegramMode } from '../telegram/store.ts'
+import { dayKey } from '../time.ts'
 import { CliError, withDatabase } from './database.ts'
 
 export interface TelegramReport {
@@ -127,8 +129,11 @@ export function setTelegramProfile(
     if (opts.client === undefined && !(await secrets.has(token))) {
       throw new CliError(`No "${token}" bot token is stored. Run "cli secrets set ${token}" first.`)
     }
-    const today = new Date().toISOString().slice(0, 10)
-    const settings = (await AssistantStore.open(db, pino({ level: 'silent' }), () => today)).get()
+    // Read only, but in the owner's day all the same, as core's own store has it.
+    const log = pino({ level: 'silent' })
+    const owner = await ProfileStore.open(db, log)
+    const today = () => dayKey(new Date(), owner.timeZone())
+    const settings = (await AssistantStore.open(db, log, today)).get()
     // The portals switched on in this home (#201) give the menu its commands.
     const on = await new PortalSwitches(db, opts.plugins ?? PLUGINS, config.devPlugins).on()
     const profile = botProfile(settings.name, new PluginRegistry(on).plugins)

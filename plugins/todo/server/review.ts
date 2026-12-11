@@ -22,9 +22,9 @@ import { getSettings } from './settings.ts'
 import { addDays } from './time.ts'
 
 /** "Done lately": the last 30 owner days, today included. */
-export const DONE_DAYS = 30
+const DONE_DAYS = 30
 /** Dropping is rarer than doing, so it looks back further. */
-export const DROPPED_DAYS = 60
+const DROPPED_DAYS = 60
 /** A task added and let go again and again: how far back the drops count. */
 const COMES_BACK_DAYS = 120
 /** A backlog: this many tasks open for three weeks, in a category with none done in that time. */
@@ -408,7 +408,7 @@ export const listReviewAlert: AlertDef = defineAlert({
 })
 
 /** The first findings whose kinds the owner has not muted. */
-export function unmuted(findings: readonly Finding[], settings: Settings, today: string) {
+function unmuted(findings: readonly Finding[], settings: Settings, today: string) {
   const muted = new Set(settings.muted.filter((m) => m.until >= today).map((m) => m.kind))
   return findings.filter((f) => !muted.has(f.kind))
 }

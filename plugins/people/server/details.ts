@@ -118,7 +118,7 @@ async function changeDetail(
  * Adds a detail, or changes one of the person's by id. An email needs an @, a date is a real
  * YYYY-MM-DD or --MM-DD, and a person keeps at most MAX_DETAILS: a refusal says why.
  */
-export async function saveDetail(ctx: PluginContext, input: DetailInput): Promise<Detail> {
+async function saveDetail(ctx: PluginContext, input: DetailInput): Promise<Detail> {
   const value = keptValue(input.kind, input.value)
   const problem = detailProblem(input.kind, value)
   if (problem !== null) throw new ActionError('bad_detail', problem)
@@ -130,7 +130,7 @@ export async function saveDetail(ctx: PluginContext, input: DetailInput): Promis
 }
 
 /** Deletes one detail; false when there was none with that id. */
-export async function deleteDetail(ctx: PluginContext, id: string): Promise<boolean> {
+async function deleteDetail(ctx: PluginContext, id: string): Promise<boolean> {
   const [gone] = await ctx.db
     .delete(details)
     .where(eq(details.id, id))

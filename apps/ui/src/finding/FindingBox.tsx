@@ -5,7 +5,7 @@
 import { useState, type KeyboardEvent } from 'react'
 import styles from './FindingBox.module.css'
 
-export const MAX_FINDING_CHARS = 2000
+const MAX_FINDING_CHARS = 2000
 
 /** What the page asks of its window: save the line (the shell closes the box), or close it. */
 export interface FindingShell {
@@ -19,6 +19,8 @@ export function FindingBox({ shell }: { shell: FindingShell }) {
   const [error, setError] = useState<string | null>(null)
 
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    // The Enter or Escape that ends an input method's composition is the composition's.
+    if (e.nativeEvent.isComposing) return
     if (e.key === 'Escape') {
       e.preventDefault()
       shell.close()

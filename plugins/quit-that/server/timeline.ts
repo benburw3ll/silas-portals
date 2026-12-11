@@ -1,6 +1,6 @@
 // Quit That on the shared timeline (#105, ADR-0086): per habit, by its id and never its name, the
 // day's uses and urges waited out (count), the plan's limit on a day it gives one, and the day's
-// logged dose in kg when the habit counts in a mass unit; a `had` or `waited` moment per entry.
+// dose total in kg when the habit counts in a mass unit; a `had` or `waited` moment per entry.
 // Ids and numbers only: no name, product, note or text reaches a row (ADR-0083). A copy rewritten
 // whole from quit_that_entries and quit_that_habits, so a log, an undo, a correction, a backfill
 // and a re-run all leave the same rows. Logs hold counts, never a value.
@@ -16,10 +16,11 @@ import {
   type TimelineDayWriter,
   type TimelineRange,
 } from '@silas/sdk'
-import { and, asc, eq, gte, inArray, lt, min } from 'drizzle-orm'
-import { tidy } from './amount.ts'
+import { and, asc, eq, gte, inArray, isNull, lt, min } from 'drizzle-orm'
+import { amountsByDay } from './amount.ts'
 import { dayRange } from './days.ts'
 import { planFor } from './plan.ts'
+import { presetsOf, productsOf } from './products.ts'
 import { entries, habits } from './schema.ts'
 import { mgIn } from './units.ts'
 
@@ -49,8 +50,24 @@ const entryColumns = {
 type HabitPart = Awaited<ReturnType<typeof readHabits>>[number]
 type EntryPart = Awaited<ReturnType<typeof readEntries>>[number]
 
-const readHabits = (ctx: PluginContext) =>
-  ctx.db.select(habitColumns).from(habits).orderBy(asc(habits.sort), asc(habits.createdAt))
+/** Every habit, with its presets as habits.ts reads them: the default product's dose is first. */
+async function readHabits(ctx: PluginContext) {
+  const rows = await ctx.db
+    .select(habitColumns)
+    .from(habits)
+    .orderBy(asc(habits.sort), asc(habits.createdAt))
+  const list = await productsOf(
+    ctx,
+    rows.map((h) => h.id),
+  )
+  return rows.map((h) => ({
+    ...h,
+    presets: presetsOf(
+      list.filter((p) => p.habitId === h.id),
+      h.amountUnit,
+    ),
+  }))
+}
 
 const readEntries = (ctx: PluginContext, where?: ReturnType<typeof eq>) =>
   ctx.db.select(entryColumns).from(entries).where(where).orderBy(asc(entries.at), asc(entries.id))
@@ -132,14 +149,14 @@ function limitOn({ habit, uses }: Kept, day: string): number | null {
 
 /**
  * The day's dose in kg (ADR-0020's one unit for mass), for a habit counted in a mass unit (mcg,
- * mg, g, kg): the amounts its uses were logged with, 0 on a day with no use. None for a habit
- * counted in anything else, or on a day whose uses carry no amount; a use with none adds nothing.
+ * mg, g, kg): the portal's own day total (amountsByDay(), #1358), where a use logged without an
+ * amount counts the default product's default dose (1 with no products), and 0 on a day with no
+ * use. None for a habit counted in anything else.
  */
-function doseKg(habit: HabitPart, had: readonly EntryPart[]): number | null {
+function doseKg(habit: HabitPart, day: string, had: readonly EntryPart[]): number | null {
   const mg = mgIn(habit.amountUnit)
-  const logged = had.flatMap((e) => (e.amount === null ? [] : [e.amount]))
-  if (mg === null || (had.length > 0 && logged.length === 0)) return null
-  return (tidy(logged.reduce((sum, a) => sum + a, 0)) * mg) / MG_PER_KG
+  if (mg === null) return null
+  return ((amountsByDay(had, habit)?.get(day) ?? 0) * mg) / MG_PER_KG
 }
 
 function writeRows(w: TimelineDayWriter, day: string, kept: readonly Kept[]): void {
@@ -152,7 +169,7 @@ function writeRows(w: TimelineDayWriter, day: string, kept: readonly Kept[]): vo
     w.metric('waits', list.length - had.length, { subject })
     const limit = limitOn(k, day)
     if (limit !== null) w.metric('limit', limit, { subject })
-    const kg = doseKg(k.habit, had)
+    const kg = doseKg(k.habit, day, had)
     if (kg !== null) w.metric('dose', kg, { subject })
     for (const e of list) {
       if (e.kind === 'had') w.event('had', { at: e.at, subject })
@@ -235,6 +252,29 @@ export async function keepHabit(ctx: PluginContext, habitId: string): Promise<vo
     return
   }
   await keepDays(ctx, days)
+}
+
+/**
+ * After a habit's default dose may have moved (a product added, changed, archived or restored, or
+ * its presets written): the days a use was logged on without an amount, which that dose prices
+ * (doseKg()), and `also`, the days a correction refigured. No other day's rows read the products.
+ */
+export async function keepUnpriced(
+  ctx: PluginContext,
+  habitId: string,
+  also: Iterable<string> = [],
+): Promise<void> {
+  let days: string[] = []
+  try {
+    const rows = await ctx.db
+      .selectDistinct({ day: entries.day })
+      .from(entries)
+      .where(and(eq(entries.habitId, habitId), eq(entries.kind, 'had'), isNull(entries.amount)))
+    days = rows.map((r) => r.day)
+  } catch (err) {
+    ctx.log.warn({ habit: habitId, kind: (err as Error).name }, 'Quit That timeline not written')
+  }
+  await keepDays(ctx, [...also, ...days])
 }
 
 /**

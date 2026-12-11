@@ -98,9 +98,9 @@ export const PLACEHOLDER = 'Tell Silas about your day, or type / for commands'
 export const NO_MATCH = 'No command matches. Type / to list them all.'
 export const OFFLINE = 'Offline'
 /** How often the row asks which portals a running turn is in. */
-export const PROGRESS_MS = 800
+const PROGRESS_MS = 800
 /** How often the row asks whether a weekly brief came: core's job looks once a minute. */
-export const BRIEF_MS = 60_000
+const BRIEF_MS = 60_000
 /** The row's Chat control while a weekly brief is unread (#147). */
 export const BRIEF_LABEL = 'Chat · weekly brief'
 
@@ -110,7 +110,7 @@ export const WORKING = 'Silas is working…'
 export const NEW_CHAT_LINE = 'New chat. Nothing is remembered from the last one.'
 
 /** The row's status while Silas works, from the portals' names only: "Silas is working: Meals…". */
-export function workingOn(portals: readonly string[]): string {
+function workingOn(portals: readonly string[]): string {
   const last = portals.at(-1)
   if (last === undefined) return WORKING
   const rest = portals.slice(0, -1)
@@ -125,7 +125,7 @@ export const ROW_H = 44
  * The most the page asks for above its row (layout.rs `PROMPT_ABOVE_MAX`). The shell gives what
  * the console and the work area allow, and what does not fit scrolls.
  */
-export const ABOVE_MAX = 2000
+const ABOVE_MAX = 2000
 /** The field: one line of text, and its padding and border, top and bottom together. */
 export const LINE_H = 20
 const FIELD_EDGE = 12
@@ -212,13 +212,13 @@ export function matching(commands: readonly Command[], line: string): Command[] 
 }
 
 /** A line ("/quit had 3", or a button's) as the command and its arg. */
-export function splitLine(line: string): { command: string; arg: string } {
+function splitLine(line: string): { command: string; arg: string } {
   const [first = '', ...rest] = line.trim().split(/\s+/)
   return { command: first.replace(/^\//, ''), arg: rest.join(' ') }
 }
 
 /** Whether a line is a command's: only a line that starts with a slash is (ADR-0049). */
-export const isSlash = (line: string): boolean => line.trimStart().startsWith('/')
+const isSlash = (line: string): boolean => line.trimStart().startsWith('/')
 
 /** A command's result: above the row, in place of the chat until it goes, and never in the thread. */
 type Shown =
@@ -248,7 +248,7 @@ type Busy = 'command' | 'silas'
  * it is that line's Enter, a new turn, so a correction typed under a plan is never answered by
  * saving the plan as it stood.
  */
-export const savesPlan = (line: string): boolean => line.trim() === ''
+const savesPlan = (line: string): boolean => line.trim() === ''
 
 /** A plan the owner can still save: not saved, not gone. */
 const canSave = (plan: PlanState | null): plan is PlanState =>
@@ -325,6 +325,8 @@ export function Bar({ shell }: { shell: BarShell }) {
   const log = useRef<HTMLDivElement>(null)
   const pinned = useRef<HTMLDivElement>(null)
   const asked = useRef<string | undefined>(undefined)
+  /** The plan whose Cancel is on its way to core, so a second press sends nothing. */
+  const cancelling = useRef<number | null>(null)
   /**
    * Where the pointer was on the screen at the page's last mouse event, null before the first
    * (#988). A row is picked only by a pointer that moved on the screen: when the window grows
@@ -581,7 +583,8 @@ export function Bar({ shell }: { shell: BarShell }) {
 
   /** The owner's Save: the ticked items' numbers, and each one's result back. No AI. */
   const save = async (p: PlanState) => {
-    if (p.saving || p.ticked.length === 0) return
+    // A Cancel waiting on core holds the plan: no Save under it, by button or Ctrl+Enter.
+    if (p.saving || p.ticked.length === 0 || cancelling.current === p.id) return
     const keep = [...p.ticked].sort((a, b) => a - b)
     // The kept items the owner ticked "Without asking" for (ADR-0082): their tick, sent as is.
     const ok = okOf(p)
@@ -609,11 +612,29 @@ export function Bar({ shell }: { shell: BarShell }) {
       }))
     }
   }
-  /** The owner's Cancel: the plan ends in core, and nothing of it can be saved after this. */
-  const cancel = (p: PlanState) => {
-    client
-      .request('POST', `/v1/commands/plan/${String(p.id)}/cancel`, Cancelled, { body: {} })
-      .catch(() => undefined)
+  /**
+   * The owner's Cancel: the plan ends in core, and nothing of it can be saved after this. The
+   * thread says so only once core has (or has no such plan any more). A cancel that failed keeps
+   * the plan, saying it was not cancelled: core still holds it, and the next turn adds to it.
+   */
+  const cancel = async (p: PlanState) => {
+    if (cancelling.current === p.id) return
+    cancelling.current = p.id
+    patchPlan(p.id, (now) => ({ ...now, error: null }))
+    try {
+      const path = `/v1/commands/plan/${String(p.id)}/cancel`
+      await client.request('POST', path, Cancelled, { body: {} })
+    } catch (err) {
+      // Used, cancelled, changed or past its time: core has no such plan to cancel any more.
+      const gone = err instanceof CoreError && (err.status === 409 || err.status === 404)
+      if (!gone) {
+        const why = err instanceof CoreError ? err.message : String(err)
+        patchPlan(p.id, (now) => ({ ...now, error: `Not cancelled: ${why}` }))
+        return
+      }
+    } finally {
+      cancelling.current = null
+    }
     setPlan((now) => (now?.id === p.id ? null : now))
     setEntries((now) => [
       ...now,
@@ -657,6 +678,8 @@ export function Bar({ shell }: { shell: BarShell }) {
   // it corrects.
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
+      // The Escape that cancels an input method's composition is the composition's.
+      if (e.isComposing) return
       const saving = e.key === 'Enter' && e.ctrlKey && pending !== null && chatShown
       if (saving && busy === null && savesPlan(line)) {
         e.preventDefault()
@@ -849,7 +872,7 @@ export function Bar({ shell }: { shell: BarShell }) {
               }}
               onSave={() => void save(plan)}
               onCancel={() => {
-                cancel(plan)
+                void cancel(plan)
                 field.current?.focus()
               }}
               onDismiss={() => {

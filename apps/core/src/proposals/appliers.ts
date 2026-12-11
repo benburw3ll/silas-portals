@@ -197,7 +197,7 @@ export function memoryKind(store: Pick<MemoryStore, 'add' | 'secretIn'>): Propos
 }
 
 /** The quiet check's buttons (#513), in the order both doors show them. */
-export const CHECKIN_BUTTONS: readonly ProposalButton[] = [
+const CHECKIN_BUTTONS: readonly ProposalButton[] = [
   { id: 'easier', text: 'Make it easier', settles: 'approved' },
   { id: 'pause', text: 'Pause it', settles: 'approved' },
   { id: 'leave', text: 'Leave it', settles: 'rejected' },

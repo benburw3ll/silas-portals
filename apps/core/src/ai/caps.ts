@@ -2,8 +2,9 @@
 // reservation, so a change applies to the next call with no restart. Only the owner changes it,
 // through admin HTTP (/v1/ai/caps, the hub's Usage page) or the command line (`cli ai caps set`);
 // nothing a plugin, the assistant or a token without the admin scope holds can write it.
-// Stored values are read leniently, field by field: one that doesn't fit is its default, never
-// "no cap". Changes are strict.
+// Stored values are read leniently, field by field: one that doesn't fit is its default, or for
+// the lifetime total, whose default is none, the tightest cap that fits; never "no cap". Changes
+// are strict.
 import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
 import type { Db } from '../db/client.ts'
@@ -67,8 +68,20 @@ export class CapsError extends Error {
 }
 
 /**
- * The caps a stored value means: each field that fits, the default for each that doesn't. The
- * daily cap never counts above the monthly one, so a bad row can only tighten the caps.
+ * A stored lifetime total that doesn't fit (above CAP_LIMITS after a build lowered it, or not a
+ * number): the default is no cap, so it reads as the tightest cap that fits instead. A number is
+ * clamped into the range; anything else is the range's top.
+ */
+const fittedTotal = (v: unknown): number =>
+  typeof v === 'number' && Number.isFinite(v)
+    ? Math.min(Math.max(v, 0), CAP_LIMITS.totalUsd)
+    : CAP_LIMITS.totalUsd
+
+/**
+ * The caps a stored value means: each field that fits, the default for each that doesn't, and a
+ * lifetime total that doesn't fit as a cap, never none (only a stored `null`, or no total, is no
+ * lifetime cap). The daily cap never counts above the monthly one, so a bad row can only tighten
+ * the caps.
  */
 export function readCaps(saved: unknown): Caps {
   const caps: Caps = { ...DEFAULT_CAPS }
@@ -78,6 +91,7 @@ export function readCaps(saved: unknown): Caps {
       if (!Object.hasOwn(row, field)) continue
       const tried = FIELDS[field].safeParse(row[field])
       if (tried.success) (caps as unknown as Record<Field, number | null>)[field] = tried.data
+      else if (field === 'totalUsd') caps.totalUsd = fittedTotal(row[field])
     }
   }
   caps.dailyUsd = Math.min(caps.dailyUsd, caps.monthlyUsd)

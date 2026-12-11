@@ -27,17 +27,17 @@ export const MAX_PORTALS = 4
 /** The last turn's portals stay with a follow-up this long after it. */
 export const RECENT_MS = 10 * 60_000
 /** Words this long or longer match through one typo ("ligfhts" is "lights"). */
-export const FUZZY_MIN = 5
+const FUZZY_MIN = 5
 /** The router: the cheapest model, a short answer, and its own feature in the ledger. */
-export const ROUTER_MODEL: AiModel = DEFAULT_MODEL
+const ROUTER_MODEL: AiModel = DEFAULT_MODEL
 /**
  * Room for an answer that lists every portal's id once (#1193): about 5 tokens an id, so 100 cut
  * a wide answer short. Still a fraction of a cent a call on Haiku.
  */
 export const ROUTER_MAX_TOKENS = 300
-export const ROUTE_FEATURE = 'route'
+const ROUTE_FEATURE = 'route'
 /** How long a plugin's terms hook may take before the last terms it gave are used. */
-export const TERMS_TIMEOUT_MS = 1_000
+const TERMS_TIMEOUT_MS = 1_000
 /** The most terms kept per portal, and the longest one. */
 const MAX_TERMS = 500
 const MAX_TERM_CHARS = 80
@@ -168,7 +168,7 @@ export const words = (s: string): string[] =>
 const singular = (w: string): string => (w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : w)
 
 /** At most one insertion, deletion, substitution or swap of neighbours between a and b. */
-export function oneEdit(a: string, b: string): boolean {
+function oneEdit(a: string, b: string): boolean {
   if (a === b) return true
   if (Math.abs(a.length - b.length) > 1) return false
   let i = 0
@@ -191,7 +191,7 @@ export const wordMatches = (word: string, term: string): boolean =>
   (term.length >= FUZZY_MIN && word.startsWith(term.charAt(0)) && oneEdit(word, term))
 
 /** The shortest term word whose endings match (#1066): "lb" and "ate" stay exact. */
-export const INFLECT_MIN = 4
+const INFLECT_MIN = 4
 /**
  * The common English endings a term word may carry (#1066). Not "er" or "ers": they make other
  * words of a portal's keywords ("lighter", "dealer", "strainer").
@@ -204,13 +204,13 @@ const VOWEL_ENDINGS = ['ed', 'ing'] as const
  * its portal on everyday words ("living", "saving", "rated"), and a message naming only that
  * portal never reaches the router.
  */
-export const DROP_E_MIN = 5
+const DROP_E_MIN = 5
 
 /**
  * The word is the term with a common ending (#1066): "weighed", "weighing", "craved",
  * "journaling". Deterministic, no AI.
  */
-export function inflected(word: string, term: string): boolean {
+function inflected(word: string, term: string): boolean {
   if (term.length < INFLECT_MIN) return false
   const rest = (stem: string, endings: readonly string[]) =>
     word.startsWith(stem) && endings.includes(word.slice(stem.length))
@@ -223,7 +223,7 @@ export function inflected(word: string, term: string): boolean {
 }
 
 /** The message's words contain the term's words, in order and next to each other. */
-export function hasTerm(message: readonly string[], term: readonly string[]): boolean {
+function hasTerm(message: readonly string[], term: readonly string[]): boolean {
   if (term.length === 0) return false
   for (let i = 0; i + term.length <= message.length; i++) {
     if (term.every((t, k) => wordMatches(message[i + k] ?? '', t))) return true
@@ -258,9 +258,9 @@ const ownerTermsOf = (owned: readonly string[]): string[][] =>
   owned.map(words).filter((t) => t.length > 1 || (t.length === 1 && !COMMON_WORDS.has(t[0] ?? '')))
 
 /** How many of a quote's first words must run on in a kept message for it to be that message. */
-export const QUOTE_WORDS = 8
+const QUOTE_WORDS = 8
 /** A quote shorter than this ("ok", "done") could be any message: it matches none. */
-export const QUOTE_MIN_WORDS = 3
+const QUOTE_MIN_WORDS = 3
 
 /**
  * Whether a reply's quote is this kept message (an answer, or a note of what was sent): the
@@ -328,13 +328,23 @@ export async function touchedPortals(input: SelectInput): Promise<Selection> {
   const { portals } = input
   const weak = input.weak ?? new Set<string>()
   const typed = namedPortals(input.text, portals, input.terms, weak)
-  const hinted = hintedPortals(input.text, portals, input.terms, weak)
+  const typedHints = hintedPortals(input.text, portals, input.terms, weak)
   // A reply that names nothing ("turn it off") takes the names of the message it quotes, unless
-  // that names more than a few: then it's no guide, and the router gets both texts.
+  // that names more than a few: then it's no guide, and the router gets both texts. A weak
+  // portal's term in the quote is a hint there too, as in what the owner typed.
   const quoted =
     typed.length === 0 && input.quoted !== undefined
-      ? namedPortals(input.quoted, portals, input.terms)
+      ? namedPortals(input.quoted, portals, input.terms, weak)
       : []
+  // A quote that names none hints as typed words do: "add two more" under "You have oat milk at
+  // home" points at the store, with the chat's recent portals, never at the store alone.
+  const quoteHints =
+    typed.length === 0 && quoted.length === 0 && input.quoted !== undefined
+      ? hintedPortals(input.quoted, portals, input.terms, weak)
+      : []
+  const hinted = portals
+    .map((p) => p.id)
+    .filter((id) => typedHints.includes(id) || quoteHints.includes(id))
   const fromWords = typed.length > 0 ? typed : quoted.length <= MAX_PORTALS ? quoted : []
   // A reply to a portal's own message keeps that portal, first, beside what the words name: "why
   // are my clothes fitting bad, I just buy XL" under the appearance check is Physique's, not
@@ -352,7 +362,8 @@ export async function touchedPortals(input: SelectInput): Promise<Selection> {
     all: false,
     reason,
     named: [...new Set([...named, ...hints])],
-    typed: typed.length + hints.length,
+    // Only what the owner typed may escalate: a quote's hints count no more than its names.
+    typed: typed.length + (named.length > 0 ? 0 : typedHints.length),
     usd,
     kept: keptOf(best),
   })
@@ -414,7 +425,7 @@ export function leftForFollowUp(picked: Selection, called: readonly string[]): s
 }
 
 /** What the router is told: the portals, one line each, and how to answer. */
-export const routerSystem = (portals: readonly PortalInfo[]): string =>
+const routerSystem = (portals: readonly PortalInfo[]): string =>
   `You sort messages to an assistant by the areas of the owner's life ("portals") they need tools from. The portals:
 ${portals.map((p) => `- ${p.id}: ${p.name}, ${p.about}`).join('\n')}
 
@@ -461,13 +472,17 @@ export function aiRouter(deps: {
 /**
  * Terms from the owner's data per portal (the plugins' `terms` hooks): asked for once, kept in
  * memory, and asked for again at the next message after the plugin emits "<id>.updated". A hook
- * that fails or takes too long keeps the terms it gave last. Never logged.
+ * that fails or takes too long keeps the terms it gave last. A message that comes while a load
+ * runs waits for it too, so none in core's first second goes without the owner's terms. Never
+ * logged.
  */
 export class PortalTermsCache {
   readonly #host: PluginHost
   readonly #log: Logger
   readonly #terms = new Map<string, readonly string[]>()
   readonly #stale = new Set<string>()
+  /** The loads running now, by portal id. */
+  readonly #loading = new Map<string, Promise<void>>()
 
   constructor(deps: { host: PluginHost; log: Logger; bus?: EventBus }) {
     this.#host = deps.host
@@ -480,11 +495,20 @@ export class PortalTermsCache {
     }
   }
 
-  /** Every portal's terms, the changed ones asked for first. */
+  /**
+   * Every portal's terms, the changed ones asked for first, after any load already running. A
+   * portal that changes while its load runs stays stale, and is asked again once that one ends.
+   */
   async get(): Promise<ReadonlyMap<string, readonly string[]>> {
-    const ids = [...this.#stale]
-    this.#stale.clear()
-    await Promise.all(ids.map((id) => this.#load(id)))
+    for (const id of [...this.#stale]) {
+      if (this.#loading.has(id)) continue
+      this.#stale.delete(id)
+      this.#loading.set(
+        id,
+        this.#load(id).finally(() => this.#loading.delete(id)),
+      )
+    }
+    await Promise.all(this.#loading.values())
     return this.#terms
   }
 
@@ -544,13 +568,15 @@ export function planPortals(input: {
    */
   portals: readonly (PortalInfo & { tools: number; writes?: number })[]
   terms: ReadonlyMap<string, readonly string[]>
+  /** The portals whose terms only hint at them (#1184): named by their own words alone. */
+  weak?: ReadonlySet<string>
   /** Core's own tools, which every message carries. */
   ownTools: number
   strictTools: number
   maxTools?: number
 }): { picked: Selection; left: string[] } {
   const { portals } = input
-  const named = namedPortals(input.text, portals, input.terms)
+  const named = namedPortals(input.text, portals, input.terms, input.weak)
   const first = new Set(named)
   const carried = (p: (typeof portals)[number]): number =>
     named.length === 0 || first.has(p.id) ? p.tools : (p.writes ?? p.tools)

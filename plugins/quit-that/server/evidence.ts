@@ -11,7 +11,7 @@ import { evidence } from './schema.ts'
 
 type Item = z.output<typeof EvidenceItem>
 type Pick = z.output<typeof EvidencePick>
-export type EvidenceRow = typeof evidence.$inferSelect
+type EvidenceRow = typeof evidence.$inferSelect
 
 /** A year in minutes: the longest window a finding may name. */
 const MAX_MINUTES = 525_600
@@ -69,7 +69,7 @@ const valueAt = (raw: unknown, path: readonly PropertyKey[]): unknown =>
   )
 
 /** An item checked and cleaned for storing, or why it is refused. */
-export function checkItem(
+function checkItem(
   raw: unknown,
 ): { ok: true; item: z.output<typeof FileItem> } | { ok: false; reason: string } {
   const parsed = FileItem.safeParse(raw)

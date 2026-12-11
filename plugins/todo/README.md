@@ -109,7 +109,7 @@ In core's database only (ADR-0013), and a room's photos in To-do's blobs; nothin
 - `todo_settings`: the timer's defaults and the muted finding kinds (one row).
 - `todo_suggestions`: a photo's list: what Claude made of it, then the owner's changes, with its photo, its room, the next number, and when it was added or put away. A task stored before numbers were kept reads back numbered by its place.
 - `todo_room_photos` (class `media`): one row per kept photo (`blob_id` unique, its room or none, the owner day, type, size and bytes, `widget` or `telegram`); the picture is a blob under `<home>\blobs\todo\`.
-- `todo_insights`: the "what am I missing" read-outs.
+- `todo_insights`: the last "what am I missing" read-out, one row: a new ask replaces it.
 - `todo_shopping`: the shopping list's lines (name, quantity, note, `open`, `bought` or `removed`, where it was added, when bought).
 - `todo_notes`: notes on how the owner works. They move to core's memory once #150 gives a portal an API to write to it.
 

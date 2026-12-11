@@ -44,6 +44,7 @@ import {
   type ProductRow,
 } from './products.ts'
 import { lookups, products, WAITING, type SizeRow } from './schema.ts'
+import { keepUnpriced } from './timeline.ts'
 import { massFactor } from './units.ts'
 
 export type LookupRow = typeof lookups.$inferSelect
@@ -847,6 +848,9 @@ async function logSettled(
         .where(eq(products.id, p.id)),
     ],
   )
+  // A new potency, or a new dose for a size it had, may move the default dose that prices each
+  // use logged without an amount, on the shared timeline too (#105).
+  if (given.potency !== undefined || (known && ownDose !== null)) await keepUnpriced(ctx, row.id)
   return { product: p.name, size, dose, entryIds }
 }
 
