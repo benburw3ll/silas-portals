@@ -4,6 +4,8 @@
 // routine or a signal). A pure module: the builder renders the parts, core's
 // automations.checkOwn says what the spec would be, and only the owner's Save keeps one. A
 // starting point is parts filled in, never a rule. No AI.
+import { AutomationSpec } from '@silas/sdk'
+
 /** What a rule reaches: a room or zone, or a light, by bridge id; room "0" is every light. */
 export interface RuleTarget {
   kind: 'room' | 'light'
@@ -242,11 +244,52 @@ function thenIn(wait: unknown): Then | null {
   return typeof w.minutes === 'number' ? { kind: 'minutes', minutes: w.minutes } : null
 }
 
+/** A value with its objects' keys in order, so two specs compare as JSON. */
+const sorted = (v: unknown): unknown =>
+  Array.isArray(v)
+    ? v.map(sorted)
+    : typeof v === 'object' && v !== null
+      ? Object.fromEntries(
+          Object.keys(v)
+            .sort()
+            .map((k) => [k, sorted((v as Json)[k])]),
+        )
+      : v
+
+/** A spec as core keeps it (its defaults filled in), as JSON; null for one core would refuse. */
+function asKept(spec: unknown): string | null {
+  const parsed = AutomationSpec.safeParse(spec)
+  return parsed.success ? JSON.stringify(sorted(parsed.data)) : null
+}
+
+/** A rule as the builder would write it: a brightness goes through its percent. */
+function asBuilt(spec: Json): Json {
+  const actions = (Array.isArray(spec.actions) ? (spec.actions as unknown[]) : []).map((a) => {
+    const { call, input } = rec(a)
+    const i = rec(input)
+    return call === 'hue.apply' && typeof i.bri === 'number'
+      ? { ...rec(a), input: { ...i, bri: levelOf(pctOf(i.bri)) } }
+      : a
+  })
+  return { ...spec, actions }
+}
+
 /**
  * The parts a spec was made from, for Change; null for one the builder can't show (made by
- * asking Silas, say), which the panel then starts afresh and saves over.
+ * asking Silas, say), which the panel then starts afresh and saves over. Parts that would save
+ * as a different rule are null too: another target (a light's rule opened under every light),
+ * a step they leave out, a param, or limits of its own, since Save writes only what they hold.
  */
 export function partsOf(spec: Json, t: RuleTarget): Parts | null {
+  const parts = readParts(spec, t)
+  if (parts === null) return null
+  const again = specOf(parts, t, keyOf(spec) ?? '')
+  const kept = asKept(asBuilt(spec))
+  return kept !== null && asKept(again) === kept ? parts : null
+}
+
+/** What partsOf reads, before it checks the parts make the same rule again. */
+function readParts(spec: Json, t: RuleTarget): Parts | null {
   const trigger = rec(spec.trigger)
   const conditions = (Array.isArray(spec.conditions) ? spec.conditions : []).map(rec)
   const actions = (Array.isArray(spec.actions) ? spec.actions : []).map(rec)

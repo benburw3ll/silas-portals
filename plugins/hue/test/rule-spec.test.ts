@@ -11,11 +11,15 @@ import {
   type Parts,
   type RuleTarget,
 } from '../ui/rule-spec.ts'
+import { targetsOf } from '../ui/rules.tsx'
 
 const room: RuleTarget = { kind: 'room', id: '1' }
 const lamp: RuleTarget = { kind: 'light', id: '7' }
 const words = (topic: string) => (topic === 'example.rang' ? 'the example timer rings' : topic)
 const look = (_kind: 'theme' | 'effect', id: string) => (id === 'sunrise' ? 'Sunrise' : id)
+const fail = (): never => {
+  throw new Error('missing')
+}
 
 const cases: [string, Parts, RuleTarget][] = [
   [
@@ -145,6 +149,50 @@ describe('the rule builder’s parts (#1262)', () => {
         room,
       ),
     ).toBeNull()
+  })
+
+  it('reads a rule back as core keeps it, defaults filled, and a brightness off the percent grid', () => {
+    for (const [name, parts, target] of cases) {
+      const kept = AutomationSpec.parse(specOf(parts, target, 'rule-example-1'))
+      expect(partsOf(kept as unknown as Record<string, unknown>, target), name).toEqual(parts)
+    }
+    const dim = {
+      trigger: { at: '07:00' },
+      actions: [{ call: 'hue.apply', input: { kind: 'room', id: '1', on: true, bri: 200 } }],
+    }
+    expect(partsOf(dim, room)?.act).toMatchObject({ kind: 'routine', on: true, bri: 79 })
+  })
+
+  it('reads as nothing a rule Save would change: another target, a step it drops, its limits', () => {
+    // A rule for one light, opened under every light: Save would make it every light's.
+    const lampAt7 = {
+      trigger: { at: '07:00' },
+      conditions: [],
+      actions: [{ call: 'hue.apply', input: { kind: 'light', id: '12', on: true, bri: 254 } }],
+    }
+    expect(partsOf(lampAt7, { kind: 'room', id: '0' })).toBeNull()
+    expect(partsOf(lampAt7, { kind: 'light', id: '12' })).not.toBeNull()
+    // A room lit for a while names its room, so the rule sits under that row.
+    expect(
+      targetsOf({ actions: [{ call: 'hue.lightFor', input: { roomId: '3', minutes: 5 } }] }),
+    ).toEqual([{ kind: 'room', id: '3' }])
+    // A signal with an alert after it: Save would drop the alert.
+    const signal = specOf(cases[3]?.[1] ?? fail(), room, 'rule-example-1') ?? fail()
+    const actions = signal.actions as unknown[]
+    expect(partsOf({ ...signal, actions: [...actions, { alert: { text: 'Done' } }] }, room)).toBe(
+      null,
+    )
+    // Its own limits and params, which the builder doesn't show: Save would reset them.
+    const sunset = specOf(cases[0]?.[1] ?? fail(), room, 'k') ?? fail()
+    expect(partsOf({ ...sunset, cooldownSeconds: 900 }, room)).toBeNull()
+    const dimmed = {
+      trigger: { sun: 'sunset' },
+      actions: [
+        { call: 'hue.apply', input: { kind: 'room', id: '1', on: true, bri: { param: 'level' } } },
+      ],
+      params: { level: { type: 'number', label: 'Brightness', default: 100, min: 1, max: 254 } },
+    }
+    expect(partsOf(dimmed, room)).toBeNull()
   })
 
   it('offers the To-do starting points only while To-do is on, and a timer only on a room', () => {
