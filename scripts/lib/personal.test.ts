@@ -177,13 +177,7 @@ describe('scanFile', () => {
   })
 
   it('scans every Markdown file and the skills’ scripts, and nothing else (#791)', () => {
-    for (const file of [
-      'LICENSE',
-      'LICENSE.md',
-      'docs/readme/avatar.svg',
-      'pnpm-lock.yaml',
-      '.github/workflows/ci.yml',
-    ]) {
+    for (const file of ['LICENSE', 'LICENSE.md', 'docs/readme/avatar.svg', 'docs/readme/a.png']) {
       expect(isScanned(file)).toBe(false)
       expect(scanFile(file, `'${userFolder}' ${zone}`, [])).toEqual([])
     }
@@ -202,6 +196,30 @@ describe('scanFile', () => {
     ]) {
       expect(isScanned(file)).toBe(true)
       expect(kinds(file, `'${userFolder}'`)).toEqual(['user-path'])
+    }
+  })
+
+  it('scans migrations, the helper and shell scripts, CI, the docs’ pages and the root configs', () => {
+    for (const file of [
+      'plugins/weight/migrations/0001_init/migration.sql',
+      'apps/core/migrations/core/0001_init/migration.sql',
+      'scripts/templates/plugin/migrations/__STAMP___init/migration.sql.tmpl',
+      'plugins/presence/helper/main.py',
+      'scripts/ci/setup.sh',
+      'apps/desktop/scripts/install.cmd',
+      'apps/desktop/scripts/run.bat',
+      '.github/workflows/ci.yml',
+      '.github/dependabot.yml',
+      'docs/design/console-concept.html',
+      'package.json',
+      'pnpm-lock.yaml',
+      'lefthook.yml',
+      'vitest.config.ts',
+      'eslint.config.mjs',
+      '.pnpmfile.cjs',
+    ]) {
+      expect(isScanned(file), file).toBe(true)
+      expect(kinds(file, `'${userFolder}' ${zone}`), file).toEqual(['user-path', 'time-zone'])
     }
   })
 })

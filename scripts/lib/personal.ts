@@ -18,12 +18,13 @@ export interface PersonalFinding {
 }
 
 /**
- * The code: the new platform and its scripts, the skills' scripts and the scribe's facts view. A
- * `.tmpl` file (a new plugin's starting files) counts as the file it becomes.
+ * The code: the new platform and its scripts, the migrations, the docs' pages, CI, the root's
+ * configs, the skills' scripts and the scribe's facts view. A `.tmpl` file (a new plugin's
+ * starting files) counts as the file it becomes.
  */
 const SCANNED =
-  /^(?:(?:apps|packages|plugins|scripts|\.claude\/skills)\/|\.claude\/scribe-facts\.mjs$)/
-const CODE = /\.(ts|tsx|js|mjs|cjs|json|css|html|rs|toml|ps1|ya?ml)$/i
+  /^(?:(?:apps|packages|plugins|scripts|docs|\.github|\.claude\/skills)\/|\.claude\/scribe-facts\.mjs$|[^/]+$)/
+const CODE = /\.(ts|tsx|js|mjs|cjs|json|css|html|rs|toml|ps1|ya?ml|sql|py|sh|cmd|bat)$/i
 const TEST = /(^|\/)(test|e2e)\/|\.(test|spec)\.[cm]?[jt]sx?$/
 /**
  * The docs (#791): every Markdown file, anywhere and in any case (the root pages, .github's
