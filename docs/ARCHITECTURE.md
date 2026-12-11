@@ -118,7 +118,7 @@ flowchart LR
 **Secrets** (ADR-0004)
 
 - An AES-256-GCM-encrypted table, with the master key in Windows Credential Manager.
-- Token rotation happens in a transaction. The API never returns secret values.
+- Token rotation is serialised per secret inside core, and the new value is written the moment the refresh returns (ADR-0004's 2026-12-11 note). The API never returns secret values.
 - The owner stores keys and tokens with `cli secrets set <name>`, which reads the value from stdin and prints only the name.
 - Plugins reach only their own secrets (`<id>.<name>`). They also get image blobs in the data home and one-time OAuth callbacks on ports their manifest declares (ADR-0016).
 
