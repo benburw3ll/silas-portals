@@ -66,13 +66,17 @@
   min-width: 0;
 }
 
+/* A line never shrinks below its own height: when the top row is the taller chip, the 2 px it
+   needs fall into the slot's bottom padding, which the slot's own overflow still bounds. */
 .headline {
+  flex-shrink: 0;
   font-size: 15px;
   font-weight: 700;
 }
 
 .detail {
   display: flex;
+  flex-shrink: 0;
   align-items: baseline;
   gap: 8px;
   font-size: 12px;
