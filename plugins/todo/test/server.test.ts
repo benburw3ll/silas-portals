@@ -403,6 +403,34 @@ describe('To-do on the server', () => {
     expect(b.tasks.find((t) => t.id === block.taskId)?.status).toBe('done')
   })
 
+  it('ends a block left running while core was down at its cap, never counting the outage', async () => {
+    const before = at(0)
+    await action(add).run({ title: 'sort the mail' }, before.ctx)
+    const block = Session.parse(await action(start).run({ minutes: 10 }, before.ctx))
+    // Core comes back ten hours on: the block ends as it would have, twice its plan in.
+    const back = at(600)
+    await tick?.run(back.job)
+    const capped = new Date(T0 + 20 * 60_000).toISOString()
+    expect(back.emitted.find((e) => e.topic === 'todo.timerEnded')?.payload).toMatchObject({
+      sessionId: block.id,
+      outcome: 'ranLong',
+      minutes: 20,
+      at: capped,
+    })
+    const b = Board.parse(await action(board).run({}, back.ctx))
+    expect(b.today.focusMinutes).toBe(20)
+
+    // An untimed one ends at its cap the same way, its plan the cap.
+    const loose = Session.parse(await action(start).run({ untimed: true }, back.ctx))
+    const much = at(600 + 24 * 60)
+    await tick?.run(much.job)
+    const ended = much.emitted.find((e) => e.topic === 'todo.timerEnded')?.payload as {
+      minutes: number
+    }
+    expect(ended).toMatchObject({ sessionId: loose.id, outcome: 'ranLong' })
+    expect(ended.minutes).toBeLessThan(24 * 60)
+  })
+
   it('closes the day, answers its line, and a new block opens it again', async () => {
     const { ctx } = at(0)
     await action(add).run({ title: 'sort the mail', area: 'Home' }, ctx)

@@ -93,14 +93,22 @@ const resolveTimeUp = (ctx: PluginContext, id: string) => async () => {
   await ctx.alerts.resolve(timeUpAlert, overKey(id))
 }
 
+interface EndOptions extends Defer {
+  /**
+   * When it ended, for a block the tick ends at its limit: the limit itself, so a tick that comes
+   * late (core or the PC was down) never counts the time it was down as worked. Now when not given.
+   */
+  endAt?: Date
+}
+
 /** Ends a block, once: null when it had already ended. */
 export async function endSession(
   ctx: PluginContext,
   row: SessionRow,
   outcome: SessionOutcome,
-  opts: Defer = {},
+  opts: EndOptions = {},
 ): Promise<SessionRow | null> {
-  const now = ctx.now()
+  const now = opts.endAt ?? ctx.now()
   const at = now.toISOString()
   // Ended while paused: the pause is not time worked.
   const held = afterPause(row, now)
@@ -109,7 +117,7 @@ export async function endSession(
     .set({
       endedAt: at,
       outcome,
-      updatedAt: at,
+      updatedAt: ctx.now().toISOString(),
       ...held,
       // An untimed block had no plan: what it took stands in for it, so patterns that weigh
       // plan against time read it as on plan.
@@ -400,21 +408,22 @@ export async function tick(ctx: PluginContext): Promise<void> {
   const now = ctx.now()
   const t = now.getTime()
   // A paused block has no time's-up; one left paused as long as the longest block just ends.
+  // Each ends at its limit, not at a late tick's time.
   if (row.pausedAt !== null) {
-    if (t - Date.parse(row.pausedAt) >= MAX_BLOCK_MINUTES * 60_000) {
-      await endSession(ctx, row, 'stopped')
-    }
+    const limit = Date.parse(row.pausedAt) + MAX_BLOCK_MINUTES * 60_000
+    if (t >= limit) await endSession(ctx, row, 'stopped', { endAt: new Date(limit) })
     return
   }
   const ends = Date.parse(row.endsAt)
   if (t < ends) return
   // An untimed block has no time's-up: at its cap, a forgotten one just ends.
   if (row.untimed !== 0) {
-    await endSession(ctx, row, 'ranLong')
+    await endSession(ctx, row, 'ranLong', { endAt: new Date(ends) })
     return
   }
-  if (t >= ends + Math.min(row.plannedMinutes, MAX_OVER_MINUTES) * 60_000) {
-    await endSession(ctx, row, 'ranLong')
+  const limit = ends + Math.min(row.plannedMinutes, MAX_OVER_MINUTES) * 60_000
+  if (t >= limit) {
+    await endSession(ctx, row, 'ranLong', { endAt: new Date(limit) })
     return
   }
   const at = now.toISOString()
