@@ -277,16 +277,23 @@ function pass(
     firstOrder,
   )
 
-  // Layer by layer: a percent comes off what checkout charges after the layers before it.
+  // Layer by layer: a percent comes off what checkout charges after the layers before it. What
+  // comes back later (mailed, paid back) is worked out on what checkout charged in the end, so a
+  // store card listed after cashback still comes off first.
   let running = base
   let laterOff = 0
   const offs = new Map<DiscountRead, number>()
   for (const d of sorted) {
-    if (!chosen.includes(d)) continue
+    if (!chosen.includes(d) || d.when !== 'checkout') continue
     const off = offOn(d, running)
     offs.set(d, off)
-    if (d.when === 'checkout') running -= off
-    else laterOff += off
+    running -= off
+  }
+  for (const d of sorted) {
+    if (!chosen.includes(d) || d.when === 'checkout') continue
+    const off = offOn(d, running)
+    offs.set(d, off)
+    laterOff += off
   }
   const currency = offer.price.currency
   const discounts = sorted.map((d): Discount => {
