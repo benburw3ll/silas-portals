@@ -380,6 +380,13 @@ export async function changeShopping(
     if (w.to < w.from) {
       throw new ActionError('invalid_input', `The sale "${w.name}" ends before it starts.`, 400)
     }
+    // A sale that ended says nothing any more (timing.ts looks only ahead): it makes room.
+    const today = ctx.dayOf()
+    const ended = sales.filter((s) => s.to < today && !same(s.name, w.name)).length
+    if (ended > 0) {
+      sales = sales.filter((s) => s.to >= today)
+      notes.push(`took out ${ended === 1 ? '1 sale' : `${String(ended)} sales`} that ended`)
+    }
     sales = [...sales.filter((s) => !same(s.name, w.name)), w].sort((a, b) =>
       a.from.localeCompare(b.from),
     )

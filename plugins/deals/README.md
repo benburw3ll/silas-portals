@@ -98,7 +98,7 @@ Every table is class **finance** (what the owner buys and pays). Ids are UUIDv7,
 - `deals_offers`: one offer a hunt found: store, title, link, price, shipping, how far under the free-delivery minimum, coupon, landed price, the prices after money back and on the next order, size, quality, condition (`new` for an offer saved before it), why, confidence, rank, when its own page confirmed it, and the owner's verdict (its `signed_in` column is kept unread since ADR-0091).
 - `deals_offer_discounts`: one discount on an offer, in layer order: what the hunt read (layer, label, amount or percent, cap, minimum, first-order and new-customer terms, channel, when, last day, page) and what the stack made of it when the hunt saved it (applies, off, why, needs). An offer saved before it has none and reads with its one coupon.
 - `deals_stores`: a store in the shopping profile: its name and matching key, whether the owner shops and has ordered there (null until said), its free-delivery minimum and delivery fee with their currency, free pickup, and counts of finds there marked right or wrong and of hunts the owner's own find beat.
-- `deals_shopping`: the rest of the profile, one row (`profile`): pickup (null until said), the area, and the lists, each a small JSON column read whole: memberships, wishes, cashback portals, store cards and named sales.
+- `deals_shopping`: the rest of the profile, one row (`profile`): pickup (null until said), the area, and the lists, each a small JSON column read whole: memberships, wishes, cashback portals, store cards and named sales (at most 20; the ones that ended go when a new one is named).
 
 ## Setup
 
