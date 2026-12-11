@@ -43,7 +43,7 @@ export interface GlanceAnswer {
   view: string
   /** The portal's state (#206). */
   state: PortalStateName
-  /** The view's sensitivity class from the catalog (#106, #112), passed on; null until one is set. */
+  /** Always null: no catalog class is kept per view yet (#106). Kept, as a field of the answer. */
   class: string | null
   updatedAt: string
   payload: unknown

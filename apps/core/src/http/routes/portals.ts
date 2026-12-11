@@ -13,7 +13,8 @@ type Ctx = Context<{ Variables: AuthVariables }>
  *
  * The glance views (#388, ADR-0030), for the portal's own widget (`plugin:<id>`), the scene page
  * (`scene`) and admins; any other token gets 403. GET /<id>/glance: its glyph and views;
- * GET /<id>/glance/<view>: the view's payload with the portal's state, class and time;
+ * GET /<id>/glance/<view>: the view's payload with the portal's state and time (its `class` is
+ * always null for now);
  * GET /<id>/glance/<view>/still: the image a `still` view shows now.
  */
 export function portalRoutes(
