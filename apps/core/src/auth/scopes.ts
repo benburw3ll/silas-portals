@@ -51,6 +51,20 @@ export const HUB_ONLY_SCOPES: readonly string[] = Object.freeze([ADMIN])
 export const DEVICE_SCOPES: readonly string[] = Object.freeze(['plugin:*', LAYOUT])
 
 /**
+ * Another portal's reads that a portal's own page makes from a screen (#75), by that portal's id.
+ * A device or child holding exactly `plugin:<id>` may call these and nothing else of `<id>`'s
+ * `uses`, nor hear its `listens`: those serve the portal's server code (`ctx.call`, listeners)
+ * and the hub's own windows (ADR-0026), so a device paired with `--portals` reaches those portals,
+ * not what they use. Each entry must be in the portal's `uses` and a read (`mutates: false`);
+ * `http/routes/actions.ts` checks both. Core's actions a portal names (PORTAL_CORE_ACTIONS) have
+ * their own door. `test/screens.test.ts` reads every portal's page for the names it calls.
+ */
+export const SCREEN_PAGE_READS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  // Red Light's lock rules: the bulbs to pick from, and an old room rule's room name.
+  ['red-light', new Set(['hue.lights', 'hue.rooms'])],
+])
+
+/**
  * Whether a device may be paired with `scope`: a portal's, the layout, or the scene's read; never
  * `plugin:<id>` for core's or Silas's own ids (RESERVED_IDS, #75).
  */

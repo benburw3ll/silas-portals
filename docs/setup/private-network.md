@@ -52,7 +52,7 @@ On the hub, make a code: **Settings → Devices**, type the device's name and pr
 
 A paired device reaches every portal and the desktop's layout. It never reaches a portal's sign-in or connect (Ring's sign-in, WHOOP's connect), nor Silas, its rules and memory, or the hub's settings: those stay on the hub.
 
-To leave portals out, name the ones the device may reach: `cli devices pair "Kitchen tablet" --portals lights,todo` gives it those two portals and the layout, nothing else. `cli plugins list` shows the ids; a name it doesn't know is refused.
+To leave portals out, name the ones the device may reach: `cli devices pair "Kitchen tablet" --portals hue,todo` gives it the lights portal (its id is `hue`), the To-do list and the layout. Beyond them it gets only what their own pages use: the lights portal's light rules, and Red Light's lock rules with the lights portal's rooms and bulbs to pick from. What a portal reads or does through other portals on the hub (their data, their events) stays on the hub. The command lists those extras under the code. `cli plugins list` shows the ids; a name it doesn't know is refused.
 
 ## Paired devices
 

@@ -1,6 +1,6 @@
 import { ownerOf, type ActionImpl } from '@silas/sdk'
 import { Hono, type Context } from 'hono'
-import { ADMIN, hasScope, pluginScope } from '../../auth/scopes.ts'
+import { ADMIN, hasScope, pluginScope, SCREEN_PAGE_READS } from '../../auth/scopes.ts'
 import { ownersDoorCaller, pressCaller, type PluginHost } from '../../plugins/host.ts'
 import {
   mayNameCoreAction,
@@ -32,6 +32,33 @@ export function usedActions(scopes: readonly string[], registry: PluginRegistry)
   for (const scope of scopes) {
     if (!scope.startsWith(prefix) || scope.endsWith('*')) continue
     for (const name of registry.usesOf(scope.slice(prefix.length))) names.add(name)
+  }
+  return names
+}
+
+/**
+ * What a screen's token (#75, a device's or a child's) may call besides its portals' own: for each
+ * scope `plugin:<id>` it holds exactly, the reads `<id>`'s page makes of other portals
+ * (SCREEN_PAGE_READS) that are in `<id>`'s `uses` and are reads of a running portal. Never the
+ * rest of `uses`, which is the portal's server code's and the hub's own windows' (ADR-0026).
+ */
+export function screenReads(
+  scopes: readonly string[],
+  registry: PluginRegistry,
+  reads: ReadonlyMap<string, ReadonlySet<string>> = SCREEN_PAGE_READS,
+): Set<string> {
+  const prefix = pluginScope('')
+  const names = new Set<string>()
+  for (const scope of scopes) {
+    if (!scope.startsWith(prefix) || scope.endsWith('*')) continue
+    const id = scope.slice(prefix.length)
+    const used = registry.usesOf(id)
+    for (const name of reads.get(id) ?? []) {
+      const resolved = registry.resolveAction(name)
+      if (used.has(resolved) && registry.action(resolved)?.contract.mutates === false) {
+        names.add(resolved)
+      }
+    }
   }
   return names
 }
@@ -87,10 +114,14 @@ export function actionRoutes(host: PluginHost): Hono<{ Variables: AuthVariables 
     if (isCoreForPortals(name)) {
       return coreActionDoor(scopes, host.registry.resolveAction(name), host.registry) !== null
     }
-    return (
-      hasScope(scopes, scopeFor(name)) ||
-      usedActions(scopes, host.registry).has(host.registry.resolveAction(name))
-    )
+    if (hasScope(scopes, scopeFor(name))) return true
+    // Another portal's action: a hub window's token through its portal's `uses`; a screen's only
+    // the reads its portals' pages make (#75), so `--portals` means those portals.
+    const others =
+      kind === 'device' || kind === 'child'
+        ? screenReads(scopes, host.registry)
+        : usedActions(scopes, host.registry)
+    return others.has(host.registry.resolveAction(name))
   }
 
   r.get('/', (c) =>

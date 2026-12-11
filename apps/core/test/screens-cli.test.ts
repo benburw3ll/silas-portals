@@ -8,6 +8,8 @@ import { loadConfig } from '../src/config.ts'
 import type { RunCommand } from '../src/ops/doctor.ts'
 import {
   devicesPair,
+  formatPairCode,
+  pageExtras,
   portalScopes,
   screensChecks,
   screensOff,
@@ -93,5 +95,19 @@ describe('cli devices pair --portals (#75)', () => {
     const config = testConfig(home)
     // Refused before the database is opened.
     await expect(devicesPair(config, 'Zorbulon tablet', ['zorbulon'])).rejects.toThrow(/No portal/)
+  })
+
+  it("names what a portal's page reaches beyond it, and nothing for the rest", () => {
+    const made = {
+      name: 'Zorbulon tablet',
+      code: 'ABCD-EFGH',
+      scopes: ['plugin:red-light', 'layout'],
+      expiresAt: '2026-05-01T12:05:00.000Z',
+      link: null,
+    }
+    const extras = formatPairCode(made).find((l) => l.startsWith('And, for'))
+    expect(extras).toMatch(/hue\.lights, hue\.rooms, nudges\.allowLock/)
+    expect(pageExtras(['plugin:todo', 'layout'])).toEqual([])
+    expect(pageExtras(['plugin:*', 'layout'])).toEqual([])
   })
 })
