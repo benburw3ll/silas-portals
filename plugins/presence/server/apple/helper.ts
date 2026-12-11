@@ -164,6 +164,9 @@ export interface FindMyHelper {
   ): Promise<SessionAnswer>
   /** Restores the session and answers it refreshed; reads no device and no location. */
   touch(input: { session: string }, signal?: AbortSignal): Promise<SessionAnswer>
-  /** Stops the helper if it runs: on a pause and when core stops. Safe to call twice. */
+  /**
+   * Stops the helper if it runs: on a pause, and after a sign-out once nothing waits on it. It
+   * also ends when core ends, as its stdin closes. Safe to call twice.
+   */
   stop(): Promise<void>
 }
