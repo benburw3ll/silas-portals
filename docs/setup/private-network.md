@@ -25,7 +25,7 @@ $app = "$env:LOCALAPPDATA\Programs\SilasPortals"
 & "$app\node.exe" "$app\core\cli.mjs" screens set
 ```
 
-It reads the private name from Tailscale and picks port 47100. To choose them yourself: `screens set --host hub.example-tail.ts.net --port 47100`. The name is a host name only, never `https://` or a path. Then restart the shell (the tray's Quit, then start it again): core opens the listener at its start. `cli screens status` shows the settings, `cli screens off` removes them, and `cli doctor` reports them.
+It reads the private name from Tailscale and picks port 47100. To choose them yourself: `screens set --host hub.example-tail.ts.net --port 47100`. The name is a host name only, never `https://` or a path, and a port only when Tailscale serves the hub on one other than 443: `:443` is dropped as the name is saved, and `:80` is refused. Then restart the shell (the tray's Quit, then start it again): core opens the listener at its start. `cli screens status` shows the settings, `cli screens off` removes them, and `cli doctor` reports them.
 
 ## 3. Point Tailscale at it
 

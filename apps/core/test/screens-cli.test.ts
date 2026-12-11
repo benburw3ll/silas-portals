@@ -1,7 +1,7 @@
 // `cli screens` and doctor's screens lines (#75): the settings go to config.json and back, a bad
 // name is refused before anything is written, and Funnel on is a warning. Tailscale is never run:
 // a fake answers for it. Synthetic names only.
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { loadConfig } from '../src/config.ts'
@@ -78,6 +78,27 @@ describe('cli screens (#75)', () => {
     ).rejects.toThrow(/--port/)
     expect(await readFile(join(home, 'config.json'), 'utf8')).toBe(before)
     expect(screensStatus(config)).toEqual({ host: 'hub.example.test', port: 47200, on: true })
+  })
+
+  it('saves the name as a browser sends it, and refuses port 80 with the reason', async () => {
+    const config = testConfig(home)
+    // A browser never sends :443 or a port's leading zeros, so the Host would never match them.
+    const set = async (host: string) =>
+      (await screensSet(config, ['--host', host], tailscale(false))).host
+    expect(await set('hub.example.test:443')).toBe('hub.example.test')
+    expect(await set('hub.example.test:08443')).toBe('hub.example.test:8443')
+    // A loopback name for dev is plain http, where 443 is a port like any other.
+    expect(await set('127.0.0.1:443')).toBe('127.0.0.1:443')
+    await expect(set('hub.example.test:80')).rejects.toThrow(/port 80 can't reach/)
+    // A home that already holds :443 loads without it.
+    await writeFile(
+      join(home, 'config.json'),
+      JSON.stringify({ privateHost: 'hub.example.test:443', screensPort: 47100 }),
+    )
+    expect(loadConfig({ SILAS_HOME: home }).screens).toEqual({
+      host: 'hub.example.test',
+      port: 47100,
+    })
   })
 })
 

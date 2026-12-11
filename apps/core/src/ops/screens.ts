@@ -103,6 +103,13 @@ export async function screensSet(
       `"${host}" isn't a private name: a host name with an optional port, like hub.example.ts.net, no https:// or path.`,
     )
   }
+  // Port 80 never matches: the listener reads plain http behind Tailscale, which drops :80, while
+  // the browser's Origin keeps it. (:443 is dropped as the name is saved: canonicalHost.)
+  if (/:0*80$/.test(host)) {
+    throw new CliError(
+      `"${host}": port 80 can't reach the screens listener. Leave the port out: Tailscale serves the hub on 443.`,
+    )
+  }
   const chosen = port ?? readScreensSettings(config.home).port ?? DEFAULT_SCREENS_PORT
   if (!ScreensPort.safeParse(chosen).success) throw new CliError('--port is 1 to 65535.')
   try {
