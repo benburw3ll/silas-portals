@@ -195,8 +195,6 @@ describe('scanFile', () => {
       'NOTES.MD',
       '.claude/skills/assayer/scripts/pulse.mjs',
       '.claude/scribe-facts.mjs',
-      'docs/codex/worker/scripts/pick.mjs',
-      'docs/codex/worker/agents/openai.yaml',
       'scripts/templates/plugin/README.md.tmpl',
       'scripts/templates/plugin/server/index.ts.tmpl',
       'docs/adr/0007.md',

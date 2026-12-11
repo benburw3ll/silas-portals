@@ -88,7 +88,7 @@ for (const issue of issues) {
   const item = items.get(issue.number)
   const order = road.order.get(codeOf(issue))
   if (order === undefined) continue
-  if (issue.labels.some((l) => ['later', 'parked', 'codex', 'codex: claimed'].includes(l))) continue
+  if (issue.labels.some((l) => ['later', 'parked'].includes(l))) continue
   if (item?.status === 'Needs Benny' || item?.status === 'In Progress') continue
   const deps = readBody(issue.body).depends.filter((d) => byNumber.has(d))
   const openDeps = deps.filter((d) => byNumber.get(d).state === 'OPEN')
