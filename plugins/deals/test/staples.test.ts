@@ -292,7 +292,9 @@ describe('the sweep and the hunts job', () => {
         Promise.resolve(room ? { ok: true } : { ok: false, reason: 'The sweep spent its half.' }),
     }
     const unwatch = dealsPlugin().actions.find((a) => a.contract.name === 'deals.watch')
-    const stop = () => unwatch?.run({ name: 'Example Oats', watch: false }, fake.ctx)
+    const stop = async () => {
+      await unwatch?.run({ name: 'Example Oats', watch: false }, fake.ctx)
+    }
     const sweepHunts = () => db.select().from(hunts).where(eq(hunts.itemId, oats.id))
 
     // Held for the budget, then the watch stops: the hunt never runs.
@@ -404,10 +406,8 @@ describe('the sweep and the hunts job', () => {
         ran++
         // An offer with no price stands in for anything that breaks once the search is paid for.
         const [offer] = cheaperOffer.offers
-        return Promise.resolve({
-          ...cheaperOffer,
-          offers: [{ ...offer, price: undefined }],
-        }) as Promise<HuntOutcome>
+        const broken = { ...cheaperOffer, offers: [{ ...offer, price: undefined }] }
+        return Promise.resolve(broken as unknown as HuntOutcome)
       },
       fitsHunt: () => Promise.resolve({ ok: true }),
     }
