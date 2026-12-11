@@ -22,7 +22,7 @@ const USAGE = 'Usage: /automations, or /automations on|off &lt;number&gt;'
  * A button's data: ASCII, so its bytes are its length, at most 36 for a safe integer: well within
  * Telegram's MAX_BUTTON_DATA_BYTES (64), which a test checks.
  */
-export const switchData = (n: number, on: boolean): string =>
+const switchData = (n: number, on: boolean): string =>
   `${CORE_CALLBACK}/automations ${on ? 'on' : 'off'} ${String(n)}`
 
 const when = (iso: string, timeZone: string): string =>

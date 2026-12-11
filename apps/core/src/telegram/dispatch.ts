@@ -131,8 +131,6 @@ import {
   type SentVoice,
 } from './voice.ts'
 
-export { CORE_CALLBACK }
-
 /** What the owner is told above the Run and Cancel of a turn that read outside text (#306). */
 export const OUTSIDE_LEAD =
   "That carried words you didn't type, so I held what would change something"
@@ -145,13 +143,13 @@ export const MEMORY_LEAD =
  * How many of Silas's own answers a chat's replies are checked against (#306): the ids of the
  * newest ones, in memory only.
  */
-export const OWN_ANSWERS_KEPT = 300
+const OWN_ANSWERS_KEPT = 300
 
 /**
  * A finding sent by text (#505): "Clunky: <text>" (any case) or "/finding <text>". Its words, ''
  * when there are none, or null when the message isn't one.
  */
-export function findingOf(text: string): string | null {
+function findingOf(text: string): string | null {
   const t = text.trim()
   const clunky = /^clunky:([\s\S]*)$/i.exec(t)
   if (clunky !== null) return (clunky[1] ?? '').trim()
@@ -192,7 +190,7 @@ const FINDING_USAGE =
 const TURN_COMMANDS: ReadonlySet<string> = new Set(['/ask', '/think', '/hold', '/reset'])
 
 /** A plan's buttons under its list message (ADR-0050): core's question buttons for its row. */
-export const PLAN_SAVE = 'save'
+const PLAN_SAVE = 'save'
 const PLAN_BUTTONS = [
   { id: PLAN_SAVE, text: '💾 Save' },
   { id: CANCEL, text: '✖ Cancel' },
@@ -212,7 +210,7 @@ export const RESET_PLAN_LINE = '✖ Cancelled by /reset. Nothing in it was saved
 export const RESET_TEXT = '🧹 Conversation memory cleared.'
 
 /** /reset's answer (#1062): as before, or with the waiting list it cancelled. */
-export const resetText = (waiting: number | null): string =>
+const resetText = (waiting: number | null): string =>
   waiting === null
     ? RESET_TEXT
     : `🧹 Conversation memory cleared, and the waiting list of ${String(waiting)} ${waiting === 1 ? 'change' : 'changes'} was cancelled. Nothing in it was saved.`
@@ -276,7 +274,7 @@ export function planListText(plan: Pick<Plan, 'items'>): { text: string; whole: 
 }
 
 /** What replaces the list after Save: each item's result, in the list's order. */
-export function planSavedText(items: readonly PlanItem[], results: readonly PlanResult[]): string {
+function planSavedText(items: readonly PlanItem[], results: readonly PlanResult[]): string {
   const by = new Map(results.map((r) => [r.n, r]))
   const lines = items.map((i) => {
     const portal = esc(i.portalName)
@@ -394,7 +392,7 @@ export const commandName = (text: string): string =>
  * made while core was away (Telegram doesn't say when a button was pressed).
  */
 export type Late = { sentAt: Date; ageMs: number } | { sentAt: null; ageMs: null }
-export const PRESSED_AWAY: Late = { sentAt: null, ageMs: null }
+const PRESSED_AWAY: Late = { sentAt: null, ageMs: null }
 
 /** Questions about late commands and alert presses (confirm/service.ts kinds). */
 const COMMAND_KIND = 'command'
@@ -450,7 +448,7 @@ const photoShown = (p: SentPhoto): string =>
   p.caption === '' ? 'a photo' : `a photo, <code>${esc(clip(p.caption))}</code>`
 
 /** An image for Silas's turn (#211): held in memory for the turn only. */
-export interface TurnImage {
+interface TurnImage {
   mediaType: AiImageType
   data: Uint8Array
 }
@@ -482,7 +480,7 @@ export interface AlbumClaim {
 }
 
 /** An album's first photo (#678): what became of it, and whether a claimed one's reply waits. */
-export interface AlbumFirst {
+interface AlbumFirst {
   /** Its portal's claim, or null when none took it (Silas, a finding, too big, failed, late). */
   outcome(claim: AlbumClaim | null): void
   /**
@@ -493,7 +491,7 @@ export interface AlbumFirst {
 }
 
 /** The line an album's one reply ends with when some of its photos couldn't be read (#678). */
-export const albumMissedLine = (n: number): string =>
+const albumMissedLine = (n: number): string =>
   `${String(n)} photo${n === 1 ? '' : 's'} of that album couldn't be read.`
 
 /** A reply that goes out after the answer; `sent` hears the id of the message it became. */
@@ -506,7 +504,7 @@ const planChat = (chat: number): PlanChat => ({ channel: 'telegram', chat: Strin
 const lateLead = (late: Late): string =>
   late.sentAt === null ? 'You pressed this while I was away' : `This came in ${ago(late.ageMs)} ago`
 
-export interface DispatchDeps {
+interface DispatchDeps {
   client: TelegramClient
   assistant: Assistant
   log: Logger

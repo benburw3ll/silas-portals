@@ -23,7 +23,7 @@ import { CORE_CALLBACK, esc, md2html, type Reply } from './format.ts'
 import { portalMenus } from './menu.ts'
 
 /** How long a plugin may take to decide on a plain message, before it goes to the assistant. */
-export const CLAIM_TIMEOUT_MS = 2_000
+const CLAIM_TIMEOUT_MS = 2_000
 
 const utf8 = new TextEncoder()
 

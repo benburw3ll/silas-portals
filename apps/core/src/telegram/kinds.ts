@@ -19,7 +19,7 @@ const KINDS = [
   'document',
 ] as const
 
-export type MessageKind = (typeof KINDS)[number] | 'text' | 'other'
+type MessageKind = (typeof KINDS)[number] | 'text' | 'other'
 
 /** How the line names each kind Silas can't read yet. */
 const NOUNS: Record<Exclude<MessageKind, 'text'>, string> = {

@@ -37,7 +37,7 @@ const CORE_REST: readonly BotCommand[] = [
 ]
 
 /** A running portal with its commands: the one source of the menu and of /help. */
-export interface PortalMenu {
+interface PortalMenu {
   name: string
   description: string
   commands: BotCommand[]
@@ -65,7 +65,7 @@ const cut = (s: string, max: number) => Array.from(s).slice(0, max).join('')
  * The menu inside Telegram's limits: at most 100 commands, each a valid name with a description
  * of 1–256 characters. What doesn't fit is dropped or trimmed with one log line, never an error.
  */
-export function fitMenu(commands: readonly BotCommand[], log: Logger | null): BotCommand[] {
+function fitMenu(commands: readonly BotCommand[], log: Logger | null): BotCommand[] {
   const fitted: BotCommand[] = []
   const dropped: string[] = []
   const trimmed: string[] = []
@@ -136,7 +136,7 @@ async function setPart(client: TelegramClient, part: 'profile' | 'commands', p: 
 export type MenuSync =
   'off' | 'dev' | 'unchanged' | 'set' | 'waiting' | 'failed' | 'gave-up' | 'stopped'
 
-export interface MenuSyncDeps extends PollerWait {
+interface MenuSyncDeps extends PollerWait {
   client: TelegramClient
   store: TelegramStore
   bot: TelegramBot

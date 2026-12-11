@@ -13,9 +13,9 @@ import { TgUpdate, type TgMessage } from './client.ts'
 import type { ToolRun } from '../assistant/loop.ts'
 
 /** Done rows are kept this long after they came in (no payload by then). */
-export const JOURNAL_KEEP_MS = 24 * 60 * 60_000
+const JOURNAL_KEEP_MS = 24 * 60 * 60_000
 /** An update not done after this is dropped unanswered, its words with it. */
-export const JOURNAL_MAX_MS = 7 * 24 * 60 * 60_000
+const JOURNAL_MAX_MS = 7 * 24 * 60 * 60_000
 
 /** An update a stop or a crash left unfinished. */
 export interface Unfinished {

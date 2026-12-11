@@ -6,7 +6,7 @@ import { TelegramError, TelegramNotConfigured, type TelegramClient } from './cli
 
 export type LiveLevel = 'ok' | 'warn' | 'fail'
 
-export interface LiveTelegram {
+interface LiveTelegram {
   state: string
   reason: string | null
   since: string | null

@@ -9,11 +9,11 @@ import { abortable, timedOut } from '../abort.ts'
 import { MAX_RETRY_AFTER_MS, TelegramError, TelegramUnreachable } from './client.ts'
 
 /** One try of a text message, an edit or a button's answer. */
-export const SEND_TRY_MS = 20_000
+const SEND_TRY_MS = 20_000
 /** One try of a photo: up to 10 MB going up. */
-export const PHOTO_TRY_MS = 60_000
+const PHOTO_TRY_MS = 60_000
 /** Waits before the second and the third try; there is no fourth. */
-export const SEND_BACKOFF_MS = [1_000, 3_000] as const
+const SEND_BACKOFF_MS = [1_000, 3_000] as const
 /** The longest one send may take, tries and waits together. */
 export const SEND_BUDGET_MS = 60_000
 

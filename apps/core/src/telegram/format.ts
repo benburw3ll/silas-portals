@@ -176,7 +176,7 @@ export function split(text: string): string[] {
   return parts.map((p) => (p === '' ? '…' : p))
 }
 
-export interface SendOptions extends TryOptions {
+interface SendOptions extends TryOptions {
   /** Delivered without a sound (Telegram's `disable_notification`). */
   silent?: boolean
   /** Hears the id of each text message of the reply as it is sent (#306: Silas's own answers). */
@@ -256,7 +256,7 @@ export interface AlbumPhoto {
 }
 
 /** Telegram's smallest and largest album. */
-export const ALBUM_PHOTOS = { min: 2, max: 10 } as const
+const ALBUM_PHOTOS = { min: 2, max: 10 } as const
 
 /**
  * Sends photos as one album (#1035), in order, each with its plain-text caption. Tried as

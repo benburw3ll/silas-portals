@@ -7,7 +7,7 @@ import { z } from 'zod'
 import type { Db } from '../db/client.ts'
 import { settings } from '../db/schema/core.ts'
 
-export const TELEGRAM_MODES = ['off', 'on'] as const
+const TELEGRAM_MODES = ['off', 'on'] as const
 export type TelegramMode = (typeof TELEGRAM_MODES)[number]
 
 const State = z.object({

@@ -56,7 +56,7 @@ export function sentPhotoOf(m: TgMessage): SentPhoto | undefined {
 export const photoNote = (caption: string): string =>
   caption === '' ? '[photo]' : `[photo] ${caption}`
 
-export type FetchedPhoto =
+type FetchedPhoto =
   | { ok: true; photo: Omit<IncomingPhoto, 'caption'> }
   | { ok: false; why: 'too-big' }
   | { ok: false; why: 'failed'; error: unknown }

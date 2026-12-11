@@ -125,7 +125,7 @@ export function backLine(input: {
   return line
 }
 
-export interface BackDeps {
+interface BackDeps {
   name: () => string
   build: BuildStart
   /** The record as it was before this start wrote its own. */
