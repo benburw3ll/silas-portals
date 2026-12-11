@@ -56,7 +56,9 @@ impl Config {
         );
         let selftest = selftest_arg(env::args_os().skip(1), selftest_refused(&home, &real))?;
         Ok(Config {
-            default_home: default.as_deref().is_some_and(|d| same_path(d, &home)),
+            default_home: default
+                .as_deref()
+                .is_some_and(|d| is_default_home(&home, d)),
             home,
             node,
             core,
@@ -157,6 +159,13 @@ fn is_real_home(home: &Path, real: &[PathBuf]) -> bool {
     real.iter()
         .map(|r| full(r))
         .any(|r| same_path(&home, &r) || same_path(&home_real, &canonical(&r)))
+}
+
+/// Whether `home` is the default home (%LOCALAPPDATA%\SilasPortals), however the path names it:
+/// mixed separators, a junction, an 8.3 name. The same test as the self-test's guard, so that
+/// spelling never gets a dev identifier and a second single instance beside the real shell.
+fn is_default_home(home: &Path, default: &Path) -> bool {
+    is_real_home(home, &[default.to_path_buf()])
 }
 
 /// Whether `home` is on a network path (`\\server\share`, `\\?\UNC\`, or a drive mapped to one),
@@ -348,6 +357,26 @@ mod tests {
             selftest_arg(args(&["--selftest", "r.json"]), is_real_home(&dev, &real)),
             Ok(Some("r.json".into()))
         );
+    }
+
+    #[test]
+    fn the_default_home_is_known_however_it_is_named() {
+        let tmp = Scratch::new("default");
+        let local = tmp.0.join("Local");
+        let default = local.join("SilasPortals");
+        // Not made yet: Git Bash's forward slash, another case or a trailing separator.
+        let mixed = format!("{}/SilasPortals", local.to_string_lossy());
+        assert!(is_default_home(Path::new(&mixed), &default));
+        let shouted = format!("{}\\", default.to_string_lossy().to_uppercase());
+        assert!(is_default_home(Path::new(&shouted), &default));
+        // Made, and reached through a junction.
+        std::fs::create_dir_all(&default).unwrap();
+        let alias = tmp.0.join("alias");
+        junction(&alias, &default);
+        assert!(is_default_home(&alias, &default));
+        // A dev or test home is a home of its own.
+        assert!(!is_default_home(&tmp.0.join("dev-home"), &default));
+        assert!(!is_default_home(&local.join("SilasPortals-dev"), &default));
     }
 
     #[test]
