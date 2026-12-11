@@ -216,7 +216,7 @@ export class PluginCommands {
 
   /** Runs a command under its time limit; its reply as a Telegram message. */
   async run(command: PluginCommand, arg: string, signal: AbortSignal): Promise<Reply> {
-    return this.#telegram(command, await this.reply(command, arg, signal))
+    return this.#shown(command, await this.reply(command, arg, signal))
   }
 
   /**
@@ -237,7 +237,23 @@ export class PluginCommands {
     const handler = command.def.photo
     if (handler === undefined) throw new Error(`/${command.def.command} takes no photos`)
     const reply = await this.#answer(command, signal, (ctx) => handler.run(arg, photo, ctx))
-    return this.#telegram(command, reply)
+    return this.#shown(command, reply)
+  }
+
+  /**
+   * The reply of a command that has run, as a Telegram message. One that can't be made into a
+   * message (a button built from data that came out over the limit) is an expected failure that
+   * says the command ran: the door then offers no Try again, which would run it, and whatever
+   * it wrote, a second time.
+   */
+  #shown(command: PluginCommand, written: CommandReply): Reply {
+    try {
+      return this.#telegram(command, written)
+    } catch (err) {
+      const name = command.def.command
+      this.#log.error({ err, command: name }, "a command ran, but its reply couldn't be shown")
+      throw new ActionError('bad_reply', `/${name} ran, but its reply could not be shown.`, 500)
+    }
   }
 
   async #answer(

@@ -581,8 +581,44 @@ describe('Plugin commands (ADR-0014)', () => {
     expect(t.fakeAi.requests).toHaveLength(1)
     expect((await say('/broken refuse'))?.text).toBe('⚠️ Not like &lt;that&gt;.')
     expect((await say('/broken slow'))?.text).toBe('⚠️ /broken took too long to answer.')
-    expect((await say('/broken long'))?.text).toBe(FAULT_LINE)
+    // Its reply can't be shown (a button over the limit), but it ran: the line says so.
+    expect((await say('/broken long'))?.text).toBe(
+      '⚠️ /broken ran, but its reply could not be shown.',
+    )
     expect((await say('/broken'))?.text).toBe(FAULT_LINE)
+  })
+
+  it('never offers Try again for a command that ran but whose reply could not be shown', async () => {
+    let runs = 0
+    const counted = definePlugin({
+      manifest: manifest('counted'),
+      commands: [
+        defineCommand({
+          command: 'counted',
+          description: 'x',
+          run: () => {
+            runs++
+            // A button built from data that came out too long.
+            return { text: 'Saved.', buttons: [[{ text: 'Undo', command: `/${'x'.repeat(100)}` }]] }
+          },
+        }),
+      ],
+    })
+    const t = await testApp({ plugins: [counted] })
+    const client = new FakeTelegramClient()
+    const log = silentLogger()
+    const dispatch = new TelegramDispatch({
+      client,
+      assistant: t.assistant,
+      log,
+      commands: new PluginCommands(t.host, log),
+      confirms: new ConfirmService({ db: t.db, client, log }),
+    })
+    await dispatch.message(CHAT, '/counted', new AbortController().signal)
+    expect(runs).toBe(1)
+    // No button under it: a press would run the command, and its write, a second time.
+    expect(client.sent.at(-1)?.text).toBe('⚠️ /counted ran, but its reply could not be shown.')
+    expect(client.sent.at(-1)?.reply_markup).toBeUndefined()
   })
 })
 
