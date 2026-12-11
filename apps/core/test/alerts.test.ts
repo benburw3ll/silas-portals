@@ -747,6 +747,31 @@ describe('delivery at any hour: the ceiling and one retry (#209, ADR-0066)', () 
     })
   })
 
+  it('counts a nudge’s repeat toward the hour, and folds it past the ceiling like every alert', async () => {
+    const t = await app()
+    const poke = defineAlert({ name: 'test.poke', title: 'Check-in', description: 'A nudge.' })
+    const alerts = new AlertService({
+      defs: [lamp, poke],
+      db: t.db,
+      telegram: t.telegramStore,
+      client: t.fakeTelegram,
+      host: () => t.host,
+      log: pino({ level: 'silent' }),
+      now,
+      hidden: [poke.name],
+    })
+    const own = alerts.forOwner('test')
+    await alerts.updateDelivery({ perHour: 2 })
+    expect(await own.raise(poke, 'k', { text: 'Time to check in' })).toBe('sent')
+    // The repeat fits under the ceiling, and counts: the next alert is the third of the hour.
+    expect(await alerts.again(poke, 'k', { text: 'Time to check in' })).toBe('sent')
+    expect(await own.raise(lamp, 'hall', { text: 'Private' })).toBe('cooldown')
+    // Past the ceiling a repeat is folded too.
+    expect(await alerts.again(poke, 'k', { text: 'Time to check in' })).toBe('cooldown')
+    expect(t.fakeTelegram.delivered).toHaveLength(2)
+    expect((await alerts.view()).waiting).toEqual({ held: 0, retrying: 0, folded: 2 })
+  })
+
   it('retries a send that surely did not land once, not after it expired, and never one that may have landed', async () => {
     const t = await app()
     t.fakeTelegram.fail('sendMessage', 503, 'Service Unavailable')

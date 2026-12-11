@@ -406,6 +406,14 @@ export class AlertService implements AlertButtons {
       if (row === undefined || row.state === 'resolved') return this.#raise(def, key, message)
       const chat = await this.#chat()
       if (chat === null) return this.#logged(def, 'no-telegram')
+      await this.#outbox.load()
+      const now = this.#now()
+      const delivery = await this.#delivery.get()
+      // The ceiling holds for a repeat as for every alert (ADR-0066): past it, it is folded.
+      if (delivery.perHour !== null && this.#outbox.sentInHour(now.getTime()) >= delivery.perHour) {
+        if (this.#outbox.fold(def.name, key)) await this.#outbox.save(now)
+        return this.#logged(def, 'cooldown', 'folded into the summary')
+      }
       // A repeat keeps to consent as the first did (#112).
       const outward = this.#outward(def, message)
       try {
@@ -416,6 +424,11 @@ export class AlertService implements AlertButtons {
           this.#log.warn({ alert: def.name, ...sendFailure(err) }, 'a nudge repeat was not sent')
           return this.#logged(def, 'failed')
         }
+      }
+      // It went, or may have: it counts toward the hour, as the first message did.
+      if (delivery.perHour !== null) {
+        this.#outbox.noteSent(now.getTime())
+        await this.#outbox.save(now)
       }
       await this.#notedAlert(chat, def, 'alert', outward)
       return this.#logged(def, 'sent')
