@@ -245,6 +245,7 @@ export function createApp(deps: AppDeps): Hono {
         ...scenePortals(deps.host.registry.plugins, deps.widgets),
         ...(deps.standIns ?? []).map((s) => s.id),
       ],
+      known: (id) => deps.widgets.has(id) || (deps.standIns ?? []).some((s) => s.id === id),
       views: (portal) => glance.views(portal)?.glance,
       keptSize: (portal) =>
         deps.host.registry.plugins.find((p) => p.manifest.id === portal)?.manifest.kept,

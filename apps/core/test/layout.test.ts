@@ -303,6 +303,24 @@ describe('/v1/layout', () => {
     expect(body.error).toBe('invalid_request')
     expect(body.issues.length).toBeGreaterThan(0)
   })
+
+  it('refuses a cluster for an id that is no portal with a widget, "scene" too, saving nothing', async () => {
+    const t = await testApp()
+    for (const id of ['zorbulon', 'scene']) {
+      const res = await t.call('PUT', `/v1/layout/${id}/cluster`, {
+        token: t.admin,
+        body: { cluster: 'home' },
+      })
+      expect(res.status, id).toBe(404)
+      expect(((await res.json()) as { error: string }).error, id).toBe('unknown_portal')
+    }
+    expect(await t.layout.clusters()).toEqual({})
+    const ok = await t.call('PUT', '/v1/layout/example/cluster', {
+      token: t.admin,
+      body: { cluster: 'home' },
+    })
+    expect(ok.status).toBe(200)
+  })
 })
 
 describe('/v1/layout/scene', () => {

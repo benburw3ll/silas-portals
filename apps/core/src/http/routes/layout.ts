@@ -59,6 +59,7 @@ export function layoutRoutes(
   {
     bus,
     portals,
+    known = (id) => portals().includes(id),
     views,
     keptSize,
     portalSizes,
@@ -66,6 +67,12 @@ export function layoutRoutes(
   }: {
     bus: EventBus
     portals: () => readonly string[]
+    /**
+     * Whether an id is a portal with a widget, on or off (the compiled-in widgets and the
+     * stand-ins), so a cluster is saved only for one: a switched-off portal keeps its cluster.
+     * Without it, the portals that are on.
+     */
+    known?: (id: string) => boolean
     /** A running portal's glance views (GlanceService.views), so the answer names card slots. */
     views?: (portal: string) => readonly GlanceView[] | undefined
     /** A portal's manifest `kept`, when it declares one (ADR-0046). */
@@ -303,6 +310,11 @@ export function layoutRoutes(
     if (!widget.success || !body.success) {
       const issues = [...(widget.error?.issues ?? []), ...(body.error?.issues ?? [])]
       return c.json({ error: 'invalid_request', issues }, 400)
+    }
+    // Only a portal's: GET /v1/layout lists every saved id, and the map holds MAX_WIDGETS.
+    if (!known(widget.data)) {
+      const issues = [{ message: `Not a portal with a widget: ${widget.data}.` }]
+      return c.json({ error: 'unknown_portal', issues }, 404)
     }
     try {
       return c.json({ cluster: await store.setCluster(widget.data, body.data.cluster) })
