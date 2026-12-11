@@ -427,7 +427,8 @@ async function addPhoto(ctx: PluginContext, id: string, go: boolean): Promise<Co
         ...(done.already.length === 0 ? [] : [alreadyWords(done.already)]),
       ].join(' ')
   const first = s.tasks[0]
-  if (!go || first === undefined)
+  // A second press adds nothing and starts nothing: its first task may be running or done.
+  if (!go || done.again || first === undefined)
     return { text, buttons: [[{ text: 'What now?', command: '/todo' }]] }
   const row = await startBlock(ctx, { title: first.title, source: 'photo' })
   return { text: `${text} ${startedText(row, ctx.owner().timeZone)}`, buttons: RUNNING_BUTTONS }
