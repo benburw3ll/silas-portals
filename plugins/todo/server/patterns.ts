@@ -128,10 +128,16 @@ async function load(ctx: PluginContext, span: number): Promise<Data> {
       .where(eq(sessions.kind, 'work'))
       .groupBy(sessions.areaId),
   ])
+  // A block whose category was deleted counts with the ones in none, as history.ts and review.ts
+  // count its tasks: deleteArea moves the tasks to none but leaves the blocks' area id behind.
+  const known = new Set(areaRows.map((a) => a.id))
+  const areaOf = (id: string | null) => (id !== null && known.has(id) ? id : null)
   const lastWorked = new Map<string | null, string>()
   let firstDay: string | null = null
   for (const s of spans) {
-    if (s.last !== null) lastWorked.set(s.areaId, s.last)
+    const key = areaOf(s.areaId)
+    const was = lastWorked.get(key)
+    if (s.last !== null && (was === undefined || s.last > was)) lastWorked.set(key, s.last)
     if (s.first !== null && (firstDay === null || s.first < firstDay)) firstDay = s.first
   }
   const withDays: TaskRow[] = []
@@ -142,7 +148,7 @@ async function load(ctx: PluginContext, span: number): Promise<Data> {
   }
   return {
     today,
-    blocks,
+    blocks: blocks.map((b) => ({ ...b, areaId: areaOf(b.areaId) })),
     tasks: withDays,
     areas: areaRows,
     lastWorked,

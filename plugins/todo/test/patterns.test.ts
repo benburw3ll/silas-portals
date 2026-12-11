@@ -7,6 +7,7 @@ import { findPatterns, topFinding } from '../server/patterns.ts'
 import { reviewList, weeklyReview } from '../server/review.ts'
 import { areas, sessions, tasks } from '../server/schema.ts'
 import { muteKind } from '../server/settings.ts'
+import { deleteArea } from '../server/store.ts'
 
 const MIGRATIONS = new URL('../migrations/', import.meta.url)
 const NOW = new Date('2026-03-31T18:00:00.000Z')
@@ -182,6 +183,18 @@ describe('todo patterns', () => {
       },
     ])
     expect([p.byHour[9], p.byHour[10], p.byHour[14], p.byHour[11]]).toEqual([4, 6, 1, 0])
+  })
+
+  it('counts a deleted category’s blocks with the ones in none, so the rows add up', async () => {
+    const { ctx } = await month()
+    expect(await deleteArea(ctx, 'a-garden')).toBe(true)
+    const p = Patterns.parse(await findPatterns(ctx, 28))
+    expect(p.totals.blocks).toBe(11)
+    expect(p.byArea.map((a) => [a.areaId, a.blocks, a.minutes, a.lastWorked])).toEqual([
+      ['a-home', 6, 180, '2026-03-25'],
+      ['a-work', 4, 100, '2026-03-29'],
+      [null, 1, 15, '2026-03-05'],
+    ])
   })
 
   it('shows the first finding whose kind is not muted', async () => {
