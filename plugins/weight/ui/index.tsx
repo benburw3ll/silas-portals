@@ -223,9 +223,9 @@ function TodayLine({ data }: { data: Data }) {
 }
 
 /**
- * The resting body: four stats in two rows of two, the 30-day sparkline, the weigh-in box and
- * More. Grown, the stats in one row, the daily chart, the weigh-in box and More laid open. One
- * tree in both places, so a weight being typed survives growing the console and shrinking it.
+ * The resting body: up to six stats (Tiles), two to a row, the 30-day sparkline, the weigh-in box
+ * and More. Grown, the stats three to a row, the daily chart, the weigh-in box and More laid open.
+ * One tree in both places, so a weight being typed survives growing the console and shrinking it.
  */
 function Body({ data }: { data: Data }) {
   const { page } = useWidgetPage()
@@ -739,7 +739,10 @@ function HistoryTable({ data, range }: { data: Data; range: Range }) {
   return (
     <Card title="History">
       {rows.length === 0 ? (
-        <p style={{ ...muted, margin: 0 }}>No weigh-ins in the last {range}.</p>
+        <p style={{ ...muted, margin: 0 }}>
+          {/* All is empty only with no weigh-in at all; a range says it as the chart above does. */}
+          {range === 'All' ? 'No weigh-ins yet.' : `No weigh-ins in the last ${range}.`}
+        </p>
       ) : (
         <div
           style={{
