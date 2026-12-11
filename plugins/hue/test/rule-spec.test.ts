@@ -163,6 +163,33 @@ describe('the rule builder’s parts (#1262)', () => {
     expect(partsOf(dim, room)?.act).toMatchObject({ kind: 'routine', on: true, bri: 79 })
   })
 
+  it('holds "nobody home" only while Presence knows, and reads an older rule without it', () => {
+    const parts: Parts = {
+      when: { kind: 'time', at: '23:00', days: [] },
+      only: { ...NO_CONDITIONS, home: false, state: true },
+      act: {
+        kind: 'routine',
+        on: false,
+        bri: 100,
+        colour: null,
+        theme: null,
+        effect: null,
+        then: { kind: 'none' },
+      },
+    }
+    const spec = specOf(parts, room, 'k') ?? fail()
+    expect(spec.conditions).toEqual([
+      { check: 'presence.now', path: 'home', op: 'eq', value: false },
+      { check: 'presence.now', path: 'known', op: 'eq', value: true },
+      { check: 'hue.isOn', input: { kind: 'room', id: '1' }, path: 'on', op: 'eq', value: true },
+    ])
+    expect(AutomationSpec.safeParse(spec).success).toBe(true)
+    expect(partsOf(spec, room)).toEqual(parts)
+    // Saved before the known check: Change reads it, and Save adds the check.
+    const older = { ...spec, conditions: [(spec.conditions as unknown[])[0]] }
+    expect(partsOf(older, room)?.only.home).toBe(false)
+  })
+
   it('reads as nothing a rule Save would change: another target, a step it drops, its limits', () => {
     // A rule for one light, opened under every light: Save would make it every light's.
     const lampAt7 = {

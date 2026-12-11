@@ -63,8 +63,8 @@ const record = (v: unknown): Record<string, unknown> =>
 
 /**
  * The rooms and lights a rule's calls name, from their inputs: `{ kind, id }` (hue.apply),
- * `{ target: { kind, id } }` (a signal), `{ room }` or `{ roomId }` (hue.lightFor); every light for hue.switchAll and
- * hue.set's "all". A value the owner sets as a param names nothing here.
+ * `{ target: { kind, id } }` (a signal), `{ room }`, or `{ roomId }` (hue.lightFor); every light
+ * for hue.switchAll and hue.set's "all". A value the owner sets as a param names nothing here.
  */
 export function targetsOf(spec: Record<string, unknown>): RuleTarget[] {
   const out = new Map<string, RuleTarget>()

@@ -144,12 +144,18 @@ function triggerOf(w: When, t: RuleTarget): { trigger: Json; conditions: Json[] 
   }
 }
 
+/** Presence knows whether the owner is home. */
+const KNOWN: Json = { check: 'presence.now', path: 'known', op: 'eq', value: true }
+
 function conditionsOf(o: OnlyIf, t: RuleTarget): Json[] {
   const out: Json[] = []
   if (o.dark) out.push({ sun: 'down' })
   if (o.between !== null) out.push({ between: o.between })
   if (!fullWeek(o.days) && o.days !== null) out.push({ days: o.days })
   if (o.home !== null) out.push({ check: 'presence.now', path: 'home', op: 'eq', value: o.home })
+  // presence.now says home false while it knows nothing (no device named yet, or just deleted),
+  // so nobody home holds only once it knows.
+  if (o.home === false) out.push({ ...KNOWN })
   if (o.state !== null) {
     out.push({
       check: 'hue.isOn',
@@ -262,7 +268,10 @@ function asKept(spec: unknown): string | null {
   return parsed.success ? JSON.stringify(sorted(parsed.data)) : null
 }
 
-/** A rule as the builder would write it: a brightness goes through its percent. */
+/**
+ * A rule as the builder would write it: a brightness goes through its percent, and a nobody
+ * home saved before the known check gets it, so Save adds it.
+ */
 function asBuilt(spec: Json): Json {
   const actions = (Array.isArray(spec.actions) ? (spec.actions as unknown[]) : []).map((a) => {
     const { call, input } = rec(a)
@@ -271,7 +280,19 @@ function asBuilt(spec: Json): Json {
       ? { ...rec(a), input: { ...i, bri: levelOf(pctOf(i.bri)) } }
       : a
   })
-  return { ...spec, actions }
+  const conditions = Array.isArray(spec.conditions) ? (spec.conditions as unknown[]) : []
+  const presence = (c: unknown, path: string) => {
+    const r = rec(c)
+    return r.check === 'presence.now' && r.path === path
+  }
+  const known = conditions.some((c) => presence(c, 'known'))
+  return {
+    ...spec,
+    conditions: conditions.flatMap((c) =>
+      !known && presence(c, 'home') && rec(c).value === false ? [c, { ...KNOWN }] : [c],
+    ),
+    actions,
+  }
 }
 
 /**
@@ -321,7 +342,10 @@ function readParts(spec: Json, t: RuleTarget): Parts | null {
       if (typeof a !== 'string' || typeof b !== 'string') return null
       only.between = [a, b]
     } else if (Array.isArray(c.days)) only.days = daysIn(c.days)
-    else if (c.check === 'presence.now' && typeof c.value === 'boolean') only.home = c.value
+    else if (c.check === 'presence.now' && c.path === 'home' && typeof c.value === 'boolean')
+      only.home = c.value
+    // Read with nobody home, which makes it again.
+    else if (c.check === 'presence.now' && c.path === 'known') continue
     else if (c.check === 'hue.isOn' && typeof c.value === 'boolean') only.state = c.value
     else return null
   }
