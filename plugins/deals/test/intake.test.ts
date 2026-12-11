@@ -20,7 +20,10 @@ vi.mock('../server/store.ts', () => ({
   openHuntFor: vi.fn(() => Promise.resolve(null)),
   emitUpdated: vi.fn(() => Promise.resolve()),
 }))
-vi.mock('../server/staples.ts', () => ({ notePurchase: vi.fn() }))
+vi.mock('../server/staples.ts', () => ({
+  notePurchase: vi.fn(),
+  knownRefs: vi.fn(() => Promise.resolve(new Set())),
+}))
 vi.mock('../server/budget.ts', () => ({
   fits: vi.fn(),
   huntCeilingUsd: vi.fn(() => Promise.resolve(0.05)),

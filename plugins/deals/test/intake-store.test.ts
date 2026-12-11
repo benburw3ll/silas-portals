@@ -1,5 +1,5 @@
 // Telegram's way in against the real hunt queue and purchases (no mocks): asking twice queues one
-// hunt, and a spent budget says the hunt waits.
+// hunt, a spent budget says the hunt waits, and the same receipt read twice is noted once.
 // Synthetic data only.
 import type { AiRequest, CommandDef, IncomingPhoto } from '@silas/sdk'
 import { fakeContext } from '@silas/sdk/testing'
@@ -7,7 +7,7 @@ import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
 import { IDENTIFY_MAX_TOKENS } from '../server/identify.ts'
 import { commands } from '../server/intake.ts'
-import { hunts } from '../server/schema.ts'
+import { hunts, purchases } from '../server/schema.ts'
 
 const migrations = new URL('../migrations/', import.meta.url)
 const now = new Date('2026-11-20T15:00:00.000Z')
@@ -85,5 +85,18 @@ describe('Telegram intake on the real queue', () => {
 
     expect(reply.text).toContain('waits for AI budget')
     expect(reply.text).not.toContain('few minutes')
+  })
+
+  it('notes the same receipt once when it is sent twice, and reads it once', async () => {
+    const fake = fakeContext({ now, db: testDb(migrations), json })
+    const receipt = photo('receipt', [0xff, 0xd8, 0xff, 0x02])
+
+    expect((await sendPhoto(receipt, fake.ctx)).text).toBe(
+      'Read 3 lines from Example Grocer; noted on 2 items.',
+    )
+    expect((await sendPhoto(receipt, fake.ctx)).text).toBe('That receipt was read already.')
+
+    expect(await fake.ctx.db.select().from(purchases)).toHaveLength(3)
+    expect(fake.asked).toHaveLength(1)
   })
 })
