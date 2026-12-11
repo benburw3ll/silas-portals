@@ -42,6 +42,10 @@ const STUCK = {
 type Stuck = keyof typeof STUCK
 const isStuck = (step: string): step is Stuck => Object.hasOwn(STUCK, step)
 
+/** A refusal's code from core, or null. */
+const codeOf = (err: unknown): unknown =>
+  typeof err === 'object' && err !== null && 'code' in err ? err.code : null
+
 /** Where the search stands here: its step and how many answers came, so each answer reads anew. */
 interface Seen {
   step: SearchStep | 'unreached'
@@ -86,7 +90,8 @@ export function Search({ offline, onPaused }: { offline: boolean; onPaused: () =
     } catch (err) {
       // Paused on the way: the body reads the status again and shows the pause instead.
       if (isPaused(err)) onPaused()
-      answer('unreached')
+      // A search already on (this body was opened again mid-search): read its step and follow it.
+      answer(codeOf(err) === 'busy' ? 'turn-wifi-off' : 'unreached')
     } finally {
       setStarting(false)
     }
@@ -152,7 +157,17 @@ export function Search({ offline, onPaused }: { offline: boolean; onPaused: () =
           style={{ ...row, flexWrap: 'wrap' }}
           onSubmit={(e) => {
             e.preventDefault()
-            if (named && !keep.isPending) keep.mutate({ id })
+            if (!named || keep.isPending) return
+            keep.mutate(
+              { id },
+              {
+                // Found but not kept in the search's three minutes: the hub forgot the device, so
+                // the panel says so and offers a new search.
+                onError: (err) => {
+                  if (err.code === 'nothing_found') answer('expired')
+                },
+              },
+            )
           }}
         >
           <input

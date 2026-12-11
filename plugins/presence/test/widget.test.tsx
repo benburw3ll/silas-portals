@@ -116,6 +116,35 @@ describe("Presence's body", () => {
     expect(callsOf(core, searchStatus)).toHaveLength(1)
   })
 
+  it('offers a new search when "Found it." is kept past its three minutes, or one is already on', async () => {
+    let start: () => Search = () => ({ step: 'turn-wifi-off' })
+    const core = coreOf(() => NOT_SET_UP)
+      .handle(searchStart, () => start())
+      .handle(searchStatus, (): Search => ({ step: 'found' }))
+      .handle(searchKeep, () => {
+        throw new MockActionError(
+          'nothing_found',
+          'No device was found to keep: search again.',
+          409,
+        )
+      })
+    show(core)
+    fireEvent.click(await screen.findByRole('button', { name: 'Find my phone' }))
+    await screen.findByText('Found it.', {}, { timeout: 3000 })
+    fireEvent.click(screen.getByRole('button', { name: 'Keep' }))
+    expect((await screen.findByTestId('presence-search-stuck')).textContent).toBe(
+      'That took longer than three minutes. Try again.',
+    )
+    // A search already on (one this body didn't start) is followed, not taken for no hub.
+    start = () => {
+      throw new MockActionError('busy', 'A search is already on.', 409)
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await screen.findByText('Turn Wi-Fi off on your phone.')
+    await screen.findByText('Found it.', {}, { timeout: 3000 })
+    expect(screen.queryByText("That didn't reach the hub. Try again.")).toBeNull()
+  }, 15_000)
+
   it('shows Home and Away, changes the away time in place, and pauses', async () => {
     let now = statusOf()
     const core = coreOf(() => now)
