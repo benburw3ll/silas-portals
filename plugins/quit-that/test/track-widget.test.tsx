@@ -178,6 +178,19 @@ describe('a habit tracked only', () => {
     ).toBeTruthy()
   })
 
+  it('says a small dose total as it is, not rounded to a tenth', async () => {
+    show([
+      entry(
+        habit('aaaa0001', 'Habit A', { amountUnit: 'g' }),
+        status('aaaa0001', 'Habit A', { count: 1, total: 1, amount: 0.04, amountUnit: 'g' }),
+      ),
+    ])
+    const a = await screen.findByRole('button', { name: /^Habit A: 1 today, 0\.04 g;/ })
+    expect(within(a).getByText('1 · 0.04 g')).toBeTruthy()
+    const card = screen.getByRole('region', { name: 'Habit A' })
+    expect(within(card).getByText('0.04')).toBeTruthy()
+  })
+
   it('opens a card with two Stats and no verdict, bar or plan; its check-in has no verdict or pacing', async () => {
     const habits = twoHabits()
     const mock = new MockCore().handle(checkIn, () => ({

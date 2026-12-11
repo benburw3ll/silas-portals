@@ -172,10 +172,13 @@ const daysText = (n: number) => (n === 1 ? '1 day' : `${String(n)} days`)
 /** A habit tracked only (#1357): no limit, verdict, pacing or plan. */
 const tracked = (s: StatusData) => s.plan.phase === 'tracking'
 
-/** The day's dose beside the count, "415 mg": while tracking, or when the limit counts uses. */
+/**
+ * The day's dose beside the count, "415 mg": while tracking, or when the limit counts uses. To a
+ * thousandth, as the products' figures are, so a 0.04 g dose isn't "0 g".
+ */
 const doseOf = (s: StatusData): string | null =>
   s.amount !== null && s.amountUnit !== null && (tracked(s) || s.limitBy === 'uses')
-    ? `${perDay(s.amount)} ${s.amountUnit}`
+    ? `${num(s.amount)} ${s.amountUnit}`
     : null
 
 /** The count column: "3 · 415 mg" with a dose, else today's total. */
@@ -648,7 +651,7 @@ function TrackStats({ data }: { data: Row }) {
     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, margin: '4px 0' }}>
       <Stat
         label="Today"
-        value={perDay(dosed ? (s.amount ?? 0) : s.total)}
+        value={dosed ? num(s.amount ?? 0) : perDay(s.total)}
         {...(dosed && s.amountUnit !== null ? { unit: s.amountUnit } : {})}
         {...(dosed ? { sub: `from ${String(s.count)}` } : {})}
       />
@@ -809,7 +812,7 @@ function loggedMessage(
   if (r.verdict === null) {
     // Tracked only: no limit, so no "measuring" either.
     const dose =
-      r.amount !== null && s?.amountUnit != null ? ` · ${perDay(r.amount)} ${s.amountUnit}` : ''
+      r.amount !== null && s?.amountUnit != null ? ` · ${num(r.amount)} ${s.amountUnit}` : ''
     return `✅ Logged${what === null ? '' : ` ${what}`}. Today ${String(r.count)}${dose}.`
   }
   const your = what === null ? '✅ Logged: your' : `✅ Logged ${what}. Your`
