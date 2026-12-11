@@ -2,7 +2,7 @@
 // and the studio's Themes panel, with its cards, the room's look saved as a theme of the owner's
 // own and their delete. The theme's colours are content: its swatch glows in them.
 import { useAction, useQuery } from '@silas/sdk/react'
-import { Button, Num } from '@silas/ui'
+import { Button, Num, useFocusRing } from '@silas/ui'
 import { useState, type CSSProperties } from 'react'
 import {
   applyTheme,
@@ -23,7 +23,6 @@ import {
   percent,
   plain,
   themePaint,
-  useFocusRing,
   warn,
   WHITE_NAMES,
 } from './shared.tsx'

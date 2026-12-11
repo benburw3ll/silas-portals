@@ -3,8 +3,8 @@
 // colour, and nothing here is red or amber: a failed save reads in muted words.
 import type { ActionContract } from '@silas/sdk'
 import { useAction, useQuery } from '@silas/sdk/react'
-import { Button, Num } from '@silas/ui'
-import { useState, type CSSProperties, type FocusEvent, type ReactNode } from 'react'
+import { Button, Num, useFocusRing } from '@silas/ui'
+import { useState, type CSSProperties, type ReactNode } from 'react'
 import { circles, list, upcoming, updated, type Birthday } from '../contract.ts'
 import { birthdayLabel } from '../dates.ts'
 
@@ -97,34 +97,6 @@ const bare: CSSProperties = {
   boxSizing: 'border-box',
   cursor: 'pointer',
   minWidth: 0,
-}
-
-/**
- * A bare button's focus ring: an inline style can't say :focus-visible, so the ring is state, on
- * for keyboard focus only. Spread `ring` last.
- */
-export function useFocusRing(): {
-  ring: CSSProperties
-  focus: { onFocus: (e: FocusEvent<HTMLElement>) => void; onBlur: () => void }
-} {
-  const [on, setOn] = useState(false)
-  return {
-    ring: on ? { boxShadow: 'var(--wb-focus)' } : {},
-    focus: {
-      onFocus: (e) => {
-        let keyboard = true
-        try {
-          keyboard = e.currentTarget.matches(':focus-visible')
-        } catch {
-          // A DOM that doesn't know :focus-visible: show the ring.
-        }
-        setOn(keyboard)
-      },
-      onBlur: () => {
-        setOn(false)
-      },
-    },
-  }
 }
 
 // ---------------------------------------------------------------------------------------------

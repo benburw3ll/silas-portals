@@ -6,7 +6,7 @@
 // price with a quiet age, "Where to buy" with each store's subtotal, "Look up prices" within
 // today's budget. With Deals off, one quiet line says so.
 import { useOwner } from '@silas/sdk/react'
-import { Button, Num } from '@silas/ui'
+import { Button, Num, useFocusRing } from '@silas/ui'
 import { useState, type CSSProperties } from 'react'
 import {
   MAX_TITLE_CHARS,
@@ -22,7 +22,6 @@ import { formatMoney, seenAgo, times } from '../money.ts'
 import { parseShopAdd } from '../quick.ts'
 import { usePrices, useShopChange, useShopping } from './hooks.ts'
 import { Fold } from './list.tsx'
-import { useFocusRing } from './panel-shared.tsx'
 import {
   alertLine,
   buttons,

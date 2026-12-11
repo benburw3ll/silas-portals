@@ -11,7 +11,7 @@
 // own, made here or by asking Silas.
 import { CoreError } from '@silas/sdk/client'
 import { useAction, useCore, useEvent, useOwner } from '@silas/sdk/react'
-import { Button, useOpenPortal } from '@silas/ui'
+import { Button, useFocusRing, useOpenPortal } from '@silas/ui'
 import {
   createContext,
   useContext,
@@ -34,7 +34,7 @@ import {
 } from '../contract.ts'
 import { RuleBuilder } from './builder.tsx'
 import { span, type RuleTarget } from './rule-spec.ts'
-import { muted, plain, rgb, useFocusRing, warn, type Dashboard } from './shared.tsx'
+import { muted, plain, rgb, warn, type Dashboard } from './shared.tsx'
 
 export type { RuleTarget } from './rule-spec.ts'
 

@@ -5,7 +5,7 @@
 // popover), rename, a block length, delete with a confirm step, and a field to add one. Colours
 // are saved as keys, never hex; a new area takes a free colour the server picks.
 import { useAction } from '@silas/sdk/react'
-import { Button, Num } from '@silas/ui'
+import { Button, Num, useFocusRing } from '@silas/ui'
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement } from 'react'
 import {
   AREA_COLORS,
@@ -34,7 +34,6 @@ import {
   row,
   Square,
   text,
-  useFocusRing,
 } from './panel-shared.tsx'
 import { chip } from './styles.ts'
 

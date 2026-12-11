@@ -4,7 +4,7 @@
 // a start on every row was clutter. Every open row on Today shows its length.
 // Also the folds that keep the body short, and the segmented tabs. Skip counts and the block log
 // are never shown.
-import { Button, Num } from '@silas/ui'
+import { Button, Num, useFocusRing } from '@silas/ui'
 import {
   createContext,
   useContext,
@@ -35,7 +35,6 @@ import { useDrag } from './drag.tsx'
 import { CheckGlyph } from './glyphs.tsx'
 import { useChange, useWidth } from './hooks.ts'
 import { areaColor } from './palette.ts'
-import { useFocusRing } from './panel-shared.tsx'
 import {
   alertLine,
   backlogMove,

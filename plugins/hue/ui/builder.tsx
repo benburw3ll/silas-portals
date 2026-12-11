@@ -11,7 +11,7 @@
 // the room's own timer (#1240) instead of a rule. No AI; every write is a click.
 import { CoreError } from '@silas/sdk/client'
 import { useAction, useCore, useQuery } from '@silas/sdk/react'
-import { Button, Slider } from '@silas/ui'
+import { Button, Slider, useFocusRing } from '@silas/ui'
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { z } from 'zod'
 import { ctRgb, hsRgb } from '../colour.ts'
@@ -36,7 +36,7 @@ import {
   type Then,
   type When,
 } from './rule-spec.ts'
-import { muted, plain, rgb, useFocusRing, warn } from './shared.tsx'
+import { muted, plain, rgb, warn } from './shared.tsx'
 import { useThemes } from './themes.tsx'
 import { keptWarning } from './timer.tsx'
 

@@ -1,8 +1,8 @@
 // What the To-do panels share (the areas editor, photo to list, the finding card and patterns):
-// styles in the widget's look, the area's 8 px square, a bare button's focus ring, and the small
-// formatting helpers. An area is a shape, a state is a colour: its colour is only ever this
-// square or a 3 px left bar, never text, a fill or a tint.
-import { useState, type CSSProperties, type FocusEvent, type ReactElement } from 'react'
+// styles in the widget's look, the area's 8 px square and the small formatting helpers (a bare
+// button's focus ring is @silas/ui's useFocusRing). An area is a shape, a state is a colour: its
+// colour is only ever this square or a 3 px left bar, never text, a fill or a tint.
+import type { CSSProperties, ReactElement } from 'react'
 
 export const muted: CSSProperties = { color: 'var(--wb-text-muted)', fontSize: 11, margin: 0 }
 export const text: CSSProperties = { color: 'var(--wb-text-secondary)', fontSize: 12, margin: 0 }
@@ -81,34 +81,6 @@ export function Square({ color }: { color: string }): ReactElement {
       style={{ width: 8, height: 8, borderRadius: 2, background: color, flex: 'none' }}
     />
   )
-}
-
-/**
- * A bare button's focus ring: `plain` clears the browser's own, and an inline style can't say
- * :focus-visible, so the ring is state, on for keyboard focus only. Spread `ring` last.
- */
-export function useFocusRing(): {
-  ring: CSSProperties
-  focus: { onFocus: (e: FocusEvent<HTMLElement>) => void; onBlur: () => void }
-} {
-  const [on, setOn] = useState(false)
-  return {
-    ring: on ? { boxShadow: 'var(--wb-focus)' } : {},
-    focus: {
-      onFocus: (e) => {
-        let keyboard = true
-        try {
-          keyboard = e.currentTarget.matches(':focus-visible')
-        } catch {
-          // A DOM that doesn't know :focus-visible: show the ring.
-        }
-        setOn(keyboard)
-      },
-      onBlur: () => {
-        setOn(false)
-      },
-    },
-  }
 }
 
 /** "45 min", "1 h", "2 h 5 min". */

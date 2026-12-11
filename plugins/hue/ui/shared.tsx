@@ -4,14 +4,13 @@
 import { clamp } from '@silas/sdk'
 import type { CoreError } from '@silas/sdk/client'
 import { useAction } from '@silas/sdk/react'
-import { Button, COMPACT_STATE_TEXT, GLANCE_STATE_WORD, Num, Slider } from '@silas/ui'
+import { Button, COMPACT_STATE_TEXT, GLANCE_STATE_WORD, Num, Slider, useFocusRing } from '@silas/ui'
 import {
   useCallback,
   useEffect,
   useRef,
   useState,
   type CSSProperties,
-  type FocusEvent,
   type PointerEvent,
   type ReactNode,
 } from 'react'
@@ -52,34 +51,6 @@ export const percent = (bri: number) => Math.max(1, Math.round((bri / 254) * 100
 /** A light colour at some strength over nothing: for glows and washes. */
 export const glow = (colour: string, pct: number) =>
   `color-mix(in srgb, ${colour} ${String(Math.round(pct))}%, transparent)`
-
-/**
- * A bare button's focus ring (#846): `plain` clears the browser's own, and an inline style can't
- * say :focus-visible, so the ring is state, on for keyboard focus only. Spread `ring` last.
- */
-export function useFocusRing(): {
-  ring: CSSProperties
-  focus: { onFocus: (e: FocusEvent<HTMLElement>) => void; onBlur: () => void }
-} {
-  const [on, setOn] = useState(false)
-  return {
-    ring: on ? { boxShadow: 'var(--wb-focus)' } : {},
-    focus: {
-      onFocus: (e) => {
-        let keyboard = true
-        try {
-          keyboard = e.currentTarget.matches(':focus-visible')
-        } catch {
-          // A DOM that doesn't know :focus-visible: show the ring.
-        }
-        setOn(keyboard)
-      },
-      onBlur: () => {
-        setOn(false)
-      },
-    },
-  }
-}
 
 /** The time now, again every 30 seconds, so on-for times move on their own. */
 export function useNow(everyMs = 30_000): Date {
