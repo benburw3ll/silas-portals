@@ -919,7 +919,7 @@ export function ringPlugin(opts: RingOptions = {}) {
             .onConflictDoUpdate({ target: t.clips.eventId, set: row })
           ctx.log.info({ event: eventId, bytes: bytes.length }, 'Ring clip kept')
         } catch (err) {
-          // Too big or not an MP4: played this once, fetched again next time.
+          // Not an MP4: played this once, fetched again next time (one too big is refused before here).
           if (!(err instanceof ActionError)) throw err
           ctx.log.warn(
             { event: eventId, bytes: bytes.length, code: err.code },
