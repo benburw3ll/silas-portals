@@ -63,6 +63,15 @@ describe('easingFor', () => {
     expect(easingFor(base({ avg7: 4 / 7, prevAvg7: 0.6 })).state).toBe('holding')
   })
 
+  it('shows a dose average under 1 to a thousandth, still compared on the tenth', () => {
+    const mg = { unit: ' mg' }
+    // 0.375 and 0.4 are one tenth apart from nothing: steady, shown as the body shows the day.
+    const steady = easingFor(base({ avg7: 0.375, prevAvg7: 0.4 }))
+    expect(easingLine(steady, mg)).toMatch(/: your daily average is steady at 0\.375 mg\.$/)
+    const down = easingFor(base({ avg7: 0.25, prevAvg7: 1.25 }))
+    expect(easingLine(down, mg)).toMatch(/: your daily average is down to 0\.25 mg from 1\.3\.$/)
+  })
+
   it('counts the gaps that cross the week’s ends in this week’s longest, up to a week', () => {
     const entries = three(3, 1)
     expect(easingFor(base({ entries, minutesSinceLast: 600 })).longestGapThisWeek).toBe(600)

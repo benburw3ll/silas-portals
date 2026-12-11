@@ -60,6 +60,12 @@ export const perDay = (n: number): string => String(Math.round(n * 10) / 10)
 /** A dose or a size to a thousandth, as the products' figures are: a tenth would show 0.04 g as "0 g". */
 export const toThousandth = (n: number): string => String(Math.round(n * 1000) / 1000)
 
+/**
+ * A dose's daily average: a tenth, as every average reads ("349.3"), and a thousandth only under
+ * 1, where a tenth would turn 0.375 into "0.4" beside a day's "0.375".
+ */
+export const doseAverage = (n: number): string => (Math.abs(n) < 1 ? toThousandth(n) : perDay(n))
+
 /** "3rd". */
 export function ordinal(n: number): string {
   const tens = n % 100
@@ -252,6 +258,8 @@ export function easingLine(e: EasingData, words: EasingWords = {}): string {
     return `Too early to tell: day ${String(e.historyDays)} of ${String(EASING_MIN_DAYS)}.`
   }
   const unit = words.unit ?? ''
+  // With a unit the average is a dose's: shown as doseAverage, compared below on the tenth.
+  const fig = unit === '' ? perDay : doseAverage
   const parts: string[] = []
   const [gap, gapBefore] = [e.medianGapThisWeek, e.medianGapLastWeek]
   if (gap !== null) {
@@ -260,11 +268,11 @@ export function easingLine(e: EasingData, words: EasingWords = {}): string {
   }
   const [avg, avgBefore] = [e.avgThisWeek, e.avgLastWeek]
   if (avg !== null) {
-    // Compared as shown, to a tenth, as easing.ts compares them.
-    const now = `${perDay(avg)}${unit}`
-    const was = avgBefore === null ? '' : perDay(avgBefore)
+    // Compared to a tenth, as easing.ts compares them, whatever the figures show.
+    const now = `${fig(avg)}${unit}`
+    const was = avgBefore === null ? '' : fig(avgBefore)
     parts.push(
-      avgBefore === null || perDay(avg) === was
+      avgBefore === null || perDay(avg) === perDay(avgBefore)
         ? `your daily average is ${avgBefore === null ? '' : 'steady at '}${now}`
         : `your daily average is ${avg < avgBefore ? 'down' : 'up'} to ${now} from ${was}`,
     )
@@ -281,8 +289,9 @@ export function easingLine(e: EasingData, words: EasingWords = {}): string {
  */
 export function easingSummary(e: EasingData, words: EasingWords = {}): string {
   const gap = (m: number | null) => (m === null ? 'too few uses' : duration(m))
+  const unit = words.unit ?? ''
   const avg = (n: number | null) =>
-    n === null ? 'too few days' : `${perDay(n)}${words.unit ?? ''}`
+    n === null ? 'too few days' : `${(unit === '' ? perDay : doseAverage)(n)}${unit}`
   const lines = [
     easingLine(e, words),
     `Usual gap: ${gap(e.medianGapThisWeek)} this week, ${gap(e.medianGapLastWeek)} last week.`,

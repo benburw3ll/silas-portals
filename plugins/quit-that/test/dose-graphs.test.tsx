@@ -303,9 +303,9 @@ describe('the words of a habit with a unit', () => {
   it('sums the range in the unit, with the days over the limit only for a habit with one', () => {
     // Two days over the limit of 400.
     const days = base.days.map((d, i) => (i < 2 ? { ...d, total: 480, amount: 480 } : d))
-    // A dose reads to a thousandth, as the body has it (10,480 / 30 days).
+    // A total reads to a thousandth; its mean to a tenth, a thousandth only under 1.
     expect(summary(parsed({ ...base, days }), 'mg')).toBe(
-      '30 days tracked: 10,480 mg from 109 uses (349.333 mg a day), 3 urges waited out, over the limit on 2 days.',
+      '30 days tracked: 10,480 mg from 109 uses (349.3 mg a day), 3 urges waited out, over the limit on 2 days.',
     )
     const track = { ...base.trend, goal: null }
     expect(summary(parsed({ ...base, trend: track }), 'mg')).toBe(

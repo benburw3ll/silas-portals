@@ -60,6 +60,12 @@ export const grouped = (n: number) => (Math.round(n * 10) / 10).toLocaleString('
 export const groupedDose = (n: number) =>
   Number(toThousandth(n)).toLocaleString('en-US', { maximumFractionDigits: 3 })
 
+/**
+ * A dose's daily average: a tenth, as every average reads ("349.3"), and a thousandth only under
+ * 1 (doseAverage's rule), thousands grouped.
+ */
+export const groupedAverage = (n: number) => (Math.abs(n) < 1 ? groupedDose(n) : grouped(n))
+
 /** A figure with a unit is a dose; without one, a count. */
 const figure = (n: number, unit: string | null) => (unit === null ? grouped(n) : groupedDose(n))
 
@@ -243,7 +249,7 @@ export function summary(s: SeriesData, unit: string | null = null): string {
   const overLimit = s.trend.goal === null ? '' : `, over the limit on ${counted(over, 'day')}`
   if (unit === null) return `${tracked} tracked: ${counted(had, 'use')}, ${urges}${overLimit}.`
   const amount = shown.reduce((n, d) => n + (d.amount ?? 0), 0)
-  const mean = `${groupedDose(amount / shown.length)} ${unit} a day`
+  const mean = `${groupedAverage(amount / shown.length)} ${unit} a day`
   return `${tracked} tracked: ${groupedDose(amount)} ${unit} from ${counted(had, 'use')} (${mean}), ${urges}${overLimit}.`
 }
 
@@ -599,7 +605,9 @@ export function HourPattern({ name, hours, w = W }: ChartProps & { hours: Series
 type Compared = { key: string } & ({ list: SeriesData[] } | { message: string })
 
 const averageText = (avg: number | null, unit: string | null) =>
-  avg === null ? 'no average yet' : `${figure(avg, unit)}${unitAfter(unit)} a day`
+  avg === null
+    ? 'no average yet'
+    : `${unit === null ? grouped(avg) : groupedAverage(avg)}${unitAfter(unit)} a day`
 
 /**
  * Every habit's 7-day average over the range, each named with its figure and unit: a habit with a

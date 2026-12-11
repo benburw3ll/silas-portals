@@ -10,7 +10,7 @@ import { series, updated } from '../contract.ts'
 import {
   Compare,
   grouped,
-  groupedDose,
+  groupedAverage,
   HabitGraphs,
   muted,
   RANGES,
@@ -95,7 +95,7 @@ function HabitPanel({ habit, days }: { habit: HabitName; days: 30 | 90 }) {
           <span data-testid="graph-average-words" style={muted}>
             7-day average{' '}
             <span style={{ ...numberFont, color: 'var(--wb-text)' }}>
-              {unit === null ? grouped(avg) : `${groupedDose(avg)} ${unit}`}
+              {unit === null ? grouped(avg) : `${groupedAverage(avg)} ${unit}`}
             </span>{' '}
             a day
           </span>

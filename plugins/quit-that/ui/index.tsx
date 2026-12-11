@@ -65,6 +65,7 @@ import {
 } from '../contract.ts'
 import {
   benefitsFor,
+  doseAverage,
   duration,
   easingLine,
   lastLine,
@@ -194,7 +195,7 @@ function weekAverage(data: Row): { value: number; unit: string | null } | null {
 function averageLine(data: Row): string {
   const avg = weekAverage(data)
   if (avg === null) return 'No average yet'
-  return `7-day average ${avg.unit === null ? perDay(avg.value) : `${toThousandth(avg.value)} ${avg.unit}`}`
+  return `7-day average ${avg.unit === null ? perDay(avg.value) : `${doseAverage(avg.value)} ${avg.unit}`}`
 }
 
 /** The row's line under the name: "≤ 2 a day", "Measuring, day 3 of 7". */
@@ -662,9 +663,7 @@ function TrackStats({ data }: { data: Row }) {
       />
       <Stat
         label="7-day average"
-        value={
-          avg === null ? '--' : avg.unit === null ? perDay(avg.value) : toThousandth(avg.value)
-        }
+        value={avg === null ? '--' : avg.unit === null ? perDay(avg.value) : doseAverage(avg.value)}
         {...(avg?.unit == null ? {} : { unit: avg.unit })}
         sub="a day"
       />

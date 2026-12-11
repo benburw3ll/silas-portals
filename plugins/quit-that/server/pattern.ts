@@ -8,7 +8,7 @@
 // The limit counts uses, or the amounts logged (amount.ts); `count` is always the uses.
 import type { z } from 'zod'
 import type { Benefit, Status } from '../contract.ts'
-import { benefitsFor, perDay, toThousandth, unitOf } from '../shared.ts'
+import { benefitsFor, doseAverage, perDay, toThousandth, unitOf } from '../shared.ts'
 import { amountsByDay, defaultAmount, stepOf, tidy, totalsByDay } from './amount.ts'
 import { inYouNow } from './decay.ts'
 import { addDays, dayRange } from './days.ts'
@@ -126,13 +126,20 @@ export function habitStatus(args: {
   if (plan.phase === 'tracking') {
     // Tracking only: no verdict, the numbers plainly; the dose total with a unit (#1358).
     verdict = null
-    // A dose to a thousandth, as the body and the daily line read it (a tenth shows 0.04 as 0).
+    // A dose to a thousandth, as the body and the daily line read it (a tenth shows 0.04 as 0);
+    // its average to a tenth, a thousandth only under 1 (doseAverage).
     const shown =
       amount === null
-        ? { today: total, week: avg7, unit, fig: perDay }
-        : { today: amount, week: avg7Amount, unit: ` ${amountUnit ?? ''}`, fig: toThousandth }
+        ? { today: total, week: avg7, unit, fig: perDay, avg: perDay }
+        : {
+            today: amount,
+            week: avg7Amount,
+            unit: ` ${amountUnit ?? ''}`,
+            fig: toThousandth,
+            avg: doseAverage,
+          }
     const week =
-      shown.week === null ? '' : `; ${shown.fig(shown.week)}${shown.unit} a day this week`
+      shown.week === null ? '' : `; ${shown.avg(shown.week)}${shown.unit} a day this week`
     reason = `Tracking only: ${shown.fig(shown.today)}${shown.unit} today${week}.`
   } else if (plan.phase === 'measuring' || limit === null) {
     verdict = 'measuring'
