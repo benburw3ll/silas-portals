@@ -323,9 +323,25 @@ describe('the Alerts page', () => {
       expect(core.briefPatches).toHaveLength(2)
     })
     fireEvent.change(within(card).getByLabelText('Time'), { target: { value: '08:30' } })
+    fireEvent.blur(within(card).getByLabelText('Time'))
     await waitFor(() => {
       expect(core.briefPatches).toEqual([{ on: true }, { day: 'mon' }, { at: '08:30' }])
     })
     expect(core.alertPatches).toEqual([])
+  })
+
+  it('saves the brief’s time once it is left, not at each digit typed on the way', async () => {
+    const core = show()
+    const card = await screen.findByRole('region', { name: 'Weekly brief' })
+    const time = await within(card).findByLabelText<HTMLInputElement>('Time')
+    // The hour typed a digit at a time: the field holds 01:00 on the way to 11:00.
+    fireEvent.change(time, { target: { value: '01:00' } })
+    expect(time.disabled).toBe(false)
+    fireEvent.change(time, { target: { value: '11:00' } })
+    expect(core.briefPatches).toEqual([])
+    fireEvent.blur(time)
+    await waitFor(() => {
+      expect(core.briefPatches).toEqual([{ at: '11:00' }])
+    })
   })
 })
