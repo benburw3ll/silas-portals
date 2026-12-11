@@ -74,6 +74,8 @@ export function useNow(): number {
 export function useFormats() {
   const timeZone = useOwner()?.timeZone
   return {
+    /** Whether the owner's zone has loaded: until then no card is called late in another zone. */
+    known: timeZone !== undefined,
     clock: new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', timeZone }),
     full: new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone }),
     day: new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', timeZone }),

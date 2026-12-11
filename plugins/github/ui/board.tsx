@@ -1038,7 +1038,8 @@ function Lanes(props: {
   formats: Formats
 }) {
   const { dnd } = props
-  const today = props.formats.key.format(props.now)
+  // No day until the owner's zone is known, so no card reads late in the browser's zone.
+  const today = props.formats.known ? props.formats.key.format(props.now) : ''
   return (
     <div
       role="group"
@@ -1809,7 +1810,7 @@ function Panel(props: {
   const summaries = useSummaries(repo, card.number, props.pending ? [] : open)
   const findings = isFindings(card)
   // Its due day shows in red only while it is the card's state: complete wins over a passed date.
-  const today = formats.key.format(now)
+  const today = formats.known ? formats.key.format(now) : ''
   const late = cardState(card, group, today) === 'late'
   const tone = stateTone(card, group, today)
   const caption: ReactNode[] = [group === undefined ? '' : placeOf(group, card)]
