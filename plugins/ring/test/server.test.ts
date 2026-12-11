@@ -5,6 +5,7 @@ import { fakeContext, type FakeContextOptions } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it, vi } from 'vitest'
 import { dashboard as dashboardContract } from '../contract.ts'
+import { scrub } from '../server/format.ts'
 import { ringPlugin, type RingOptions } from '../server/index.ts'
 import {
   CoreRing,
@@ -717,5 +718,58 @@ describe('the Ring sign-in', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('signs in with 2FA, keeps the attempt through a wrong code, and logs none of it', async () => {
+    const ring = fakeSignIn(CODE, TOKEN_3)
+    const s = setup({ restClientFactory: ring.factory })
+    const lines: unknown[] = []
+    const at = (level: string) => (fields: object, msg?: string) => {
+      lines.push([level, fields, msg])
+    }
+    const log = { debug: at('debug'), info: at('info'), warn: at('warn'), error: at('error') }
+    const { ctx } = s.make({ log })
+    const signIn = s.action('ring.signIn')
+    const asked = (await signIn.run({ email: EMAIL, password: PASSWORD }, ctx)) as {
+      status: string
+      attempt: string
+    }
+    expect(asked).toMatchObject({ status: 'code_needed', prompt: expect.any(String) })
+
+    const wrong = ['99', '99', '99'].join('')
+    const step = (code: string) =>
+      signIn.run({ email: EMAIL, password: PASSWORD, code, attempt: asked.attempt }, ctx)
+    const refused = (await step(wrong)) as { status: string; message: string }
+    expect(refused.status).toBe('failed')
+    expect(refused.message).not.toContain(wrong)
+    expect(JSON.parse(s.secrets.get('token') ?? '{}')).toMatchObject({ refreshToken: TOKEN_1 })
+
+    // The same attempt takes the right code; only the new token is kept.
+    expect(await step(CODE)).toEqual({ status: 'signed_in' })
+    expect(JSON.parse(s.secrets.get('token') ?? '{}')).toMatchObject({ refreshToken: TOKEN_3 })
+    expect(await step(CODE)).toMatchObject({ status: 'failed', message: /expired/ })
+
+    const logged = JSON.stringify(lines)
+    expect(lines.length).toBeGreaterThan(0)
+    for (const value of [EMAIL, PASSWORD, CODE, wrong, TOKEN_3]) {
+      expect(logged).not.toContain(value)
+    }
+  })
+})
+
+describe('scrub', () => {
+  // Assembled: a run of letters and digits, as Ring's tokens and URL signatures are.
+  const tokenish = 'ab12'.repeat(8)
+  it.each([
+    [`refresh ${TOKEN_1} refused`, 'refresh *** refused'],
+    [`Bearer ${tokenish}`, 'Bearer ***'],
+    [`signed in as ${EMAIL}`, 'signed in as <email>'],
+    [
+      `GET https://clips.example.com/a/7.mp4?sig=${tokenish}&expires=1 failed`,
+      'GET https://clips.example.com/a/7.mp4 failed',
+    ],
+    [`${CAMERA_NAME} is offline`, '<camera> is offline'],
+  ])('%s', (text, out) => {
+    expect(scrub(text, { secrets: [TOKEN_1], names: [CAMERA_NAME] })).toBe(out)
   })
 })
