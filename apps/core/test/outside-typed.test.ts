@@ -1,6 +1,7 @@
 // #306: what stays a typed turn, and what a typed turn may run after outside text. A reply to
 // Silas's own clean answer and a proposal's Edit are not outside text; a typed message after an
 // outside turn runs at once only the changes its own words name. Synthetic words and portals.
+import Anthropic from '@anthropic-ai/sdk'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MEMORY_HOLD, OUTSIDE_MARK } from '../src/assistant/outside.ts'
 import { MEMORY_LEAD, OUTSIDE_LEAD } from '../src/telegram/dispatch.ts'
@@ -166,6 +167,28 @@ describe("a reply to one of Silas's own answers (#306)", () => {
     // Still shown to Silas as a quote, and no question follows.
     expect(d.turn(1)).toContain(String.raw`<outside source=\"quote\">\n> The den is on.`)
     expect(d.texts().at(-1)).toBe('Done.')
+  })
+
+  it('stays the owner’s own words on Try again after Claude could not be reached', async () => {
+    let down = false
+    const replies = script(
+      { text: 'The den is on. Want the lights off there?' },
+      { content: [use('lights_set', { room: 'den', on: false })] },
+      { text: 'Done.' },
+    )
+    const d = await door((p) => {
+      if (down) throw new Anthropic.APIConnectionError({ message: 'offline' })
+      return replies(p)
+    })
+    await d.type('are the lights on?')
+    down = true
+    await d.type('yes', { words: d.texts()[0] ?? '', id: d.idOf(0) })
+    expect(d.texts().at(-1)).toMatch(/^⚠️ Could not reach Claude\./)
+    down = false
+    await d.press(d.button('Try again'))
+    expect(did.switched).toEqual([{ room: 'den', on: false }])
+    expect(d.texts().at(-1)).toBe('Done.')
+    expect(d.texts().join('\n')).not.toContain(OUTSIDE_LEAD)
   })
 
   it('holds a reply to a message core does not know as a clean answer', async () => {

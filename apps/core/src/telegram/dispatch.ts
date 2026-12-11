@@ -416,6 +416,12 @@ const RETRY_KIND = 'retry'
 const RetryPayload = z.object({
   text: z.string(),
   quoted: z.string().optional(),
+  /**
+   * The quoted message's id (#306): a reply to one of Silas's own answers stays the owner's own
+   * words on Try again, while this run still knows that answer. A question kept before the id
+   * was has none, and its quote counts as outside text, as it did then.
+   */
+  quotedId: z.number().int().optional(),
   from: z.enum(['text', 'button', 'forward']),
   /** What core attached for Silas when it came (a proposal after its Edit press, #148). */
   attached: z.string().optional(),
@@ -671,9 +677,9 @@ export class TelegramDispatch {
     this.#confirms?.on(
       RETRY_KIND,
       async (payload, _button, { chat, signal }) => {
-        const { text, quoted, from, attached } = RetryPayload.parse(payload)
+        const { text, quoted, quotedId, from, attached } = RetryPayload.parse(payload)
         // With what core attached then, or nothing: the first try spent its Edit window (#148).
-        await this.message(chat, text, signal, from, quoted, null, undefined, attached ?? null)
+        await this.message(chat, text, signal, from, quoted, null, quotedId, attached ?? null)
         return '↻ Tried again. The answer is below.'
       },
       RETRY_BUTTONS,
@@ -869,6 +875,7 @@ export class TelegramDispatch {
               text,
               from,
               ...(quoted === undefined ? {} : { quoted }),
+              ...(quotedId === undefined ? {} : { quotedId }),
               ...(attached === undefined ? {} : { attached }),
             }
           : undefined,
@@ -1133,6 +1140,8 @@ export class TelegramDispatch {
       if (cmd !== '/ask' && cmd !== '/think') {
         name.command = cmd
         name.via = 'slash'
+        // A photo keeps no id of the message it quotes, so a quote here is outside text (#306)
+        // even when it is one of Silas's own answers: its changes wait for Run.
         const quotes = sent.quoted !== undefined
         return await this.#command(chat, words, signal, name, sent.quoted, null, after, quotes)
       }
