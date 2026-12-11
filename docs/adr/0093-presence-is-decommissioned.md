@@ -26,7 +26,7 @@ The owner then asked for Presence to be decommissioned: the Apple sign-in kept a
 
 - Silas can no longer say whether the owner is home, and no rule can run on leaving or coming home. The real-model eval drops Presence's scenarios.
 - Less ships: no Python runtime and no packages in the stage, no program that holds an Apple session, and nothing that sweeps the home network.
-- The hub holds no Apple sign-in. A stored session, if one were left, signs in to nothing until the owner deletes it.
+- The hub signs in to Apple no more. A session still stored, if any, is never read: nothing in the build can use it.
 - Presence back, or any other way to know whether the owner is home, would be a new portal and a new ADR; the search, the sweep and the helper are in this repository's history, and the old tables are there to read.
 
 ## Alternatives considered
