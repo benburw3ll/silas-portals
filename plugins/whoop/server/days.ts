@@ -24,9 +24,13 @@ export interface DayRow {
  * on the day before. A history day with no `day` (one with no cycle, or a snapshot stored before
  * the rule) is skipped, so no row is ever kept by its start date. The snapshot keeps one sleep,
  * the last main sleep (naps skipped), and it goes on the day of the latest recovery's cycle, with
- * that recovery: WHOOP scores a cycle's recovery from the night's sleep that opens it. Two cycles
- * on one day (a nap read as a cycle) give the later one's numbers, a null never over a number. A
- * day with no number at all is left out.
+ * that recovery: WHOOP scores a cycle's recovery from the night's sleep that opens it. Only when
+ * the sleep opens that same cycle, though: a fetch can read the recovery before WHOOP makes the
+ * night's one and the sleep after it scores the night, and that sleep would land on the day
+ * before for good (a kept number is never overwritten with null). A sleep with no `cycle_id` (a
+ * snapshot stored before it was added) goes on the recovery's day as before. Two cycles on one
+ * day (a nap read as a cycle) give the later one's numbers, a null never over a number. A day
+ * with no number at all is left out.
  */
 export function daysOf(data: Data): DayRow[] {
   const cycle = data.recovery.cycle_id
@@ -34,6 +38,9 @@ export function daysOf(data: Data): DayRow[] {
     cycle === null
       ? undefined
       : data.history.find((h) => h.cycle_id !== null && String(h.cycle_id) === String(cycle))
+  const sleptOn = data.sleep.cycle_id
+  const sleepIsOwn =
+    sleptOn === undefined || (sleptOn !== null && String(sleptOn) === String(cycle))
   const byDay = new Map<string, DayRow>()
   for (const h of data.history) {
     if (h.day === undefined) continue
@@ -42,8 +49,8 @@ export function daysOf(data: Data): DayRow[] {
       date: h.day,
       recovery: h.recovery ?? (own ? data.recovery.score : null),
       strain: h.strain,
-      sleepHours: own ? data.sleep.hours_slept : null,
-      sleepPct: own ? data.sleep.performance_pct : null,
+      sleepHours: own && sleepIsOwn ? data.sleep.hours_slept : null,
+      sleepPct: own && sleepIsOwn ? data.sleep.performance_pct : null,
     }
     const was = byDay.get(h.day)
     byDay.set(

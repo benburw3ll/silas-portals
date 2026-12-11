@@ -58,6 +58,11 @@ export const Sleep = z.object({
   start: text,
   end: text,
   score_state: text,
+  /**
+   * The cycle the sleep opens, which WHOOP scores that cycle's recovery from. None in a snapshot
+   * stored before it was added.
+   */
+  cycle_id: id.optional(),
 })
 
 /** WHOOP's API v2 has no stress data, which the snapshot says so the assistant can explain. */

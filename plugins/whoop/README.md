@@ -39,7 +39,7 @@ Without a sign-in, Connect WHOOP takes the body's place. There's no stress dial:
 ## Data and secrets
 
 - `whoop_snapshot`, one row: the latest snapshot as JSON, its source and when it was stored. It lives in the database only (ADR-0013); WHOOP's data can always be fetched again, so there's no export.
-- `whoop_days`, one row a day (`server/days.ts`): each snapshot stored (a fetch, a refresh, a sign-in, or a failing fetch's last good data) upserts its history days' recovery and strain, and its one main sleep on the day of the latest recovery's cycle (WHOOP opens a cycle at sleep and scores its recovery from that night). A day is the one the owner woke into: its cycle's local start plus 12 hours, the history day's `day` (#1296), so a night begun at 22:40 and one begun at 00:30 both land on the morning after; never the date the cycle started, which the 7-day chart keeps. A history day with no `day` (a snapshot stored before the rule) writes no row. A kept number is never overwritten with null; nothing is pruned.
+- `whoop_days`, one row a day (`server/days.ts`): each snapshot stored (a fetch, a refresh, a sign-in, or a failing fetch's last good data) upserts its history days' recovery and strain, and its one main sleep on the day of the latest recovery's cycle (WHOOP opens a cycle at sleep and scores its recovery from that night), only when the sleep's `cycle_id` is that cycle: a fetch that reads last night's sleep before WHOOP made its recovery keeps the sleep off the day before. A day is the one the owner woke into: its cycle's local start plus 12 hours, the history day's `day` (#1296), so a night begun at 22:40 and one begun at 00:30 both land on the morning after; never the date the cycle started, which the 7-day chart keeps. A history day with no `day` (a snapshot stored before the rule) writes no row. A kept number is never overwritten with null; nothing is pruned.
 - The secrets, as `ctx.secrets` names them:
   - `client`: `{ client_id, client_secret }`, stored with `cli secrets set whoop.client` (the value on stdin);
   - `tokens`: v0.1's `whoop-tokens.json` fields, stored by `whoop.connect` and its refreshes.
@@ -71,4 +71,5 @@ Without a sign-in, Connect WHOOP takes the body's place. There's no stress dial:
 - **Dropped:** the login dialog's paste-the-URL fallback, and the "Open folder" menu item.
 - **The middle zone** is the glass family's warn colour; v0.1 drew it yellow.
 - **A history day's `day`:** the day woken into from the cycle's night, which v0.1 didn't have; `whoop_days` keys by it. The golden tests compare the history without it.
+- **The sleep's `cycle_id`:** the cycle the main sleep opens, which v0.1 didn't keep; `whoop_days` checks it. The golden tests compare the sleep without it.
 - **The layout:** v0.1's line of four numbers went: HRV is the recovery dial's sub, and the other three are under More. Hours slept read "7h 42m", where v0.1 wrote "7:07 h".
