@@ -9,12 +9,13 @@ import { hasExactTerm, words } from './select.ts'
 
 /**
  * The ways a text may be named: whole, without its amount in brackets ("Rice (1 cup)" as
- * "Rice"), and without a folder before a colon ("Meal 2: Rice" as "Rice").
+ * "Rice"), and without a folder before a colon ("Meal 2: Rice" as "Rice"). A folder's colon has
+ * a space after it: the colon of a time ("07:30") splits nothing, so its minutes never name it.
  */
 function forms(text: string): string[] {
   const bare = text.replace(/\s*[([][^)\]]*[)\]]/g, ' ').trim()
-  const colon = bare.lastIndexOf(':')
-  return [text, bare, colon < 0 ? '' : bare.slice(colon + 1).trim()]
+  const colon = bare.lastIndexOf(': ')
+  return [text, bare, colon < 0 ? '' : bare.slice(colon + 2).trim()]
 }
 
 /** A number as an input holds it: digits, a point and more digits, perhaps a sign. */
