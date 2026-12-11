@@ -2,7 +2,7 @@
 // day whatever Claude does, read back newest first, deleted for good on the owner's word, and the
 // list made of it worked out with tools that call no AI, then added only on the owner's OK, in
 // that room. Synthetic pictures and the fake AI client only.
-import { ActionError, type ActionContract, type PluginDb } from '@silas/sdk'
+import type { ActionContract, PluginDb } from '@silas/sdk'
 import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -51,10 +51,8 @@ const on = (n: number, min = 0) =>
     now: new Date(MONDAY + n * DAY_MS + min * 60_000),
     db,
     blobs,
-    json: () => {
-      if (ai === 'capped') throw new ActionError('ai_cap', "Today's AI budget is spent.", 429)
-      return REPLY
-    },
+    capped: ai === 'capped',
+    json: () => REPLY,
   }).ctx
 
 /** Runs an action as core would: its input parsed by the contract first. */
@@ -128,7 +126,7 @@ describe("a room's photos", () => {
   it('keeps the photo when Claude cannot be asked, and deletes a photo and its picture for good', async () => {
     const made = await run(fromPhoto, photo(1))
     ai = 'capped'
-    await expect(run(fromPhoto, photo(2))).rejects.toMatchObject({ code: 'ai_cap' })
+    await expect(run(fromPhoto, photo(2))).rejects.toMatchObject({ code: 'ai_cap_reached' })
     const kept = await run(roomPhotos, {})
     expect(kept.total).toBe(2)
     expect(blobs.size).toBe(2)

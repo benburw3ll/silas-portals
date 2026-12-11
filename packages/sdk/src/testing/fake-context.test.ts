@@ -1,6 +1,8 @@
 // fakeContext's secrets, blobs and loopback behave like core's: the same checks, and records a
 // test can read back.
 import { describe, expect, it } from 'vitest'
+import { z } from 'zod'
+import { ActionError } from '../action.ts'
 import { IMAGE_BLOB_TYPES, sniffBlobType, sniffImageType } from '../blobs.ts'
 import type { PluginContext } from '../context.ts'
 import type { DataEntry, DataUnit } from '../data-catalog.ts'
@@ -78,6 +80,33 @@ describe('fakeContext', () => {
         handle: () => Promise.resolve({ ok: true, message: '' }),
       }),
     ).rejects.toMatchObject({ code: 'timeout' })
+  })
+
+  it("rejects, as core does, when a reply throws, and with core's code when capped", async () => {
+    const request = { messages: [{ role: 'user' as const, content: 'Hi' }], maxTokens: 10 }
+    const shape = z.object({ ok: z.boolean() })
+    const failing = fakeContext({
+      reply: () => {
+        throw new ActionError('ai_failed', 'Synthetic failure.', 502)
+      },
+      json: () => {
+        throw new ActionError('ai_failed', 'Synthetic failure.', 502)
+      },
+    })
+    let ask: Promise<unknown> = Promise.resolve()
+    let askJson: Promise<unknown> = Promise.resolve()
+    expect(() => {
+      ask = failing.ctx.ai.ask(request)
+      askJson = failing.ctx.ai.askJson(shape, request)
+    }).not.toThrow()
+    await expect(ask).rejects.toMatchObject({ code: 'ai_failed' })
+    await expect(askJson).rejects.toMatchObject({ code: 'ai_failed' })
+
+    const capped = fakeContext({ capped: true, json: () => ({ ok: true }) })
+    for (const asked of [capped.ctx.ai.ask(request), capped.ctx.ai.askJson(shape, request)]) {
+      await expect(asked).rejects.toMatchObject({ code: 'ai_cap_reached', status: 429 })
+    }
+    expect(capped.asked).toEqual([])
   })
 })
 

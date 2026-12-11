@@ -12,7 +12,15 @@
 // leaves the same rows. Its event rows carry no id.
 import type { z } from 'zod'
 import { ActionError } from '../action.ts'
-import type { AiEstimate, AiModel, AiReply, AiRequest, AiUsageStatus, PluginAi } from '../ai.ts'
+import type {
+  AiEstimate,
+  AiJsonReply,
+  AiModel,
+  AiReply,
+  AiRequest,
+  AiUsageStatus,
+  PluginAi,
+} from '../ai.ts'
 import type { AlertMessage, AlertStatus, PluginAlerts } from '../alert.ts'
 import {
   blobTypeFor,
@@ -59,6 +67,12 @@ export interface FakeContextOptions {
   reply?: (request: AiRequest) => Partial<AiReply>
   /** What ctx.ai.askJson answers, before the schema checks it; askJson rejects when unset. */
   json?: (request: AiRequest) => unknown
+  /**
+   * The AI caps are reached: ctx.ai.ask and askJson reject as core's do, with an ActionError
+   * `ai_cap_reached` (429), and nothing is asked. Use it rather than a `reply` that throws a code
+   * of the test's own.
+   */
+  capped?: boolean
   /** What ctx.ai.usage() reports; nothing spent by default. */
   usage?: Partial<AiUsageStatus>
   /**
@@ -208,6 +222,14 @@ const fakeEstimate = ({ model, promptTokens, outputTokens, searches }: AiEstimat
     (promptTokens * r.input + outputTokens * r.output) / 1e6 + (searches ?? 0) * FAKE_SEARCH_USD
   )
 }
+
+/** What core's AI service rejects with once a call would pass a cap (apps/core/src/ai/budget.ts). */
+const capReached = () =>
+  new ActionError(
+    'ai_cap_reached',
+    'This would pass the daily AI cap of $1.00. It resets at midnight.',
+    429,
+  )
 
 /** ctx.exports over a map, with one folder and the same checks. */
 function fakeExports(files: Map<string, Uint8Array>): PluginExports {
@@ -387,31 +409,39 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
   const proposed: ProposalInput[] = []
   const nudgesStarted: FakeContext['nudgesStarted'] = []
   const nudgesEnded: FakeContext['nudgesEnded'] = []
-  const ai: PluginAi = {
-    ask: (request) => {
+  // Core's ask and askJson are async: whatever goes wrong, a reply or a schema that throws
+  // included, the call rejects and never throws. A reached cap rejects before anything is asked.
+  const asking = <T>(request: AiRequest, answer: () => T): Promise<T> =>
+    Promise.resolve().then(() => {
+      if (opts.capped === true) throw capReached()
       asked.push(request)
-      return Promise.resolve({
+      return answer()
+    })
+  const ai: PluginAi = {
+    ask: (request) =>
+      asking<AiReply>(request, () => ({
         text: 'ok',
         stopReason: 'end_turn',
         model: request.model ?? 'claude-opus-5-5',
         usd: 0,
         usage: { inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0 },
         ...opts.reply?.(request),
-      })
-    },
+      })),
     askJson: (schema, request) => {
-      if (opts.json === undefined) {
+      const json = opts.json
+      if (json === undefined) {
         return Promise.reject(new Error('fakeContext: askJson is not set up (pass json)'))
       }
-      asked.push(request)
-      const answer = opts.json(request)
-      return Promise.resolve({
-        text: JSON.stringify(answer),
-        stopReason: 'end_turn',
-        model: request.model ?? 'claude-opus-5-5',
-        usd: 0,
-        usage: { inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0 },
-        output: schema.parse(answer),
+      return asking<AiJsonReply<z.output<typeof schema>>>(request, () => {
+        const answer = json(request)
+        return {
+          text: JSON.stringify(answer),
+          stopReason: 'end_turn',
+          model: request.model ?? 'claude-opus-5-5',
+          usd: 0,
+          usage: { inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0 },
+          output: schema.parse(answer),
+        }
       })
     },
     usage: () =>
