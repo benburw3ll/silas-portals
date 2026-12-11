@@ -14,7 +14,15 @@ import { answerLines } from './answer.ts'
 import { actOf, cartMath } from './cart.ts'
 import { bestOffer, rankOffers, winnerOf } from './money.ts'
 import { shoppingFacts } from './shopping.ts'
-import { backfillSizes, boughtAt, dueForHunt, markHunted, ownFinds, relearn } from './staples.ts'
+import {
+  backfillSizes,
+  boughtAt,
+  dueForHunt,
+  getItem,
+  markHunted,
+  ownFinds,
+  relearn,
+} from './staples.ts'
 import { timingFor } from './timing.ts'
 import {
   avoidLists,
@@ -112,6 +120,8 @@ async function finished(hunt: Hunt, ctx: PluginContext): Promise<void> {
     return
   }
   if (hunt.itemId === null) return
+  // The watch stopped while the hunt ran: nothing to say about an item no longer watched.
+  if ((await getItem(hunt.itemId, ctx))?.watch !== true) return
   const { minSavingsPct } = await ctx.alerts.options(cheaper)
   const best = bestOffer(hunt.offers, minSavingsPct)
   if (best === null) return

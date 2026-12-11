@@ -7,6 +7,7 @@ import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import { Item } from '../contract.ts'
 import plugin, { dealsPlugin } from '../server/index.ts'
+import { runNextHunt, sweep, type HuntDeps } from '../server/jobs.ts'
 import { hunts, items, purchases } from '../server/schema.ts'
 import {
   cadence,
@@ -21,6 +22,7 @@ import {
   relearn,
   setWatch,
 } from '../server/staples.ts'
+import type { HuntOutcome } from '../server/types.ts'
 
 const T0 = new Date('2026-03-02T12:00:00.000Z')
 const usd = (minor: number) => ({ minor, currency: 'USD' })
@@ -244,5 +246,71 @@ describe('learning what the owner buys', () => {
     await amazonOrder()
     await tick()
     expect(await findItem('Example Tea', fake.ctx)).toMatchObject({ store: 'Amazon' })
+  })
+})
+
+describe('the sweep', () => {
+  const cheaperOffer: HuntOutcome = {
+    summary: 'Store B has it for less.',
+    offers: [
+      {
+        kind: 'same',
+        title: 'Example Oats',
+        store: 'Store B',
+        url: 'https://store-b.example/p/oats',
+        price: usd(300),
+        shipping: usd(0),
+        coupon: null,
+        couponMinor: null,
+        size: null,
+        quality: 'same',
+        why: 'The same oats.',
+        confidence: 90,
+      },
+    ],
+    product: null,
+    searches: 2,
+    costUsd: 0.01,
+    checks: { coupons: true, pages: 0 },
+  }
+
+  it('stopping a watch cancels its hunt not yet run, and one already running sends no message', async () => {
+    const db = testDb(plugin.migrations)
+    const fake = fakeContext({ now: day(0), db })
+    const watched = { price: usd(500), store: null, size: null, watch: true }
+    const oats = await setWatch('Example Oats', watched, fake.ctx)
+    let room = false
+    let during: (() => Promise<unknown>) | null = null
+    let ran = 0
+    const deps: HuntDeps = {
+      runHunt: async () => {
+        ran++
+        await during?.()
+        return cheaperOffer
+      },
+      fitsHunt: () =>
+        Promise.resolve(room ? { ok: true } : { ok: false, reason: 'The sweep spent its half.' }),
+    }
+    const unwatch = dealsPlugin().actions.find((a) => a.contract.name === 'deals.watch')
+    const stop = () => unwatch?.run({ name: 'Example Oats', watch: false }, fake.ctx)
+    const sweepHunts = () => db.select().from(hunts).where(eq(hunts.itemId, oats.id))
+
+    // Held for the budget, then the watch stops: the hunt never runs.
+    expect(await sweep(fake.ctx)).toBe(1)
+    expect(await runNextHunt(deps, fake.ctx)).toBeNull()
+    expect((await sweepHunts()).map((h) => h.status)).toEqual(['waiting'])
+    await stop()
+    room = true
+    expect(await runNextHunt(deps, fake.ctx)).toBeNull()
+    expect((await sweepHunts()).map((h) => h.status)).toEqual(['cancelled'])
+
+    // Watched again, and stopped while its hunt runs: it finishes, and says nothing.
+    await setWatch('Example Oats', watched, fake.ctx)
+    expect(await sweep(fake.ctx)).toBe(1)
+    during = stop
+    expect(await runNextHunt(deps, fake.ctx)).not.toBeNull()
+    expect(ran).toBe(1)
+    expect(fake.raised).toEqual([])
+    expect(fake.emitted.map((e) => e.topic)).not.toContain('deals.cheaperFound')
   })
 })

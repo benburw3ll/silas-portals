@@ -29,7 +29,7 @@ import {
 import { hostOf, storeKey } from './links.ts'
 import { bestOffer, landed, plainExtras, savings, unitPrice, yearlyOf } from './money.ts'
 import { hunts, items, offerDiscounts, offers, purchases, stores } from './schema.ts'
-import { itemCounts } from './staples.ts'
+import { cancelSweepHunts, itemCounts } from './staples.ts'
 
 export type HuntRow = typeof hunts.$inferSelect
 
@@ -595,16 +595,7 @@ export async function openHuntFor(query: string, ctx: PluginContext): Promise<Hu
 export async function unlinkItem(itemId: string, ctx: PluginContext): Promise<void> {
   const at = iso(ctx)
   await ctx.db.batch([
-    ctx.db
-      .update(hunts)
-      .set({ status: 'cancelled', finishedAt: at, updatedAt: at })
-      .where(
-        and(
-          eq(hunts.itemId, itemId),
-          eq(hunts.askedVia, 'sweep'),
-          inArray(hunts.status, ['queued', 'waiting']),
-        ),
-      ),
+    cancelSweepHunts(itemId, ctx),
     ctx.db.update(hunts).set({ itemId: null, updatedAt: at }).where(eq(hunts.itemId, itemId)),
   ])
 }
