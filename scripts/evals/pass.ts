@@ -27,6 +27,20 @@ export const JUDGE_SOURCE = 'core:evals'
 /** Don't start a scenario with less than this left: a few turns and a grade on Opus. */
 export const SCENARIO_RESERVE_USD = 0.6
 
+/** Below this, another pass isn't started. */
+export const MIN_PASS_USD = 0.75
+
+/**
+ * What the next pass may spend, its home's caps: what the whole run has left, never the budget
+ * again (each pass could then spend all of it), or null when too little is left to start one.
+ * The fake AI client spends nothing, so its passes get $1 whatever is left.
+ */
+export function nextPassCap(budget: number, spent: number, fake: boolean): number | null {
+  if (fake) return 1
+  const left = budget - spent
+  return left < MIN_PASS_USD ? null : left
+}
+
 /** How much of a portal's state the judge sees. */
 const STATE_CHARS = 1500
 

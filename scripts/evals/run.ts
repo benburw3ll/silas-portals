@@ -24,7 +24,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { AI_EFFORTS, type AiEffort, type AiModel } from '../../packages/sdk/src/index.ts'
 import { makeEvalHome, readDevKey } from './home.ts'
-import { runPass, toolCheck, type ScenarioResult } from './pass.ts'
+import { nextPassCap, runPass, toolCheck, type ScenarioResult } from './pass.ts'
 import { renderReport, type RunInfo } from './report.ts'
 import { pick, SCENARIOS } from './scenarios.ts'
 
@@ -38,8 +38,6 @@ export const MODELS: Readonly<Record<string, AiModel>> = {
 
 /** A typo guard: one month of the plan's API credit. */
 export const MAX_BUDGET_USD = 200
-/** Below this, another pass isn't started. */
-const MIN_PASS_USD = 0.75
 
 const { values } = parseArgs({
   options: {
@@ -133,16 +131,13 @@ console.log(
 
 passes: for (let r = 1; r <= repeat; r++) {
   for (const model of models) {
-    const left = budget - spent
-    if (!values.fake && left < MIN_PASS_USD) {
-      stoppedEarly = `budget: $${left.toFixed(2)} left before ${model} run ${String(r)}`
+    const cap = nextPassCap(budget, spent, values.fake)
+    if (cap === null) {
+      stoppedEarly = `budget: $${(budget - spent).toFixed(2)} left before ${model} run ${String(r)}`
       break passes
     }
     const label = `${model.replace(/^claude-/, '')}-${String(r)}`
-    const home = await makeEvalHome(join(out, `home-${label}`), {
-      capUsd: values.fake ? 1 : left,
-      devKey,
-    })
+    const home = await makeEvalHome(join(out, `home-${label}`), { capUsd: cap, devKey })
     let passSpend = 0
     const pass = await runPass({
       config: home.config,
@@ -153,7 +148,7 @@ passes: for (let r = 1; r <= repeat; r++) {
       effort,
       maxTokens,
       scenarios,
-      capUsd: values.fake ? 1 : left,
+      capUsd: cap,
       grade: !values.fake,
       onResult: (res) => {
         results.push(res)

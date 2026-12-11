@@ -6,6 +6,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
+import { CapsStore } from '../../apps/core/src/ai/caps.ts'
 import { openDatabase } from '../../apps/core/src/db/client.ts'
 import { createLogger } from '../../apps/core/src/log.ts'
 import { MasterStore } from '../../apps/core/src/masters/masters.ts'
@@ -23,7 +24,7 @@ import {
   TODO_SHOPPING,
   TODO_TASKS,
 } from '../../apps/core/test/fixtures/brain-home.ts'
-import { evalPortals, makeEvalHome } from './home.ts'
+import { evalCaps, evalPortals, makeEvalHome } from './home.ts'
 import { FEW_DAYS, seededStretches, SLEEP_DAYS } from './timeline-seed.ts'
 
 const dirs: string[] = []
@@ -62,6 +63,14 @@ describe('the eval home', () => {
         offers: DEALS.offers.length,
         checkins: 1,
         runs: ended,
+      })
+
+      // The run's budget as the home's caps (TE-6): core refuses any call past what is left.
+      expect(await new CapsStore(db).get()).toMatchObject({
+        totalUsd: 1,
+        monthlyUsd: 1,
+        dailyUsd: 1,
+        callerDailyUsd: 1,
       })
 
       // The rule: its goal's time, the nudge on, and the one bulb.
@@ -107,5 +116,15 @@ describe('the eval home', () => {
     } finally {
       db.close()
     }
+  })
+
+  it('caps a pass at what the run has left, the daily caps within their limit', () => {
+    expect(evalCaps(120)).toEqual({
+      totalUsd: 120,
+      monthlyUsd: 120,
+      dailyUsd: 50,
+      callerDailyUsd: 50,
+    })
+    expect(evalCaps(0.704)).toMatchObject({ totalUsd: 0.7, dailyUsd: 0.7 })
   })
 })

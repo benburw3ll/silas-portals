@@ -47,6 +47,20 @@ export const evalPortals = (plugins: readonly PluginDef[] = PLUGINS): PluginDef[
 /** The most one home's daily cap may be (CAP_LIMITS.dailyUsd). */
 const MAX_DAILY_CAP = 50
 
+/**
+ * A pass's caps for what the whole run may still spend: the total and the month at it, so no
+ * midnight or month end gives the pass more, and the daily ones too, within CAP_LIMITS.
+ */
+export function evalCaps(capUsd: number) {
+  const cap = Math.round(capUsd * 100) / 100
+  return {
+    totalUsd: cap,
+    monthlyUsd: cap,
+    dailyUsd: Math.min(cap, MAX_DAILY_CAP),
+    callerDailyUsd: Math.min(cap, MAX_DAILY_CAP),
+  }
+}
+
 export class EvalHomeError extends Error {
   override name = 'EvalHomeError'
 }
@@ -114,13 +128,7 @@ export async function makeEvalHome(
     if (ruled === undefined) throw new EvalHomeError(`${LIGHT_RULE.portal} is off: no light rule.`)
     await (await MasterStore.open(db)).update(ruled, lightRulePatch())
     // The run's budget, as caps on this home only: core reserves every call against them.
-    const cap = Math.round(opts.capUsd * 100) / 100
-    await new CapsStore(db).update({
-      totalUsd: cap,
-      monthlyUsd: cap,
-      dailyUsd: Math.min(cap, MAX_DAILY_CAP),
-      callerDailyUsd: Math.min(cap, MAX_DAILY_CAP),
-    })
+    await new CapsStore(db).update(evalCaps(opts.capUsd))
     if (opts.devKey !== null) {
       const key = await fileProvider(paths.devMasterKey).loadKey()
       if (key === null) throw new EvalHomeError(`${home} has no dev master key.`)

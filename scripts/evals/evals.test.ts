@@ -10,6 +10,8 @@ import {
   answeredSince,
   budgetCut,
   finalReply,
+  MIN_PASS_USD,
+  nextPassCap,
   shown,
   toolCheck,
   turnLogged,
@@ -149,6 +151,19 @@ describe("core's log since the mark", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+})
+
+describe("the run's budget, pass by pass", () => {
+  it('gives each pass what the run has left, never the whole budget again', () => {
+    expect(nextPassCap(10, 0, false)).toBe(10)
+    expect(nextPassCap(10, 9, false)).toBeCloseTo(1)
+  })
+
+  it('starts no pass under MIN_PASS_USD, and gives the fake AI client $1', () => {
+    expect(MIN_PASS_USD).toBe(0.75)
+    expect(nextPassCap(10, 9.3, false)).toBeNull()
+    expect(nextPassCap(10, 9.3, true)).toBe(1)
   })
 })
 
