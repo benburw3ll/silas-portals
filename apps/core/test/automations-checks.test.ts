@@ -389,12 +389,8 @@ describe('a check condition (ADR-0088)', () => {
     pet.hungry = true
     const spec = atHalfPast
     const params = { pet: 'p1' }
-    const res = await t.call('POST', '/v1/automations/dry-run', {
-      token: t.admin,
-      body: { spec, params },
-    })
-    expect(res.status).toBe(200)
-    expect(await res.json()).toMatchObject({
+    // The admin's dry run (the hub's and the CLI's) asks the check.
+    expect(await t.engine.dryRun({ spec, params, ask: true })).toMatchObject({
       conditions: [{ at: 'conditions.0', holds: true, value: true }],
       verdict: { fires: true },
     })

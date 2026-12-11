@@ -265,7 +265,13 @@ describe('the dry run (#158)', () => {
       actions: [{ call: 'zorbulon.glow', input: { lamp: { param: 'lamp' } } }],
       params: { lamp: { type: 'choice', label: 'Lamp', from: 'zorbulon.lamps' } },
     }
-    const dry = (body: unknown, path = '/v1/automations/dry-run') =>
+    // An unsaved spec's, as the admin's screens ask it (the engine's; no route takes one).
+    const engine = t.automations
+    if (engine === undefined) throw new Error('no engine')
+    const draft = (payload: unknown) =>
+      engine.dryRun({ ask: true, spec, params: { lamp: 'hall' }, payload })
+    // A saved automation's, through its route.
+    const dry = (body: unknown, path: string) =>
       json<{
         verdict: { fires: boolean; reason?: string; warnings: string[] }
         conditions: { holds: boolean; value?: unknown }[]
@@ -277,7 +283,7 @@ describe('the dry run (#158)', () => {
         }
       }>(t.call('POST', path, { token: t.admin, body }))
 
-    const fires = await dry({ spec, params: { lamp: 'hall' }, payload: { level: 8 } })
+    const fires = await draft({ level: 8 })
     expect(fires.verdict).toEqual({ fires: true, warnings: [expect.any(String) as unknown] })
     expect(fires.trigger.payload).toMatchObject({ from: 'sample', matches: true })
     expect(fires.conditions).toEqual([{ at: 'conditions.0', holds: true, value: 8 }])
@@ -291,7 +297,7 @@ describe('the dry run (#158)', () => {
       }) as unknown,
     ])
 
-    const low = await dry({ spec, params: { lamp: 'hall' }, payload: { level: 3 } })
+    const low = await draft({ level: 3 })
     expect(low.verdict).toMatchObject({ fires: false, reason: 'condition 1 is false' })
     expect(low.conditions[0]).toMatchObject({ holds: false, value: 3 })
 
@@ -323,7 +329,6 @@ describe('the dry run (#158)', () => {
     expect(t.db.sqlite.prepare('SELECT count(*) AS n FROM automation_runs').get()).toEqual({ n: 0 })
     const widget = (await t.tokens.create('widget', ['plugin:zorbulon'])).token
     for (const [method, path] of [
-      ['POST', '/v1/automations/dry-run'],
       ['POST', '/v1/automations/core.duskGlow/dry-run'],
       ['GET', '/v1/automations/core.duskGlow/runs'],
     ] as const) {
