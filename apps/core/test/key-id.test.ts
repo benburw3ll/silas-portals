@@ -1,6 +1,7 @@
 // A start whose key doesn't open the home's secrets fails before it records that key's id
 // (ADR-0021): "cli recovery-key check" and "import" still see the key the data is under. A home
-// with no secrets keeps the id it recorded, and each snapshot carries the id of its sealing key.
+// with no secrets keeps the id it recorded until a passed check proves the owner holds another,
+// and each snapshot carries the id of its sealing key.
 import { randomBytes } from 'node:crypto'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -8,9 +9,11 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, it } from 'vitest'
 import { checkCopy } from '../src/backup/db-check.ts'
 import { keyIdOf } from '../src/backup/format.ts'
+import { encodeRecoveryKey } from '../src/backup/recovery-key.ts'
 import { readKeyId } from '../src/backup/settings.ts'
 import { startCore } from '../src/core.ts'
 import { openDatabase } from '../src/db/client.ts'
+import { checkRecoveryKey, importRecoveryKey } from '../src/ops/recovery-key.ts'
 import { SecretTamperedError } from '../src/secrets/crypto.ts'
 import { tempHome, testConfig } from './helpers.ts'
 
@@ -62,6 +65,28 @@ it('keeps the recorded id in a home with no secrets when a new key replaces a lo
   } finally {
     db.close()
   }
+})
+
+it("takes a checked key as the home's, so its import works after the keyring is lost again", async () => {
+  const { home, cleanup } = await tempHome()
+  cleanups.push(cleanup)
+  const config = testConfig(home)
+  const keyFile = join(home, 'dev-master.key')
+  const restart = async () => (await startCore(config, { stdout: false, plugins: [] })).stop('done')
+  const current = async () => Buffer.from((await readFile(keyFile, 'utf8')).trim(), 'base64')
+
+  await restart()
+  await rm(keyFile)
+  await restart()
+  // The new key, exported and checked: the owner holds it, and the snapshots are sealed under it.
+  const checked = await current()
+  expect((await checkRecoveryKey(config, encodeRecoveryKey(checked))).recorded).toBe(true)
+
+  await rm(keyFile)
+  await restart()
+  const imported = await importRecoveryKey(config, encodeRecoveryKey(checked))
+  expect(imported.keyId).toBe(keyIdOf(checked))
+  expect(keyIdOf(await current())).toBe(keyIdOf(checked))
 })
 
 it("gives a snapshot's copy the id of the key that seals it, so its restore proves that key", async () => {
