@@ -106,6 +106,22 @@ async function failTry(row: HuntRow, error: string, ctx: PluginContext): Promise
   if ((await retryOrFail(row, error, ctx)) === 'failed') await failedForGood(row, error, ctx)
 }
 
+/** A running hunt that went wrong in a way a second try would repeat: failed now. */
+async function failNow(row: HuntRow, error: string, ctx: PluginContext): Promise<void> {
+  if (await failHunt(row.id, error, ctx, ['running'])) await failedForGood(row, error, ctx)
+}
+
+/** Codes of a moment: Claude out of reach or busy, or a call that ran out of time. */
+const PASSING = new Set(['ai_unavailable', 'ai_rate_limited', 'timeout'])
+
+/**
+ * Whether a hunt that went wrong may pass on a second try: a failure of the moment, or the run
+ * cut short (core stopping). A refusal, a reply cut off at its length, a reply that didn't parse
+ * or a bug would fail the same way again, after paying for every search again.
+ */
+const passesLater = (err: unknown, ctx: PluginContext): boolean =>
+  ctx.signal.aborted || (err instanceof ActionError && PASSING.has(err.code))
+
 /**
  * A hunt that costs more than a whole day may: no wait makes room, so it fails for good rather
  * than wait, never to run, ahead of the hunts behind it.
@@ -236,14 +252,13 @@ export async function runNextHunt(deps: HuntDeps, ctx: PluginContext): Promise<s
         { huntId: row.id, name: err instanceof Error ? err.name : typeof err },
         'a hunt broke after its search',
       )
-      const error = 'Something went wrong while saving what it found.'
-      if (await failHunt(row.id, error, ctx, ['running'])) await failedForGood(row, error, ctx)
+      await failNow(row, 'Something went wrong while saving what it found.', ctx)
       await emitUpdated(ctx)
     } else if (isCap(err)) {
       await hold({ ...row, status: 'running' }, err.message, ctx)
     } else if (err instanceof ActionError) {
       ctx.log.warn({ huntId: row.id, code: err.code }, 'a hunt failed')
-      await failTry(row, err.message, ctx)
+      await (passesLater(err, ctx) ? failTry : failNow)(row, err.message, ctx)
       await emitUpdated(ctx)
     } else {
       ctx.log.error(
@@ -251,7 +266,11 @@ export async function runNextHunt(deps: HuntDeps, ctx: PluginContext): Promise<s
         { huntId: row.id, name: err instanceof Error ? err.name : typeof err },
         'a hunt broke',
       )
-      await failTry(row, 'Something went wrong while hunting.', ctx)
+      await (passesLater(err, ctx) ? failTry : failNow)(
+        row,
+        'Something went wrong while hunting.',
+        ctx,
+      )
       await emitUpdated(ctx)
     }
     return row.id

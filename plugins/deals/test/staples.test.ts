@@ -324,7 +324,7 @@ describe('the sweep and the hunts job', () => {
     const deps: HuntDeps = {
       runHunt: (req) =>
         req.query.includes('Oats')
-          ? Promise.reject(new ActionError('bad_words', 'Made-up refusal.', 422))
+          ? Promise.reject(new ActionError('ai_unavailable', 'Could not reach Claude.', 503))
           : Promise.resolve(cheaperOffer),
       fitsHunt: () => Promise.resolve({ ok: true }),
     }
@@ -422,4 +422,43 @@ describe('the sweep and the hunts job', () => {
       expect.stringContaining('The hunt failed'),
     ])
   })
+
+  it.each([
+    // The structure step's reply ran out of room after every search was paid for: it would again.
+    ['ai_incomplete', 'Claude ran out of room before finishing.', 1],
+    // Claude out of reach for a moment: the second try may pass.
+    ['ai_unavailable', 'Could not reach Claude.', 2],
+  ])(
+    'a hunt that fails with %s is tried again only when a second try can pass',
+    async (code, message, runs) => {
+      const db = testDb(plugin.migrations)
+      const fake = fakeContext({ now: day(0), db })
+      const at = day(0).toISOString()
+      await db.insert(hunts).values({
+        id: 'hunt-1',
+        query: 'Example Oats',
+        depth: 'deep',
+        status: 'queued',
+        askedVia: 'silas',
+        createdAt: at,
+        updatedAt: at,
+      })
+      let ran = 0
+      const deps: HuntDeps = {
+        runHunt: () => {
+          ran++
+          return Promise.reject(new ActionError(code, message, 422))
+        },
+        fitsHunt: () => Promise.resolve({ ok: true }),
+      }
+      await runNextHunt(deps, fake.ctx)
+      await runNextHunt(deps, fake.ctx)
+      await runNextHunt(deps, fake.ctx)
+      expect(ran).toBe(runs)
+      expect((await db.select().from(hunts))[0]).toMatchObject({ status: 'failed', error: message })
+      expect(fake.raised.map((r) => r.message.text)).toEqual([
+        expect.stringContaining('The hunt failed'),
+      ])
+    },
+  )
 })
