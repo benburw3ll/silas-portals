@@ -1461,7 +1461,7 @@ function AmountFields({
             placeholder="such as mg"
             maxLength={20}
             value={unit}
-            style={{ ...field, width: 90 }}
+            style={{ ...field, width: 110 }}
             onChange={(e) => {
               onUnit(e.currentTarget.value)
             }}
