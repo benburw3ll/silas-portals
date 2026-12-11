@@ -1,8 +1,9 @@
 name: Publish public watchtower
 
-# The one publisher of the profile's board. The source (this repo) is private: only this
-# repo's own GITHUB_TOKEN can read its milestones and issues, so the profile repo no longer
-# refreshes the board itself. A deploy key scoped only to the profile repo publishes the
+# The one publisher of the profile's board. It moved here while the source (this repo) was
+# private, when only this repo's own GITHUB_TOKEN could read its milestones and issues; the repo
+# has been public since 2026-12-09, and this workflow stays the one publisher, so the profile
+# repo doesn't refresh the board itself. A deploy key scoped only to the profile repo publishes the
 # rendered board there (README.md, outcomes/, assets/). The board stays a rendering (titles,
 # counts and dates), never a copy of the issues.
 on:
@@ -40,7 +41,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: cmd
         run: echo C:\Program Files\Git\bin>>"%GITHUB_PATH%"
-      - name: Refresh the board from private milestones
+      - name: Refresh the board from this repo's milestones
         working-directory: public-profile
         run: node scripts/update-outcomes.mjs
         env:
