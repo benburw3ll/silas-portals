@@ -73,6 +73,7 @@ import {
   pacingLine,
   perDay,
   shortDay,
+  toThousandth,
   unitOf,
   verdictEmoji,
   verdictLabel,
@@ -193,7 +194,7 @@ function weekAverage(data: Row): { value: number; unit: string | null } | null {
 function averageLine(data: Row): string {
   const avg = weekAverage(data)
   if (avg === null) return 'No average yet'
-  return `7-day average ${perDay(avg.value)}${avg.unit === null ? '' : ` ${avg.unit}`}`
+  return `7-day average ${avg.unit === null ? perDay(avg.value) : `${toThousandth(avg.value)} ${avg.unit}`}`
 }
 
 /** The row's line under the name: "≤ 2 a day", "Measuring, day 3 of 7". */
@@ -284,7 +285,7 @@ function DayBars({
               d === null
                 ? undefined
                 : unit !== null
-                  ? `${shortDay(d.day)}: ${perDay(valueOf(d))} ${unit}`
+                  ? `${shortDay(d.day)}: ${toThousandth(valueOf(d))} ${unit}`
                   : `${shortDay(d.day)}: ${perDay(d.total)}${d.limit === null ? '' : ` of ${String(d.limit)}`}`
             }
             style={{
@@ -643,7 +644,7 @@ function inYouNowLine(
   if (s.inYou === null || s.amountUnit === null || halfLifeMinutes === null) return null
   const since = readAt === null ? 0 : Math.max(0, (now.getTime() - Date.parse(readAt)) / 60_000)
   const left = s.inYou * 0.5 ** (since / halfLifeMinutes)
-  return `In you now ~${perDay(left)} ${s.amountUnit} (estimate)`
+  return `In you now ~${toThousandth(left)} ${s.amountUnit} (estimate)`
 }
 
 /** A habit tracked only, in the progress bar's place: today's total and the 7-day average. */
@@ -661,7 +662,9 @@ function TrackStats({ data }: { data: Row }) {
       />
       <Stat
         label="7-day average"
-        value={avg === null ? '--' : perDay(avg.value)}
+        value={
+          avg === null ? '--' : avg.unit === null ? perDay(avg.value) : toThousandth(avg.value)
+        }
         {...(avg?.unit == null ? {} : { unit: avg.unit })}
         sub="a day"
       />

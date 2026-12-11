@@ -12,7 +12,7 @@ import { Button, RangePicker, shortDate, Toggle, useWidgetPage } from '@silas/ui
 import { useEffect, useState, type CSSProperties, type ReactNode, type SVGProps } from 'react'
 import type { z } from 'zod'
 import { dashboard, series, updated, type Series } from '../contract.ts'
-import { perDay, shortDay } from '../shared.ts'
+import { perDay, shortDay, toThousandth } from '../shared.ts'
 
 type SeriesData = z.output<typeof Series>
 type SeriesDay = SeriesData['days'][number]
@@ -53,6 +53,16 @@ const counted = (n: number, one: string, many = `${one}s`) => `${String(n)} ${n 
 /** "10,200", "2.1": a tenth at most, thousands grouped (#1366). */
 export const grouped = (n: number) => (Math.round(n * 10) / 10).toLocaleString('en-US')
 
+/**
+ * A dose in a habit's unit, "10,200", "0.375": to a thousandth as the body, the check-in and the
+ * daily line read it (toThousandth), thousands grouped; a tenth would show 0.04 mg as "0 mg".
+ */
+export const groupedDose = (n: number) =>
+  Number(toThousandth(n)).toLocaleString('en-US', { maximumFractionDigits: 3 })
+
+/** A figure with a unit is a dose; without one, a count. */
+const figure = (n: number, unit: string | null) => (unit === null ? grouped(n) : groupedDose(n))
+
 /** " mg" after a figure, or nothing with no unit. */
 const unitAfter = (unit: string | null) => (unit === null ? '' : ` ${unit}`)
 
@@ -86,7 +96,7 @@ export function trendLine(s: SeriesData, unit: string | null = null): string {
   }
   const falling = `Falling about ${rate(trend.perDay)}${u} a day`
   if (trend.goal === null) return `${falling}.`
-  const goal = `the goal of ${grouped(trend.goal)}${u}`
+  const goal = `the goal of ${figure(trend.goal, dose === null ? null : unit)}${u}`
   if (trend.goalOn === null) return `${falling}; ${goal} is over a year away at this rate.`
   if (trend.goalOn === today) return `${falling}; the trend is at ${goal} already.`
   return `${falling}; at this rate it reaches ${goal} around ${shortDay(trend.goalOn)}.`
@@ -233,8 +243,8 @@ export function summary(s: SeriesData, unit: string | null = null): string {
   const overLimit = s.trend.goal === null ? '' : `, over the limit on ${counted(over, 'day')}`
   if (unit === null) return `${tracked} tracked: ${counted(had, 'use')}, ${urges}${overLimit}.`
   const amount = shown.reduce((n, d) => n + (d.amount ?? 0), 0)
-  const mean = `${grouped(amount / shown.length)} ${unit} a day`
-  return `${tracked} tracked: ${grouped(amount)} ${unit} from ${counted(had, 'use')} (${mean}), ${urges}${overLimit}.`
+  const mean = `${groupedDose(amount / shown.length)} ${unit} a day`
+  return `${tracked} tracked: ${groupedDose(amount)} ${unit} from ${counted(had, 'use')} (${mean}), ${urges}${overLimit}.`
 }
 
 /** A day's bar tone, as the row's 14 bars have it: its total against the limit. */
@@ -370,7 +380,7 @@ export function DayChart({
   const barText = (d: SeriesDay, v: number) => {
     const at = limitOf(d)
     if (unit === null) return `${perDay(v)}${at === null ? '' : ` of ${String(at)}`}`
-    return `${grouped(v)}${at === null ? '' : ` of ${grouped(at)}`} ${unit}`
+    return `${groupedDose(v)}${at === null ? '' : ` of ${groupedDose(at)}`} ${unit}`
   }
   return (
     <>
@@ -466,7 +476,7 @@ export function ByProduct({ data, unit }: { data: SeriesData; unit: string | nul
       >
         {rows.map((r) => {
           const share = Math.round(shareOf(r) * 100)
-          const total = unit === null ? null : `${grouped(r.amount)} ${unit}`
+          const total = unit === null ? null : `${groupedDose(r.amount)} ${unit}`
           const words = [total, counted(r.uses, 'use'), `${String(share)}%`].filter(
             (t) => t !== null,
           )
@@ -588,7 +598,7 @@ export function HourPattern({ name, hours, w = W }: ChartProps & { hours: Series
 type Compared = { key: string } & ({ list: SeriesData[] } | { message: string })
 
 const averageText = (avg: number | null, unit: string | null) =>
-  avg === null ? 'no average yet' : `${grouped(avg)}${unitAfter(unit)} a day`
+  avg === null ? 'no average yet' : `${figure(avg, unit)}${unitAfter(unit)} a day`
 
 /**
  * Every habit's 7-day average over the range, each named with its figure and unit: a habit with a
