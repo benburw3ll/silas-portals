@@ -247,7 +247,7 @@ describe('the boards', () => {
     }
     const t = harness({ http, calls: gh.calls }, w)
     await t.job('github.poll')
-    let release = () => {}
+    let release: () => void = () => undefined
     const reached = new Promise<void>((resolve) => {
       gate = { reached: resolve, open: new Promise<void>((open) => (release = open)) }
     })
