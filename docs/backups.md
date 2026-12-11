@@ -12,6 +12,7 @@ Core backs up the whole data home, encrypted, to a folder the owner picks (ADR-0
 
 - **The backup folder,** which only the owner sets, with `cli backup folder <folder>`. Any folder works: OneDrive, Google Drive, Dropbox, a network share, a USB disk. Core only writes files; the folder's own client carries them away. The folder must exist, be writable and sit outside the data home. Core never creates it, so an unplugged disk can't turn into a new empty folder.
 - **Until one is set,** backups stay in the data home's `backups\` folder, and `cli doctor` warns that there is no copy off this disk.
+- **Checked again at every run:** a folder that now leads into the data home (swapped for a link or junction since it was set) counts as a failed folder, below, and `cli doctor` says where it leads.
 - **When the folder fails** (offline, full, gone), the run says why, makes the snapshot in the data home instead, and `cli doctor` warns until a run reaches the folder again. Such a fallback is an `hourly` snapshot of the database that lists the portal files but seals none: the live files are on the same disk, so a second copy there would add nothing.
 - **The data home itself** never goes in a synced folder: the database and its write-ahead log would upload at different moments. `cli doctor` warns when it can tell (OneDrive's folders, and folders named like Dropbox's, Google Drive's or iCloud Drive's).
 

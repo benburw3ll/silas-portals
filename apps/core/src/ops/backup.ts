@@ -57,6 +57,7 @@ export function backupNow(config: Config): Promise<RunResult> {
         paths: resolvePaths(config.home),
         key: await masterKey(config),
         log: pino({ level: 'silent' }),
+        otherHomes: realHomes(config.localAppData),
       },
       'manual',
     ),
