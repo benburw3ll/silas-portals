@@ -209,6 +209,35 @@ describe("Deals's widget", () => {
     })
   })
 
+  it('drops "Queued." once newer hunts push the asked one off Hunts before it ends', async () => {
+    const recent: Hunt[] = []
+    const core = mockCore(recent)
+    const queued = hunt({ status: 'queued', offers: [], best: null, finishedAt: null })
+    core.handle(find, () => {
+      recent.push(queued)
+      return { hunt: queued, note: '' }
+    })
+    show(core)
+    fireEvent.change(screen.getByRole('textbox', { name: 'Product, or a product link' }), {
+      target: { value: 'Oat drink 6 x 1 L' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Find' }))
+    await screen.findByText('Queued. It shows under Hunts when it is done.')
+    // Five newer hunts fill Hunts while the asked one still waits its turn.
+    recent.splice(
+      0,
+      recent.length,
+      ...[2, 3, 4, 5, 6].map((n) => ({
+        ...queued,
+        id: `h${String(n)}`,
+        query: `Item ${String(n)}`,
+      })),
+    )
+    core.emit(updated, { items: 0, watching: 0, queued: 6, at: AT })
+    await screen.findByText('Item 6')
+    expect(screen.queryByText('Queued. It shows under Hunts when it is done.')).toBeNull()
+  })
+
   it('says "fees unknown" in amber for an unknown fee, never a total (#1165)', async () => {
     const known: Offer = {
       ...offer,
