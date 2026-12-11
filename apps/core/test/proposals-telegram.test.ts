@@ -10,6 +10,7 @@ import {
 } from '@silas/sdk'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
+import type { FakeResponder } from '../src/ai/fake-client.ts'
 import { ConfirmService } from '../src/confirm/service.ts'
 import { confirms as confirmsTable } from '../src/db/schema/core.ts'
 import { FakeTelegramClient } from '../src/telegram/fake-client.ts'
@@ -52,9 +53,14 @@ afterEach(async () => {
   running = []
 })
 
-async function door(): Promise<TestApp> {
+async function door(respond?: FakeResponder): Promise<TestApp> {
   clock = T0
-  const t = await testApp({ plugins: [zorbulon], now, automations: true })
+  const t = await testApp({
+    plugins: [zorbulon],
+    now,
+    automations: true,
+    ...(respond === undefined ? {} : { respond }),
+  })
   await t.telegramStore.update({ mode: 'on', chatId: CHAT })
   await t.telegram.start()
   running.push(t)
@@ -196,6 +202,64 @@ describe('a proposal in Telegram (#148)', () => {
     expect(t.fakeAi.requests.length).toBeGreaterThan(askedLater)
     expect(JSON.stringify(t.fakeAi.requests.at(-1)?.messages)).toContain('Make it longer.')
     expect(JSON.stringify(t.fakeAi.requests.at(-1)?.messages)).not.toContain('Proposal #')
+  })
+
+  it('a voice note after Edit carries the proposal, and ends the window as a typed message does', async () => {
+    const t = await door()
+    await t.voice.update({ transcriber: 'groq' })
+    const p = await t.proposals.propose(rule(), 'silas')
+    await press(t, button(delivered(t)[0], 'Edit'), (await t.proposals.get(p.id))?.message ?? 0)
+    // The fake transcriber answers a note's bytes as its text.
+    t.fakeTelegram.files.set('v1', { data: new TextEncoder().encode('Make it shorter.') })
+    await send(t, {
+      message: {
+        message_id: next,
+        chat: { id: CHAT, type: 'private' },
+        voice: { file_id: 'v1', duration: 4, mime_type: 'audio/ogg' },
+        date: Math.floor(Date.now() / 1000),
+      },
+    })
+    const spoken = JSON.stringify(t.fakeAi.requests.at(-1)?.messages)
+    expect(spoken).toContain(`Proposal #${String(p.id)} (rule): Greet <Zorbulon>`)
+    expect(spoken).toContain('Make it shorter.')
+    // The window is spent: a typed message about something else is an ordinary one.
+    await text(t, 'Zorbulon, hello.')
+    expect(JSON.stringify(t.fakeAi.requests.at(-1)?.messages)).toContain('Zorbulon, hello.')
+    expect(JSON.stringify(t.fakeAi.requests.at(-1)?.messages)).not.toContain('Proposal #')
+
+    // A photo is a next message too: it ends the window, and carries no proposal.
+    await text(t, '/proposals')
+    await press(t, button(delivered(t).at(-1), 'Edit'), 900)
+    t.fakeTelegram.files.set('p1', { data: new Uint8Array([0xff, 0xd8, 0xff, 0xe0]) })
+    await send(t, {
+      message: {
+        message_id: next,
+        chat: { id: CHAT, type: 'private' },
+        photo: [{ file_id: 'p1', width: 800, height: 600 }],
+        date: Math.floor(Date.now() / 1000),
+      },
+    })
+    await text(t, 'Zorbulon, goodbye.')
+    expect(JSON.stringify(t.fakeAi.requests.at(-1)?.messages)).toContain('Zorbulon, goodbye.')
+    expect(JSON.stringify(t.fakeAi.requests.at(-1)?.messages)).not.toContain('Proposal #')
+  })
+
+  it('Try again after a fault asks with the proposal again', async () => {
+    let fail = true
+    const t = await door(() => {
+      if (fail) throw new Error('a synthetic fault')
+      return { text: 'A shorter one is waiting.' }
+    })
+    const p = await t.proposals.propose(rule(), 'silas')
+    await press(t, button(delivered(t)[0], 'Edit'), (await t.proposals.get(p.id))?.message ?? 0)
+    await text(t, 'Make it shorter.')
+    const failed = delivered(t).at(-1)
+    fail = false
+    await press(t, button(failed, '↻ Try again'), 901)
+    expect(delivered(t).at(-1)?.text).toBe('A shorter one is waiting.')
+    const again = JSON.stringify(t.fakeAi.requests.at(-1)?.messages)
+    expect(again).toContain(`Proposal #${String(p.id)} (rule): Greet <Zorbulon>`)
+    expect(again).toContain('Make it shorter.')
   })
 
   it('/proposals lists each pending one with its buttons, or says none wait', async () => {
