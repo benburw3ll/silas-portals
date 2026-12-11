@@ -3,7 +3,7 @@
 // easier, Pause it and Leave it in place of Approve, Edit and Decline, and a press sends its
 // choice. Synthetic proposals only.
 import { CoreClient } from '@silas/sdk/client'
-import { CoreProvider } from '@silas/sdk/react'
+import { CoreProvider, createQueryClient } from '@silas/sdk/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -70,5 +70,48 @@ describe('the Inbox card', () => {
     })
     // The note names the proposal it is about, not the next one under it (#897).
     expect(await screen.findByText(/for 5 days” approved: paused/)).toBeTruthy()
+  })
+
+  it('closes an open Edit when its proposal is decided elsewhere, never opening it on the next', async () => {
+    const rule = (id: number, text: string) => ({
+      ...checkin,
+      id,
+      kind: 'rule',
+      portal: null,
+      title: `Add a rule: ${text}`,
+      change: `Silas follows: ${text}`,
+      payload: { text },
+      buttons: undefined,
+    })
+    const a = rule(1, 'Answer in haiku.')
+    const b = rule(2, 'Say the time.')
+    let pending = [a, b]
+    let history: unknown[] = []
+    const patches: string[] = []
+    const fetch: typeof globalThis.fetch = (input, init) => {
+      const path = new URL(input instanceof Request ? input.url : String(input)).pathname
+      if (init?.method === 'PATCH') patches.push(path)
+      return Promise.resolve(json({ pending, history }))
+    }
+    const queryClient = createQueryClient()
+    render(
+      <CoreProvider
+        client={new CoreClient({ baseUrl: 'http://core.test', token: 't', fetch })}
+        queryClient={queryClient}
+      >
+        <InboxCard name="Silas" now={Date.parse('2030-01-02T00:00:00.000Z')} />
+      </CoreProvider>,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    fireEvent.change(screen.getByLabelText('Rule text'), { target: { value: 'Answer in verse.' } })
+    // Meanwhile it is approved over Telegram, and the list is read again.
+    pending = [b]
+    history = [{ ...a, state: 'approved', decidedAt: '2030-01-01T12:00:00.000Z' }]
+    await queryClient.invalidateQueries()
+    await screen.findByRole('heading', { name: b.title })
+    expect(screen.queryByLabelText('Rule text')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toBe('Not saved: it was already decided')
+    expect(patches).toEqual([])
   })
 })
