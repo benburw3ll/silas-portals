@@ -11,12 +11,9 @@ export function useBoard() {
   return useQuery(board, {}, { refreshOn: [updated], refetchIntervalMs: 5 * 60_000 })
 }
 
-/** One day of the plan other than today (`null` reads nothing: today comes from the board). */
-export function useDay(day: string | null) {
-  return useQuery(days, day === null ? { days: 1 } : { from: day, days: 1 }, {
-    refreshOn: [updated],
-    enabled: day !== null,
-  })
+/** One day of the plan other than today (today comes from the board). */
+export function useDay(day: string) {
+  return useQuery(days, { from: day, days: 1 }, { refreshOn: [updated] })
 }
 
 /** An action that changes the list: the board and any day being shown are read again once it lands. */
