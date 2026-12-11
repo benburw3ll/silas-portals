@@ -477,8 +477,11 @@ export interface AlbumClaim {
 export interface AlbumFirst {
   /** Its portal's claim, or null when none took it (Silas, a finding, too big, failed, late). */
   outcome(claim: AlbumClaim | null): void
-  /** A claimed photo's reply: true when the album keeps it for its one reply, unsent here. */
-  hold(reply: Reply): boolean
+  /**
+   * A claimed photo's reply: true when the album keeps it for its one reply, unsent here. `now`:
+   * it goes at once, as the album's one reply, since Silas's answer to its caption follows it.
+   */
+  hold(reply: Reply, now: boolean): boolean
 }
 
 /** The line an album's one reply ends with when some of its photos couldn't be read (#678). */
@@ -931,7 +934,8 @@ export class TelegramDispatch {
     const caption = sent.caption.trim()
     const asks =
       got.claim !== null && got.image !== null && ask === true && caption !== '' ? caption : null
-    const held = got.claim !== null && album?.hold(shown) === true
+    // Never held when it asks: the turn below may outlast core, and the reply must lead it.
+    const held = got.claim !== null && album?.hold(shown, asks !== null) === true
     const landed = held ? false : await this.#send(chat, shown)
     await this.#sendLater(chat, after)
     this.#log.info(

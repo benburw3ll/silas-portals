@@ -11,6 +11,7 @@ import {
 } from '@silas/sdk'
 import { randomBytes } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { FakeResponder } from '../src/ai/fake-client.ts'
 import { PRICES } from '../src/ai/pricing.ts'
 import { IMAGE_RESERVE_TOKENS } from '../src/ai/service.ts'
 import { ConfirmService } from '../src/confirm/service.ts'
@@ -436,10 +437,7 @@ describe('a photo and the journal (#86, #202)', () => {
   })
 
   /** One data home, and a core's Telegram door on it, as many times as the test boots one. */
-  async function home(
-    respond: () => Promise<{ text: string }> | { text: string },
-    plugins = [snaps],
-  ) {
+  async function home(respond: FakeResponder, plugins = [snaps]) {
     const t = await testApp({ plugins, respond })
     const store = new TelegramStore(t.db)
     await store.update({ mode: 'on', chatId: CHAT })
@@ -641,6 +639,33 @@ describe('a photo and the journal (#86, #202)', () => {
         'Kept <b>porch</b>',
         "1 photo of that album couldn't be read.",
       ])
+    })
+
+    it("whose first's caption asks sends its portal's reply before Silas's turn, which a stop may cut", async () => {
+      // The caption's turn (#1120) runs until core stops it.
+      const h = await home(
+        (_p, stop) =>
+          new Promise<never>((_resolve, reject) => {
+            stop.addEventListener('abort', () => reject(stop.reason as Error), { once: true })
+          }),
+        [candids],
+      )
+      const client = await h.boot()
+      for (const id of ['q1', 'q2']) client.files.set(id, { data: jpeg() })
+      client.push(albumPhoto('zorb-7', 'q1', 'candid, what is this?'))
+      client.push(albumPhoto('zorb-7', 'q2'))
+      await vi.waitFor(() => {
+        expect(h.t.fakeAi.requests).toHaveLength(1)
+      })
+      // The portal kept the photo, and said so before Silas's turn began.
+      expect(took).toHaveLength(1)
+      expect(client.delivered.map((m) => m.text)).toEqual(['Saved as a candid photo.'])
+      for (const s of running) await s.stop()
+      running = []
+      const texts = client.delivered.map((m) => m.text)
+      expect(texts).toHaveLength(2)
+      expect(texts[0]).toBe('Saved as a candid photo.')
+      expect(texts[1]).toContain('I was stopped')
     })
 
     it('whose first goes to Silas gets one turn and one ALBUM_LINE, as before', async () => {

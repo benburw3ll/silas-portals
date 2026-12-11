@@ -634,9 +634,10 @@ export class TelegramService {
                 outcome: (claim) => {
                   first.claim = first.told ? null : claim
                 },
-                // Never held once core stops: the photos behind it won't start to send it.
-                hold: (reply) => {
-                  if (first.queued === 0 || first.told || this.#closing) {
+                // Never held once core stops (the photos behind it won't start to send it), nor
+                // when Silas answers its caption after it (#1120).
+                hold: (reply, now) => {
+                  if (now || first.queued === 0 || first.told || this.#closing) {
                     // Sent now: it is the album's one reply.
                     first.answered = true
                     return false
