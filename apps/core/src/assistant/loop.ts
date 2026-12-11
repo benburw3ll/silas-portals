@@ -958,7 +958,7 @@ export async function runTurn(
     let results
     try {
       results = await abortable(
-        Promise.all(calls.map((c) => (c === cut ? cutOff(c) : runTool(c)))),
+        Promise.all(calls.map((c) => (c === cut ? Promise.resolve(cutOff(c)) : runTool(c)))),
         signal,
       )
     } catch (err) {
