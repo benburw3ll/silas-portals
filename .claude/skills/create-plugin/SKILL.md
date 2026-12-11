@@ -20,7 +20,7 @@ Ask, in one short round, about anything you can't work out:
 - **Id**: lowercase words joined by "-", such as `sleep` or `hue-lights`. It names the folder, every action, event and job (`<id>.<name>`), its tables (`<id>_…`), its token scope (`plugin:<id>`) and its widget URL (`widget.html#/<id>`). Changing it later means aliases, so get it right now.
 - **Name** as shown, and **family**:
   - `glass` is translucent and soft (like hue or meal);
-  - `panel` is a dashboard with mono numbers (like weight or WHOOP).
+  - `panel` is a dashboard with mono numbers (like Deals or GitHub).
 - **What it shows and does**:
   - read actions and actions that change something;
   - which the assistant may call as tools;

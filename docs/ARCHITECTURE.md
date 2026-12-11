@@ -227,7 +227,7 @@ The look is tokens (`src/tokens.ts`, `styles/tokens.css`), so every body matches
   - Inner cards radius 16.
   - Segoe UI Variable. iOS-style accents: green `#34C759`, orange `#FF9F0A`, red `#FF453A`, gold `#FFD27A`, blue `#8FB8FF`.
   - Pill toggles, white-fill sliders, 350 ms fade-in.
-- **Panel** (data-dense dashboards, in the Grafana style; no body uses it since Weight and WHOOP moved to glass, #375 and #379):
+- **Panel** (data-dense dashboards, in the Grafana style; Deals, GitHub and People use it, and Weight and WHOOP moved to glass, #375 and #379):
   - Background `#111217`, panels `#181B1F` with `#2A2D35` borders, radius 3–6.
   - Text `#CCCCDC`, numbers in Cascadia Mono.
   - Series green `#73BF69`, yellow `#FADE2A`, blue `#5794F2`, orange `#FF9830`.
