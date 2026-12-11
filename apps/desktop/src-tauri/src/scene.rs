@@ -1465,23 +1465,29 @@ fn retire_move(app: &AppHandle) {
 /// The move `seq` is over: the scene window's region is the exact shapes, the windows it was to
 /// show show, the prompt is placed once for the console as it is now (bar::after_move, #1295),
 /// and a kept body that fitted itself meanwhile has the scene placed again. Nothing when that
-/// move was retired or another took its place.
+/// move was retired or another took its place. The region is set under the step lock
+/// (ended_under_step), so a placement or a retire waiting on it never comes before it; the rest
+/// after, since apply takes the lock again.
 fn end_move(app: &AppHandle, seq: u64) {
-    let (region, show, again) = {
-        let _step = step_lock();
-        let mut s = state(app);
-        let Some(mv) = s.moving.take_if(|mv| mv.seq == seq) else {
-            return;
-        };
-        s.region = mv.region.clone();
-        (mv.region, mv.show, std::mem::take(&mut s.flow_after_move))
+    let ended = ended_under_step(
+        || {
+            let mut s = state(app);
+            let mv = s.moving.take_if(|mv| mv.seq == seq)?;
+            s.region = mv.region.clone();
+            Some((mv.region, (mv.show, std::mem::take(&mut s.flow_after_move))))
+        },
+        |shapes| {
+            if let Some(w) = app.get_webview_window(SCENE) {
+                let h = hwnd(&w);
+                if on_main(app, move || region::set(h, &shapes)) != Some(true) {
+                    warn!("scene: could not set its window region");
+                }
+            }
+        },
+    );
+    let Some((show, again)) = ended else {
+        return;
     };
-    if let Some(w) = app.get_webview_window(SCENE) {
-        let h = hwnd(&w);
-        if on_main(app, move || region::set(h, &region)) != Some(true) {
-            warn!("scene: could not set its window region");
-        }
-    }
     tell_waiting(app);
     for label in show {
         show_now(app, &label);
@@ -1490,6 +1496,21 @@ fn end_move(app: &AppHandle, seq: u64) {
     if again {
         apply(app);
     }
+}
+
+/// A move's end, one step under the step lock: `take` ends it (its exact shapes and the rest;
+/// None when it was retired or another took its place) and `set` gives the scene window those
+/// shapes, before the lock is let go. A region set after it let a placement that took the lock
+/// in between set a newer region first and the older one land on it, or land on the fallback
+/// page after retire_move. Answers the rest.
+fn ended_under_step<T>(
+    take: impl FnOnce() -> Option<(Vec<Shape>, T)>,
+    set: impl FnOnce(Vec<Shape>),
+) -> Option<T> {
+    let _step = step_lock();
+    let (shapes, rest) = take()?;
+    set(shapes);
+    Some(rest)
 }
 
 /// Shows the window `label` now, unless the scene is hidden or off, or it is a kept body the last
@@ -4883,6 +4904,30 @@ mod tests {
         assert!(s.moving.is_none());
         assert!(!s.flow_after_move);
         assert!(s.moving.take_if(|mv| mv.seq == 7).is_none());
+    }
+
+    #[test]
+    fn a_moves_end_sets_its_region_before_it_lets_go_of_the_step_lock() {
+        // The only test that takes the step lock: the others never place a window.
+        let region = vec![Shape::Rect(Rect {
+            x: 0,
+            y: 0,
+            width: 10,
+            height: 10,
+        })];
+        let mut set = None;
+        let rest = ended_under_step(
+            || Some((region.clone(), 7)),
+            |shapes| set = Some((shapes, STEP.try_lock().is_err())),
+        );
+        // The region is set with the lock still held, so a placement waiting on it comes after.
+        assert_eq!(rest, Some(7));
+        assert_eq!(set, Some((region, true)));
+        // A move retired or replaced meanwhile: nothing is set, and the lock is free again.
+        let mut called = false;
+        let none = ended_under_step(|| None::<(Vec<Shape>, ())>, |_| called = true);
+        assert!(none.is_none() && !called);
+        assert!(STEP.try_lock().is_ok());
     }
 
     #[test]
