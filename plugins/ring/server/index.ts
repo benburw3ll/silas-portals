@@ -418,6 +418,18 @@ export function ringPlugin(opts: RingOptions = {}) {
   }
 
   /**
+   * Marks a try, touching only `triedAt`: a snapshot kept since the row was read keeps its blob,
+   * not the one it replaced (and deleted).
+   */
+  async function markTried(ctx: PluginContext, cameraId: string): Promise<void> {
+    const triedAt = ctx.now().toISOString()
+    await ctx.db
+      .insert(t.snapshots)
+      .values({ cameraId, blobId: null, takenAt: null, triedAt })
+      .onConflictDoUpdate({ target: t.snapshots.cameraId, set: { triedAt } })
+  }
+
+  /**
    * One camera's photos are kept one at a time: each reads the row it replaces, so a forced and a
    * due snapshot landing together would leave the first one's blob with no row, for good.
    */
@@ -491,10 +503,7 @@ export function ringPlugin(opts: RingOptions = {}) {
     const running = snapping.get(key)
     if (running !== undefined) return await running
     const task = (async () => {
-      await upsertSnap(ctx, {
-        ...(row ?? { cameraId: cam.id, blobId: null, takenAt: null }),
-        triedAt: ctx.now().toISOString(),
-      })
+      await markTried(ctx, cam.id)
       try {
         const photo = await source.snapshot(ctx, cam)
         if (photo === null) return row

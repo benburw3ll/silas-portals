@@ -1,6 +1,6 @@
 // Ring's server, with synthetic data only: a fake Ring cloud in place of ring-client-api.
 // Nothing here reaches Ring.
-import type { ActionImpl, JobDef } from '@silas/sdk'
+import type { ActionImpl, JobDef, PluginDb } from '@silas/sdk'
 import { fakeContext, type FakeContextOptions } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it, vi } from 'vitest'
@@ -178,6 +178,55 @@ function fakeSignIn(code: string, token: string) {
     return Promise.resolve(client)
   }
   return { factory, out }
+}
+
+/**
+ * The plugin's database, with its next read of a snapshot row answered only on `release()`. The
+ * read itself runs at once, so another snapshot can land between it and the write after it.
+ */
+function holdNextSnapRead(db: PluginDb) {
+  type Settle = (value: unknown) => unknown
+  interface Query {
+    then: (ok?: Settle, ko?: Settle) => Promise<unknown>
+  }
+  let open = (): void => undefined
+  const gate = new Promise<void>((resolve) => {
+    open = resolve
+  })
+  let reach = (): void => undefined
+  const reached = new Promise<void>((resolve) => {
+    reach = resolve
+  })
+  let armed = true
+  const select = db.select.bind(db) as unknown as (...args: unknown[]) => {
+    from: (table: unknown) => Query
+  }
+  const held = Object.assign(Object.create(db) as PluginDb, {
+    select: (...args: unknown[]) => {
+      const builder = select(...args)
+      const from = builder.from.bind(builder)
+      builder.from = (table: unknown) => {
+        const query = from(table)
+        if (!armed || table !== t.snapshots) return query
+        armed = false
+        const then = query.then.bind(query)
+        query.then = (ok?: Settle, ko?: Settle) => {
+          const read = then()
+          reach()
+          return gate.then(() => read).then(ok, ko)
+        }
+        return query
+      }
+      return builder
+    },
+  })
+  return {
+    db: held,
+    reached,
+    release: () => {
+      open()
+    },
+  }
 }
 
 // ---- setup ----
@@ -624,6 +673,20 @@ describe('the Ring plugin', () => {
     expect(taken).toBe(2)
     const [row] = await db.select().from(t.snapshots)
     expect([...blobs.keys()]).toEqual([row?.blobId])
+
+    // A forced snapshot reads the row; the due one is kept before the forced one marks its try.
+    const held = holdNextSnapRead(db)
+    const later = fakeContext({ now: new Date(T0.getTime() + 120_000), db: held.db, blobs })
+    const act = (name: string, input: unknown) =>
+      plugin.actions.find((a) => a.contract.name === name)?.run(input, later.ctx)
+    const forced = act('ring.takeSnapshot', { cameraId: CAMERA_ID })
+    await held.reached
+    await act('ring.dashboard', {})
+    held.release()
+    await forced
+    expect(taken).toBe(4)
+    const [last] = await db.select().from(t.snapshots)
+    expect([...blobs.keys()]).toEqual([last?.blobId])
   })
 
   it('asks a home that never had Ring to connect, with no alert; a sign-in lost later alerts', async () => {
