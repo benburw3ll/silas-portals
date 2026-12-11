@@ -681,17 +681,22 @@ function RepoBoard(props: {
     cardMovable ? stepCard(repo, board.cards, groups, card.number, dir) : null
   const cardSide = (dir: -1 | 1) =>
     cardMovable ? sideCard(repo, board.cards, groups, card.number, dir) : null
+  // An issue under a card in Done stays: the server refuses its moves (`done_lane`), so the panel
+  // offers none, and its rows don't drag. Delete issue is still there.
+  const doneCard = card !== undefined && groupOf(groups, card.number)?.lane?.done === true
   const issueMoves: IssueMoves | null =
     issueNo === null
       ? null
-      : {
-          // The findings card's bugs have no order of their own: they only move to a milestone.
-          up: findings ? null : stepIssue(repo, open, issueNo, -1),
-          down: findings ? null : stepIssue(repo, open, issueNo, 1),
-          to: (issues?.milestones ?? [])
-            .filter((m) => m.number !== milestone)
-            .map((m) => ({ number: m.number, label: milestoneLabel(m) })),
-        }
+      : doneCard
+        ? { up: null, down: null, to: [] }
+        : {
+            // The findings card's bugs have no order of their own: they only move to a milestone.
+            up: findings ? null : stepIssue(repo, open, issueNo, -1),
+            down: findings ? null : stepIssue(repo, open, issueNo, 1),
+            to: (issues?.milestones ?? [])
+              .filter((m) => m.number !== milestone)
+              .map((m) => ({ number: m.number, label: milestoneLabel(m) })),
+          }
 
   // Drag (#1248, #1305): a milestone above or below any card that can take it, in its own column
   // or another (the lane and the place in one move), or onto a column's heading or the room under
@@ -708,14 +713,14 @@ function RepoBoard(props: {
   }
   const issueOnto = (target: BoardCard): IssuePlan | null => {
     const to = target.milestone
-    if (dragging?.kind !== 'issue' || to === null || to === milestone) return null
+    if (dragging?.kind !== 'issue' || doneCard || to === null || to === milestone) return null
     if (!(issues?.milestones ?? []).some((m) => m.number === to)) return null
     return issueToMilestone(repo, open, dragging.number, to, milestone)
   }
   const laneDrop = (g: Group): CardPlan | null =>
     dragging?.kind === 'card' ? cardToLane(repo, board.cards, groups, dragging.number, g.key) : null
   const issueDrop = (target: BoardIssue, edge: Edge): IssuePlan | null => {
-    if (dragging?.kind !== 'issue' || findings) return null
+    if (dragging?.kind !== 'issue' || findings || doneCard) return null
     const at = open.findIndex((i) => i.number === target.number)
     const after = edge === 'below' ? target.number : (open[at - 1]?.number ?? null)
     return placeIssue(repo, open, dragging.number, after)
@@ -1951,6 +1956,7 @@ function Panel(props: {
                   active={props.active}
                   dim={i.number === props.moving}
                   dnd={props.dnd}
+                  draggable={group?.lane?.done !== true}
                   onPick={() => {
                     props.onPick(i.number)
                   }}
@@ -2255,6 +2261,8 @@ function IssueRow(props: {
   active: boolean
   dim: boolean
   dnd: Dnd
+  /** Whether it drags: not under a card in Done, where an issue stays. */
+  draggable: boolean
   onPick: () => void
   summary: RowSummary | null
   tools: ReactNode
@@ -2268,7 +2276,7 @@ function IssueRow(props: {
     <li
       data-issue={issue.number}
       data-moving={props.dim ? '' : undefined}
-      {...dragProps(dnd, 'issue', issue.number, true)}
+      {...dragProps(dnd, 'issue', issue.number, props.draggable)}
       onDragOver={(e) => {
         dnd.overIssue(e, issue)
       }}
