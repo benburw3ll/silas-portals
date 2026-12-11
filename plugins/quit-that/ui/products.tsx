@@ -251,7 +251,10 @@ const sizeInput = (s: { size: number; name: string | null }, dose: number | null
   ...(dose === null ? {} : { dose }),
 })
 
-/** What Save sends for a changed product: only what changed; or what is wrong. */
+/**
+ * What Save sends for a changed product: only what the owner changed since the form opened on `p`;
+ * or what is wrong.
+ */
 function changes(p: Item, draft: Draft): Built<UpdateInput> {
   const read = readFigures(draft, p.sizeUnit)
   if ('problem' in read) return read
@@ -334,6 +337,9 @@ function ProductForm({ item, habitId, unit, onClose }: FormProps) {
   const change = useAction(updateProduct, { invalidates })
   const archive = useAction(archiveProduct, { invalidates })
   const [draft, setDraft] = useState<Draft>(() => (item === null ? EMPTY : draftOf(item)))
+  // The product as the form opened on it. Save sends only what the owner changed here, so what
+  // changed elsewhere meanwhile (Silas) stays.
+  const [opened] = useState(item)
   const [problem, setProblem] = useState<string | null>(null)
   const busy = add.isPending || change.isPending || archive.isPending
   const okPotency = potencyOk(draft.potency)
@@ -354,7 +360,7 @@ function ProductForm({ item, habitId, unit, onClose }: FormProps) {
       add.mutate(built.input, { onSuccess: onClose, onError: failed })
       return
     }
-    const built = changes(item, draft)
+    const built = changes(opened ?? item, draft)
     if ('problem' in built) {
       setProblem(built.problem)
       return

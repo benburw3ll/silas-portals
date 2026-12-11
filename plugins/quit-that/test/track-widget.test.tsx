@@ -237,8 +237,6 @@ describe('a habit tracked only', () => {
           action: 'quit-that.updateHabit',
           input: {
             habit: 'aaaa0001',
-            name: 'Habit A',
-            aliases: [],
             plan: { mode: 'track' },
             halfLifeMinutes: 300,
           },
@@ -270,8 +268,6 @@ describe('a habit tracked only', () => {
           action: 'quit-that.updateHabit',
           input: {
             habit: 'aaaa0001',
-            name: 'Habit A',
-            aliases: [],
             plan: { mode: 'step-down', ...PLAN },
             halfLifeMinutes: null,
           },

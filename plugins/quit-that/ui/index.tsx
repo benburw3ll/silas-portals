@@ -1556,10 +1556,12 @@ function Settings({
     e.preventDefault()
     setError(null)
     try {
+      const newAliases = splitAliases(aliases)
       await save.mutateAsync({
         habit: habit.id,
-        name,
-        aliases: splitAliases(aliases),
+        // The name and the aliases too: an alias Silas added meanwhile stays.
+        ...(edited(name, opened.name, habit.name) ? { name } : {}),
+        ...(edited(newAliases, opened.aliases, habit.aliases) ? { aliases: newAliases } : {}),
         ...(planChanged ? { plan: planInput(plan) } : {}),
         // The waking window paces the day; changing it keeps the plan's start.
         ...(edited(wakeStart, opened.wakeStart, habit.wakeStart) ? { wakeStart } : {}),
