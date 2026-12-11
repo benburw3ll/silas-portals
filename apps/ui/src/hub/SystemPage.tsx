@@ -30,16 +30,6 @@ export function nextRun(iso: string | null, now = new Date()): string {
 }
 
 /**
- * What a job's last run left to say (#866), in red under its name: it failed, or it ran out of
- * time. Nothing for a run that went well, one that was stopped, or a job that never ran.
- */
-export function lastRunLine(status: string | null): string | null {
-  if (status === 'error') return 'failed last run'
-  if (status === 'timeout') return 'timed out last run'
-  return null
-}
-
-/**
  * When a job last ran, in words (#1441): "last ran 10:42", or "failed 10:42" and "timed out
  * 10:42" for a run that went wrong (#866); null for a job that never ran.
  */
