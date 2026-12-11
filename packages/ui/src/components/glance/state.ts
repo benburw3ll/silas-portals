@@ -35,11 +35,14 @@ export const GLANCE_STATE_TONE: Record<GlanceState, Tone> = {
 export const URGENT_HEADLINE = 'Someone at the front door'
 export const URGENT_LINK = 'Open live view'
 
-/** The empty headline of each shape, from the designer's matrix. */
+/**
+ * The empty headline of each shape, from the designer's matrix. Every portal's `due` view shares
+ * one, so it names no portal's thing (a meal, a birthday): the view's own `empty` says that.
+ */
 const EMPTY_HEADLINE: Record<GlanceShape, string> = {
   line: COMPACT_STATE_TEXT.empty,
   still: 'No recent events',
-  due: 'No meal planned',
+  due: 'Nothing coming up',
   graph: 'No measurements yet',
   card: 'Nothing to show yet',
   rings: 'No scores yet',

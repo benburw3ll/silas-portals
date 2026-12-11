@@ -51,7 +51,7 @@ const WORDS: Record<'needsSetup' | 'failing' | 'empty', (shape: string) => strin
   failing: () => ['Not responding', `${PORTAL} unavailable`, `Open ${PORTAL} for details`],
   empty: (shape) => [
     'No data yet',
-    { line: 'No data yet', still: 'No recent events', due: 'No meal planned' }[shape] ??
+    { line: 'No data yet', still: 'No recent events', due: 'Nothing coming up' }[shape] ??
       'No measurements yet',
   ],
 }
