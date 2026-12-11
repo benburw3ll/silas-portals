@@ -40,7 +40,7 @@ import { checkStatus } from '../plugins/status.ts'
 import { PortalSwitches } from '../plugins/switches.ts'
 import { readPortalFolders } from '../plugins/folders.ts'
 import { ProfileStore } from '../profile/store.ts'
-import { fileProvider, keyringProvider } from '../secrets/key-provider.ts'
+import { keyProviderFor } from '../secrets/key-provider.ts'
 import { Scrubber } from '../secrets/scrubber.ts'
 import { SecretStore } from '../secrets/store.ts'
 import { TELEGRAM_KEY_SECRETS, type TelegramClient } from '../telegram/client.ts'
@@ -733,9 +733,7 @@ async function checkKeyAndData(
   probe: CoreProbe,
   telegramClient: TelegramClient | undefined,
 ): Promise<SecretStore | null> {
-  const paths = resolvePaths(config.home)
-  const provider =
-    config.keyProvider === 'file' ? fileProvider(paths.devMasterKey) : keyringProvider(config.home)
+  const provider = keyProviderFor(config)
   const where = provider.kind === 'file' ? 'the dev key file' : 'Credential Manager'
   let key: Buffer | null
   try {

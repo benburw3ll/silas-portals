@@ -19,7 +19,7 @@ import { MasterStore } from '../masters/masters.ts'
 import { adoptLegacyKey, legacyLines } from '../ops/legacy-home.ts'
 import type { PluginRegistry } from '../plugins/registry.ts'
 import { ProfileStore } from '../profile/store.ts'
-import { fileProvider, keyringProvider } from '../secrets/key-provider.ts'
+import { keyProviderFor } from '../secrets/key-provider.ts'
 import { SecretStore } from '../secrets/store.ts'
 import { dayKey } from '../time.ts'
 
@@ -52,8 +52,7 @@ export interface Stores {
  */
 export async function wireStorage(base: CoreBase, registry: PluginRegistry): Promise<Stores> {
   const { config, opts, paths, db, log, scrubber } = base
-  const keys =
-    config.keyProvider === 'file' ? fileProvider(paths.devMasterKey) : keyringProvider(config.home)
+  const keys = keyProviderFor(config)
   const { applied } = await migrate(db.sqlite, [CORE_MIGRATIONS, ...registry.migrationSources()], {
     beforeApply: async () => {
       // An encrypted snapshot in the data home (ADR-0021). A home whose key isn't in place
