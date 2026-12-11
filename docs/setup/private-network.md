@@ -59,5 +59,5 @@ To leave portals out, name the ones the device may reach: `cli devices pair "Kit
 - **Settings → Devices** or `cli devices list` shows each device: when it was paired, when it was last used, and whether it still works.
 - A device's token ends 90 days after pairing, and after 30 days without use. Pair it again then.
 - **Revoke** (or `cli devices revoke <id>`) ends a device at once, its window tokens with it, and closes its open connections. From the command line, a running core catches up within seconds.
-- A device can also end its own token, its window tokens with it; the hub then no longer lists it.
+- The Mac app can also end its own token (**Unpair this device** in its menu), its window tokens with it; the hub then no longer lists it. A browser has no such button: revoke it on the hub.
 - A lost device: revoke it, then remove it from the tailnet in the Tailscale admin console.
