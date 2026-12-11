@@ -23,7 +23,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { AI_EFFORTS, type AiEffort, type AiModel } from '../../packages/sdk/src/index.ts'
-import { makeEvalHome, readDevKey } from './home.ts'
+import { dropDevKey, makeEvalHome, readDevKey } from './home.ts'
 import { nextPassCap, runPass, toolCheck, type ScenarioResult } from './pass.ts'
 import { renderReport, type RunInfo } from './report.ts'
 import { pick, SCENARIOS } from './scenarios.ts'
@@ -168,7 +168,8 @@ passes: for (let r = 1; r <= repeat; r++) {
         }
         save()
       },
-    })
+      // The home stays for reading; the dev key copied into it doesn't, whatever ended the pass.
+    }).finally(() => dropDevKey(home.config.home))
     // The ledger's total is the truth: it also holds any background job's call.
     spent += pass.spent
     save()

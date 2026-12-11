@@ -34,7 +34,7 @@
    pnpm evals --budget 95
    ```
 
-   It prints a line per scenario (pass or FAIL, the judge's score, the run's spend, the time) and writes `.evals/<time>/results.json` and `report.md` as it goes. `.evals/` is gitignored. One pass of all 43 scenarios on Opus at `xhigh` cost $2.91 and took about 25 minutes in the first run (2026-11-22), the judge included: a $95 month buys many passes, so spend the rest on `--repeat` and new scenarios.
+   It prints a line per scenario (pass or FAIL, the judge's score, the run's spend, the time) and writes `.evals/<time>/results.json` and `report.md` as it goes. Each pass's home stays beside them (`home-<model>-<n>`, its log and data) for reading, without the dev key: the harness takes the key out when the pass ends. `.evals/` is gitignored. One pass of all 43 scenarios on Opus at `xhigh` cost $2.91 and took about 25 minutes in the first run (2026-11-22), the judge included: a $95 month buys many passes, so spend the rest on `--repeat` and new scenarios.
 
 4. **Run the failures again** to tell a fluke from a real bug:
 

@@ -7,12 +7,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { CapsStore } from '../../apps/core/src/ai/caps.ts'
+import { AI_KEY_SECRETS } from '../../apps/core/src/ai/client.ts'
 import { openDatabase } from '../../apps/core/src/db/client.ts'
 import { createLogger } from '../../apps/core/src/log.ts'
 import { MasterStore } from '../../apps/core/src/masters/masters.ts'
 import { resolvePaths } from '../../apps/core/src/paths.ts'
 import { PLUGINS } from '../../apps/core/src/plugins/plugins.gen.ts'
 import { PortalSwitches } from '../../apps/core/src/plugins/switches.ts'
+import { fileProvider } from '../../apps/core/src/secrets/key-provider.ts'
+import { Scrubber } from '../../apps/core/src/secrets/scrubber.ts'
+import { SecretStore } from '../../apps/core/src/secrets/store.ts'
 import { correlate } from '../../apps/core/src/stats/correlate.ts'
 import { Timeline } from '../../apps/core/src/timeline/timeline.ts'
 import {
@@ -24,7 +28,7 @@ import {
   TODO_SHOPPING,
   TODO_TASKS,
 } from '../../apps/core/test/fixtures/brain-home.ts'
-import { evalCaps, evalPortals, makeEvalHome } from './home.ts'
+import { dropDevKey, evalCaps, evalPortals, makeEvalHome } from './home.ts'
 import { FEW_DAYS, seededStretches, SLEEP_DAYS } from './timeline-seed.ts'
 
 const dirs: string[] = []
@@ -116,6 +120,29 @@ describe('the eval home', () => {
     } finally {
       db.close()
     }
+  })
+
+  it('keeps no dev key in a finished pass home', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'silas-evals-'))
+    dirs.push(dir)
+    const { config } = await makeEvalHome(join(dir, 'home'), {
+      capUsd: 1,
+      devKey: 'synthetic-zorbulon-key',
+    })
+    const paths = resolvePaths(config.home)
+    const devKey = async () => {
+      const key = await fileProvider(paths.devMasterKey).loadKey()
+      if (key === null) throw new Error('the eval home has no file key')
+      const db = openDatabase(paths.db)
+      try {
+        return await (await SecretStore.open(db, key, new Scrubber())).get(AI_KEY_SECRETS.dev)
+      } finally {
+        db.close()
+      }
+    }
+    expect(await devKey()).toBe('synthetic-zorbulon-key')
+    await dropDevKey(config.home)
+    expect(await devKey()).toBeNull()
   })
 
   it('caps a pass at what the run has left, the daily caps within their limit', () => {

@@ -90,6 +90,25 @@ export async function readDevKey(keyHome: string): Promise<string> {
   }
 }
 
+/**
+ * Takes the dev key out of a finished pass's home. The home stays for reading (its log, its
+ * data), but a copy of the key beside the file key that opens it would outlive the run in every
+ * pass's folder. Core has stopped by then; a home with no key or no secrets is left as it is.
+ */
+export async function dropDevKey(home: string): Promise<void> {
+  assertDevHome(home, process.env.LOCALAPPDATA ?? null)
+  const paths = resolvePaths(home)
+  if (!existsSync(paths.db) || !existsSync(paths.devMasterKey)) return
+  const key = await fileProvider(paths.devMasterKey).loadKey()
+  if (key === null) return
+  const db = openDatabase(paths.db)
+  try {
+    await (await SecretStore.open(db, key, new Scrubber())).delete(AI_KEY_SECRETS.dev)
+  } finally {
+    db.close()
+  }
+}
+
 export interface EvalHome {
   config: Config
   /** The home's today, which the fixture's today became. */
