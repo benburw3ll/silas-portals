@@ -60,6 +60,16 @@ export function hubRoute(hash: string, pages: readonly string[]): HubRoute {
 export const hubPageHash = (page: string): string =>
   `#/${page.split('/').map(encodeURIComponent).join('/')}`
 
-/** A portal's page (#616), from a page at `hash`: the hub screen's `?scene=1` comes along. */
+/** `?scene=1` when `hash` has it, so the hub screen's links keep the hub on the hub screen. */
+export const sceneQuery = (hash: string): string =>
+  /[?&]scene=1(&|$)/.test(hash) ? '?scene=1' : ''
+
+/**
+ * A link to a hub page (`settings`, `portals/<id>`) from a page at `hash`: the hub screen's
+ * `?scene=1` comes along, so a reload of the scene's hub still opens it in scene mode.
+ */
+export const pageHref = (page: string, hash: string): string => `#/${page}${sceneQuery(hash)}`
+
+/** A portal's page (#616), from a page at `hash`. */
 export const portalHref = (id: string, hash: string): string =>
-  `#/portals/${encodeURIComponent(id)}${/[?&]scene=1(&|$)/.test(hash) ? '?scene=1' : ''}`
+  pageHref(`portals/${encodeURIComponent(id)}`, hash)

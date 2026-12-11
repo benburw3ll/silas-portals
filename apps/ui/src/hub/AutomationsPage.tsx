@@ -34,6 +34,7 @@ import {
 import own from './AutomationsPage.module.css'
 import styles from './Hub.module.css'
 import { InboxCard } from './Inbox.tsx'
+import { pageHref } from './route.ts'
 import { isOwnAlert } from './YourAlerts.tsx'
 
 /** The column headings: the widgets' clusters (section 2), then the owner's own. */
@@ -105,7 +106,8 @@ export function AutomationsPage() {
       {list.error !== null && <p className={styles.error}>{list.error.message}</p>}
       {needsLocation && (
         <p className={own.warn} role="status">
-          A sun automation needs a location. Set it in <a href="#/settings">Settings</a>.
+          A sun automation needs a location. Set it in{' '}
+          <a href={pageHref('settings', location.hash)}>Settings</a>.
         </p>
       )}
       {list.data !== undefined && columns.length === 0 && (
@@ -117,7 +119,7 @@ export function AutomationsPage() {
       {alerts > 0 && (
         <p className={styles.muted}>
           {alerts === 1 ? 'Your alert is' : `Your ${String(alerts)} alerts are`} on the{' '}
-          <a href="#/alerts">Alerts</a> page.
+          <a href={pageHref('alerts', location.hash)}>Alerts</a> page.
         </p>
       )}
       <div className={own.columns}>
@@ -173,7 +175,7 @@ function Reason({ text }: { text: string }) {
   return (
     <>
       {text.slice(0, i)}
-      <a href="#/settings">Settings</a>
+      <a href={pageHref('settings', location.hash)}>Settings</a>
       {text.slice(i + 'Settings'.length)}
     </>
   )

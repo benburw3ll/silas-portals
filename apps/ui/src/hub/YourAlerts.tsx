@@ -12,6 +12,7 @@ import { AutomationsView, type AutomationView, coreKey, useCoreGet } from './api
 import { at, AUTOMATIONS, Ok, ownerMade, when } from './AutomationParts.tsx'
 import own from './AutomationsPage.module.css'
 import styles from './Hub.module.css'
+import { pageHref } from './route.ts'
 import mine from './YourAlerts.module.css'
 
 /**
@@ -101,7 +102,7 @@ function Reason({ text }: { text: string }) {
   return (
     <>
       {text.slice(0, i)}
-      <a href="#/settings">Settings</a>
+      <a href={pageHref('settings', location.hash)}>Settings</a>
       {text.slice(i + 'Settings'.length)}
     </>
   )
@@ -152,7 +153,7 @@ function AlertRow({ a, onEdit }: { a: AutomationView; onEdit: (form: AlertForm) 
         </div>
         <div className={mine.controls}>
           {form === null ? (
-            <a className={mine.link} href="#/automations">
+            <a className={mine.link} href={pageHref('automations', location.hash)}>
               Edit in Automations
             </a>
           ) : (

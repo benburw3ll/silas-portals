@@ -30,6 +30,7 @@ import {
 import { AssistantView, coreKey, useCoreGet } from './api.ts'
 import { at, AUTOMATIONS, Ok } from './AutomationParts.tsx'
 import styles from './Hub.module.css'
+import { pageHref } from './route.ts'
 import mine from './YourAlerts.module.css'
 
 const CATALOG = '/v1/catalog'
@@ -443,7 +444,7 @@ function SunFields({ form, set }: { form: AlertForm; set: Patch }) {
         </label>
       </div>
       <p className={styles.hint}>
-        Sun alerts need a location in <a href="#/settings">Settings</a>.
+        Sun alerts need a location in <a href={pageHref('settings', location.hash)}>Settings</a>.
       </p>
     </>
   )

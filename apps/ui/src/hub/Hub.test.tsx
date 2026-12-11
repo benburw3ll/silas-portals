@@ -5,7 +5,7 @@
 import { CoreClient } from '@silas/sdk/client'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { hubRoute, OWNER_PAGE_IDS } from './route.ts'
+import { hubRoute, OWNER_PAGE_IDS, pageHref, portalHref } from './route.ts'
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
@@ -180,6 +180,13 @@ describe('the hub routes', () => {
     for (const hash of ['', '#/', '#/nope', '#/usage/extra', '#/constructor']) {
       expect(hubRoute(hash, OWNER_PAGE_IDS).page).toBe('portals')
     }
+  })
+
+  it('builds a link to a page that keeps ?scene=1 only when the page has it (UG-2)', () => {
+    expect(pageHref('settings', '#/alerts?scene=1')).toBe('#/settings?scene=1')
+    expect(pageHref('settings', '#/alerts')).toBe('#/settings')
+    expect(pageHref('memory', '#/settings?scene=10')).toBe('#/memory')
+    expect(portalHref('zorbulon', '#/portals?x=1&scene=1')).toBe('#/portals/zorbulon?scene=1')
   })
 
   it('lands #/portals/<id> on Portals with the id, and refuses an id of other characters', () => {

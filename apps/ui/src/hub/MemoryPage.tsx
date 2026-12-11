@@ -28,6 +28,7 @@ import {
   useMemoryFacts,
 } from './memoryApi.ts'
 import own from './MemoryPage.module.css'
+import { pageHref } from './route.ts'
 
 /** Where a fact came from, in words. */
 const SOURCE: Record<string, string> = {
@@ -61,9 +62,6 @@ export const FORGET_ALL_WORDS = 'forget all'
 
 const dateOf = (iso: string) =>
   new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
-
-/** The inbox's page (#148), keeping the hub screen's `?scene=1`. */
-const inboxHref = () => `#/automations${/[?&]scene=1(&|$)/.test(location.hash) ? '?scene=1' : ''}`
 
 /**
  * "About me" in pieces (#150): each line, then each sentence of it, with list marks taken off.
@@ -384,7 +382,7 @@ function FactRow({ fact, portals }: { fact: MemoryFact; portals: PortalNames }) 
             </span>
             {fact.sensitivity !== 'general' && <span>{classWord(fact.sensitivity)}</span>}
             {fact.proposal !== null && (
-              <a className={styles.link} href={inboxHref()}>
+              <a className={styles.link} href={pageHref('automations', location.hash)}>
                 From a proposal
               </a>
             )}

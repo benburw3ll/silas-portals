@@ -14,6 +14,7 @@ import { ConsentCard } from './ConsentCard.tsx'
 import { DevicesCard } from './DevicesCard.tsx'
 import { LoadLine } from './LoadLine.tsx'
 import { useAboutMeConverted } from './memoryApi.ts'
+import { pageHref } from './route.ts'
 
 const TIME_ZONES = Intl.supportedValuesOf('timeZone')
 const HotkeysSaved = z.object({ hotkeys: Hotkeys })
@@ -367,7 +368,7 @@ function ProfileForm({
           <p className={styles.field}>
             About me
             <span className={styles.hint}>
-              {ABOUT_ME_FACTS} <a href="#/memory">Open Memory</a>
+              {ABOUT_ME_FACTS} <a href={pageHref('memory', location.hash)}>Open Memory</a>
             </span>
           </p>
         ) : (

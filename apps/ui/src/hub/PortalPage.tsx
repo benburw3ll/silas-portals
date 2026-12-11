@@ -19,13 +19,10 @@ import {
   type SectionProps,
 } from './PortalSections.tsx'
 import { PortalsPage, SWITCHES, SwitchLines, usePortalSwitch } from './PortalsPage.tsx'
-import { portalHref } from './route.ts'
+import { portalHref, sceneQuery } from './route.ts'
 import { portalState, type Shelf, SHELVES } from './wall.ts'
 
 type Switch = PortalSwitches['plugins'][number]
-
-/** `?scene=1` while the hub is on the hub screen, so every link stays there. */
-const sceneQuery = (hash: string) => (/[?&]scene=1(&|$)/.test(hash) ? '?scene=1' : '')
 
 export function PortalPage({ id }: { id: string }) {
   const switches = useCoreGet(SWITCHES, PortalSwitches)
