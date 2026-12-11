@@ -40,7 +40,6 @@ export const DEFAULT_CLUSTERS: Readonly<Record<string, Cluster>> = {
   hue: 'home',
   ring: 'home',
   echo: 'home',
-  presence: 'home',
   'red-light': 'home',
   meal: 'body',
   weight: 'body',

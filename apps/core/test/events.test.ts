@@ -280,7 +280,7 @@ describe('the running core', () => {
       weight: ['weight.export'],
       whoop: ['whoop.fetch'],
     }
-    // An offByDefault portal stays off in a home nobody switched (presence, ADR-0036).
+    // An offByDefault portal stays off in a home nobody switched (Echo, ADR-0034; GitHub).
     const expected = PLUGINS.filter((p) => p.manifest.offByDefault !== true).flatMap(
       (p) => known[p.manifest.id] ?? p.jobs.map((j) => j.name),
     )

@@ -70,8 +70,8 @@ export const TgAttachment = z.object({
 export type TgAttachment = z.output<typeof TgAttachment>
 
 /**
- * A shared location. No portal reads one since places left Presence (ADR-0087): its fields go
- * nowhere, never to a log, the journal or chat memory.
+ * A shared location. No portal reads one (places left Presence in ADR-0087, and Presence itself
+ * is gone, ADR-0093): its fields go nowhere, never to a log, the journal or chat memory.
  */
 export const TgLocation = z.object({
   latitude: z.number().min(-90).max(90),

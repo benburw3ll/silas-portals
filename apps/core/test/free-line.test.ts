@@ -17,7 +17,7 @@ const ownLine = (p: PluginDef): boolean =>
  * The widget portals still on the free line. Each shows its daily line, or "No data yet" on a day
  * with none, whatever it holds from earlier days. Adding a portal here is the choice that it may.
  */
-const ON_THE_FREE_LINE = ['echo', 'meal', 'presence', 'quit-that', 'weight', 'whoop']
+const ON_THE_FREE_LINE = ['echo', 'meal', 'quit-that', 'weight', 'whoop']
 
 describe('portals on the free line (#1272)', () => {
   it('names every widget portal with no line view of its own', () => {

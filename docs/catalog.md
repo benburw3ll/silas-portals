@@ -140,14 +140,6 @@ What each portal keeps, one entry per table (#106, [ADR-0020](adr/0020-data-and-
 | `physique_settings`       | table | Compare, the judging prompts and focus, and whether the weekly read runs by itself                        |       | latest      | health | `physique.dashboard`                                                                   |
 | `physique.checkin`        | event | A progress check-in saved, at its time; never its photos, note, scores or weight                          | count | moment      | health |                                                                                        |
 
-## Presence (`presence`)
-
-| Name                 | Kind  | About                                                                                                          | Unit | Granularity | Class    | Read by                                            |
-| -------------------- | ----- | -------------------------------------------------------------------------------------------------------------- | ---- | ----------- | -------- | -------------------------------------------------- |
-| `presence_changes`   | table | Each arrival home and departure, with its time and day                                                         |      | moment      | activity | `presence.status`, `presence.kept`, `presence.now` |
-| `presence_sightings` | table | When each named device was last seen on the home network, kept a day                                           |      | latest      | activity | `presence.status`, `presence.kept`                 |
-| `presence_settings`  | table | The minutes with no sighting that count as away, the pause, and when the Apple sign-in began or Apple ended it |      | latest      | activity | `presence.status`, `presence.now`                  |
-
 ## Quit That (`quit-that`)
 
 | Name                 | Kind   | About                                                                                                             | Unit  | Granularity | Class  | Read by                                                                                                                                                                                                                                                                                                                       |

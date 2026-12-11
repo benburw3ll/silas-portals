@@ -10,7 +10,7 @@ export const manifest = defineManifest({
   // Wide: the week grid.
   sizes: { compact: { width: 400 }, wide: { width: 1247, height: 800 }, tile: 1 },
   // Words besides the name that mean this portal; the owner's area names come from `terms`.
-  // Never a word another portal owns (Presence has "home").
+  // Never a word another portal owns.
   // "going to start ..." and "done" are how the owner opens and closes an untimed block by chat.
   // "shopping list" brings the shopping list's tools (#1388).
   keywords: [

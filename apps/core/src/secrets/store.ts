@@ -23,8 +23,8 @@ function checkName(name: string): void {
 export interface SetOptions {
   /**
    * Forget this secret's earlier values and keep masking only the new one: for a value that is
-   * dead the moment the new one exists (the Echo bridge's commissioning state, a Find My
-   * session). Never for a token an earlier value of which may still work: without it, every
+   * dead the moment the new one exists (the Echo bridge's commissioning state). Never for a
+   * token an earlier value of which may still work: without it, every
    * earlier value stays masked for the life of the process.
    */
   replace?: boolean
