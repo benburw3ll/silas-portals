@@ -290,6 +290,15 @@ describe('a backup run', () => {
     expect((await runBackup({ db, paths, key, log }, 'manual')).place).toBe('folder')
   })
 
+  it('finds a missing folder before it follows any link on it, so an offline share fails fast', async () => {
+    // A path the link check would refuse: the offline check answers first, without the
+    // synchronous file-system calls that wait out a network timeout on an unreachable share.
+    await writeFolder(db, join(home, 'unplugged'))
+    const run = await runBackup({ db, paths, key, log }, 'manual')
+    expect(run.place).toBe('home')
+    expect(run.fellBack?.message).toMatch(/missing or offline/)
+  })
+
   it('falls back to the data home when the folder is offline, and the doctor says so', async () => {
     await writeFolder(db, join(offsite, 'unplugged'))
     const run = await runBackup({ db, paths, key, log }, 'manual')
