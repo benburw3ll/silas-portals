@@ -1,6 +1,6 @@
 # 0087. Presence after the owner's redo: home or away, and the owner's Apple devices
 
-- Status: Accepted 2026-12-03 (the owner used the first Find My build for a day, redid it in their own words that day, and picked "Home/away + device list" and "Remove both for good")
+- Status: Superseded by [0093](0093-presence-is-decommissioned.md) (Presence decommissioned, 2026-12-11); before that: Accepted 2026-12-03 (the owner used the first Find My build for a day, redid it in their own words that day, and picked "Home/away + device list" and "Remove both for good")
 - Date: 2026-12-03
 - Deciders: Benny (owner), drafted by Claude
 - Amends: [0084](0084-find-my-in-presence.md) (decisions 1, 2, 3, 5, 6, 8, 9 and 10) and [0036](0036-what-silas-may-sense.md) (decisions 2, 3, 6 and 7, for Presence)
