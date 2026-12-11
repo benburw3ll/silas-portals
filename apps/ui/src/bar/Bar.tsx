@@ -335,6 +335,8 @@ export function Bar({ shell }: { shell: BarShell }) {
    */
   const pointer = useRef<{ x: number; y: number } | null>(null)
   const keys = useRef(0)
+  /** Bumped by each command run and each turn, so a late brief never wipes what they show. */
+  const runs = useRef(0)
   const seeded = useRef(false)
   const nextKey = () => ++keys.current
   const slash = isSlash(line)
@@ -398,11 +400,13 @@ export function Bar({ shell }: { shell: BarShell }) {
 
   // The window getting the keyboard asks for the brief again, and opens the chat with it while
   // it is unread: the strip's "Weekly brief from Silas" gives it the keyboard, maybe before the
-  // minute's ask has seen the brief. The brief's coming alone never opens it.
+  // minute's ask has seen the brief. The brief's coming alone never opens it, and nor does an
+  // answer that comes after the owner ran a command or asked Silas: what that shows stays.
   useEffect(() => {
     const onFocus = () => {
+      const at = runs.current
       void refetchBrief().then((r) => {
-        if (r.data?.unread !== true) return
+        if (r.data?.unread !== true || runs.current !== at) return
         setChatOpen(true)
         setShown(null)
         setHidden(true)
@@ -532,6 +536,7 @@ export function Bar({ shell }: { shell: BarShell }) {
 
   /** One command. `clear` says whether the line goes after it worked: a failure keeps it. */
   const run = async (command: string, arg: string, typed: boolean) => {
+    runs.current += 1
     setBusy('command')
     try {
       const reply = await client.request('POST', '/v1/commands/run', Reply, {
@@ -558,6 +563,7 @@ export function Bar({ shell }: { shell: BarShell }) {
   const ask = async (typed: string) => {
     const text = typed.trim()
     const mine = nextKey()
+    runs.current += 1
     setChatOpen(true)
     setShown(null)
     setChatError(null)
