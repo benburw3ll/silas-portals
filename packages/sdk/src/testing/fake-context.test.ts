@@ -6,6 +6,7 @@ import { ActionError } from '../action.ts'
 import { IMAGE_BLOB_TYPES, sniffBlobType, sniffImageType } from '../blobs.ts'
 import type { PluginContext } from '../context.ts'
 import type { DataEntry, DataUnit } from '../data-catalog.ts'
+import { defineEvent } from '../event.ts'
 import { fakeContext } from './fake-context.ts'
 
 const ascii = (text: string) => Array.from(new TextEncoder().encode(text))
@@ -107,6 +108,46 @@ describe('fakeContext', () => {
       await expect(asked).rejects.toMatchObject({ code: 'ai_cap_reached', status: 429 })
     }
     expect(capped.asked).toEqual([])
+  })
+
+  it("refuses what core's host refuses, when the test says what runs: a listener's AI, a call outside uses, another portal's event", async () => {
+    const request = { messages: [{ role: 'user' as const, content: 'Hi' }], maxTokens: 10 }
+    const listener = fakeContext({ listener: true, json: () => ({}) })
+    await expect(listener.ctx.ai.ask(request)).rejects.toMatchObject({ code: 'no_ai', status: 409 })
+    await expect(listener.ctx.ai.askJson(z.object({}), request)).rejects.toMatchObject({
+      code: 'no_ai',
+    })
+    expect(listener.asked).toEqual([])
+    expect(await listener.ctx.ai.usage()).toMatchObject({ today: 0 })
+    expect(() => {
+      listener.ctx.after(() => Promise.resolve())
+    }).toThrow(/can't hand work over/)
+
+    const own = defineEvent({ topic: 'zorbulon.hummed', description: 'x', payload: z.object({}) })
+    const other = defineEvent({ topic: 'blip.done', description: 'x', payload: z.object({}) })
+    const f = fakeContext({
+      manifest: { id: 'zorbulon', uses: ['blip.look'] },
+      calls: { 'blip.look': () => ({ seen: true }), 'blip.wipe': () => ({}) },
+    })
+    expect(await f.ctx.call('blip.look', {})).toEqual({ seen: true })
+    await expect(f.ctx.call('blip.wipe', {})).rejects.toThrow(
+      `"zorbulon" can't call "blip.wipe": add it to the manifest's "uses" first.`,
+    )
+    expect(f.called.map((c) => c.name)).toEqual(['blip.look'])
+    f.ctx.emit(own, {})
+    expect(() => {
+      f.ctx.emit(other, {})
+    }).toThrow(`"zorbulon" can't emit "blip.done": it isn't one of its events.`)
+    expect(() => {
+      f.ctx.dropRetained(other)
+    }).toThrow(`"zorbulon" can't drop "blip.done": it isn't one of its events.`)
+    expect(f.emitted.map((e) => e.topic)).toEqual(['zorbulon.hummed'])
+
+    // Without the options, as before: a test that says nothing of where it runs is not refused.
+    const loose = fakeContext({ calls: { 'blip.wipe': () => ({}) } })
+    await expect(loose.ctx.ai.ask(request)).resolves.toMatchObject({ text: 'ok' })
+    expect(await loose.ctx.call('blip.wipe', {})).toEqual({})
+    loose.ctx.emit(other, {})
   })
 })
 
