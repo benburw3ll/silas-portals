@@ -1,9 +1,12 @@
-// pnpm check step: refuses personal values in the code and in the docs (see lib/personal.ts).
+// pnpm check step: refuses personal values in the code and in the docs (see lib/personal.ts),
+// and the files that must never be committed (lib/guards.ts), which the pre-commit hook alone
+// would miss in a commit made without it.
 // The owner's name comes from profile.local.json in the main checkout or else git's user.name;
 // without either (CI) it says the name check is off. A finding names the file, the line and the
 // kind, never the value. A file it cannot read or decode fails the check, never passes silently.
 import { lstatSync, readFileSync, readlinkSync } from 'node:fs'
 import { repoFiles } from './lib/files.ts'
+import { forbiddenPaths } from './lib/guards.ts'
 import {
   type PersonalFinding,
   UNREADABLE,
@@ -45,7 +48,16 @@ function scan(file: string): PersonalFinding[] {
   return scanFile(file, text, names)
 }
 
-const findings = repoFiles().filter(isScanned).flatMap(scan)
+const files = repoFiles()
+const findings = files.filter(isScanned).flatMap(scan)
+
+const forbidden = forbiddenPaths(files)
+if (forbidden.length > 0) {
+  console.error(
+    ['Files that must never be committed:', ...forbidden.map((f) => `  ${f}`)].join('\n'),
+  )
+  console.error('Remove them from git (git rm --cached <path>); see AGENTS.md hard rule 1.')
+}
 
 if (findings.length > 0 || unreadable.length > 0) {
   const what = {
@@ -65,3 +77,4 @@ if (findings.length > 0 || unreadable.length > 0) {
   console.error('These belong in the owner profile or settings (AGENTS.md hard rule 2).')
   process.exit(1)
 }
+if (forbidden.length > 0) process.exit(1)
