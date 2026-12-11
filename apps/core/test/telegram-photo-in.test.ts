@@ -619,6 +619,30 @@ describe('a photo and the journal (#86, #202)', () => {
       ])
     })
 
+    it('gets one reply when its last photos come in a later poll; one unread is still named', async () => {
+      const h = await home(() => ({ text: 'A synthetic answer.' }))
+      const client = await h.boot()
+      for (const id of ['e1', 'e2', 'e3']) client.files.set(id, { data: jpeg() })
+      client.push(albumPhoto('zorb-5', 'e1', 'snap porch'))
+      client.push(albumPhoto('zorb-5', 'e2'))
+      await vi.waitFor(() => {
+        expect(client.delivered).toHaveLength(1)
+      })
+      await settled()
+      // A slow upload: the rest of the album comes a poll later, one of them over the cap.
+      client.push(albumPhoto('zorb-5', 'e3'))
+      client.push(albumPhoto('zorb-5', 'e4', undefined, MAX_PHOTO_BYTES + 1))
+      await vi.waitFor(() => {
+        expect(took).toHaveLength(3)
+      })
+      await settled()
+      expect(took.map((x) => x.arg)).toEqual(['porch', 'porch', 'porch'])
+      expect(client.delivered.map((m) => m.text)).toEqual([
+        'Kept <b>porch</b>',
+        "1 photo of that album couldn't be read.",
+      ])
+    })
+
     it('whose first goes to Silas gets one turn and one ALBUM_LINE, as before', async () => {
       const h = await home(() => ({ text: 'A synthetic answer.' }))
       const client = await h.boot()
