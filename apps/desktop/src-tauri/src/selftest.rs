@@ -660,7 +660,8 @@ const BUSY_OPEN_WITHIN: Duration = Duration::from_secs(30);
 /// busyOpen (#1425): the desktop, with a card on its rail and the prompt, opens while the main
 /// thread takes the scene's and the windows' locks over and over, as `scene_ready`, a fit and the
 /// windows' events do. A worker that waited on the main thread with one of them held would never
-/// end: `hung` then, and no later stage runs.
+/// end: `hung` then, and no later stage runs. A load that stopped before the last open (the main
+/// thread did not answer within 10 s) fails it too: `loadRan`, with `loadRuns` its count.
 fn busy_open_check(app: &AppHandle, widgets: &[String]) -> Value {
     // Two cards on the tiles, from portals that were off: they go back off after.
     let set =
@@ -685,7 +686,10 @@ fn busy_open_check(app: &AppHandle, widgets: &[String]) -> Value {
     let with_cards = cards();
     let busy = Arc::new(AtomicBool::new(true));
     let (a, b) = (app.clone(), busy.clone());
+    // Whether the load ran to the end, and how many times it took the locks on the main thread:
+    // one main-thread wait past on_main's 10 s ends it, and the opens after ran with no load.
     let load = std::thread::spawn(move || {
+        let mut runs: u64 = 0;
         while b.load(Ordering::SeqCst) {
             let a2 = a.clone();
             let took = on_main(&a, move || {
@@ -695,9 +699,11 @@ fn busy_open_check(app: &AppHandle, widgets: &[String]) -> Value {
                 }
             });
             if took.is_none() {
-                return;
+                return (false, runs);
             }
+            runs += 1;
         }
+        (true, runs)
     });
     let mut slowest = Duration::ZERO;
     for i in 0..BUSY_OPENS {
@@ -725,14 +731,19 @@ fn busy_open_check(app: &AppHandle, widgets: &[String]) -> Value {
         slowest = slowest.max(t.elapsed());
     }
     busy.store(false, Ordering::SeqCst);
-    let _ = load.join();
+    let (loaded, load_runs) = load.join().unwrap_or((false, 0));
+    if !loaded {
+        error!("self-test: the main thread's load stopped after {load_runs} runs");
+    }
     let prompt = app.get_webview_window(BAR).is_some();
     let back_off = glanced.iter().all(|w| set(w, "off"));
     scene::read_settings(app);
     scene::apply(app);
     sleep(Duration::from_secs(2));
     json!({
-        "ok": prompt && back_off && (with_cards > 0 || widgets.is_empty()),
+        "ok": loaded && prompt && back_off && (with_cards > 0 || widgets.is_empty()),
+        "loadRan": loaded,
+        "loadRuns": load_runs,
         "opened": BUSY_OPENS,
         "cards": with_cards,
         "promptOpen": prompt,
