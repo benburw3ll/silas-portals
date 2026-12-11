@@ -632,7 +632,8 @@ pub fn land(app: &AppHandle, ride: &Ride) {
 }
 
 /// The page's title changed (its event, on the main thread): the row, grown, or the row with the
-/// focus given back. The work runs on the main thread just after the page's event.
+/// focus given back. The work runs at once, inside that event (tauri-runtime-wry runs a task
+/// sent from the main thread inline).
 fn asked(w: &WebviewWindow, title: &str) {
     let ask = ask(title);
     let (row, above) = match ask {

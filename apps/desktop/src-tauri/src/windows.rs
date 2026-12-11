@@ -195,7 +195,8 @@ pub fn hwnd(w: &WebviewWindow) -> Hwnd {
 }
 
 /// Runs `f` on the main thread (where Win32 calls on Tauri's windows must run) and returns its
-/// result. Never call it from the main thread.
+/// result. Called on the main thread, it runs `f` at once (tauri-runtime-wry runs a main-thread
+/// task inline); from any other thread it waits up to 10 s, None after.
 pub fn on_main<T: Send + 'static>(
     app: &AppHandle,
     f: impl FnOnce() -> T + Send + 'static,
