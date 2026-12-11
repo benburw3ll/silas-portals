@@ -126,7 +126,7 @@ flowchart LR
 
 - `@anthropic-ai/sdk` on the native Messages API, with task profiles (model, effort, max tokens) and prompt caching.
 - Every call goes through the `Ledger`. Caps are reserved before the call and settled after it.
-- The ledger is SQLite only (the `ai_usage` table). v0.1's `ai-usage.jsonl` comes in once, through a one-time import command.
+- The ledger is SQLite only (the `ai_usage` table). v0.1's spend came in once, through a one-time import command since retired.
 
 **Silas, the doors and the portals** (ADR-0011, ADR-0022, ADR-0064)
 
@@ -260,7 +260,7 @@ From M0 to M8, v0.1 ran beside the new platform and was replaced one piece at a 
   - the forward bridge, the hand-off of Telegram commands and buttons to v0.1's hub, the poller interlock, and the legacy root (its environment variable, and `legacyRoot` and `legacyHub` in `config.json`);
   - secrets: `cli secrets set <name>` stores keys and tokens instead of copying them from v0.1;
   - Telegram: `/usage` became the usage plugin's command (the plugin and its command were retired on 2026-11-20); `/status`, `/restart`, `/show`, `/hide` and the widget-down alerts were dropped;
-  - the AI ledger: SQLite only, and `cli ai import-ledger <file>...` brings v0.1's jsonl files in once (it skips `core:` lines and is safe to run again);
+  - the AI ledger: SQLite only, and `cli ai import-ledger <file>...` brought v0.1's jsonl files in once (it skipped `core:` lines and was safe to run again; retired 2026-12);
   - Claude's plan limits: `core\claude-statusline.mjs` (the statusline, or `--save [json]` for a scheduled task) writes `<data home>\claude-limits.json`, which the usage plugin read through `ctx.dataHome` until it was retired (2026-11-20; nothing in the app reads the file now);
   - the shell: its own autostart replaced v0.1's Startup shortcut, and it took back Win+Shift+W.
 
