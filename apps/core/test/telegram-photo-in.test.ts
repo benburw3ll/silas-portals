@@ -646,7 +646,13 @@ describe('a photo and the journal (#86, #202)', () => {
       const h = await home(
         (_p, stop) =>
           new Promise<never>((_resolve, reject) => {
-            stop.addEventListener('abort', () => reject(stop.reason as Error), { once: true })
+            stop.addEventListener(
+              'abort',
+              () => {
+                reject(stop.reason as Error)
+              },
+              { once: true },
+            )
           }),
         [candids],
       )
