@@ -12,7 +12,7 @@ import { cut, failure, field, heading, messageOf, muted, quiet, row } from './pa
 import { firstImage, preparePhoto } from './panel-photo.ts'
 
 /** The one line on what happens to the photo and the list. */
-export const KEPT_LINE =
+const KEPT_LINE =
   'The photo is kept until you delete it. Nothing goes on your list until you move it there.'
 
 /** A chosen photo with its preview URL; none where the DOM can't make one (a test's). */

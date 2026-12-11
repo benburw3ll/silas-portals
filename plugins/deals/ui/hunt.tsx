@@ -99,7 +99,7 @@ function watchInput(h: Hunt) {
  * The button a hunt shows to act on its best find (#1170), or null: only a done hunt's, only one
  * with a page to open, and none once the owner's own find beat it.
  */
-export function shownAct(h: Hunt): HuntAct | null {
+function shownAct(h: Hunt): HuntAct | null {
   return h.status === 'done' && h.beatenBy === null ? h.act : null
 }
 

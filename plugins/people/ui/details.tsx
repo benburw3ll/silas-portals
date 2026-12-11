@@ -19,7 +19,7 @@ import { keptValue } from '../detail-values.ts'
 import { bareSet, cap, field, muted, number, plainList, quiet, select, stack } from './card-look.ts'
 
 /** Each kind's group heading on the card, in DETAIL_KINDS' order. */
-export const DETAIL_GROUPS: Record<DetailKind, string> = {
+const DETAIL_GROUPS: Record<DetailKind, string> = {
   address: 'Addresses',
   phone: 'Phones',
   email: 'Emails',
@@ -59,9 +59,7 @@ const PLACEHOLDERS: Record<DetailKind, string> = {
 const COPIED_MS = 1500
 
 /** The details by kind, in DETAIL_KINDS' order and then the owner's; kinds with none left out. */
-export function detailGroups(
-  details: readonly Detail[],
-): { kind: DetailKind; details: Detail[] }[] {
+function detailGroups(details: readonly Detail[]): { kind: DetailKind; details: Detail[] }[] {
   return DETAIL_KINDS.map((kind) => ({
     kind,
     details: details.filter((d) => d.kind === kind).sort((a, b) => a.sort - b.sort),

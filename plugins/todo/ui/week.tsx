@@ -45,7 +45,7 @@ const BACKLOG_MAX = 240
 const GAP = 6
 
 /** How the week lays out at a width: days in a row, and the Backlog beside them or under. */
-export interface WeekShape {
+interface WeekShape {
   perRow: 7 | 4 | 2
   beside: boolean
 }

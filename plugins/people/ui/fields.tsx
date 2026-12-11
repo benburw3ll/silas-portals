@@ -35,7 +35,7 @@ export const EMPTY_DRAFT: PersonDraft = {
 }
 
 /** The draft's set fields as `people.add` takes them: nothing for an empty one. */
-export interface DraftInput {
+interface DraftInput {
   nickname?: string
   circle?: string
   howMet?: string
@@ -60,7 +60,7 @@ export const draftOf = (person: Person): PersonDraft => ({
  * day (no 30 February, no 29 February in a year without one); the year only when known.
  * Undefined while it is half there or impossible, null when it is empty.
  */
-export function birthdayOf(b: PersonDraft['birthday']): BirthdayInput | null | undefined {
+function birthdayOf(b: PersonDraft['birthday']): BirthdayInput | null | undefined {
   if (b.month === null && b.day === null && b.year === null) return null
   if (b.month === null || b.day === null) return undefined
   const input: BirthdayInput =
@@ -113,7 +113,7 @@ export const draftInput = (draft: PersonDraft): DraftInput => {
 }
 
 /** What Edit sends to `people.update`: each field that changed, null for one emptied. */
-export interface DraftPatch {
+interface DraftPatch {
   nickname?: string | null
   circle?: string | null
   howMet?: string | null
@@ -170,7 +170,7 @@ const digits = (text: string): number | null => {
 const label: CSSProperties = { ...stack(4) }
 const numberField: CSSProperties = { ...field, ...number }
 
-export interface PersonFieldsProps {
+interface PersonFieldsProps {
   value: PersonDraft
   onChange: (next: PersonDraft) => void
   /** The owner's circles, for the dropdown. */

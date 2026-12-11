@@ -28,7 +28,7 @@ export function redTime(seconds: number): string {
 }
 
 /** The period the line's counts are for: its muted state text. */
-export const PERIOD = 'last 7 days'
+const PERIOD = 'last 7 days'
 
 /**
  * "Red light · 12 min" while a light is red, "Overdue" while a goal's time passed with no light

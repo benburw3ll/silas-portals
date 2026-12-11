@@ -8,7 +8,7 @@ import type { Board, Task } from './contract.ts'
 export const NOW_VIEW = 'now'
 
 /** The `now` view's state words. */
-export const NOW_STATES = {
+const NOW_STATES = {
   running: 'running',
   timeUp: "time's up",
   break: 'break',
@@ -18,7 +18,7 @@ export const NOW_STATES = {
 } as const
 
 /** What a glance reads of the board. */
-export type GlanceBoard = Pick<Board, 'running' | 'next' | 'tasks' | 'today'> & {
+type GlanceBoard = Pick<Board, 'running' | 'next' | 'tasks' | 'today'> & {
   counts: Pick<Board['counts'], 'oldestBacklogDays'>
 }
 
@@ -26,7 +26,7 @@ export type GlanceBoard = Pick<Board, 'running' | 'next' | 'tasks' | 'today'> & 
  * The open Backlog task that has waited longest: the one made first. A task keeps no time it went
  * into the Backlog, so "waited" counts from when it was made. Undefined with an empty Backlog.
  */
-export function oldestBacklog(tasks: readonly Task[]): Task | undefined {
+function oldestBacklog(tasks: readonly Task[]): Task | undefined {
   let oldest: Task | undefined
   for (const t of tasks) {
     if (t.status !== 'open' || t.day !== null) continue
@@ -40,7 +40,7 @@ export function oldestBacklog(tasks: readonly Task[]): Task | undefined {
 }
 
 /** "waiting since today", "waiting since yesterday", "waiting 12 days": whole owner days. */
-export function waitingWords(days: number): string {
+function waitingWords(days: number): string {
   if (days <= 0) return 'waiting since today'
   if (days === 1) return 'waiting since yesterday'
   return `waiting ${String(days)} days`

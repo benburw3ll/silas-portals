@@ -16,7 +16,7 @@ export const VIEWS = [
 ] as const
 export type View = (typeof VIEWS)[number]['value']
 
-export const NO_CIRCLE = 'No circle'
+const NO_CIRCLE = 'No circle'
 
 const byName = (a: Person, b: Person) => compareNames(a.name, b.name) || compareNames(a.id, b.id)
 
@@ -42,7 +42,7 @@ interface Group {
 }
 
 /** The circles in the owner's order (as people.circles has them), each with its people; "No circle" last. */
-export function circleGroups(people: readonly Person[], circles: readonly Circle[]): Group[] {
+function circleGroups(people: readonly Person[], circles: readonly Circle[]): Group[] {
   const order = new Map(circles.map((c) => [c.id, c.sort]))
   const groups = new Map<string, Group>()
   const none: Person[] = []

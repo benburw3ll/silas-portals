@@ -7,7 +7,7 @@
 import { duration, perDay } from '../shared.ts'
 
 /** How many of the last check-ins' lines are remembered, so none repeats within them. */
-export const RECENT_LINES = 5
+const RECENT_LINES = 5
 
 /**
  * What a check-in that showed no line remembers, so the list ages by check-ins: a habit whose
@@ -33,7 +33,7 @@ export interface Facts {
   streakDays: number | null
 }
 
-export interface Template {
+interface Template {
   id: string
   when: (f: Facts) => boolean
   /** Only called when `when` is true, so its facts are there. */

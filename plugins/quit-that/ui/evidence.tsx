@@ -113,7 +113,7 @@ const list: CSSProperties = { listStyle: 'none', margin: 0, padding: 0 }
 export const MAX_FILE_BYTES = 512 * 1024
 
 /** A research file's items (`{ "items": [ … ] }` or a bare array), or why it can't be imported. */
-export function itemsOfFile(text: string): { items: unknown[] } | { error: string } {
+function itemsOfFile(text: string): { items: unknown[] } | { error: string } {
   let raw: unknown
   try {
     raw = JSON.parse(text)

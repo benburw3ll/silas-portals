@@ -28,7 +28,7 @@ const STATES: Record<RunnerState, { word: string; color: string }> = {
 }
 
 /** "Running build of CI for #12 · 4m": what a busy runner runs, and for how long. */
-export function jobLine(job: RunnerJob, now: number): string {
+function jobLine(job: RunnerJob, now: number): string {
   const what = job.workflow === '' ? job.name : `${job.name} of ${job.workflow}`
   const target = job.pull !== null ? `#${String(job.pull)}` : job.branch
   const since = job.startedAt === null ? '' : ` · ${age(job.startedAt, now)}`

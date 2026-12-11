@@ -185,7 +185,7 @@ function paintOf(effect: EffectId, theme: Theme | undefined, room: Room | undefi
 }
 
 /** An animation's preview: a thin strip in its colours, moving as the lights will. */
-export function EffectStrip(props: {
+function EffectStrip(props: {
   effect: EffectId
   speed: Speed
   theme?: Theme | undefined

@@ -19,7 +19,7 @@ const COLOR_DOTS: Record<string, string> = {
   sand: '🟨',
 }
 /** Tasks in no area, and a colour with no square. */
-export const PLAIN_DOT = '▫️'
+const PLAIN_DOT = '▫️'
 
 export const dot = (color: string | null | undefined): string =>
   color == null ? PLAIN_DOT : (COLOR_DOTS[color] ?? PLAIN_DOT)

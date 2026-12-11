@@ -16,7 +16,7 @@ import { ellipsis, muted, number, warnText } from './styles.ts'
 import { blockTime, clockFace, picksOf } from './time.ts'
 
 /** What the card's right side says: a title, a quieter line under it, and whether it waits. */
-export interface CardNow {
+interface CardNow {
   title: string
   detail: string
   /** True for time's up: the one amber state. */

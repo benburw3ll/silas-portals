@@ -17,7 +17,7 @@ import { active, checkedInOn, rememberLine } from './habits.ts'
 import { checkInMessage, decide, decisions, offered } from './telegram.ts'
 
 /** The shortest gap between two of one habit's button check-ins: a double press sends one. */
-export const PROMPT_COOLDOWN_MS = 30_000
+const PROMPT_COOLDOWN_MS = 30_000
 /**
  * A press: the decision, the check-in's id (twelve hex letters), and an old button's preset
  * index or a product's id (#1361), within a button id's 24 characters.

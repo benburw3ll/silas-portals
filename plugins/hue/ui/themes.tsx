@@ -133,7 +133,7 @@ function bar(t: Theme, height: number): CSSProperties {
  * up to six; none when they all show whites, so it saves as a white), their average white in
  * kelvin and the room's brightness. Null while nothing in it is lit.
  */
-export function roomLook(r: Room): Pick<Theme, 'colors' | 'kelvin' | 'brightness'> | null {
+function roomLook(r: Room): Pick<Theme, 'colors' | 'kelvin' | 'brightness'> | null {
   const lit = r.lights.filter((l) => l.on && l.reachable)
   if (lit.length === 0) return null
   const colours = [

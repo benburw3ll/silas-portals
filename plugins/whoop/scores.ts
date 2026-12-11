@@ -7,7 +7,7 @@ import type { Data, Snapshot } from './contract.ts'
 /** The rings view's id (manifest.ts). */
 export const RINGS_VIEW = 'rings'
 /** WHOOP's top day strain, which a strain ring is a fraction of. */
-export const MAX_STRAIN = 21
+const MAX_STRAIN = 21
 
 /** v0.1's recovery zones: green from 67, yellow from 34, red below. */
 export function recoveryTone(score: number | null): GlanceTone {
@@ -18,7 +18,7 @@ export function recoveryTone(score: number | null): GlanceTone {
 }
 
 /** WHOOP's sleep performance bands: optimal from 85, sufficient from 70, poor below. */
-export function sleepTone(pct: number | null): GlanceTone {
+function sleepTone(pct: number | null): GlanceTone {
   if (pct === null) return 'neutral'
   if (pct >= 85) return 'good'
   if (pct >= 70) return 'warn'
