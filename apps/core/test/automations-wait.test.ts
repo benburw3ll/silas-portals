@@ -385,6 +385,69 @@ describe('a parked run (ADR-0068)', () => {
     }
   }, 30_000)
 
+  it('put off by the minute’s limit after its event came, still ends its wait by the event after a restart', async () => {
+    const t = await app()
+    await create(t, {
+      slug: 'doorFor',
+      title: 'Door until the timer',
+      on: true,
+      spec: {
+        trigger: { event: 'zorbulon.rang' },
+        actions: [
+          lamp('on'),
+          { wait: { minutes: 30, until: { event: 'zorbulon.timerEnded' }, onEvent: 'continue' } },
+          lamp('off'),
+        ],
+        cooldownSeconds: 0,
+      },
+    })
+    // Three automations that use all of a minute's actions between them when the ping goes out.
+    for (const slug of ['burstA', 'burstB', 'burstC']) {
+      await create(t, {
+        slug,
+        title: slug,
+        on: true,
+        spec: {
+          trigger: { event: 'zorbulon.pinged' },
+          actions: Array.from({ length: 10 }, (_, i) => lamp(`${slug}${String(i)}`)),
+        },
+      })
+    }
+    await ring(t)
+    later(2)
+    t.bus.publish('zorbulon.pinged', { n: 0 }, { retain: false })
+    await settle(t)
+    t.bus.publish('zorbulon.timerEnded', { level: 1 }, { retain: false })
+    await settle(t)
+    // Its event came with the minute's actions used: put off, not carried on.
+    expect(called.map((c) => c.lamp)).not.toContain('off')
+    expect(parked(t)).toEqual([expect.objectContaining({ topic: null })])
+
+    // Core restarts before the next tick; the new engine carries it on at its first.
+    t.engine.stop()
+    later(1)
+    const engine = new AutomationEngine({
+      db: t.db,
+      registry: new PluginRegistry([zorbulon]),
+      host: t.host,
+      alerts: t.alerts,
+      bus: t.bus,
+      profile: () => t.profile.get(),
+      log: pino({ level: 'silent' }),
+      now,
+    })
+    if (t.delivery === undefined) throw new Error('no delivery')
+    await engine.start(t.delivery)
+    await tick(t, engine)
+    expect(called.at(-1)).toEqual({ lamp: 'off', at: '07:03' })
+    expect((await steps(engine, 'core.doorFor'))[0]?.steps).toEqual([
+      'zorbulon.glow ok',
+      'wait event',
+      'zorbulon.glow ok',
+    ])
+    engine.stop()
+  })
+
   it('keeps its cause, so an event a resumed call sends meets the loop guard', async () => {
     const t = await app()
     await create(t, {

@@ -88,6 +88,7 @@ import {
   type Skips,
   type TriggerKind,
   type WaitOutcome,
+  type WaitRow,
 } from './store.ts'
 import { sunTimesOn } from './sun.ts'
 import { availability, summarize, type Availability } from './summary.ts'
@@ -152,6 +153,26 @@ const waitAt = (spec: Spec, step: number): WaitAction | undefined => {
   const a = spec.actions[step]
   return a !== undefined && 'wait' in a ? a.wait : undefined
 }
+
+/** A wait's minutes as a run parks for them: whole, from 1 to MAX_WAIT_MINUTES. */
+const minutesOf = (wait: WaitAction): number => clamp(Math.trunc(wait.minutes), 1, MAX_WAIT_MINUTES)
+
+/**
+ * How a run read back after a restart ends its wait when its turn comes (ADR-0068). Only a run
+ * put off by the global limit can have come by its event, and its row has no word for that: a
+ * put-off drops the topic and keeps the time its turn came, which is before its minutes ended
+ * when its event came, and at or after them when its time did. A one-minute wait's event still
+ * reads as its time, since the store reads no resume back earlier than a minute after the park.
+ */
+const cameOf = (
+  w: Pick<WaitRow, 'topic' | 'parkedAt' | 'resumeAt'>,
+  wait: WaitAction | undefined,
+): 'time' | 'event' =>
+  w.topic === null &&
+  wait?.until !== undefined &&
+  w.resumeAt < w.parkedAt + minutesOf(wait) * MINUTE_MS
+    ? 'event'
+    : 'time'
 
 /**
  * The actions from `from` to the next wait or the end: what one stretch of a run counts against
@@ -545,7 +566,7 @@ export class AutomationEngine {
         parkedAt: w.parkedAt,
         resumeAt: w.resumeAt,
         topic: w.topic,
-        came: 'time',
+        came: cameOf(w, row.spec === null ? undefined : waitAt(row.spec, w.step)),
         run: {
           startedAt: w.startedAt,
           trigger: w.trigger,
@@ -1208,7 +1229,7 @@ export class AutomationEngine {
     now: Date,
   ): Promise<boolean> {
     const { id, n } = live.row
-    const minutes = clamp(Math.trunc(wait.minutes), 1, MAX_WAIT_MINUTES)
+    const minutes = minutesOf(wait)
     const topic = wait.until === undefined ? null : this.#registry.resolveTopic(wait.until.event)
     const parked: Omit<Parked, 'row'> = {
       id,
