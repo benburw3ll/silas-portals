@@ -12,7 +12,7 @@ Everything a plugin needs, on both sides of core's API.
 
 Contracts have no Node or server code in them, so a widget imports the very contract its plugin's server implements.
 
-`@silas/sdk` also has the small text and number helpers every portal needs, for a server and a widget alike: `squash(text)` (whitespace to one space, trimmed), `oneLine(text, max)` (squashed, and cut with "…" without splitting an emoji) and `clamp(n, lo, hi)`. Import them instead of writing your own: `pnpm check` refuses a plugin file that defines one of those three names. A helper that works differently takes a name that says how.
+`@silas/sdk` also has the small text and number helpers every portal needs, for a server and a widget alike: `squash(text)` (whitespace to one space, trimmed), `oneLine(text, max)` (squashed, and cut with "…" without splitting an emoji), `noLinks(text)` (web text with every link taken out), `toBase64(bytes)`, `clamp(n, lo, hi)`, `dayWords(day, today)` and `daysAgo(days)` ("3 weeks ago"); and `answering(work)`, which turns a Telegram command's `ActionError` into its reply. `@silas/ui` has the widget hooks the same way: `useFocusRing()`, `useNow(everyMs)` and `useBox(from)`. Import them instead of writing your own: `pnpm check` refuses a plugin file that defines one of the names in `SHARED_HELPERS` (`scripts/lib/check-shared-helpers.ts`), and its message names the package to import from. A helper that works differently takes a name that says how.
 
 ## On the server
 
