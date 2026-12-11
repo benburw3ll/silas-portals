@@ -587,7 +587,8 @@ export class AiService {
     if (reply.stopReason === 'refusal') {
       throw new ActionError('ai_declined', 'Claude declined to answer this request.', 422)
     }
-    if (reply.stopReason === 'max_tokens') {
+    // Cut off at max_tokens or by the model's context window: the JSON ends mid-way.
+    if (reply.stopReason === 'max_tokens' || reply.stopReason === 'model_context_window_exceeded') {
       throw new ActionError('ai_incomplete', 'Claude ran out of room before finishing.', 422)
     }
     const parsed = schema.safeParse(parseJson(reply.text))

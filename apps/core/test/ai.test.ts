@@ -334,6 +334,10 @@ describe('AiService', () => {
         .catch((e: unknown) => e)
     expect(code(await run(() => ({ stop: 'refusal' })))).toBe('ai_declined')
     expect(code(await run(() => ({ text: '{"n":', stop: 'max_tokens' })))).toBe('ai_incomplete')
+    // Cut off by the model's context window: the same, never a schema mismatch.
+    expect(code(await run(() => ({ text: '{"n":', stop: 'model_context_window_exceeded' })))).toBe(
+      'ai_incomplete',
+    )
     const wrong = await run(() => ({ text: '{"n":"one"}' }))
     expect(wrong).not.toBeInstanceOf(ActionError)
     expect((wrong as Error).message).toMatch(
