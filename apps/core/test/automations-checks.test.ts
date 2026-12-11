@@ -89,7 +89,7 @@ const pet = { hungry: false, meals: 2 as number | undefined, fails: false }
 const asked: string[] = []
 const glows: string[] = []
 /** While set, the check answers only once it settles, so an event can come during the asking. */
-let held: Promise<void> | null = null
+let held: Promise<undefined> | null = null
 
 const zorbulon: PluginDef = definePlugin({
   manifest: defineManifest({
@@ -396,7 +396,7 @@ describe('a check condition (ADR-0088)', () => {
     // A new ring asks the check; the pet is fed a second in, before the portal answers.
     pet.hungry = false
     later(5)
-    const answer = Promise.withResolvers<void>()
+    const answer = Promise.withResolvers<undefined>()
     held = answer.promise
     t.bus.publish('zorbulon.rang', { bell: 'front' }, { retain: false })
     await vi.waitFor(() => {
@@ -405,7 +405,7 @@ describe('a check condition (ADR-0088)', () => {
     clock = new Date(clock.getTime() + 1_000)
     t.bus.publish('zorbulon.fed', { pet: 'p1' }, { retain: false })
     await t.delivery?.idle()
-    answer.resolve()
+    answer.resolve(undefined)
     await settle(t)
     // The check was false, and the parked run carried on with no tick.
     expect(glows).toEqual(['red', 'back'])
