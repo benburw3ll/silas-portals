@@ -88,10 +88,10 @@ describe('fakeContext', () => {
     const shape = z.object({ ok: z.boolean() })
     const failing = fakeContext({
       reply: () => {
-        throw new ActionError('ai_failed', 'Synthetic failure.', 502)
+        throw new ActionError('ai_failed', 'Synthetic failure.', 500)
       },
       json: () => {
-        throw new ActionError('ai_failed', 'Synthetic failure.', 502)
+        throw new ActionError('ai_failed', 'Synthetic failure.', 500)
       },
     })
     let ask: Promise<unknown> = Promise.resolve()
