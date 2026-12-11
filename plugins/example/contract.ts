@@ -28,7 +28,8 @@ export const convert = defineAction({
 export const ask = defineAction({
   name: 'example.ask',
   description: 'Asks Claude Haiku a short question. Spends real money, within the AI caps.',
-  input: z.object({ question: z.string().min(1).max(500) }),
+  // Trimmed first, so a blank question is refused before it spends an AI call.
+  input: z.object({ question: z.string().trim().min(1).max(500) }),
   output: z.object({ answer: z.string(), usd: z.number() }),
   // An AI call is no use as a tool for the assistant, which is already Claude.
   tool: false,
