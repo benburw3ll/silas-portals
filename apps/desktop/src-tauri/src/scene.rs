@@ -499,8 +499,8 @@ fn slot_allows(
     Ok(())
 }
 
-/// Whether the window `label` may move itself between the pane and the hub screen: only the open
-/// focus view's own window (widget_page).
+/// Whether the window `label` may grow the console around itself or sink it back (ADR-0069,
+/// decision 2): only the open focus view's own window (widget_page).
 pub fn may_move(focus: Option<&str>, label: &str) -> bool {
     label
         .strip_prefix(WIDGET_PREFIX)
