@@ -94,7 +94,7 @@ Nothing found says so in one line.
   - with `daysAhead` set, a line per person whose next birthday is exactly that many days away: "In 7 days (Sat 29 Nov): Person B, turns 40. Gift ideas: a climbing book · tea", with up to two gift ideas the hourly `people.birthdayGifts` job worked out from their notes ahead of the text, or "Ask Silas for gift ideas" for a person with notes and none kept;
   - then "/people shows everyone coming up."
 
-  Only people with `remind` on who are not archived are named. A 29 February birthday is texted on 28 February in a year without one, and its early text counts back from that day. `met` says a day with nothing to say is met, so no run sends an empty message; a person archived since then leaves the message skipped. No light, automation, named event or job.
+  Only people with `remind` on who are not archived are named. A 29 February birthday is texted on 28 February in a year without one, and its early text counts back from that day. `met` says a day with nothing to say is met, so no run sends an empty message; a person archived since then leaves the message skipped. No light, automation or named event; its one job is the hourly `people.birthdayGifts` above, which only works out gift ideas ahead of the text.
 
 - **May:** reads are `auto`, writes `ask`; nothing ships `auto`.
 - **Learns:** no outcome counts: most days have nothing to say, which is no dodge worth learning from. No automations: nothing else in the portal talks first.
