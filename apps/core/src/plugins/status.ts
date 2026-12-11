@@ -86,7 +86,8 @@ export class PortalStatuses {
   readonly #now: () => number
   /** The last state of each portal, when it was asked, and the generation it was asked in. */
   readonly #known = new Map<string, { status: PortalStatus; at: number; gen: number }>()
-  readonly #asking = new Map<string, Promise<PortalStatus>>()
+  /** The check running now and the generation it began in: only a read of that one joins it. */
+  readonly #asking = new Map<string, { gen: number; promise: Promise<PortalStatus> }>()
   /** Goes up with each "<id>.updated": a state asked in an older generation is asked again. */
   readonly #gens = new Map<string, number>()
 
@@ -149,8 +150,8 @@ export class PortalStatuses {
       return Promise.resolve(known.status)
     }
     const asking = this.#asking.get(id)
-    if (asking !== undefined) return asking
-    const next = checkStatus(this.#host, plugin, this.#log)
+    if (asking?.gen === gen) return asking.promise
+    const next: Promise<PortalStatus> = checkStatus(this.#host, plugin, this.#log)
       .then(({ status, late }) => {
         // A late hook keeps the state it last gave, unless that was "needs setup": right after
         // a connect, a slow check mustn't keep the portal's tools away.
@@ -164,8 +165,11 @@ export class PortalStatuses {
         this.#known.set(id, { status: kept, at: this.#now(), gen })
         return kept
       })
-      .finally(() => this.#asking.delete(id))
-    this.#asking.set(id, next)
+      .finally(() => {
+        // A newer generation's check may have taken the place since: that one stays.
+        if (this.#asking.get(id)?.promise === next) this.#asking.delete(id)
+      })
+    this.#asking.set(id, { gen, promise: next })
     return next
   }
 }

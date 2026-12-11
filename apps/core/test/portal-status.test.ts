@@ -68,6 +68,36 @@ describe('portal states', () => {
     release()
     expect((await second).get('sensor')).toEqual(READY)
   })
+
+  it('never answers a read made after an "<id>.updated" from a check begun before it', async () => {
+    let state: PortalStatus = needsSetup('Connect it.')
+    let runs = 0
+    let open: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => {
+      open = resolve
+    })
+    const plugin = portal(async () => {
+      runs++
+      const now = state
+      await gate
+      return now
+    })
+    const bus = new EventBus(silentLogger())
+    const statuses = new PortalStatuses({ host: hostOf(plugin), log: silentLogger(), bus })
+    const first = statuses.all()
+    expect(runs).toBe(1)
+    // Connected while the first check runs; the hub reads again on the event.
+    state = READY
+    bus.publish('sensor.updated', {}, { retain: false })
+    const second = statuses.all()
+    open()
+    expect((await first).get('sensor')).toMatchObject({ state: 'needs-setup' })
+    expect((await second).get('sensor')).toEqual(READY)
+    expect(runs).toBe(2)
+    // The newer answer is the one kept.
+    expect((await statuses.all()).get('sensor')).toEqual(READY)
+    expect(runs).toBe(2)
+  })
 })
 
 describe('a tool result over the limit', () => {
