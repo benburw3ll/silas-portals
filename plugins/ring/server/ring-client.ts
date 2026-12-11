@@ -16,7 +16,7 @@
 // - Its push receiver is switched off (it fails on Node 26, and v0.1 never used it): alerts come
 //   from the minute poll of the event history, as v0.1's did.
 // - Its log lines go to the plugin log, without tokens, emails, URLs or camera names.
-import type { PluginContext, PluginLogger } from '@silas/sdk'
+import { MAX_BLOB_BYTES, type PluginContext, type PluginLogger } from '@silas/sdk'
 import { scrub, short } from './format.ts'
 import {
   CameraError,
@@ -171,6 +171,41 @@ export async function within<T>(work: Promise<T>, ms: number, signal: AbortSigna
     clearTimeout(timer)
     if (onAbort !== undefined) signal.removeEventListener('abort', onAbort)
   }
+}
+
+const CLIP_TOO_BIG = 'That clip is too big to play here.'
+
+/**
+ * The body, or null once it passes `max` bytes, by its length or while it is read: a clip too
+ * big to keep as a blob is never held whole, nor downloaded in full on every view.
+ */
+async function readAtMost(res: Response, max: number): Promise<Uint8Array | null> {
+  const body = res.body
+  if (Number(res.headers.get('content-length')) > max) {
+    await body?.cancel()
+    return null
+  }
+  if (body === null) return new Uint8Array(0)
+  const reader = body.getReader()
+  const chunks: Uint8Array[] = []
+  let size = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    size += value.byteLength
+    if (size > max) {
+      await reader.cancel()
+      return null
+    }
+    chunks.push(value)
+  }
+  const out = new Uint8Array(size)
+  let at = 0
+  for (const chunk of chunks) {
+    out.set(chunk, at)
+    at += chunk.byteLength
+  }
+  return out
 }
 
 const Token = (raw: string | null): string | null => {
@@ -636,7 +671,12 @@ export class CoreRing implements RingSource {
       await res.body?.cancel()
       throw new CameraError(`Couldn't download the clip from Ring (HTTP ${String(res.status)}).`)
     }
-    return new Uint8Array(await res.arrayBuffer())
+    const bytes = await readAtMost(res, MAX_BLOB_BYTES)
+    if (bytes === null) {
+      ctx.log.info({ event: eventId }, 'Ring clip too big to keep; not read')
+      throw new CameraError(CLIP_TOO_BIG)
+    }
+    return bytes
   }
 
   async liveStart(ctx: PluginContext, cameraId: string, offer: string): Promise<LiveSession> {

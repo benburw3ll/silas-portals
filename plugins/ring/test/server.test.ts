@@ -46,6 +46,8 @@ class FakeRing {
   made: string[] = []
   apis: FakeApi[] = []
   events: { id: string; kind: string; detection: string | null; at: string }[] = []
+  /** Where Ring keeps the events' recordings; none when null. */
+  clipUrl: string | null = null
 
   readonly factory: RingApiFactory = (options, log) => {
     this.made.push(options.refreshToken)
@@ -121,7 +123,10 @@ class FakeApi implements RingApiLike {
           Object.assign(jpeg(100 + ring.snapshots), { timeMillis: T0.getTime() }),
         )
       },
-      getRecordingUrl: () => Promise.reject(new Error('Not found')),
+      getRecordingUrl: () =>
+        ring.clipUrl === null
+          ? Promise.reject(new Error('Not found'))
+          : Promise.resolve(ring.clipUrl),
       createSimpleWebRtcSession: () => {
         throw new Error('not used here')
       },
@@ -177,7 +182,7 @@ function fakeSignIn(code: string, token: string) {
 
 // ---- setup ----
 
-function setup(opts: Pick<RingOptions, 'restClientFactory'> = {}) {
+function setup(opts: Pick<RingOptions, 'restClientFactory' | 'fetch'> = {}) {
   const ring = new FakeRing()
   const plugin = ringPlugin({ ringApiFactory: ring.factory, ...opts })
   const db = testDb(plugin.migrations)
@@ -347,6 +352,52 @@ describe('the Ring plugin', () => {
     await s.job('ring.poll').run(s.make().job)
     expect(stored().refreshToken).toBe(TOKEN_3)
     expect(s.ring.made).toEqual([TOKEN_1, TOKEN_2, TOKEN_3])
+  })
+
+  it('plays a clip whole, and refuses one too big to keep without reading it whole', async () => {
+    /** A clip Ring serves in pieces, counting the pieces read. */
+    let read = 0
+    const served = (pieces: Uint8Array[], headers: Record<string, string> = {}) =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          pull: (c) => {
+            const piece = pieces[read++]
+            if (piece === undefined) c.close()
+            else c.enqueue(piece)
+          },
+        }),
+        { headers },
+      )
+    let next = (): Response => served([])
+    const s = setup({ fetch: () => Promise.resolve(next()) })
+    s.ring.clipUrl = 'https://clips.example.com/a/7.mp4'
+    s.ring.events = [{ id: '7000000000000000041', kind: 'motion', detection: null, at: ago(30) }]
+    const { ctx } = s.make()
+    await s.job('ring.poll').run(s.make().job)
+    const play = () => s.action('ring.clip').run({ eventId: '7000000000000000041' }, ctx)
+
+    // Within the bound: played whole, its pieces joined.
+    next = () => served([new Uint8Array([1, 2, 3]), new Uint8Array([4, 5])])
+    expect(await play()).toEqual({
+      type: 'video/mp4',
+      data: Buffer.from([1, 2, 3, 4, 5]).toString('base64'),
+    })
+
+    // 40 pieces of 1 MB (the same one), past the 25 MB a blob can be.
+    const mb = new Uint8Array(1024 * 1024)
+    const big = Array.from({ length: 40 }, () => mb)
+    const tooBig = { code: 'clip_failed', message: 'That clip is too big to play here.' }
+    // Its length says so: refused before the body is read.
+    read = 0
+    next = () => served(big, { 'content-length': String(40 * 1024 * 1024) })
+    await expect(play()).rejects.toMatchObject(tooBig)
+    expect(read).toBeLessThanOrEqual(1)
+    // No length: refused once the pieces pass the bound, not after all 40.
+    read = 0
+    next = () => served(big)
+    await expect(play()).rejects.toMatchObject(tooBig)
+    expect(read).toBeLessThan(30)
+    expect(await s.db.select().from(t.clips)).toEqual([])
   })
 
   it('answers the stored dashboard at once, with no read of Ring and no snapshot (#1301)', async () => {

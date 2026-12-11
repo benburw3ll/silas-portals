@@ -70,7 +70,7 @@ v0.1's rule: a battery camera wakes up for every fresh snapshot, so it gets one 
 ## Differences from v0.1
 
 - **Live view is WebRTC in the widget**, straight between WebView2 and Ring, instead of ffmpeg's MJPEG in an Edge window. No ffmpeg is installed (a stub stands in for `ffmpeg-for-homebridge`).
-- **Clips are kept** as blobs after the first view, instead of a redirect to Ring every time.
+- **Clips are kept** as blobs after the first view, instead of a redirect to Ring every time. One too big for a blob (over 25 MB, by its length or while it is read) is refused unread: "That clip is too big to play here."
 - **The first camera** is the widget's, as in v0.1; the tool, the dashboard and `/ring events` list them all.
 - **The connection alert** waits for two failed reads in a row (v0.1 checked its own local server, which rarely blips; Ring's cloud does), and says when a new sign-in is needed.
 - **Times** are in the owner profile's time zone, not a fixed one.
