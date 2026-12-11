@@ -452,7 +452,7 @@ Core never makes a new key over existing secrets: if no stored key opens them, i
 | `src/http/ui.ts`                       | The built UI for the shell's windows, signed for the shell                                                                  |
 | `src/http/middleware/host-origin.ts`   | Only our own Host and Origins get through                                                                                   |
 | `src/http/middleware/auth.ts`          | Bearer tokens (header, or subprotocol for WebSockets) and scopes                                                            |
-| `src/http/routes/`                     | `/v1/auth`, `/v1/plugins`, `/v1/actions`, `/v1/events`, `/v1/jobs`, `/v1/ai`, `/v1/profile`, `/v1/layout`                   |
+| `src/http/routes/`                     | One file per `/v1/<name>` group, each mounted in `createApp` (`src/http/app.ts`)                                            |
 | `src/profile/`                         | The owner profile store                                                                                                     |
 | `src/layout/`                          | The desktop's settings: clusters, monitors, the scene and the hotkeys                                                       |
 | `src/assistant/`                       | The assistant: settings, prompt and its actions (ADR-0011)                                                                  |
