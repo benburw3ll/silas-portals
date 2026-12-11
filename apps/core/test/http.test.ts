@@ -216,4 +216,15 @@ describe("an action's body limit", () => {
     expect(limitOf(z.object({ people }))).toBeGreaterThan(5000 * 80 * 6)
     expect(limitOf(z.object({ people: z.array(z.string().max(1)) }))).toBe(MAX_BODY_BYTES)
   })
+
+  it("bounds an id or a day by its format, so a file beside it keeps the file's limit", () => {
+    // As `photos.send` takes: an id and a copy of at most 10 MiB, never the largest limit.
+    const ten = 10 * MAX_BODY_BYTES
+    const copy = z.base64().max(ten).optional()
+    for (const id of [z.uuid(), z.guid(), z.iso.date(), z.ulid(), z.nanoid(), z.ipv4()]) {
+      const limit = limitOf(z.object({ id, copy }))
+      expect(limit).toBeGreaterThan(ten)
+      expect(limit).toBeLessThan(ten + 0.1 * MAX_BODY_BYTES)
+    }
+  })
 })

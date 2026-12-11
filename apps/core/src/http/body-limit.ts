@@ -26,6 +26,19 @@ const UNIT_BYTES = 6
 const NUMBER_BYTES = 32
 /** Room for the whitespace of a client that pretty-prints its JSON. */
 const SLACK_BYTES = 64 * 1024
+/**
+ * The string formats zod checks with a pattern of one fixed (or short, bounded) length, which a
+ * schema states without a maxLength: `z.uuid()` and `z.guid()` (uuid), `z.iso.date()`, `z.ulid()`,
+ * `z.nanoid()` and `z.ipv4()`. Without these, an id beside a portal's file would leave the whole
+ * input unbounded and lift its limit to the largest (`photos.send`).
+ */
+const FORMAT_LENGTHS: ReadonlyMap<unknown, number> = new Map([
+  ['uuid', 36],
+  ['date', 10],
+  ['ulid', 26],
+  ['nanoid', 21],
+  ['ipv4', 15],
+])
 
 const limits = new Map<number, MiddlewareHandler>()
 
@@ -61,10 +74,13 @@ const fixedBytes = (v: unknown) =>
 /** One JSON type's bound; Infinity where the schema sets none. */
 function typeBound(s: JsonSchema, type: unknown): number {
   switch (type) {
-    case 'string':
+    case 'string': {
+      const fixed = FORMAT_LENGTHS.get(s.format)
+      if (fixed !== undefined) return fixed * UNIT_BYTES + 2
       if (typeof s.maxLength !== 'number') return Infinity
       // Base64's alphabet is never escaped: a byte a character.
       return s.maxLength * (isFile(s) ? 1 : UNIT_BYTES) + 2
+    }
     case 'number':
     case 'integer':
       return NUMBER_BYTES
