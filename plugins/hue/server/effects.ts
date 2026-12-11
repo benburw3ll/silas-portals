@@ -25,7 +25,7 @@
 import { ActionError, type PluginContext } from '@silas/sdk'
 import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
-import type { EffectId, RunningEffect, Theme } from '../contract.ts'
+import { EffectId, EffectSpeed, type RunningEffect, type Theme } from '../contract.ts'
 import type { BridgeLight, HueBridge } from './bridge.ts'
 import { restoreBody, snapOf, SnapLightSchema, type Locks } from './lock.ts'
 import { CT_RANGE, kindOf, type Lights } from './model.ts'
@@ -131,13 +131,17 @@ function readRow(row: Row): Running | null {
   const state = StateSchema.safeParse(row.state)
   const started = Date.parse(row.startedAt)
   const ends = row.endsAt === null ? null : Date.parse(row.endsAt)
+  // A newer build's effect or speed (read after a rollback) is a row this build can't step.
+  const effect = EffectId.safeParse(row.effect)
+  const speed = EffectSpeed.safeParse(row.speed)
   if (!snapshot.success || !state.success || !LIGHT_ID.test(row.room)) return null
+  if (!effect.success || !speed.success) return null
   if (Number.isNaN(started) || (ends !== null && Number.isNaN(ends))) return null
   return {
     room: row.room,
-    effect: row.effect,
+    effect: effect.data,
     theme: row.theme,
-    speed: row.speed,
+    speed: speed.data,
     startedIso: row.startedAt,
     started,
     endsIso: row.endsAt,
