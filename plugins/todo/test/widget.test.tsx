@@ -467,6 +467,36 @@ describe('the To-do widget at the pane width', () => {
     })
   })
 
+  it('keeps the split review open while "Splitting…": Escape and a press outside close nothing (WG-19)', async () => {
+    atWidth(PANE)
+    let answer: () => void = () => undefined
+    const core = coreWith()
+      .handle(shrinkDraft, () => ({ steps: [{ title: 'Example step', minutes: 5 }] }))
+      .handle(
+        shrink,
+        () =>
+          new Promise<z.input<typeof shrink.output>>((resolve) => {
+            answer = () => {
+              resolve({ steps: [], removed: 't2' })
+            }
+          }),
+      )
+    const { container } = show(core, createElement(Widget))
+    fireEvent.click(await screen.findByRole('button', { name: 'More for Second example' }))
+    fireEvent.click(within(rowOf(container, 't2')).getByRole('button', { name: 'Shrink it' }))
+    const review = await screen.findByRole('dialog', { name: 'Split “Second example”' })
+    fireEvent.click(within(review).getByRole('button', { name: 'Confirm split' }))
+    await within(review).findByRole('button', { name: 'Splitting…' })
+    fireEvent.keyDown(window, { key: 'Escape' })
+    const scrim = must(container.ownerDocument.querySelector('[data-split-review]') ?? undefined)
+    fireEvent.pointerDown(scrim)
+    expect(screen.getByRole('dialog', { name: 'Split “Second example”' })).toBeTruthy()
+    answer()
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+  })
+
   it("puts a Backlog row's labels over its moves in the pane's column, beside them where a line fits", async () => {
     // The pane's Backlog column is about 277 px; jsdom lays nothing out, so the stand-in says so
     // and gives the rest the pane's width.
