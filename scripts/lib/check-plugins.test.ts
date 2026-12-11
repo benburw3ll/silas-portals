@@ -194,6 +194,29 @@ describe('plugin tables', () => {
     for (const source of fine) expect(syncDbCalls(source), source).toEqual([])
   })
 
+  it('catches the database and its queries held under another name', async () => {
+    const held = [
+      'const q = ctx.db.select().from(notes)\nconst rows = q.all()',
+      'const d = ctx.db\nd.run(sql`DELETE FROM notes_items`)',
+      'const { db: d } = ctx\nawait d.transaction(async () => {})',
+      'function wipe(store: PluginDb) {\n  return store.all(sql`SELECT 1`)\n}',
+    ]
+    for (const source of held) expect(syncDbCalls(source), source).not.toEqual([])
+    // An awaited query is its rows: their .values() is an array's.
+    expect(syncDbCalls('const rows = await ctx.db.select().from(notes)\nrows.values()')).toEqual([])
+    expect(
+      syncDbCalls('const q = ctx.db\n  .select()\n  .from(notes)\nconst out = q.get()'),
+    ).toEqual(['.get()'])
+    // Outside test/, a bare .all() or .run() is refused whatever holds it; tests keep theirs.
+    await goodPlugin()
+    const bare = 'export const rows = (await queryOf(ctx)).all()\nhelper.run()\n'
+    await write('server/x.ts', bare)
+    await write('test/b.test.ts', `${bare}await timers[0]?.run()\n`)
+    expect(await checkFiles(dir, 'notes')).toEqual([
+      'server/x.ts uses .all(), .run(); await ctx.db queries, and send writes that must land together with ctx.db.batch',
+    ])
+  })
+
   it("keeps plugins off core's settings and AI ledger, where the caps live", () => {
     expect(coreTablesNamed("db.run(sql`insert into settings values ('ai', 'caps')`)")).toEqual([
       'settings',

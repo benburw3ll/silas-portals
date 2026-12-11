@@ -149,18 +149,53 @@ const QUERY_CHAIN =
 const RAW_SQLITE =
   /^(?:node:sqlite|better-sqlite3|sqlite3?|libsql|@libsql\/.*|drizzle-orm\/(?:node-sqlite|better-sqlite3|libsql|d1|bun-sqlite|sqlite-proxy)(?:\/.*)?)$/
 
+const NAME = /[A-Za-z_$][\w$]*/.source
+
+/**
+ * The names a file holds the database under, `db` and `tx` aside: `const d = ctx.db`,
+ * `const { db: d } = ctx` and a `d: PluginDb`. And the names it holds a query under, built on the
+ * database and not awaited: `const q = ctx.db.select()…`.
+ */
+function heldNames(code: string): { dbs: Set<string>; queries: Set<string> } {
+  const dbs = new Set<string>()
+  const queries = new Set<string>()
+  const bound = new RegExp(
+    String.raw`\b(?:const|let|var)\s+(${NAME})\s*(?::[^=\n]+)?=\s*(?:ctx\s*\.\s*)?(?:db|tx)\b(\s*[.?[(])?`,
+    'g',
+  )
+  for (const m of code.matchAll(bound)) (m[2] === undefined ? dbs : queries).add(m[1] ?? '')
+  const destructured = new RegExp(String.raw`\{[^{}]*\bdb\s*:\s*(${NAME})[^{}]*\}\s*=\s*ctx\b`, 'g')
+  for (const m of code.matchAll(destructured)) dbs.add(m[1] ?? '')
+  for (const m of code.matchAll(new RegExp(String.raw`(${NAME})\s*\??\s*:\s*PluginDb\b`, 'g'))) {
+    dbs.add(m[1] ?? '')
+  }
+  return { dbs, queries }
+}
+
+const escaped = (name: string) => name.replaceAll('$', '\\$')
+
 /**
  * Database access a plugin must not use (ADR-0020 rule 10): synchronous query calls, callback
- * transactions, raw SQL on the connection, and SQLite drivers of its own.
+ * transactions, raw SQL on the connection, and SQLite drivers of its own. A query or the database
+ * held under another name counts too (heldNames()).
  */
 export function syncDbCalls(source: string): string[] {
   const code = withoutComments(source)
   const found: string[] = []
+  const { dbs, queries } = heldNames(code)
   for (const m of code.matchAll(/\.\s*(all|get|run|values)\s*\(\s*\)/g)) {
-    if (QUERY_CHAIN.test(chainBefore(code, m.index))) found.push(`.${m[1] ?? ''}()`)
+    const chain = chainBefore(code, m.index)
+    const root = new RegExp(`^\\s*(${NAME})`).exec(chain)?.[1] ?? ''
+    if (QUERY_CHAIN.test(chain) || queries.has(root) || dbs.has(root)) {
+      found.push(`.${m[1] ?? ''}()`)
+    }
   }
+  const names = ['db', 'tx', ...[...dbs].map(escaped)].join('|')
   for (const m of code.matchAll(
-    /\b(?:db|tx)\s*\.\s*(transaction|run|all|get|values|\$client)\b/g,
+    new RegExp(
+      String.raw`(?<!\w)(?:${names})\s*\.\s*(transaction|run|all|get|values|\$client)\b`,
+      'g',
+    ),
   )) {
     found.push(m[1] === 'transaction' ? 'db.transaction(...)' : `db.${m[1] ?? ''}`)
   }
@@ -168,6 +203,16 @@ export function syncDbCalls(source: string): string[] {
     if (RAW_SQLITE.test(specifier)) found.push(`"${specifier}"`)
   }
   return [...new Set(found)]
+}
+
+/**
+ * Every `.all()` and `.run()` without arguments, whatever holds it: a query passed around or
+ * returned by a helper runs synchronously all the same. Checked outside test/ only, where a
+ * test's own runners may use the names.
+ */
+export function bareSyncCalls(source: string): string[] {
+  const found = withoutComments(source).matchAll(/\.\s*(all|run)\s*\(\s*\)/g)
+  return [...new Set([...found].map((m) => `.${m[1] ?? ''}()`))]
 }
 
 /** The module specifiers a source file imports. */
@@ -319,7 +364,8 @@ export async function checkFiles(dir: string, id: string): Promise<string[]> {
       const forbidden = forbiddenImport(id, file, specifier)
       if (forbidden !== null) problems.push(`${file} imports "${specifier}", ${forbidden}`)
     }
-    const found = syncDbCalls(source)
+    const bare = file.startsWith('test/') ? [] : bareSyncCalls(source)
+    const found = [...new Set([...syncDbCalls(source), ...bare])]
     if (found.length > 0) {
       problems.push(
         `${file} uses ${found.join(', ')}; await ctx.db queries, and send writes that must land together with ctx.db.batch`,
