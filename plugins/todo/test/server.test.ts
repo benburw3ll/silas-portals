@@ -526,6 +526,8 @@ describe('To-do on the server', () => {
     await action(done).run({ id: mail.id }, ctx)
     const later = at(5)
     expect(await action(remove).run({ id: tax.id }, later.ctx)).toEqual({ removed: true })
+    // The same remove sent again at once (a retry, a second press) answers the same and keeps it.
+    expect(await action(remove).run({ id: tax.id }, later.ctx)).toEqual({ removed: true })
 
     // Dropped is off the board, never gone.
     const b = Board.parse(await action(board).run({}, later.ctx))
@@ -560,6 +562,13 @@ describe('To-do on the server', () => {
 
     const back = Task.parse(await action(reopen).run({ id: tax.id }, later.ctx))
     expect(back).toMatchObject({ status: 'open', droppedAt: null })
+
+    // Removed again a while after it was dropped, it is deleted for good.
+    await action(remove).run({ id: tax.id }, later.ctx)
+    const gone = at(10)
+    expect(await action(remove).run({ id: tax.id }, gone.ctx)).toEqual({ removed: true })
+    const all = History.parse(await action(history).run({ limit: 50 }, gone.ctx))
+    expect(all.tasks.map((t) => t.title)).toEqual(['sort the mail'])
   })
 
   it("holds a paused timer: no time's-up, and the pause is never counted", async () => {

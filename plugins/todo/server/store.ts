@@ -4,7 +4,7 @@
 // Every open task is on a day or in the Backlog (day null, ADR-0055); carried is read, never
 // written: nothing moves a task but the owner's press or words.
 import { ActionError, type PluginContext } from '@silas/sdk'
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm'
 import { randomUUIDv7 } from 'node:crypto'
 import {
   added,
@@ -801,18 +801,29 @@ export async function skipTask(ctx: PluginContext, id: string): Promise<TaskRow>
   return await save(ctx, id, { notNowOn: ctx.dayOf() })
 }
 
+/** How long a drop answers a second remove as the same one: a retry or a second press. */
+const DROP_AGAIN_MS = 60_000
+
 /**
  * Takes a task off the list. An open one is kept as dropped, so the history shows what was let
- * go and reopen can put it back; one already done or dropped is deleted from the history.
+ * go and reopen can put it back; one already done or dropped is deleted from the history. A
+ * remove sent again within a minute of the drop answers as the first did and keeps the task.
  */
 export async function dropTask(ctx: PluginContext, id: string): Promise<boolean> {
-  const at = ctx.now().toISOString()
+  const now = ctx.now()
+  const at = now.toISOString()
   const dropped = await ctx.db
     .update(tasks)
     .set({ status: 'dropped', droppedAt: at, updatedAt: at })
     .where(and(eq(tasks.id, id), eq(tasks.status, 'open')))
     .returning({ id: tasks.id })
   if (dropped.length === 0) {
+    const since = new Date(now.getTime() - DROP_AGAIN_MS).toISOString()
+    const [again] = await ctx.db
+      .select({ id: tasks.id })
+      .from(tasks)
+      .where(and(eq(tasks.id, id), eq(tasks.status, 'dropped'), gt(tasks.droppedAt, since)))
+    if (again !== undefined) return true
     const gone = await ctx.db.delete(tasks).where(eq(tasks.id, id)).returning({ id: tasks.id })
     if (gone.length === 0) return false
   }
