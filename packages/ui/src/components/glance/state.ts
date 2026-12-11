@@ -65,7 +65,8 @@ export function stateWords(
         ? { headline: 'Camera offline', detail: 'Last live state is not shown as current' }
         : { headline: `${portal} offline`, detail: 'Last state is not shown as current' }
     case 'needsSetup':
-      return { headline: `Set up ${portal}`, detail: 'Open Settings in the hub' }
+      // The steps live on the portal's own page in the hub (and its body), not in Settings.
+      return { headline: `Set up ${portal}`, detail: 'Its steps are on its page in the hub' }
     case 'failing':
       return { headline: `${portal} unavailable`, detail: `Open ${portal} for details` }
     case 'empty':

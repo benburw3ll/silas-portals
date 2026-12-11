@@ -47,7 +47,7 @@ function slot(shape: (typeof SHAPES)[number], state: GlanceState, extra = {}) {
 
 /** The designer's words for each state and shape (desktop-scene.md section 5, the matrix). */
 const WORDS: Record<'needsSetup' | 'failing' | 'empty', (shape: string) => string[]> = {
-  needsSetup: () => ['Needs setup', `Set up ${PORTAL}`, 'Open Settings in the hub'],
+  needsSetup: () => ['Needs setup', `Set up ${PORTAL}`, 'Its steps are on its page in the hub'],
   failing: () => ['Not responding', `${PORTAL} unavailable`, `Open ${PORTAL} for details`],
   empty: (shape) => [
     'No data yet',
