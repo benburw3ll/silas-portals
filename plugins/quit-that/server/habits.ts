@@ -599,15 +599,18 @@ export async function statusOf(
 }
 
 /**
- * Remembers the inspiring line a check-in showed (#446). Only a check-in calls it; a failed write
- * is logged and the check-in goes on, the line then free to show again.
+ * Remembers the inspiring line a check-in showed, or NO_LINE for none (#446). Only a check-in calls
+ * it; a failed write is logged and the check-in goes on, the line then free to show again.
  */
 export async function rememberLine(ctx: PluginContext, row: HabitRow, id: string): Promise<void> {
+  const recentLines = remember(row.recentLines, id)
+  // Five check-ins in a row with no line change nothing more.
+  const same =
+    recentLines.length === row.recentLines.length &&
+    recentLines.every((r, i) => r === row.recentLines[i])
+  if (same) return
   try {
-    await ctx.db
-      .update(habits)
-      .set({ recentLines: remember(row.recentLines, id) })
-      .where(eq(habits.id, row.id))
+    await ctx.db.update(habits).set({ recentLines }).where(eq(habits.id, row.id))
   } catch (err) {
     ctx.log.warn({ err, habit: row.id }, 'inspiring line not remembered')
   }

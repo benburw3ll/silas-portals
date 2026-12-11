@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The Products section of a Quit That habit's settings (#1359) against a mock core, with
 // synthetic habits and products.
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { act, cleanup, render, screen, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
@@ -14,6 +14,7 @@ import {
   catalog,
   dashboard,
   restoreProduct,
+  updated,
   updateHabit,
   updateProduct,
   type CatalogProduct,
@@ -317,5 +318,50 @@ describe('the products in a habit’s settings', () => {
     expect(callsOf(mock, 'quit-that.restoreProduct')).toEqual([
       { action: 'quit-that.restoreProduct', input: { product: '2' } },
     ])
+  })
+
+  it('saves only what the owner changed, though Silas changed the product while it was open', async () => {
+    const list = products()
+    const mock = show(list)
+    const section = await openProducts()
+    await userEvent.click(within(section).getByRole('button', { name: /^Product C:/ }))
+    const form = within(section).getByRole('group', { name: 'Change Product C' })
+    // Silas changes its effects while the form is open.
+    const c = list.find((p) => p.id === 3)
+    if (c !== undefined) c.effects = 'calm, sleepy'
+    act(() => {
+      mock.emit(updated, { at: new Date().toISOString(), habitId: HABIT.id })
+    })
+    await vi.waitFor(() => {
+      expect(callsOf(mock, 'quit-that.catalog')).toHaveLength(2)
+    })
+    await userEvent.type(within(form).getByLabelText('Product name'), ' new')
+    await userEvent.click(within(form).getByRole('button', { name: 'Save' }))
+    await vi.waitFor(() => {
+      expect(callsOf(mock, 'quit-that.updateProduct')).toEqual([
+        { action: 'quit-that.updateProduct', input: { product: '3', name: 'Product C new' } },
+      ])
+    })
+  })
+
+  it('never resends a size or a figure finer than a thousandth that the owner left alone', async () => {
+    const fine = item(4, 'Product D', {
+      sizeUnit: 'g',
+      sizes: [
+        { size: 1, name: null, dose: 10, ownDose: false },
+        { size: 0.0125, name: null, dose: 0.0375, ownDose: true },
+      ],
+    })
+    const mock = show([...products(), fine])
+    const section = await openProducts()
+    await userEvent.click(within(section).getByRole('button', { name: /^Product D:/ }))
+    const form = within(section).getByRole('group', { name: 'Change Product D' })
+    await userEvent.type(within(form).getByLabelText('Effects'), 'calm')
+    await userEvent.click(within(form).getByRole('button', { name: 'Save' }))
+    await vi.waitFor(() => {
+      expect(callsOf(mock, 'quit-that.updateProduct')).toEqual([
+        { action: 'quit-that.updateProduct', input: { product: '4', effects: 'calm' } },
+      ])
+    })
   })
 })

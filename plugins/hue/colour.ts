@@ -4,7 +4,7 @@
 // colour temperature by Tanner Helland's fit, and hue/saturation as plain HSV.
 import { clamp } from '@silas/sdk'
 
-export interface LightColourState {
+interface LightColourState {
   colormode?: string | undefined
   xy?: readonly number[] | undefined
   ct?: number | undefined

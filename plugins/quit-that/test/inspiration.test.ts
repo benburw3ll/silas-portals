@@ -1,5 +1,5 @@
 // Quit That's inspiring line (#446): the templates and their facts, no repeat within the last 5
-// lines, its place between the research and the benefits, what is remembered and when, and the
+// check-ins, its place between the research and the benefits, what is remembered and when, and the
 // fresh take's facts, over an in-memory database with synthetic habits and a fake clock.
 import type { ActionContract, PluginContext } from '@silas/sdk'
 import { fakeContext, type FakeContextOptions } from '@silas/sdk/testing'
@@ -20,7 +20,7 @@ import {
   updateHabit,
 } from '../contract.ts'
 import { quitThatPlugin } from '../server/index.ts'
-import { pickLine, remember, TEMPLATES, type Facts } from '../server/inspiration.ts'
+import { NO_LINE, pickLine, remember, TEMPLATES, type Facts } from '../server/inspiration.ts'
 import { habits as habitTable } from '../server/schema.ts'
 
 /** Every fact true but the time to the usual gap, which is already passed. */
@@ -93,6 +93,29 @@ describe('the templates', () => {
     const streakOnly = { ...NONE, streakDays: 2 }
     expect([show(streakOnly), show(streakOnly)]).toEqual(['streak', null])
   })
+
+  it('ages by check-ins, so fewer than 5 true lines keep coming back', () => {
+    let recent: string[] = []
+    // As the check-ins do: the line shown, or that none was.
+    const show = (f: Facts) => {
+      const line = pickLine(f, recent)
+      recent = remember(recent, line?.id ?? NO_LINE)
+      return line?.id ?? null
+    }
+    const thirty = (f: (i: number) => Facts) => Array.from({ length: 30 }, (_, i) => show(f(i)))
+    // One true line: every sixth check-in, never gone for good.
+    const streakOnly = { ...NONE, streakDays: 2 }
+    const shown = thirty(() => streakOnly)
+    expect(shown.flatMap((id, i) => (id === null ? [] : [i]))).toEqual([0, 6, 12, 18, 24])
+    expect(recent).toEqual([NO_LINE, NO_LINE, NO_LINE, NO_LINE, NO_LINE])
+    // No waits, no streak, a flat average: three lines, each still showing in the last ten.
+    recent = []
+    const flat = { ...NONE, usualGapMinutes: 90, longestGapThisWeek: 300, avg7: 3, prevAvg7: 3 }
+    const mixed = thirty((i) => ({ ...flat, minutesSinceLast: i % 2 === 0 ? 150 : 60 }))
+    expect(new Set(mixed.slice(20))).toEqual(
+      new Set(['past-usual', 'longest-gap', 'near-usual', null]),
+    )
+  })
 })
 
 const START = new Date('2026-03-01T00:00:00.000Z')
@@ -147,7 +170,7 @@ function setup() {
 }
 
 describe('the inspiring line in the check-in', () => {
-  it('rotates through check-ins, remembering at most 5 lines, and only lines shown', async () => {
+  it("rotates through check-ins, remembering the last 5 check-ins' lines", async () => {
     const { make, call, recentOf, withHistory } = setup()
     const a = await withHistory()
     // Reading the habits or the dashboard remembers nothing.
@@ -166,15 +189,15 @@ describe('the inspiring line in the check-in', () => {
       '14 days in a row at or under your limit.',
       null,
     ])
-    // The sixth showed none, so it changed nothing.
-    const five = ['streak', 'average-down', 'waited-week', 'longest-gap', 'past-usual']
-    expect(await recentOf(a.id)).toEqual(five)
+    // The sixth showed none, and remembers that, so the first line is 6 check-ins back now.
+    const four = ['streak', 'average-down', 'waited-week', 'longest-gap']
+    expect(await recentOf(a.id)).toEqual([NO_LINE, ...four])
 
     // After a use, the time to the usual gap holds: a new line, and the oldest is let go.
     await call(log, { habit: a.id }, make(on(14, 10, 30)).ctx)
     const next = await call(checkIn, { habit: a.id }, make(on(14, 11)).ctx)
     expect(next.inspiration?.id).toBe('near-usual')
-    expect(await recentOf(a.id)).toEqual(['near-usual', ...five.slice(0, 4)])
+    expect(await recentOf(a.id)).toEqual(['near-usual', NO_LINE, ...four.slice(0, 3)])
   })
 
   it('comes after approved research and before the saved benefits; no history gets the benefits', async () => {
@@ -188,7 +211,7 @@ describe('the inspiring line in the check-in', () => {
     ])
     expect(await recentOf(a.id)).toEqual(['past-usual'])
 
-    // An approved finding for this time beats the line, which isn't remembered then.
+    // An approved finding for this time beats the line: each such check-in remembers no line.
     const source = { title: 'Example Study 1', year: 2020, url: 'https://example.org/paper-1' }
     const finding = { claim: 'Example claim 1.', fromMinutes: 60, toMinutes: 2880 }
     const more = { kind: 'mental', topic: 'benefit', strength: 'moderate', source }
@@ -198,7 +221,7 @@ describe('the inspiring line in the check-in', () => {
     const s = await call(checkIn, { habit: a.id }, ctx)
     expect([s.evidence?.claim, s.inspiration]).toEqual(['Example claim 1.', null])
     expect((await block(a.id, ctx))[1]).toBe('- ✓ Now: Example claim 1.')
-    expect(await recentOf(a.id)).toEqual(['past-usual'])
+    expect(await recentOf(a.id)).toEqual([NO_LINE, NO_LINE, 'past-usual'])
 
     // A habit with no history: no fact holds, so the saved benefits, never an empty block.
     const b = await call(addHabit, { name: 'Habit B', plan: { startLimit: 3 } }, ctx)
@@ -208,7 +231,7 @@ describe('the inspiring line in the check-in', () => {
     await call(setBenefits, { habit: b.id, benefits: BENEFITS }, ctx)
     expect((await call(checkIn, { habit: b.id }, ctx)).inspiration).toBeNull()
     expect(await block(b.id, ctx)).toEqual(['**If you wait:**', '- In 30 min: Calmer.'])
-    expect(await recentOf(b.id)).toEqual([])
+    expect(await recentOf(b.id)).toEqual([NO_LINE, NO_LINE, NO_LINE])
   })
 
   it('still checks in when the line cannot be remembered', async () => {
@@ -238,7 +261,7 @@ describe('the inspiring line in the check-in', () => {
     expect(await block(a.id, f.ctx)).toEqual(['✨ A take from the numbers.'])
     // Nor the widget's check-in: it asks for the take, which shows instead.
     expect((await call(checkIn, { habit: a.id }, f.ctx)).inspiration?.id).toBe('past-usual')
-    expect(await recentOf(a.id)).toEqual([])
+    expect(await recentOf(a.id)).toEqual([NO_LINE, NO_LINE])
     const [request] = f.asked
     expect(request?.system).toContain('never a general quote')
     const content = request?.messages[0]?.content

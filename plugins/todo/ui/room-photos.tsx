@@ -24,7 +24,7 @@ import { alertLine, buttons, muted, plainList, quiet, secondary, stack } from '.
 import { daysBetween, pastDayWords } from './time.ts'
 
 /** How many photos a room shows at first, and how many more each "Show more" adds. */
-export const PHOTO_PAGE = 12
+const PHOTO_PAGE = 12
 
 const dataUrl = (img: { type: string; data: string }) => `data:${img.type};base64,${img.data}`
 
@@ -93,7 +93,7 @@ interface Rest {
 }
 
 /** One room's photos (`room` null: those in no room), newest first, as paged so far. */
-export interface PagedPhotos {
+interface PagedPhotos {
   /** False until the first page has been read. */
   ready: boolean
   failed: boolean

@@ -239,6 +239,10 @@ describe('the limits (#148)', () => {
     )
     await t.proposals.reject(1, 'hub')
     expect(await code(t.proposals.propose(from(21), 'portal'))).toBe('too_many_pending')
+    // The refusal names the limit that was reached: this portal's five, not the inbox's twenty.
+    await expect(t.proposals.propose(from(21), 'portal')).rejects.toThrow(
+      'Too many proposals are waiting. 5 from this source',
+    )
     expect(await code(t.proposals.propose({ ...from(25), from: 'portal:other' }, 'portal'))).toBe(
       'ok',
     )
@@ -253,6 +257,9 @@ describe('the limits (#148)', () => {
     }
     const more = { ...rule('Zorbulon 11.'), replaces: id }
     expect(await code(t.proposals.propose(more, 'silas'))).toBe('daily_limit')
+    await expect(t.proposals.propose(more, 'silas')).rejects.toThrow(
+      "That is today's limit. 10 revisions",
+    )
     // The owner's own edits don't count.
     expect(await code(t.proposals.edit(id, { title: 'Zorbulon, edited' }, 'hub'))).toBe('ok')
     const [last] = await t.proposals.pending()

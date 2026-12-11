@@ -177,7 +177,7 @@ The findings and links live in core's database only (ADR-0013); logs carry habit
 `server/inspiration.ts`, with no AI (#446): when no approved finding fits, the check-in's "If you wait" is one line from the owner's own numbers, in `status.inspiration`, instead of the benefits.
 
 - **The templates**, in order, each shown only when its fact holds: past the usual gap ("You've already waited 2h 30m, longer than your usual gap of 1h 30m."), the longest gap this week (an hour or more), urges waited out this week, the daily average down from the week before, the streak of days at or under the limit, and the time still to go to the usual gap. A missing number is never true, so a habit with no history gets its saved benefits.
-- **No repeats:** the first true template not among the habit's last 5 lines wins; with none, the benefits show. A check-in that shows a line remembers it (`recent_lines`); one that shows research or a fresh take, and every status read, remembers nothing. A failed write is logged and the check-in goes on.
+- **No repeats:** the first true template not shown in the habit's last 5 check-ins wins; with none, the benefits show. A check-in that shows a line remembers it (`recent_lines`); one that shows research, a fresh take or the benefits remembers that it showed none, so a line comes back once it is 5 check-ins old, however few the owner's numbers hold. A status read remembers nothing. A failed write is logged and the check-in goes on.
 - **A fresh take**, when on or asked for, gets the same numbers and is asked to build its take from them, never a general quote.
 
 ## AI

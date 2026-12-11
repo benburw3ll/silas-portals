@@ -10,8 +10,8 @@ import { MAX_BLOCK_MINUTES } from '../contract.ts'
 import { number } from './styles.ts'
 
 /** The wheel's grid: 5 to 120 minutes in fives. */
-export const WHEEL_STEP = 5
-export const WHEEL_MOST = 120
+const WHEEL_STEP = 5
+const WHEEL_MOST = 120
 
 /** The wheel's minutes: the grid, plus each of `own` that is off it (a task's own length). */
 export function wheelMinutes(...own: readonly number[]): number[] {
@@ -197,7 +197,7 @@ export function TimerWheel(props: {
 }
 
 /** How long the wheel rests before its pick is saved as the task's length. */
-export const SAVE_AFTER_MS = 400
+const SAVE_AFTER_MS = 400
 
 /**
  * A task's length as the wheel turns it: the pick at once, saved by `save` once the wheel has

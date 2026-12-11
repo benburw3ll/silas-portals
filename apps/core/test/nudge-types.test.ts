@@ -113,6 +113,26 @@ describe('masterProblems on nudges', () => {
     expect(problems({ window: 'later' as never })).toMatch(/untilDayEnd/)
   })
 
+  it('refuses a step that comes at or after the window, since core ends the run first', () => {
+    const problems = (n: MasterNudge) => masterProblems('zorbulon', master([n]), own).join('\n')
+    const plain: MasterNudge = {
+      name: 'zorbulon.plain',
+      title: 'Plain',
+      description: 'A nudge on core’s ladder.',
+      text: 'Time to do the thing.',
+    }
+    // Core's ladder reaches 45 minutes: a 30-minute window ends the run before its last two steps.
+    expect(problems({ ...plain, window: 30 })).toMatch(
+      /step 3 of core's ladder .*at or after the window \(30 minutes\), so it never goes/,
+    )
+    expect(problems({ ...plain, window: 46 })).toBe('')
+    const cue = { kind: 'cue' as const, afterMinutes: 15, strength: 'short' as const }
+    expect(problems({ ...plain, ladder: [cue], window: 15 })).toMatch(
+      /step 1 comes at 15 minutes, at or after the window/,
+    )
+    expect(problems({ ...plain, ladder: [cue], window: 16 })).toBe('')
+  })
+
   it('takes the deprecated untilQuiet as untilDayEnd, and accepts and ignores a nudge’s quietHours (ADR-0066)', () => {
     const problems = (n: Partial<MasterNudge>) =>
       masterProblems('zorbulon', master([{ ...lockNudge, ...n }]), own)

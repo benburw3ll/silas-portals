@@ -17,7 +17,7 @@ import { active, checkedInOn, rememberLine } from './habits.ts'
 import { checkInMessage, decide, decisions, offered } from './telegram.ts'
 
 /** The shortest gap between two of one habit's button check-ins: a double press sends one. */
-export const PROMPT_COOLDOWN_MS = 30_000
+const PROMPT_COOLDOWN_MS = 30_000
 /**
  * A press: the decision, the check-in's id (twelve hex letters), and an old button's preset
  * index or a product's id (#1361), within a button id's 24 characters.
@@ -85,8 +85,8 @@ export async function startButtonCheckIn(
     text,
     buttons: promptButtons(checkInId, await offered(ctx, row)),
   })
-  // The inspiring line counts as shown only once the message went (#446).
-  if (status === 'sent' && line !== null) await rememberLine(ctx, row, line)
+  // The inspiring line, or that none showed, counts only once the message went (#446).
+  if (status === 'sent') await rememberLine(ctx, row, line)
   // A check-in the owner opened with a button resolves the habit's cue too (#514).
   if (status === 'sent') checkedInOn(ctx, row.id)
   ctx.log.info({ habit: row.id, status }, 'button check-in')

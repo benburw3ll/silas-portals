@@ -1037,10 +1037,12 @@ export class AutomationEngine {
       this.#skip(id, 'condition', now)
     }
     // A parked run whose turn came while the portal answered (the event it waits for can be the
-    // one that asked) carries on now, unless the new run replaced it.
+    // one that asked, or come during the asking) carries on now, unless the new run replaced it.
+    // Its turn is weighed against the time the asking ended, not the trigger's.
+    const after = this.#now()
     const waiting = this.#parked.get(id)
-    if (waiting !== undefined && waiting.resumeAt <= now.getTime()) {
-      this.#resume(waiting, waiting.came, now)
+    if (waiting !== undefined && waiting.resumeAt <= after.getTime()) {
+      this.#resume(waiting, waiting.came, after)
     }
   }
 
@@ -2081,6 +2083,7 @@ export class AutomationEngine {
       throw new NotAllowed(`"${id}" is its portal's default: switch it off instead.`)
     }
     await this.#store.remove(id)
+    this.#forget(id)
     try {
       await this.#store.removeRuns(row.n)
     } catch (err) {
@@ -2088,6 +2091,22 @@ export class AutomationEngine {
       this.#log.warn({ automation: id, error: (err as Error).name }, "couldn't delete its runs")
     }
     await this.reload()
+  }
+
+  /**
+   * Drops what this engine kept by a removed automation's id: its last hour of runs and loop
+   * stops, its unwritten skips and the rest. Ids are reused lowest-first, so an automation made
+   * again under the same id would otherwise start with the removed one's limits and strikes.
+   */
+  #forget(id: string): void {
+    this.#recent.delete(id)
+    this.#loops.delete(id)
+    this.#seededRuns.delete(id)
+    this.#skips.delete(id)
+    this.#switchTriedAt.delete(id)
+    this.#asked.delete(id)
+    this.#covered.delete(id)
+    this.#warned.delete(id)
   }
 
   /** Refuses a spec with problems; with `on`, a required param with no value too. */

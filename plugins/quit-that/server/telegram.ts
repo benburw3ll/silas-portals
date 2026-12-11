@@ -35,6 +35,7 @@ import {
 } from '../shared.ts'
 import { freshTakeFor, FRESH_TIMEOUT_MS } from './ai.ts'
 import { sizeWords } from './dose.ts'
+import { NO_LINE } from './inspiration.ts'
 import {
   active,
   checkedInOn,
@@ -218,13 +219,13 @@ export async function checkInMessage(
   ctx: PluginContext,
   row: HabitRow,
   opts: { timeoutMs: number; ai: boolean; remember: boolean },
-): Promise<{ text: string; fresh: boolean; line: string | null }> {
+): Promise<{ text: string; fresh: boolean; line: string }> {
   const s = await statusOf(ctx, row)
   const fresh = opts.ai && row.freshAi ? await freshTakeFor(ctx, s, opts.timeoutMs) : null
-  // Remembered only when shown: a fresh take replaces the line (#446). Without `remember`, the
-  // caller remembers `line` once the message went.
-  const line = fresh?.text == null && s.inspiration !== null ? s.inspiration.id : null
-  if (opts.remember && line !== null) await rememberLine(ctx, row, line)
+  // The line shown, or NO_LINE when research, a fresh take or the benefits showed instead (#446).
+  // Without `remember`, the caller remembers `line` once the message went.
+  const line = fresh?.text == null && s.inspiration !== null ? s.inspiration.id : NO_LINE
+  if (opts.remember) await rememberLine(ctx, row, line)
   return {
     text: checkInText(s, ctx.owner().timeZone, fresh, row.easingLine, row.halfLifeMinutes),
     fresh: fresh?.text != null,

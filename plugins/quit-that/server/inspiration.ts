@@ -2,12 +2,19 @@
 // from the owner's own numbers, with no AI. Pure: no context and no clock of its own.
 // - Each template is tied to one fact and shows only when that fact is true; a missing fact is
 //   never true, so a habit with no history gets no line and its saved benefits show.
-// - The first true template that isn't among the habit's last 5 lines wins.
+// - The first true template that isn't among the habit's last 5 check-ins' lines wins.
 // - The words are generic: no figure that isn't in the facts, no guilt.
 import { duration, perDay } from '../shared.ts'
 
-/** How many of the last lines shown are remembered, so none repeats within them. */
-export const RECENT_LINES = 5
+/** How many of the last check-ins' lines are remembered, so none repeats within them. */
+const RECENT_LINES = 5
+
+/**
+ * What a check-in that showed no line remembers, so the list ages by check-ins: a habit whose
+ * numbers hold fewer than 5 lines still gets each again once it is 5 check-ins back. No template
+ * has this id.
+ */
+export const NO_LINE = '-'
 
 const WEEK_MS = 7 * 1440 * 60_000
 
@@ -26,7 +33,7 @@ export interface Facts {
   streakDays: number | null
 }
 
-export interface Template {
+interface Template {
   id: string
   when: (f: Facts) => boolean
   /** Only called when `when` is true, so its facts are there. */
@@ -96,9 +103,12 @@ export function pickLine(facts: Facts, recent: readonly string[]): Line | null {
   return t === undefined ? null : { id: t.id, text: t.text(facts) }
 }
 
-/** The last lines once `id` is shown: it first, at most RECENT_LINES. */
+/**
+ * The last check-ins' lines once one more check-in showed `id` (NO_LINE for none): it first, at
+ * most RECENT_LINES. A line shown again moves up; NO_LINE repeats, one per check-in.
+ */
 export const remember = (recent: readonly string[], id: string): string[] =>
-  [id, ...recent.filter((r) => r !== id)].slice(0, RECENT_LINES)
+  [id, ...recent.filter((r) => r !== id || id === NO_LINE)].slice(0, RECENT_LINES)
 
 /** The facts from a status, its easing's longest gap, its entries and the streak. */
 export function factsOf(a: {

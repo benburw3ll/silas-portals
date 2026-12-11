@@ -48,8 +48,9 @@ export type ProposalErrorCode = (typeof PROPOSAL_ERRORS)[number]
 
 const MESSAGES: Record<ProposalErrorCode, string> = {
   invalid_proposal: 'That proposal is not valid.',
-  too_many_pending: `There are already ${String(MAX_PENDING)} proposals waiting.`,
-  daily_limit: `Silas has made ${String(MAX_FROM_SILAS_PER_DAY)} proposals today already.`,
+  // Each throw names the limit it reached as its problem: there are two of each.
+  too_many_pending: 'Too many proposals are waiting.',
+  daily_limit: "That is today's limit.",
   duplicate: 'The same proposal is already waiting.',
   declined_before: "The owner declined this one before: don't suggest it again.",
   unknown_proposal: 'No such proposal.',
@@ -254,9 +255,13 @@ export class ProposalService {
         }
         // A revision leaves the counts as they were.
         if (replaces === null) {
-          if (tx.countPending() >= MAX_PENDING) throw new ProposalError('too_many_pending')
+          if (tx.countPending() >= MAX_PENDING) {
+            throw new ProposalError('too_many_pending', [`${String(MAX_PENDING)} in all`])
+          }
           if (input.from !== 'silas' && tx.countPending(input.from) >= MAX_PENDING_PER_PORTAL) {
-            throw new ProposalError('too_many_pending')
+            throw new ProposalError('too_many_pending', [
+              `${String(MAX_PENDING_PER_PORTAL)} from this source`,
+            ])
           }
         }
         // The owner's day, never UTC's: any of today's lies within the last two days.
@@ -271,12 +276,14 @@ export class ProposalService {
           !uncounted.includes(input.kind) &&
           todays(false, uncounted) >= MAX_FROM_SILAS_PER_DAY
         ) {
-          throw new ProposalError('daily_limit')
+          throw new ProposalError('daily_limit', [
+            `${String(MAX_FROM_SILAS_PER_DAY)} new from the assistant`,
+          ])
         }
         // A source revising its own (not the owner's edit) has a daily limit too.
         const own = where === 'silas' || where === 'portal'
         if (replaces !== null && own && todays(true) >= MAX_REVISIONS_PER_DAY) {
-          throw new ProposalError('daily_limit')
+          throw new ProposalError('daily_limit', [`${String(MAX_REVISIONS_PER_DAY)} revisions`])
         }
         if (tx.pendingDuplicate(input.kind, payload)) throw new ProposalError('duplicate')
         if (

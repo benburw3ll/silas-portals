@@ -379,7 +379,7 @@ describe('the Quit That widget', () => {
       expect(mock.calls.filter((c) => c.action === 'quit-that.updateHabit')).toEqual([
         {
           action: 'quit-that.updateHabit',
-          input: { habit: HABIT.id, name: 'Habit A', aliases: ['ha'], wakeStart: 360 },
+          input: { habit: HABIT.id, wakeStart: 360 },
         },
       ])
     })
@@ -420,9 +420,11 @@ describe('the Quit That widget', () => {
     show(mock)
     await openRow('Habit A')
     await userEvent.click(await screen.findByRole('button', { name: 'Settings for Habit A' }))
-    // Silas changes the plan, and the benefits draft lands, while the form is open.
+    // Silas changes the plan and adds an alias, and the benefits draft lands, while the form is
+    // open.
     habit = {
       ...HABIT,
+      aliases: ['ha', 'hab'],
       plan: { startLimit: 4, goal: 0, stepBy: 1, stepEveryDays: 7 },
       benefits: [{ afterMinutes: 60, kind: 'physical', text: 'Lighter.' }],
     }
@@ -435,7 +437,7 @@ describe('the Quit That widget', () => {
     expect(screen.queryByText('Saving a new plan restarts it from today.')).toBeNull()
     await userEvent.type(screen.getByDisplayValue('Habit A'), ' new')
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
-    // Neither the plan nor the benefits go back as they were when the form opened.
+    // Neither the plan, the aliases nor the benefits go back as they were when the form opened.
     await vi.waitFor(() => {
       expect(
         mock.calls.filter(
@@ -444,7 +446,7 @@ describe('the Quit That widget', () => {
       ).toEqual([
         {
           action: 'quit-that.updateHabit',
-          input: { habit: HABIT.id, name: 'Habit A new', aliases: ['ha'] },
+          input: { habit: HABIT.id, name: 'Habit A new' },
         },
       ])
     })
@@ -533,8 +535,6 @@ describe('the Quit That widget', () => {
           action: 'quit-that.updateHabit',
           input: {
             habit: HABIT.id,
-            name: 'Habit A',
-            aliases: ['ha'],
             amountUnit: 'zu',
             limitBy: 'amount',
           },
@@ -562,8 +562,6 @@ describe('the Quit That widget', () => {
           action: 'quit-that.updateHabit',
           input: {
             habit: HABIT.id,
-            name: 'Habit A',
-            aliases: ['ha'],
             plan: { mode: 'step-down', startLimit: 400, goal: 250, stepBy: 50, stepEveryDays: 7 },
           },
         },

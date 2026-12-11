@@ -83,6 +83,7 @@ import {
   update,
 } from './habits.ts'
 import { importItems, itemsOf, reviewItem } from './evidence.ts'
+import { NO_LINE } from './inspiration.ts'
 import { tidy } from './amount.ts'
 import {
   addProductTo,
@@ -218,8 +219,10 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
         const row = await resolve(ctx, habit)
         const s = await statusOf(ctx, row)
         const checkInId = newCheckInId()
-        // A line shown is remembered, so the next ones vary (#446); a fresh take would replace it.
-        if (s.inspiration !== null && !row.freshAi) await rememberLine(ctx, row, s.inspiration.id)
+        // The line shown is remembered, so the next ones vary (#446); a fresh take would replace
+        // it. A check-in with no line remembers that, so the list ages by check-ins.
+        const shown = s.inspiration !== null && !row.freshAi ? s.inspiration.id : NO_LINE
+        await rememberLine(ctx, row, shown)
         checkedInOn(ctx, row.id)
         return { ...s, checkInId, freshAi: row.freshAi }
       }),

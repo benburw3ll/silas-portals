@@ -20,9 +20,9 @@ import { fold, matchPeople } from '../match.ts'
 import { alertLine, field, muted, Part, PersonRow, plainList, stack, useChange } from './pieces.tsx'
 
 /** How long the owner pauses before the notes are searched too. */
-export const FIND_PAUSE_MS = 250
+const FIND_PAUSE_MS = 250
 /** The notes are searched from this many letters (or digits) up. */
-export const FIND_FROM_LETTERS = 2
+const FIND_FROM_LETTERS = 2
 
 const letters = (q: string) => fold(q).replace(/[^\p{L}\p{N}]+/gu, '').length
 

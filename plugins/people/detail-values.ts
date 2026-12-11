@@ -38,7 +38,7 @@ const FULL_DATE = /^(\d{4})-(\d{2})-(\d{2})$/u
 const NO_YEAR_DATE = /^--(\d{2})-(\d{2})$/u
 
 /** A date detail is a real day: YYYY-MM-DD, or --MM-DD without a year (29 February allowed). */
-export function realDate(value: string): boolean {
+function realDate(value: string): boolean {
   const full = FULL_DATE.exec(value)
   const bare = full === null ? NO_YEAR_DATE.exec(value) : null
   const [y, m, d] = full === null ? [null, bare?.[1], bare?.[2]] : [full[1], full[2], full[3]]
