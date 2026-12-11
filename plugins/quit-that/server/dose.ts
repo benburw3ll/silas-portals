@@ -56,16 +56,22 @@ const MAX_DOSE = 100_000
 /** The longest product name a lookup keeps, as a product's. */
 const MAX_NAME = 40
 
+/**
+ * A size or a dose as the owner confirms it, to a thousandth as the widget shows it: a tenth
+ * would show a 0.04 g dose as "0 g".
+ */
+const fig = (n: number): string => String(Math.round(n * 1000) / 1000)
+
 /** "750 ml", "session (0.1 g)", or nothing with no size. */
 export function sizeWords(size: number | null, unit: string | null, name: string | null): string {
-  const n = size === null ? '' : `${perDay(size)}${unit === null ? '' : ` ${unit}`}`
+  const n = size === null ? '' : `${fig(size)}${unit === null ? '' : ` ${unit}`}`
   if (name === null) return n
   return n === '' ? name : `${name} (${n})`
 }
 
 /** "160 mg", or the number alone for a habit with no unit. */
 export const doseWords = (dose: number, unit: string | null): string =>
-  `${perDay(dose)}${unit === null ? '' : ` ${unit}`}`
+  `${fig(dose)}${unit === null ? '' : ` ${unit}`}`
 
 type Sized = Pick<LookupRow, 'size' | 'sizeUnit' | 'sizeName'>
 /** A waiting dose's size in words; nothing for one with no size said (queued as "1 piece"). */

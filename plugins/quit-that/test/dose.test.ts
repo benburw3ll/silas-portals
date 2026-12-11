@@ -16,7 +16,7 @@ import {
   products,
   settleDose,
 } from '../contract.ts'
-import { confirmDose, expireLookups, sizeFromText } from '../server/dose.ts'
+import { confirmDose, doseWords, expireLookups, sizeFromText, sizeWords } from '../server/dose.ts'
 import { quitThatPlugin } from '../server/index.ts'
 
 const T0 = new Date('2026-03-04T12:00:00.000Z')
@@ -61,6 +61,13 @@ describe('a size said as text (#1363)', () => {
       { size: 1000, unit: null },
       null,
     ])
+  })
+
+  it('says a small dose or size as it is, not rounded to a tenth, in what the owner confirms', () => {
+    expect(doseWords(0.04, 'g')).toBe('0.04 g')
+    expect(doseWords(160, 'mg')).toBe('160 mg')
+    expect(sizeWords(0.05, 'g', 'session')).toBe('session (0.05 g)')
+    expect(sizeWords(1 / 3, 'g', null)).toBe('0.333 g')
   })
 
   it('logs and looks up by the number, its unit filling sizeUnit, and refuses a unit that disagrees', async () => {
