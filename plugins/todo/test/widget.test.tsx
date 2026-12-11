@@ -1033,4 +1033,30 @@ describe('the timer wheel’s pick', () => {
     rerender({ own: 70 })
     expect(result.current.pick).toBe(45)
   })
+
+  it('keeps the length just sent when a late read from an earlier save lands first', () => {
+    vi.useFakeTimers()
+    const save = vi.fn()
+    const { result, rerender } = renderHook(({ own }) => useSettledLength(own, save), {
+      initialProps: { own: 25 },
+    })
+    // Two turns saved one after the other, before the board has read either back.
+    for (const minutes of [30, 40]) {
+      act(() => {
+        result.current.turn(minutes)
+      })
+      act(() => {
+        vi.advanceTimersByTime(400)
+      })
+    }
+    expect(save.mock.calls).toEqual([[30], [40]])
+    // The first save's read lands late: the pick stays on the 40 just sent.
+    rerender({ own: 30 })
+    expect(result.current.pick).toBe(40)
+    rerender({ own: 40 })
+    expect(result.current.pick).toBe(40)
+    // After that, a length set elsewhere shows again.
+    rerender({ own: 60 })
+    expect(result.current.pick).toBe(60)
+  })
 })

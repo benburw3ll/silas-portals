@@ -209,6 +209,8 @@ const SAVE_AFTER_MS = 400
 export function useSettledLength(own: number, save: (minutes: number) => void) {
   const [turned, setTurned] = useState<number | null>(null)
   const waiting = useRef<{ minutes: number; timer: ReturnType<typeof setTimeout> } | null>(null)
+  /** The length last sent to `save`, until the board's length next changes. */
+  const sent = useRef<number | null>(null)
   const latest = useRef({ own, save })
   useEffect(() => {
     latest.current = { own, save }
@@ -218,7 +220,9 @@ export function useSettledLength(own: number, save: (minutes: number) => void) {
     if (w === null) return
     clearTimeout(w.timer)
     waiting.current = null
-    if (w.minutes !== latest.current.own) latest.current.save(w.minutes)
+    if (w.minutes === latest.current.own) return
+    sent.current = w.minutes
+    latest.current.save(w.minutes)
   }, [])
   const turn = useCallback(
     (minutes: number) => {
@@ -231,9 +235,12 @@ export function useSettledLength(own: number, save: (minutes: number) => void) {
   // A turn not saved yet when the panel closes is saved then.
   useEffect(() => flush, [flush])
   // The board's length changed (the save came back, or Silas set it elsewhere): the pick follows
-  // it, unless a turn still waits to be saved.
+  // it, unless a turn still waits to be saved, or a late read from an earlier save brought a length
+  // other than the one just sent.
   useEffect(() => {
-    if (waiting.current === null) setTurned(null)
+    const settled = sent.current === null || own === sent.current
+    if (waiting.current === null && settled) setTurned(null)
+    sent.current = null
   }, [own])
   return { pick: turned ?? own, turn, flush }
 }
