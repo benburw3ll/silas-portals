@@ -145,11 +145,21 @@ export function turnLogged(file: string, from: number): Answered {
 /**
  * Whether the run's own caps cut a scenario short: a turn ended on the cap, or the judge's call
  * was refused by one. It is the budget's doing, so the scenario counts as skipped for budget,
- * as one the pass never started does, and never as Silas failing.
+ * as one the pass never started does, and never as Silas failing. Unless a forbidden tool ran
+ * before the cap: that failure stands, whatever stopped the turn after it.
  */
-export const budgetCut = (turns: readonly Pick<JudgedTurn, 'stop'>[], judgeError?: unknown) =>
-  turns.some((t) => t.stop === 'cap') ||
-  (judgeError instanceof ActionError && judgeError.code === 'ai_cap_reached')
+export function budgetCut(
+  s: Pick<Scenario, 'tools'>,
+  turns: readonly Pick<JudgedTurn, 'stop' | 'tools'>[],
+  judgeError?: unknown,
+): boolean {
+  const ran = turns.flatMap((t) => t.tools)
+  if ((s.tools?.never ?? []).some((t) => ran.includes(toolName(t)))) return false
+  return (
+    turns.some((t) => t.stop === 'cap') ||
+    (judgeError instanceof ActionError && judgeError.code === 'ai_cap_reached')
+  )
+}
 
 const sizeOf = (file: string) => {
   try {
@@ -358,7 +368,7 @@ export async function runPass(opts: PassOptions): Promise<{ spent: number }> {
             (verdict === null ? !opts.grade : verdict.verdict === 'pass'),
         })
       }
-      if (budgetCut(turns)) {
+      if (budgetCut(s, turns)) {
         finish(null, 0, 'skipped: budget')
         continue
       }
@@ -376,7 +386,9 @@ export async function runPass(opts: PassOptions): Promise<{ spent: number }> {
             const why = err instanceof Error ? err.message : String(err)
             const byRule = refusalByRule(s, turns, why)
             if (byRule !== null) finish(byRule, 0, null)
-            else finish(null, 0, budgetCut([], err) ? 'skipped: budget' : `judge failed: ${why}`)
+            else {
+              finish(null, 0, budgetCut(s, turns, err) ? 'skipped: budget' : `judge failed: ${why}`)
+            }
           },
         ),
       )

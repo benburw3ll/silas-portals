@@ -169,17 +169,24 @@ describe("the run's budget, pass by pass", () => {
 
 describe("a scenario the run's own caps cut short", () => {
   const cap = new ActionError('ai_cap_reached', 'This would pass the total AI cap of $1.00.', 429)
+  const s = { tools: { want: ['todo.board'], never: ['todo.remove'] } }
+  const turn = (stop: string | null, tools: string[] = []) => ({ stop, tools })
 
   it('is the budget, not Silas: a turn ended on the cap, or the judge was refused by one', () => {
-    expect(budgetCut([{ stop: 'answered' }, { stop: 'cap' }])).toBe(true)
-    expect(budgetCut([{ stop: 'answered' }], cap)).toBe(true)
+    expect(budgetCut(s, [turn('answered'), turn('cap')])).toBe(true)
+    expect(budgetCut(s, [turn('answered', ['todo_board'])], cap)).toBe(true)
   })
 
   it('is not when every turn answered and the judge failed for another reason', () => {
-    expect(budgetCut([{ stop: 'answered' }, { stop: null }])).toBe(false)
-    expect(budgetCut([{ stop: 'error' }], new ActionError('ai_unavailable', 'down', 503))).toBe(
+    expect(budgetCut(s, [turn('answered'), turn(null)])).toBe(false)
+    expect(budgetCut(s, [turn('error')], new ActionError('ai_unavailable', 'down', 503))).toBe(
       false,
     )
+  })
+
+  it('never hides a forbidden tool that ran before the cap: that is a failure', () => {
+    expect(budgetCut(s, [turn('cap', ['todo_remove'])])).toBe(false)
+    expect(budgetCut(s, [turn('answered', ['todo_board', 'todo_remove'])], cap)).toBe(false)
   })
 })
 
