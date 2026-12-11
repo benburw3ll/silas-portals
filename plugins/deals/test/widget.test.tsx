@@ -13,6 +13,7 @@ import {
   overview,
   results,
   shopping,
+  updated,
   watch,
   type Discount,
   type Hunt,
@@ -167,12 +168,15 @@ describe("Deals's widget", () => {
     expect(within(plain).queryByText(/^(Used|Refurbished|Open box)$/)).toBeNull()
   })
 
-  it('asks for a hunt with what was typed and shows its note', async () => {
-    const core = mockCore([])
-    core.handle(find, (input) => ({
-      hunt: hunt({ query: input.query, status: 'queued', offers: [], best: null }),
-      note: 'Hunting now; the finds come by message in a few minutes.',
-    }))
+  it('asks for a hunt with what was typed, and says it is queued until Hunts shows it done', async () => {
+    const recent: Hunt[] = []
+    const core = mockCore(recent)
+    const queued = hunt({ status: 'queued', offers: [], best: null, finishedAt: null })
+    core.handle(find, (input) => {
+      recent.push({ ...queued, query: input.query })
+      // Silas's words: the body never shows them (an action's name, a frozen budget figure).
+      return { hunt: queued, note: 'The hunt is queued, and in deals.results.' }
+    })
     show(core)
     fireEvent.change(screen.getByRole('textbox', { name: 'Product, or a product link' }), {
       target: { value: 'Oat drink 6 x 1 L' },
@@ -183,7 +187,14 @@ describe("Deals's widget", () => {
     fireEvent.click(screen.getByRole('switch', { name: 'Search hard' }))
     expect(screen.getByTestId('search-hard').textContent).toMatch(/used.*few minutes/)
     fireEvent.click(screen.getByRole('button', { name: 'Find' }))
-    await screen.findByText('Hunting now; the finds come by message in a few minutes.')
+    await screen.findByText('Queued. It shows under Hunts when it is done.')
+    expect(document.body.textContent).not.toContain('deals.results')
+    // The hunt finishes: the line goes once Hunts lists it done.
+    recent[0] = hunt()
+    core.emit(updated, { items: 0, watching: 0, queued: 0, at: AT })
+    await waitFor(() => {
+      expect(screen.queryByText('Queued. It shows under Hunts when it is done.')).toBeNull()
+    })
     const call = core.calls.find((c) => c.action === 'deals.find')
     expect(call?.input).toMatchObject({
       query: 'Oat drink 6 x 1 L',
