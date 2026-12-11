@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, renderHook, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { defineAction } from '../action.ts'
 import type { CoreClient } from '../client/client.ts'
 import { defineEvent } from '../event.ts'
 import { MockActionError, MockCore } from '../testing/mock-core.ts'
-import { useAction, useConnection, useHost, useLatest, useQuery } from './hooks.ts'
+import { useAction, useConnection, useHost, useLatest, useOwner, useQuery } from './hooks.ts'
 import { CoreProvider, useCore } from './provider.tsx'
 
 const history = defineAction({
@@ -191,5 +191,27 @@ describe('useLatest, useConnection and useHost', () => {
 
   it('needs a provider', () => {
     expect(() => renderHook(() => useCore())).toThrow(/CoreProvider/)
+  })
+})
+
+describe('useOwner', () => {
+  it('reads the owner again within minutes, in a window that is never hidden', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const mock = new MockCore()
+      const { wrapper } = setup(mock)
+      const { result } = renderHook(() => useOwner(), { wrapper })
+      await waitFor(() => {
+        expect(result.current?.timeZone).toBe('UTC')
+      })
+      // The owner travels and changes the zone in the hub's Settings; no event says so.
+      mock.owner = { ...mock.owner, timeZone: 'Pacific/Auckland' }
+      await act(() => vi.advanceTimersByTimeAsync(5 * 60_000))
+      await waitFor(() => {
+        expect(result.current?.timeZone).toBe('Pacific/Auckland')
+      })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
