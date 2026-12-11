@@ -831,14 +831,14 @@ export async function runTurn(
   }
 
   /**
-   * The answer for a call the reply's `max_tokens` cut off. It is answered here and never reaches
-   * `runTool`: it must not run, be held for the owner's yes or count as a plain message's change,
-   * since its input is only the part that arrived.
+   * The answer for a call the reply's `max_tokens` or the context window cut off. It is answered
+   * here and never reaches `runTool`: it must not run, be held for the owner's yes or count as a
+   * plain message's change, since its input is only the part that arrived.
    */
   const cutOff = (call: Anthropic.ToolUseBlock): Anthropic.ToolResultBlockParam => {
     used.push(call.name)
     // The tool's name only: never the part of the input that arrived.
-    deps.log.info({ tool: call.name }, 'a tool call cut off at max_tokens was not run')
+    deps.log.info({ tool: call.name }, 'a tool call cut off mid-reply was not run')
     return {
       type: 'tool_result',
       tool_use_id: call.id,
@@ -904,11 +904,14 @@ export async function runTurn(
       })
     }
     const calls = reply.content.filter((b): b is Anthropic.ToolUseBlock => b.type === 'tool_use')
-    // A reply cut off at max_tokens ends inside its last block. A tool call there holds only the
-    // part of its input that arrived (the SDK parses what it can), so it is answered as cut off
-    // and never run. The blocks before it came whole: those calls run as ever.
+    // A reply cut off at max_tokens, or by the model's context window, ends inside its last
+    // block. A tool call there holds only the part of its input that arrived (the SDK parses what
+    // it can), so it is answered as cut off and never run. The blocks before it came whole: those
+    // calls run as ever.
+    const truncated =
+      reply.stopReason === 'max_tokens' || reply.stopReason === 'model_context_window_exceeded'
     const last = reply.content.at(-1)
-    const cut = reply.stopReason === 'max_tokens' && last?.type === 'tool_use' ? last : null
+    const cut = truncated && last?.type === 'tool_use' ? last : null
     // A search of the deferred tools (ADR-0058) ran on the API's side: its two blocks are not
     // calls of ours, and the tool it found is called like any other. Counted, never read.
     searches += reply.content.filter(
@@ -947,7 +950,7 @@ export async function runTurn(
         continue
       }
       return ended(
-        reply.stopReason === 'max_tokens'
+        truncated
           ? { text: `${text} …(cut short)`, tools: used, rounds, usd, stop: 'cut-short', ran }
           : { text, tools: used, rounds, usd, stop: 'answered', ran },
       )

@@ -291,6 +291,29 @@ describe('the tool loop', () => {
     expect(resultsOf(late.fakeAi.requests[1])[0]).toMatchObject({ is_error: true })
   })
 
+  it('treats a reply the context window cut off like one max_tokens cut off', async () => {
+    // It too ends inside its last block: the call there never runs, and the text is cut short.
+    const cut = use('lights_set', { room: 'den', on: false })
+    const t = await appWith(
+      script(
+        { content: [cut], stop: 'model_context_window_exceeded' },
+        { content: [use('lights_set', { room: 'hall', on: false })] },
+        { text: 'Hall is o', stop: 'model_context_window_exceeded' },
+      ),
+    )
+    const result = await ask(t, 'den and hall off')
+    expect(resultsOf(t.fakeAi.requests[1])[0]).toMatchObject({
+      tool_use_id: cut.id,
+      is_error: true,
+    })
+    expect(JSON.parse(resultsOf(t.fakeAi.requests[1])[0]?.content as string)).toMatchObject({
+      code: 'cut_off',
+    })
+    // Only the whole call (the hall's) ran; the answer after it says it was cut short.
+    expect(result.ran).toEqual([expect.objectContaining({ tool: 'lights_set', outcome: 'done' })])
+    expect(result).toMatchObject({ text: 'Hall is o …(cut short)', stop: 'cut-short' })
+  })
+
   it('saves both rules when one reply adds two', async () => {
     // Parallel calls run together: each change to Silas's settings must build on the one before.
     const t = await appWith(
