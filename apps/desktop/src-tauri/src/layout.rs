@@ -499,6 +499,11 @@ pub mod scene {
             /// Where the page's list, reply or chat shows; None for the row alone, or when
             /// there is no room for it.
             pub above: Option<LRect>,
+            /// The most `above` can get, whatever was asked: the whole pane while the console
+            /// is open, the work area over the strip while it is closed (#1028). The page is
+            /// told it (bar.rs, `--prompt-room`), and the chat, which has a place rather than
+            /// its text's size, asks for all of it while the console is open.
+            pub room: f64,
         }
 
         impl PromptGrown {
@@ -527,7 +532,7 @@ pub mod scene {
         ///
         /// The row keeps the prompt's bottom edge and width, PROMPT_H to PROMPT_ROW_MAX tall; a
         /// row grown past the strip pushes `above` up, never into itself. Anything that is not
-        /// a number is the row alone.
+        /// a number is the row alone. `room` is what `above` could get, asked or not (#1028).
         pub fn prompt_grown(work: &LRect, c: &ConsoleParts, row_h: f64, above: f64) -> PromptGrown {
             let ceiling = work.y + SCENE_PAD;
             let most_row = (c.prompt.bottom() - ceiling).max(PROMPT_H);
@@ -555,12 +560,14 @@ pub mod scene {
                 (row.x, row.width, ceiling, c.panel.y - PROMPT_GAP)
             };
             let foot = foot.min(row.y - PROMPT_GAP);
-            let height = want.min(foot - top);
+            let room = (foot - top).max(0.0);
+            let height = want.min(room);
             if height < 1.0 {
                 return PromptGrown {
                     window: row,
                     row,
                     above: None,
+                    room,
                 };
             }
             let above = LRect {
@@ -577,6 +584,7 @@ pub mod scene {
                 },
                 row,
                 above: Some(above),
+                room,
             }
         }
 
@@ -1183,6 +1191,46 @@ mod tests {
         let g = console::prompt_grown(&short, &c, 44.0, 300.0);
         assert_eq!(g.above, None);
         assert!(g.window.inside(&short));
+    }
+
+    #[test]
+    fn the_chat_takes_the_whole_pane_while_the_console_is_open_and_its_set_height_while_closed() {
+        // #1028: the shell tells the page `room` (bar.rs, --prompt-room). The chat asks for all
+        // of it while the console is open, as a body has the pane, however short its thread (an
+        // emptied one too); closed, for at least its set height (Bar.tsx's CHAT_MIN), growing
+        // with its thread to the room.
+        const CHAT_MIN: f64 = 320.0;
+        for (w, h, _) in [LANDSCAPE_PX, PORTRAIT_PX, SHORT_PX] {
+            for scale in [1.0, 1.25, 1.5] {
+                let work = work_area((w, h), scale, Bar::Bottom);
+                let case = format!("{work:?}");
+                let open = console_at(work, 3, true).console;
+                // The room is the same whatever was asked: nothing, a line, or more than all.
+                let room = console::prompt_grown(&work, &open, 44.0, 0.0).room;
+                for asked in [60.0, 5000.0] {
+                    let g = console::prompt_grown(&work, &open, 44.0, asked);
+                    assert_eq!(g.room, room, "{case}");
+                }
+                let g = console::prompt_grown(&work, &open, 44.0, room);
+                let above = g.above.expect("room in the pane");
+                assert_eq!(xywh(&above), xywh(&open.pane), "{case}");
+                assert!(!above.intersects(&open.strip) && !above.intersects(&open.rail));
+                assert!(!g.row.intersects(&open.strip), "{case}");
+                // Closed: its set height where the work area has it, the room where it has
+                // less; over the tiles, never over the strip (the closed panel).
+                let closed = console_at(work, 3, false).console;
+                let room = console::prompt_grown(&work, &closed, 44.0, 0.0).room;
+                assert_eq!(room, closed.panel.y - 8.0 - (work.y + 24.0), "{case}");
+                let g = console::prompt_grown(&work, &closed, 44.0, CHAT_MIN.min(room));
+                let above = g.above.expect("room over the strip");
+                assert_eq!(above.height, CHAT_MIN.min(room), "{case}");
+                assert_eq!(above.bottom(), closed.panel.y - 8.0, "{case}");
+                assert!(
+                    above.inside(&work) && !above.intersects(&closed.panel),
+                    "{case}"
+                );
+            }
+        }
     }
 
     #[test]

@@ -364,7 +364,8 @@ fn place_lone(app: &AppHandle, w: &WebviewWindow) {
     };
     let row_h = f64::from(ROW_H.load(Ordering::SeqCst));
     let above = f64::from(ABOVE.load(Ordering::SeqCst));
-    let r = scene_physical(&m, &lone_window(&scene_work(&m), row_h, above));
+    let work = scene_work(&m);
+    let r = scene_physical(&m, &lone_window(&work, row_h, above));
     let size = PhysicalSize::new(r.width.max(1) as u32, r.height.max(1) as u32);
     if w.outer_size().is_ok_and(|s| s.height > size.height) {
         let _ = w.set_size(size);
@@ -378,10 +379,15 @@ fn place_lone(app: &AppHandle, w: &WebviewWindow) {
             warn!("the prompt: could not set its window region");
         }
     });
-    let _ = w.eval(
-        "document.documentElement.style.setProperty('--prompt-hole','0px');\
-         document.documentElement.style.setProperty('--prompt-left','0px')",
-    );
+    // No strip, no rail and no console to be open (#1028): the chat asks as on a closed one.
+    let _ = w.eval(vars(0.0, 0.0, false, lone_room(&work, row_h).round()));
+}
+
+/// The most a lone prompt can show above its row (#1028): what lone_window gives it, at most
+/// what the page may ask.
+fn lone_room(work: &LRect, row_h: f64) -> f64 {
+    let row_h = row_h.clamp(PROMPT_H, PROMPT_ROW_MAX);
+    (lone_window(work, row_h, PROMPT_ABOVE_MAX).height - row_h).max(0.0)
 }
 
 fn build(app: &AppHandle, core: &Core, token: &str) -> Result<WebviewWindow, String> {
@@ -406,8 +412,9 @@ fn build(app: &AppHandle, core: &Core, token: &str) -> Result<WebviewWindow, Str
 }
 
 /// Where the docked prompt's window goes on a console (#1004, #1295): its rect in physical px,
-/// its region's parts with the strip's corners (#993), and the two numbers its page lays itself
-/// out by, in CSS px: where it leaves the strip its room, and where its upper part starts.
+/// its region's parts with the strip's corners (#993), and the numbers its page lays itself out
+/// by, in CSS px: where it leaves the strip its room, and where its upper part starts; and the
+/// two the chat asks by (#1028): whether the console is open, and the most its upper part can get.
 #[derive(Clone, Debug, PartialEq)]
 struct Docked {
     rect: Rect,
@@ -415,6 +422,8 @@ struct Docked {
     radius: i32,
     hole: f64,
     left: f64,
+    open: bool,
+    room: f64,
 }
 
 /// The docked prompt's place on `console` on `m`, for a row `row_h` tall with `above` asked over
@@ -430,17 +439,28 @@ fn docked(m: &Monitor, console: &ConsoleParts, row_h: f64, above: f64) -> Docked
         radius: corner(m),
         hole: g.hole().round(),
         left: g.left().round(),
+        open: console.open,
+        room: g.room.round(),
     }
 }
 
-/// Tells the page where its two parts are: numbers only, in CSS px. The page lays itself out
-/// from them (Bar.module.css). Any thread.
+/// Tells the page where its two parts are, and whether the console is open and how much room
+/// its upper part has (#1028): numbers only, in CSS px. The page lays itself out from them
+/// (Bar.module.css), and the chat asks for its place by the last two (Bar.tsx). Any thread.
 fn tell(w: &WebviewWindow, d: &Docked) {
-    let _ = w.eval(format!(
-        "document.documentElement.style.setProperty('--prompt-hole','{}px');\
-         document.documentElement.style.setProperty('--prompt-left','{}px')",
-        d.hole, d.left,
-    ));
+    let _ = w.eval(vars(d.hole, d.left, d.open, d.room));
+}
+
+/// The script that sets the page's four numbers (tell, place_lone): `--prompt-open` is 1 while
+/// the console is open, else 0.
+fn vars(hole: f64, left: f64, open: bool, room: f64) -> String {
+    format!(
+        "document.documentElement.style.setProperty('--prompt-hole','{hole}px');\
+         document.documentElement.style.setProperty('--prompt-left','{left}px');\
+         document.documentElement.style.setProperty('--prompt-open','{}');\
+         document.documentElement.style.setProperty('--prompt-room','{room}px')",
+        u8::from(open),
+    )
 }
 
 /// Puts the window where the page asked (ROW_H, ABOVE) and the console allows (#1004,
@@ -906,6 +926,87 @@ mod tests {
         assert_eq!(foot(&chat), foot(&row));
         assert_eq!(chat.left, 224.0);
         assert_eq!(chat.shapes.len(), 2);
+    }
+
+    #[test]
+    fn the_page_hears_whether_the_console_is_open_and_how_much_room_its_chat_may_take() {
+        use crate::layout::scene::console::{ConsoleInput, place_console};
+        // #1028 on a landscape monitor at 100%, where logical px are physical px.
+        let m = Monitor {
+            key: "wide".into(),
+            primary: true,
+            bounds: Rect {
+                x: 0,
+                y: 0,
+                width: 2560,
+                height: 1440,
+            },
+            work: Rect {
+                x: 0,
+                y: 0,
+                width: 2560,
+                height: 1392,
+            },
+            scale: 1.0,
+        };
+        let console = |open: bool| {
+            place_console(&ConsoleInput {
+                work: scene_work(&m),
+                tiles: &[1; 3],
+                bodies: &[],
+                open,
+                grown: None,
+            })
+            .console
+        };
+        let (open, closed) = (console(true), console(false));
+        // Open: the row alone says so, with the pane's whole height as the room; the chat asks
+        // for all of it (Bar.tsx), before and after its thread is emptied, and its window's
+        // upper part is the pane.
+        let row = docked(&m, &open, 44.0, 0.0);
+        assert!(row.open);
+        assert_eq!(row.room, open.pane.height);
+        let chat = docked(&m, &open, 44.0, row.room);
+        assert_eq!((chat.open, chat.room), (true, row.room));
+        assert_eq!(chat.rect.y, open.pane.y.round() as i32);
+        let Shape::Rect(upper) = chat.shapes[0];
+        assert_eq!(
+            (upper.x, upper.y, upper.height),
+            (224, 0, open.pane.height.round() as i32)
+        );
+        // Closed: the room over the strip, to 24 px under the work area's top.
+        let shut = docked(&m, &closed, 44.0, 0.0);
+        assert!(!shut.open);
+        assert_eq!(shut.room, closed.panel.y - 8.0 - 24.0);
+        // With no console, a lone prompt's room is what its window gives above its row, at
+        // most what the page may ask.
+        let lone = LRect {
+            x: 0.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1040.0,
+        };
+        assert_eq!(
+            lone_room(&lone, PROMPT_H),
+            1040.0 - LONE_FOOT - LONE_TOP - PROMPT_H
+        );
+        let tall = LRect {
+            height: 4000.0,
+            ..lone
+        };
+        assert_eq!(lone_room(&tall, PROMPT_H), PROMPT_ABOVE_MAX);
+        // The page's four numbers, and nothing else.
+        let script = vars(8.0, 224.0, true, 631.0);
+        for set in [
+            "'--prompt-hole','8px'",
+            "'--prompt-left','224px'",
+            "'--prompt-open','1'",
+            "'--prompt-room','631px'",
+        ] {
+            assert!(script.contains(set), "{set}: {script}");
+        }
+        assert_eq!(script.matches("setProperty").count(), 4);
+        assert!(vars(0.0, 0.0, false, 300.0).contains("'--prompt-open','0'"));
     }
 
     #[test]

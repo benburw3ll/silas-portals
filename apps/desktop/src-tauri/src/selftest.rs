@@ -1800,8 +1800,10 @@ fn console_check(app: &AppHandle, portal: &str, widgets: &[String]) -> Value {
 /// What it opens never covers the strip, closed or open, and never the rail while open (#1004).
 /// Its hotkey's command gives it the keyboard, on top while it has it, and, pressed again, gives
 /// the keyboard back to the window that had it, at the bottom again; `Prompt (close)` does the
-/// same. The owner's app has the focus again after. Where the foreground went is read as `moved`
-/// reads it, so a desktop in use leaves those reads not run (#997).
+/// same. On an open console the chat takes the pane's whole height, with a line in its thread and
+/// after "New chat" emptied it (#1028, chat_place_check). The owner's app has the focus again
+/// after. Where the foreground went is read as `moved` reads it, so a desktop in use leaves those
+/// reads not run (#997).
 fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
     let Some(w) = app.get_webview_window(BAR) else {
         return json!({ "ok": false, "error": "no prompt window" });
@@ -2014,6 +2016,10 @@ fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
     let click_gives_back = clicked && click_back;
     let click_had = had != 0;
 
+    // The chat has a place (#1028): on an open console it takes the pane, however short its
+    // thread, an emptied one too.
+    let chat = chat_place_check(app, &w, h);
+
     // The owner's app has the focus again for the stages after this one.
     let t = Instant::now();
     let app_back = user_app == 0
@@ -2043,7 +2049,8 @@ fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
     json!({
         "ok": clear && served && at_row && token && tool && hides && grown && on_top
             && strip_clear && rail_clear && left_over_scene && left_size && back && let_down
-            && topmost_focused && bottom_again && still_row && focus_ok(&foreground_reads),
+            && topmost_focused && bottom_again && still_row && chat["ok"] == true
+            && focus_ok(&foreground_reads),
         "foregroundReads": foreground_reads,
         "foreground": if foreground_reads == true { Value::Null } else { foreground_named() },
         "sceneRegionLeavesItsRect": clear,
@@ -2071,7 +2078,118 @@ fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
         "closeGivesItBack": took_again && closed_back && still_row,
         "closeAfterAClickGivesItBack": click_gives_back,
         "aWindowHadItBeforeTheClick": click_had,
+        "chatTakesThePaneWhileOpen": chat,
         "userAppHasTheFocusAgain": app_back,
+    })
+}
+
+/// Types a line into the prompt's field and sends it as the owner does, with Enter: the field is
+/// React's, so its value is set the way an input sets it, and Enter waits for the page to have
+/// read it. The fake AI answers it.
+const CHAT_SEND: &str = "(() => {\
+    const f = document.querySelector('textarea[aria-label=\"Prompt\"]');\
+    if (f === null) return;\
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(f, 'Hello');\
+    f.dispatchEvent(new Event('input', { bubbles: true }));\
+    setTimeout(() => f.dispatchEvent(new KeyboardEvent('keydown',\
+        { key: 'Enter', bubbles: true, cancelable: true })), 300);\
+})()";
+
+/// "New chat" once Silas has answered (it waits while he works; "Yes, new chat" when a list
+/// waits), then the page's address marked with `{mark}` once the emptied thread says so: no line
+/// of the owner's or Silas's, and the quiet line (Bar.tsx, NEW_CHAT_LINE). Gives up after 15 s.
+const CHAT_NEW: &str = "(() => {\
+    let clicked = false;\
+    const started = Date.now();\
+    const tick = setInterval(() => {\
+        if (Date.now() - started > 15000) { clearInterval(tick); return; }\
+        const chat = document.querySelector('section[aria-label=\"Chat with Silas\"]');\
+        if (chat === null) return;\
+        const named = (t) => [...chat.querySelectorAll('button')]\
+            .find((b) => b.textContent.trim() === t && !b.disabled);\
+        const yes = named('Yes, new chat');\
+        if (yes !== undefined) { yes.click(); clicked = true; return; }\
+        if (!clicked) {\
+            const b = named('New chat');\
+            if (b !== undefined) { b.click(); clicked = true; }\
+            return;\
+        }\
+        const log = chat.querySelector('[role=\"log\"]');\
+        if (log === null) return;\
+        if (log.querySelector('[data-who=\"owner\"], [data-who=\"silas\"]') !== null) return;\
+        if (!log.textContent.includes('Nothing is remembered')) return;\
+        clearInterval(tick);\
+        history.replaceState(history.state, '', '?{mark}' + location.hash);\
+    }, 200);\
+})()";
+
+/// The chat's Close, and the page's address without the mark.
+const CHAT_CLOSE: &str = "(() => {\
+    const chat = document.querySelector('section[aria-label=\"Chat with Silas\"]');\
+    const b = chat === null ? null : chat.querySelector('button[aria-label=\"Close\"]');\
+    if (b !== null) b.click();\
+    history.replaceState(history.state, '', location.pathname + location.hash);\
+})()";
+
+/// The chat's place on an open console (#1028), driven through the prompt's page as the owner
+/// drives it: a line sent opens the chat, which asks for the room the shell told the page
+/// (`--prompt-room`), so the window's upper part is the pane's whole height, as a body has the
+/// pane; "New chat" empties the thread and the chat stays there; its Close brings the row back.
+/// The page marks its own address once the thread is emptied (without a load), so a "New chat"
+/// that never ran is not read as one. Ends with the console as it was.
+fn chat_place_check(app: &AppHandle, w: &tauri::WebviewWindow, h: Hwnd) -> Value {
+    let was_open = scene::console(app).is_some_and(|c| c.open);
+    let _ = scene::set_console(app, true);
+    sleep(Duration::from_millis(500));
+    // The window the chat should have: the row, and the pane's whole height above it.
+    let place = scene::prompt_place(app).filter(|(_, c)| c.open);
+    let want = place.as_ref().map(|(m, c)| {
+        let work = geo::scene_work(m);
+        let room = geo::console::prompt_grown(&work, c, 44.0, 0.0).room;
+        scene_physical(m, &geo::console::prompt_grown(&work, c, 44.0, room).window)
+    });
+    let row = place.as_ref().map(|(m, c)| scene_physical(m, &c.prompt));
+    let reaches = |target: Option<Rect>| {
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_secs(10) {
+            if target
+                .zip(rect_of(h))
+                .is_some_and(|(want, got)| near(got, want))
+            {
+                return true;
+            }
+            sleep(Duration::from_millis(100));
+        }
+        false
+    };
+    let _ = w.eval(CHAT_SEND);
+    let opened = reaches(want);
+    let opened_at = rect_of(h);
+    let mark = format!("wbchat{}", scene::instance(app));
+    let _ = w.eval(CHAT_NEW.replace("{mark}", &mark));
+    let t = Instant::now();
+    while !marked(app, BAR, &mark) && t.elapsed() < Duration::from_secs(16) {
+        sleep(Duration::from_millis(100));
+    }
+    let emptied = marked(app, BAR, &mark);
+    // A moment for an ask after the thread emptied, then where it is.
+    sleep(Duration::from_millis(500));
+    let stays = emptied && reaches(want);
+    let emptied_at = rect_of(h);
+    let _ = w.eval(CHAT_CLOSE);
+    let closed = reaches(row);
+    let _ = scene::set_console(app, was_open);
+    sleep(Duration::from_millis(500));
+    let at = |r: Option<Rect>| r.map(|r| [r.x, r.y, r.width, r.height]);
+    json!({
+        "ok": want.is_some() && opened && emptied && stays && closed,
+        "pane": at(want),
+        "atThePaneWithALine": opened,
+        "withALine": at(opened_at),
+        "threadEmptied": emptied,
+        "atThePaneEmptied": stays,
+        "emptied": at(emptied_at),
+        "closedToTheRow": closed,
     })
 }
 
