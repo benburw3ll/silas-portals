@@ -17,7 +17,10 @@
 // console is open (#1004). The page says how tall its row is and how much it has to show above
 // it; the shell decides where that goes (over the tiles above the strip, or in the pane beside
 // the rail) and tells the page with two CSS variables, the gap to leave between its two parts
-// and how far the upper one starts from the left (Bar.module.css).
+// and how far the upper one starts from the left (Bar.module.css). The chat has a place, not its
+// text's size (#1028): two more numbers from the shell say whether the console is open and how
+// much room the upper part can get, and the chat asks for all of it while the console is open,
+// else at least CHAT_MIN, growing with its thread.
 //
 // The weekly brief (#147) is Silas's one turn of his own in this chat. The row asks core once a
 // minute whether one came: a brief the thread doesn't have yet joins its foot, and while it is
@@ -39,6 +42,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent,
   type ReactNode,
 } from 'react'
@@ -134,6 +138,34 @@ const FIELD_MAX = MAX_LINES * LINE_H + FIELD_EDGE
 const AT_END_PX = 24
 /** The plate around what is above the row: its padding and border, top and bottom together. */
 export const ABOVE_EDGE = 12
+/**
+ * The least the chat asks above the row while the console is closed (#1028): the chat has a
+ * place, not its text's size, so a short chat is no low strip and a turn never moves its head.
+ */
+export const CHAT_MIN = 320
+
+/**
+ * What the shell says of the console (#1028), on the page's root as it sets `--prompt-hole`:
+ * `--prompt-open` 1 while the console is open, and `--prompt-room` the most the upper part can
+ * get, in CSS px. One string, so a script that changes neither changes nothing here.
+ */
+const shellSaid = (): string => {
+  const s = document.documentElement.style
+  return `${s.getPropertyValue('--prompt-open').trim()}|${s.getPropertyValue('--prompt-room').trim()}`
+}
+const onShellSays = (changed: () => void): (() => void) => {
+  const watch = new MutationObserver(changed)
+  watch.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] })
+  return () => {
+    watch.disconnect()
+  }
+}
+/** The console open or not, and the most the chat can ask: ABOVE_MAX while the shell says none. */
+function placeOf(said: string): { open: boolean; most: number } {
+  const [open, room = ''] = said.split('|')
+  const px = Number.parseFloat(room)
+  return { open: open === '1', most: px > 0 ? Math.min(px, ABOVE_MAX) : ABOVE_MAX }
+}
 
 /** What the page needs of its window: the row's height, and how much it shows above the row. */
 export interface BarRoom {
@@ -312,6 +344,7 @@ export function Bar({ shell }: { shell: BarShell }) {
   const pending = canSave(plan) ? plan : null
   /** The chat is what shows above the row: open, and no list or command's result in its place. */
   const chatShown = chatOpen && !listed && shown === null
+  const place = placeOf(useSyncExternalStore(onShellSays, shellSaid))
   const hasChat = entries.length > 0 || plan !== null
 
   // What core remembers is the thread the window opens with, once. If the owner already said
@@ -410,10 +443,12 @@ export function Bar({ shell }: { shell: BarShell }) {
     setFieldH(h)
   }, [line, folded])
 
-  // The page says what it needs: its row as tall as the field, and what is above it as tall as
-  // its content. Measured after every render: a result's height is its content's, and the
-  // chat's is its head, its whole thread and the pinned plan, each of which scrolls once the
-  // shell has given all it can. Where that goes is the shell's to say (#1004).
+  // The page says what it needs: its row as tall as the field, and what is above it. Measured
+  // after every render: a list's or a result's height is its content's. The chat has a place
+  // (#1028): the whole room while the shell says the console is open, as a body has the pane;
+  // closed, at least CHAT_MIN, growing with its head, its whole thread and the pinned plan to
+  // the room, each of which scrolls once the shell has given all it can. Where that goes is the
+  // shell's to say (#1004).
   useLayoutEffect(() => {
     let content = 0
     if (chatShown) {
@@ -425,7 +460,13 @@ export function Bar({ shell }: { shell: BarShell }) {
       content = inner.current.scrollHeight
     }
     const row = ROW_H - FIELD_MIN + fieldH
-    const above = content === 0 ? 0 : Math.min(content + ABOVE_EDGE, ABOVE_MAX)
+    const above = chatShown
+      ? place.open
+        ? place.most
+        : Math.min(Math.max(content + ABOVE_EDGE, CHAT_MIN), place.most)
+      : content === 0
+        ? 0
+        : Math.min(content + ABOVE_EDGE, ABOVE_MAX)
     const want = row <= ROW_H && above === 0 ? null : { row, above }
     const key = JSON.stringify(want)
     if (key === asked.current) return
