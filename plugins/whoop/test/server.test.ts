@@ -685,6 +685,20 @@ describe('signing in (whoop.connect)', () => {
     expect(s.secrets.has('tokens')).toBe(false)
   })
 
+  it('says not connected when WHOOP answers the sign-in without a refresh token', async () => {
+    const s = setup(
+      fakeWhoop(golden('empty.api.json') as ApiScenario, {
+        token: () => tokenReply({ refresh_token: undefined }),
+      }).http,
+      { seed: { client: CLIENT }, loopback: () => ({ code: 'code-123' }) },
+    )
+    expect(await s.call('whoop.connect')).toEqual({
+      connected: false,
+      message: 'WHOOP sent no refresh token. Try again.',
+    })
+    expect(s.secrets.has('tokens')).toBe(false)
+  })
+
   it('reads a stored secret it can’t parse as not set up, and never logs it', async () => {
     const whoop = fakeWhoop(golden('empty.api.json') as ApiScenario)
     const corrupt = ['not', 'json', fake('tokens')].join(' ')
