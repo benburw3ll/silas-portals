@@ -195,6 +195,11 @@ describe("Deals's widget", () => {
     await waitFor(() => {
       expect(screen.queryByText('Queued. It shows under Hunts when it is done.')).toBeNull()
     })
+    // Newer hunts push it off Hunts: the line stays gone.
+    recent.length = 0
+    core.emit(updated, { items: 0, watching: 0, queued: 0, at: AT })
+    await screen.findByText('No hunts yet. Name something above and press Find.')
+    expect(screen.queryByText('Queued. It shows under Hunts when it is done.')).toBeNull()
     const call = core.calls.find((c) => c.action === 'deals.find')
     expect(call?.input).toMatchObject({
       query: 'Oat drink 6 x 1 L',

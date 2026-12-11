@@ -19,7 +19,7 @@ import {
   type CompactLine,
   type Tone,
 } from '@silas/ui'
-import { useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   find,
   items,
@@ -197,6 +197,11 @@ function FindForm({ recent }: { recent: readonly Hunt[] }) {
   const asked = run.data?.hunt.id
   const finished =
     asked !== undefined && recent.some((h) => h.id === asked && !ON_ITS_WAY.includes(h.status))
+  // Once done, the ask is forgotten: the line never comes back when newer hunts push it off Hunts.
+  const { reset } = run
+  useEffect(() => {
+    if (finished) reset()
+  }, [finished, reset])
   const [query, setQuery] = useState('')
   const [paid, setPaid] = useState('')
   const [size, setSize] = useState('')
