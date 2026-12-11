@@ -863,6 +863,13 @@ describe('the add line', () => {
       title: 'ask #Someone',
       area: 'Home',
     })
+    // Words joined by " & " are one name, a new category even when its first word is known;
+    // the length before it still counts.
+    expect(addInput('Example task 20m #Home & Garden', home, DAY)).toEqual({
+      title: 'Example task',
+      minutes: 20,
+      area: 'Home & Garden',
+    })
   })
 
   it('puts a task on the day its last word names, else on the day in view', async () => {
