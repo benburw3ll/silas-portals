@@ -701,6 +701,8 @@ function AboutMePieces({
   }
   // After a Save that left refused pieces, dropping the rest finishes the turn.
   const finish = kept.length === 0 && saved > 0
+  // The save sends the pieces as they were at the press, so they stay as they are until it ends.
+  const saving = store.isPending || mark.isPending
   return (
     <div className={styles.stack}>
       <p className={styles.hint}>
@@ -714,7 +716,7 @@ function AboutMePieces({
               className={styles.grow}
               aria-label={`Piece ${String(i + 1)}`}
               value={p.text}
-              disabled={!p.keep}
+              disabled={!p.keep || saving}
               onChange={(e) => {
                 change(p.key, { text: e.target.value, refused: undefined })
               }}
@@ -723,7 +725,7 @@ function AboutMePieces({
               <input
                 type="checkbox"
                 checked={p.pin}
-                disabled={!p.keep}
+                disabled={!p.keep || saving}
                 onChange={(e) => {
                   change(p.key, { pin: e.target.checked })
                 }}
@@ -733,6 +735,7 @@ function AboutMePieces({
             <button
               type="button"
               className={own.textButton}
+              disabled={saving}
               onClick={() => {
                 change(p.key, { keep: !p.keep })
               }}
@@ -776,9 +779,7 @@ function AboutMePieces({
       <div className={styles.actions}>
         <Button
           variant="primary"
-          disabled={
-            (kept.length === 0 && !finish) || tooMany || unfit || store.isPending || mark.isPending
-          }
+          disabled={(kept.length === 0 && !finish) || tooMany || unfit || saving}
           onClick={() => {
             if (finish) mark.mutate(saved)
             else store.mutate()
