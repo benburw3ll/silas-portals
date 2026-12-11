@@ -669,6 +669,19 @@ describe('Telegram messages', () => {
     )
   })
 
+  it('keeps a pair of brackets inside a link’s address, and a bracket after the link outside it', () => {
+    expect(md2html('See [Zorb](https://example.org/wiki/Zorb_(unit)) here')).toBe(
+      'See <a href="https://example.org/wiki/Zorb_(unit)">Zorb</a> here',
+    )
+    expect(md2html('[Zorb](https://example.org/wiki/Zorb_(unit)#use)')).toBe(
+      '<a href="https://example.org/wiki/Zorb_(unit)#use">Zorb</a>',
+    )
+    // A link inside brackets of the sentence's own: its closing one stays in the text.
+    expect(md2html('(see [x](https://example.org/c))')).toBe(
+      '(see <a href="https://example.org/c">x</a>)',
+    )
+  })
+
   it('splits a long answer, with the buttons on the last part', async () => {
     const client = new FakeTelegramClient()
     const long = Array.from({ length: 100 }, (_, i) => `Line ${String(i)} `.padEnd(50, '.')).join(
@@ -695,6 +708,19 @@ describe('Telegram messages', () => {
     const parts = split(line)
     expect(parts.join('')).toBe(line)
     expect(parts.every((p) => p.length <= PART_CHARS && p.isWellFormed())).toBe(true)
+  })
+
+  it('never cuts a long line inside an HTML entity or a tag', () => {
+    // The cut would fall inside "&amp;", and inside "<b>".
+    for (const html of [
+      md2html(`${'a'.repeat(PART_CHARS - 3)}&b`),
+      md2html(`${'a'.repeat(PART_CHARS - 2)}**zorb**`),
+    ]) {
+      const parts = split(html)
+      expect(parts.join('')).toBe(html)
+      expect(parts.every((p) => p.length <= PART_CHARS)).toBe(true)
+      expect(parts.filter((p) => /&[a-z]*$|<[^>]*$/.test(p))).toEqual([])
+    }
   })
 
   it('a send that fails twice and then succeeds reaches the chat once (#194)', async () => {

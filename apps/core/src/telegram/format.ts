@@ -41,11 +41,12 @@ export const esc = (s: string): string =>
 
 /**
  * The assistant's Markdown as Telegram HTML: bullets, **bold** and `code`, as v0.1 does it, and
- * [links](https://…) to a web address, so the owner taps words, not raw Markdown.
+ * [links](https://…) to a web address, so the owner taps words, not raw Markdown. An address may
+ * hold pairs of brackets one deep ("…/Zorb_(unit)"); any other bracket ends it.
  */
 export const md2html = (s: string): string =>
   esc(s)
-    .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)"]+)\)/g, '<a href="$2">$1</a>')
+    .replace(/\[([^\]\n]+)\]\((https?:\/\/(?:[^\s()"]|\([^\s()"]*\))+)\)/g, '<a href="$2">$1</a>')
     .replace(/^[ \t]*[-*] /gm, '• ')
     .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
     .replace(/`([^`\n]+)`/g, '<code>$1</code>')
@@ -62,12 +63,34 @@ export const plain = (html: string): string =>
 
 export { head }
 
-/** A line cut into pieces of at most PART_CHARS UTF-16 units, never between an emoji's halves. */
+/** The longest of esc()'s entities, "&amp;". */
+const ENTITY_CHARS = 5
+
+/**
+ * Where to cut a piece of Telegram HTML so its end holds no half of an entity ("&am") or of a tag
+ * ('<a href="…'): before the "&" or the "<" that starts it. Telegram shows half an entity as it
+ * is and refuses half a tag, and the plain resend can't strip one. The piece's whole length when
+ * its end is clean, or when the cut would leave nothing.
+ */
+function cleanCut(piece: string): number {
+  let cut = piece.length
+  const amp = piece.lastIndexOf('&')
+  if (amp > piece.length - ENTITY_CHARS && !piece.includes(';', amp)) cut = amp
+  const tag = piece.lastIndexOf('<', cut - 1)
+  if (tag >= 0 && !piece.slice(tag, cut).includes('>')) cut = tag
+  return cut > 0 ? cut : piece.length
+}
+
+/**
+ * A line cut into pieces of at most PART_CHARS UTF-16 units, never between an emoji's halves nor
+ * inside an HTML entity or tag.
+ */
 function cutLine(line: string): string[] {
   const pieces: string[] = []
   let rest = line
   while (rest.length > PART_CHARS) {
-    const piece = head(rest, PART_CHARS)
+    const whole = head(rest, PART_CHARS)
+    const piece = whole.slice(0, cleanCut(whole))
     pieces.push(piece)
     rest = rest.slice(piece.length)
   }
