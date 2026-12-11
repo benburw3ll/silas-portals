@@ -18,6 +18,7 @@ import {
   COMPACT_STATE_TEXT,
   COMPACT_STATE_TONE,
   StaleBadge,
+  useNow,
   useWidgetPage,
   WidgetFrame,
   type CompactLine,
@@ -177,20 +178,6 @@ function compactLine(
     state: `${eventLabel(latest)} · ${eventTime(latest.at, timeZone)}`,
     tone: 'good',
   }
-}
-
-/** The time now, again every 30 seconds, for "today" and the stale badge. */
-function useNow(): Date {
-  const [now, setNow] = useState(() => new Date())
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setNow(new Date())
-    }, 30_000)
-    return () => {
-      clearInterval(timer)
-    }
-  }, [])
-  return now
 }
 
 // ---------------------------------------------------------------------------------------------

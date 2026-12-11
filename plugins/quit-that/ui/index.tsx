@@ -30,6 +30,7 @@ import {
   StaleBadge,
   Stat,
   Toggle,
+  useNow,
   useWidgetPage,
   WidgetFrame,
   type CompactLine,
@@ -143,18 +144,7 @@ const minuteOf = (value: string): number | null => {
 }
 
 /** The time now, again every minute, so "ago" and "in" times move on their own. */
-function useNow(everyMs = 60_000): Date {
-  const [now, setNow] = useState(() => new Date())
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setNow(new Date())
-    }, everyMs)
-    return () => {
-      clearInterval(timer)
-    }
-  }, [everyMs])
-  return now
-}
+const EVERY_MINUTE = 60_000
 
 const splitAliases = (text: string) =>
   text
@@ -681,7 +671,7 @@ function TrackStats({ data }: { data: Row }) {
 
 function HabitCard({ data, readAt }: { data: Row; readAt: string | null }) {
   const timeZone = useOwner()?.timeZone ?? 'UTC'
-  const now = useNow()
+  const now = useNow(EVERY_MINUTE)
   // Grown, the habit's graphs are open beside the rows: no second way to them here.
   const { page } = useWidgetPage()
   const [view, setView] = useState<'card' | 'check-in' | 'settings' | 'graphs'>('card')
@@ -875,7 +865,7 @@ function CheckInPanel({
   products: readonly ProductData[]
   onClose: () => void
 }) {
-  const now = useNow()
+  const now = useNow(EVERY_MINUTE)
   const start = useAction(checkIn)
   const fresh = useAction(freshTake)
   const decide = useAction(log, { invalidates: [dashboard] })

@@ -5,7 +5,7 @@
 // From SPLIT_FROM px the stage splits, the lights on the left and the panels on the right.
 // Chrome stays in the family's tokens; the lights' own colours are the content and glow.
 import { useOwner } from '@silas/sdk/react'
-import { Button, Num, Slider, Toggle, useFocusRing } from '@silas/ui'
+import { Button, Num, Slider, Toggle, useFocusRing, useNow } from '@silas/ui'
 import { useId, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import type { Light, Room, RunningEffect } from '../contract.ts'
 import { EffectsPanel, RunningLine } from './effects.tsx'
@@ -26,7 +26,6 @@ import {
   stateLine,
   UNSATURATED,
   unpressed,
-  useNow,
   warn,
   type ApplyInput,
   type Dashboard,
