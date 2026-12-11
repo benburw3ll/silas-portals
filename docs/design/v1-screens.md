@@ -23,7 +23,7 @@ Superseded by ADR-0039 (2026-11-19): the dock, the pin and the fold are gone, an
 
 The mockup shows the nine widgets in three clusters, each with a heading: **Home** (Lights, Ring), **Body** (Meals, Weight, WHOOP, Physique, Quit That), **Mind & tools** (Gratitude, Usage). On the desktop each widget is its own window (ADR-0010), so the clusters are an order, not a frame:
 
-- **Cluster is a layout setting per widget** (`home`, `body` or `mind`), kept in the layout store beside places and locks, with core's default table (hue, ring, echo, presence and red-light → home; meal, weight, whoop, physique and quit-that → body; deals, github, people, photos and todo → mind, whose heading reads "Mind & tools"; a portal the table lacks → body, so a new portal adds its line). The hub's Widgets page shows the three clusters with their headings and lets the owner move a widget between them. This is an addition to #294's layout setting, and the only place the cluster lives: no manifest field.
+- **Cluster is a layout setting per widget** (`home`, `body` or `mind`), kept in the layout store beside places and locks, with core's default table (hue, ring, echo and red-light → home; meal, weight, whoop, physique and quit-that → body; deals, github, people, photos and todo → mind, whose heading reads "Mind & tools"; a portal the table lacks → body, so a new portal adds its line). The hub's Widgets page shows the three clusters with their headings and lets the owner move a widget between them. This is an addition to #294's layout setting, and the only place the cluster lives: no manifest field.
 - **The dock (#294) stacks in cluster order, then by name:** Home at the top of the column, then Body, then Mind & tools. The second column, when the first overflows, continues the same order. No heading windows.
 - **Full widget anatomy** stays `WidgetFrame`: the title, the status line under it (today's subtitle), on the right a streak chip where the portal has one (Meals' plan day, Gratitude's and Quit That's day counts) and the pin. The bodies in the mockup are the target for each portal: Lights as room rows with a toggle and a brightness bar each; Ring with the live still, the three latest events and Live view / Snapshot / History; Meals as a check row per meal with its kilocalories and the day's bar; Weight as four `Stat`s (current, 7-day, 30-day, since start) over a sparkline; WHOOP as three `Dial`s (recovery, strain, sleep) over the 7-day bars; Physique as the three latest photos as thumbnails, the score and the four part scores as chips; Quit That as a row per habit with its 14-day bar, today's amount and its change; Gratitude as the three prompts with their answers and the primary Reflect button; Usage as a block per account with its two bars. Each portal brings its body in step in its own PR (N6: Lights #356, Ring #357, Meals #358, Weight #359, WHOOP #360, Physique #361, Quit That #362, Gratitude #363, Usage #364); none of this blocks #295. The mockup is the direction, not a pixel target (the owner, 2026-11-07): the words, the anatomy and the tones hold, the rest is the builder's. Meals has no kilocalories in its data, so #358 counts items done of due until the plan carries them. Since [ADR-0043](../adr/0043-the-meal-plan-is-a-list-of-foods.md) (O24) the Meals body is one list of foods with folders drawn in place, and "N of M" counts foods, not meals. The owner edits that list in place, with no AI: a food added, a folder made, renamed or removed, a food dragged into a folder or out of it (#786).
 
@@ -323,91 +323,6 @@ The owner's words: the button "will go from [delete milestone] or issue and then
 
 The O38 issues build this section: the reads, the body, the moves, drag, the rail row's key, and Silas behind Run. #1305 turns the first build's list of milestones and its side pane into the board of columns and the panel; #1307 colours the board by state and redraws the panel with linked titles; #1308 writes a summary under each open issue's title on the owner's press; #1309 adds Delete issue and Delete milestone behind their in-place Are you sure?.
 
-## 10. Presence: home or away, and the Apple devices (O46)
+## 10. Presence (decommissioned)
 
-From [ADR-0087](../adr/0087-presence-home-or-away.md) and the owner's redo of 2026-12-03: the body reads like the Find My app's list. It says Home or Away, lists the owner's Apple devices with a Sound button each, and holds one row for the Apple sign-in. Nothing is typed that the app can find itself. It offers no automation, nudge, reminder or alert: the owner makes a rule on leaving by asking Silas, or in Lights. The mockup is exact for what is on the screen and its order, loose for spacing. The names are examples: code and tests use Device A, Device B and Device C.
-
-```
-+- Presence --------------------------+
-|   HOME              since 6:12 pm   |
-|   Away after 30 min off Wi-Fi       |
-|   Phone seen 2 min ago      [Pause] |
-|                                     |
-|   Devices                 [Refresh] |
-|   Phone     82%   here     [Sound]  |
-|   Watch     64%   here     [Sound]  |
-|   Earbuds    -    2 h ago  [Sound]  |
-|                                     |
-|   Apple   signed in     [Sign out]  |
-|                                     |
-|   What is kept                    > |
-+-------------------------------------+
-```
-
-One column, in the pane and in the grown console alike (the body asks for 656 by 760): Now, Devices, Apple, What is kept. The body reads `presence.status` on open and on `presence.updated`, and the device list on open and on Refresh. Nothing in it runs on a timer except the search's own steps while a search is on.
-
-### Now
-
-- **Home or Away** is the largest text in the body, in capitals, with "since 6:12 pm" at the right in the number face. A time is the clock alone today, with the weekday this week and the date before that.
-- **"Away after 30 min off Wi-Fi."** The number is a control: a press turns it into a number field (1 to 180) that saves on Enter or on leaving the field (`presence.setSettings { awayAfterMinutes }`), and Escape puts the old number back. This is the wait an "after N minutes away" rule uses.
-- **"Phone seen 2 min ago"** is the named device's short name and its last sighting: "not seen yet" before the first. With more than one named device, the newest sighting.
-- **Pause** is the switch at the row's end. Switching it on is one press; nothing is looked for, kept or sent while it is on.
-- **Before the first sighting** of a kept device, the big word is "LOOKING" and the line under it says the first check runs within a minute.
-
-### Not set up
-
-In place of Now's lines, while no device is named:
-
-- **One button, "Find my phone"** (the body's one primary button), over one muted line: Presence looks at the home Wi-Fi to see which device is the phone, and keeps no other device.
-- **Searching** shows one line per step of `presence.searchStatus`, read once a second while a search is on, the current step in the body's normal text and the finished ones muted:
-  - "Turn Wi-Fi off on your phone." (`turn-wifi-off`);
-  - "Now turn it back on." (`turn-wifi-on`);
-  - "Found it." with a name field already filled ("Phone") and **Keep** (`found`). Keep sends `presence.searchKeep` and the body becomes Now.
-- **A search that can't finish** says what to do in one plain line, with **Try again**:
-  - `rotating`: "Your phone uses a new Wi-Fi address each time it joins. In the phone's Wi-Fi settings for this network, set Private Wi-Fi Address to Fixed, then try again."
-  - `unclear`: "More than one device left the Wi-Fi just then. Try again, and switch off only the phone's Wi-Fi."
-  - `none`: "No other device answers on this PC's network. Put the phone on the same Wi-Fi as this PC, then try again."
-  - `expired`: "That took longer than three minutes. Try again."
-- The Devices and Apple cards are below it as in every other state: the Apple sign-in does not wait on the search.
-
-### Devices
-
-- **One row per Apple device**, on a hairline, in Apple's order: its name (outside text, shown as text only), its battery as a percentage or "-" when Apple gives none, then "here" or how long ago it was located ("2 h ago"; "not located" when Apple has no location), then **Sound**.
-- **Sound** calls `presence.playSound` for that row. While it runs the button reads "Sounding…" and every Sound button is off. A device that can't play one has no button.
-- **Map** follows Sound on a row that is located and not here: a link that opens Apple's map site at that spot in the owner's browser. Nothing is sent before the press.
-- **"here" waits on a home point.** Presence has none today (ADR-0087 decision 4), so every located row shows how long ago it was located, with Map.
-- **Refresh** at the card's head reads the list again. The list is read when the body opens and on Refresh, never on a timer; a second read inside a minute shows the same answer.
-- **Signed out:** no rows and no Refresh. One muted line: "Sign in to Apple below to list your devices."
-- **Apple did not answer:** the rows read last stay, and one plain line stands under the head: "Apple didn't answer. Refresh tries again." With no rows read yet, the line stands alone.
-
-### Apple
-
-One row.
-
-- **Signed out:** "Not signed in" with **Sign in**, which opens the form in the row's place: the Apple ID and the password (a password field, autocomplete off), then the six-digit code with where Apple sent it ("to your devices", "by text"). The code step sends the code alone. The Apple ID, the password and the code live only in the form's own state for the two steps; nothing typed is kept once signed in or cancelled. A step can take a couple of minutes on a bad day: it says so, and its buttons stay off until Apple answers.
-- **Signed in:** "Signed in since 28 Nov" with **Sign out**, which asks once in the row's place.
-- **Apple wants a new sign-in:** "Apple ended the sign-in on 14 Jan." with **Sign in**. Home or Away does not depend on it and carries on.
-- **With no helper in the build** (a dev run), the row is one line saying so, and there is no form.
-
-### What is kept
-
-A closed fold at the bottom. Open, it shows the counts and their oldest and newest times (sightings, arrivals and departures), the newest arrivals and departures, the named device with **Remove** (which asks once, and puts the body back to "Find my phone"), and **Delete everything** behind its confirmation.
-
-### The states, by name
-
-- **Not set up:** the "Find my phone" button; the tile and the rail row say "Find my phone".
-- **Searching:** the steps above.
-- **Home** and **Away:** the Now card, the word in the good tone at home and neutral away.
-- **Paused:** the big word is "PAUSED" with the pause switch on, and one muted line: nothing is looked for until it is switched back on. The device rows read before the pause stay; Refresh, Sound, Map and Sign in are shown without their action. Sign out stays.
-- **Apple signed out**, **Apple wants a new sign-in** and **Apple did not answer:** as the Devices and Apple cards say above.
-
-### Rules for the whole body
-
-- **A failure is one plain line in the row it belongs to,** in the body's normal text: no box, no warning colour, no icon. It is still announced to a screen reader (a polite live region).
-- **Colour carries state only:** the good tone on HOME, and the one primary button of the state (Find my phone, Keep, or the form's Sign in). Nothing is amber or red.
-- **No Places card, Items card, "Add items" fold, minutes control for Apple or device pick,** in any state.
-- **The compact tile and the rail row** say Home or Away and since when; paused, "Paused"; not set up, "Find my phone".
-
-### Where it lands
-
-#1405 builds the search and the sweep, #1406 the device list, Play sound and the one sign-in, #1408 this body, #1409 takes places and tags out, and #1410 proves a rule on leaving with the lights.
+Presence was decommissioned on 2026-12-11 at the owner's ask ([ADR-0093](../adr/0093-presence-is-decommissioned.md)). Its body, home or away with the owner's Apple devices (O46, [ADR-0087](../adr/0087-presence-home-or-away.md)), is in this file's history.

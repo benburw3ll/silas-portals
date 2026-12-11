@@ -27,7 +27,7 @@ It runs on a PC in my house that never sleeps. I text it on Telegram like a frie
 
 ## The portals
 
-<p align="center"><img src="docs/readme/portals.svg" width="960" alt="Twelve portal tiles: Lights (hue), Doorbell (ring), Echo, Home or away (presence), Red light, To-do (todo), Scale (weight), Meals (meal), Habits (quit-that), Recovery (whoop), Progress photos (physique) and Photos" /></p>
+<p align="center"><img src="docs/readme/portals.svg" width="960" alt="Eleven portal tiles: Lights (hue), Doorbell (ring), Echo, Red light, To-do (todo), Scale (weight), Meals (meal), Habits (quit-that), Recovery (whoop), Progress photos (physique) and Photos" /></p>
 <p align="center"><sub>Illustration. The real name of each portal is under its glyph.</sub></p>
 
 - **Lights** (Hue): rooms, scenes, a colour picker, and a question on Telegram when a room has been on too long.
@@ -38,7 +38,6 @@ It runs on a PC in my house that never sleeps. I text it on Telegram like a frie
 - **Recovery** (WHOOP): sleep, strain and recovery from the band.
 - **Progress photos** (Physique): check-in photos judged and scored; once a week, at a moment I can't predict, it asks for one.
 - **Photos**: every photo sent to the bot, kept in a gallery, and as plain files in a folder I pick.
-- **Home or away** (Presence): from the phone being on the home network. Off until switched on.
 - **Echo**: "Alexa, turn on Focus mode" lands in the hub as a switch, and the hub can make the Echo speak. Off until switched on.
 - **Red light**: the score of every goal that turned the lights red, and how fast it was fixed.
 - **To-do**: one task at a time on a timer, rotating across today's few areas; a photo of a space turned into a short list.
@@ -47,7 +46,7 @@ There is no last portal.
 
 ## How it works, in one picture
 
-<p align="center"><img src="docs/readme/how-it-works.svg" width="960" alt="Diagram: five portal chips on the left (Lights, Doorbell, Scale, Meals, Habits, and eleven more) feed Silas in the middle, one brain for the house that notices, remembers and asks first, with automations under it and an inbox where one item waits for OK in amber; three doors on the right, the console on the desk, the hub on the PC and Telegram on the phone, and a fourth, MCP, marked planned; one red line runs from Habits through Silas back to Lights, a missed goal turning the room red" /></p>
+<p align="center"><img src="docs/readme/how-it-works.svg" width="960" alt="Diagram: five portal chips on the left (Lights, Doorbell, Scale, Meals, Habits, and ten more) feed Silas in the middle, one brain for the house that notices, remembers and asks first, with automations under it and an inbox where one item waits for OK in amber; three doors on the right, the console on the desk, the hub on the PC and Telegram on the phone, and a fourth, MCP, marked planned; one red line runs from Habits through Silas back to Lights, a missed goal turning the room red" /></p>
 <p align="center"><sub>Illustration.</sub></p>
 
 Each portal knows one corner of my life and can do a few things there. Silas sits in the middle and reads them all. The doors are how I reach him: the strip on my desk, the hub window, and Telegram on my phone. When one portal's news should move another (the doorbell after dark, the porch light), that's an automation: a plain rule, run with no AI, that I switched on myself.
