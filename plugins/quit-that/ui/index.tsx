@@ -379,6 +379,9 @@ export default function Widget() {
   const days = useQuery(history, {}, { refreshOn: [updated] })
   const offline = useConnection() === 'offline'
   const [adding, setAdding] = useState(false)
+  // The benefits draft of the habit added last, by name: it outlives the closed form.
+  const draft = useAction(draftBenefits, { invalidates: [dashboard] })
+  const [added, setAdded] = useState<string | null>(null)
   // Undefined until the owner opens or closes a row: then a lone habit stands open (#1438).
   const [open, setOpen] = useState<string | null | undefined>(undefined)
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set())
@@ -492,6 +495,7 @@ export default function Widget() {
                   style={rowButton}
                   onClick={() => {
                     setAdding((a) => !a)
+                    draft.reset()
                   }}
                 >
                   <span style={tile} aria-hidden>
@@ -502,11 +506,20 @@ export default function Widget() {
                 {adding && (
                   <div style={{ padding: '0 6px 6px' }}>
                     <AddHabit
-                      onDone={() => {
+                      onAdded={(habit) => {
                         setAdding(false)
+                        // Claude drafts the benefits in the background; the card shows them once
+                        // saved, and a draft that fails says so here, the form being gone.
+                        setAdded(habit.name)
+                        draft.mutate({ habit: habit.id })
                       }}
                     />
                   </div>
+                )}
+                {draft.error !== null && added !== null && (
+                  <p role="alert" style={{ ...alert, padding: '0 6px' }}>
+                    {`${added} is added, but its benefits weren’t drafted. ${draft.error.message} Its settings can draft them again.`}
+                  </p>
                 )}
               </li>
             </ul>
@@ -1236,9 +1249,9 @@ function StepDownFields({
   )
 }
 
-function AddHabit({ onDone }: { onDone: () => void }) {
+/** The new habit form; `onAdded` closes it and has Claude draft the benefits (the widget's). */
+function AddHabit({ onAdded }: { onAdded: (habit: { id: string; name: string }) => void }) {
   const add = useAction(addHabit, { invalidates: [dashboard] })
-  const draft = useAction(draftBenefits, { invalidates: [dashboard] })
   const [name, setName] = useState('')
   const [aliases, setAliases] = useState('')
   const [plan, setPlan] = useState<Plan>(DEFAULT_PLAN)
@@ -1249,11 +1262,7 @@ function AddHabit({ onDone }: { onDone: () => void }) {
     add.mutate(
       { name, aliases: splitAliases(aliases), plan: planInput(plan) },
       {
-        onSuccess: (habit) => {
-          // Claude drafts the benefits in the background; the card shows them once saved.
-          draft.mutate({ habit: habit.id })
-          onDone()
-        },
+        onSuccess: onAdded,
         onError: (err: CoreError) => {
           setError(err.message)
         },

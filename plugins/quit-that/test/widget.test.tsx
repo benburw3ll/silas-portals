@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { userEvent } from '@testing-library/user-event'
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
-import { MockCore } from '@silas/sdk/testing'
+import { MockActionError, MockCore } from '@silas/sdk/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
 import {
@@ -409,6 +409,23 @@ describe('the Quit That widget', () => {
       },
       { action: 'quit-that.draftBenefits', input: { habit: 'bbbb0002' } },
     ])
+  })
+
+  it('says so when the new habit’s benefits draft fails, after the form has closed', async () => {
+    const mock = new MockCore()
+      .handle(dashboard, () => ({ ...board(), habits: [] }))
+      .handle(addHabit, ({ name }) => ({ ...HABIT, id: 'bbbb0002', name, benefits: [] }))
+      .handle(draftBenefits, () => {
+        throw new MockActionError('draft_failed', 'Claude’s answer couldn’t be used.', 503)
+      })
+    show(mock)
+    await userEvent.click(await screen.findByRole('button', { name: 'Add a habit' }))
+    await userEvent.type(screen.getByLabelText('Habit name'), 'Habit B')
+    await userEvent.click(screen.getByRole('button', { name: 'Add' }))
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Habit B is added, but its benefits weren’t drafted. Claude’s answer couldn’t be used. Its settings can draft them again.',
+    )
+    expect(screen.queryByLabelText('Habit name')).toBeNull()
   })
 
   it('offers a row of presets under "Having one" for a habit that has them, and logs with one', async () => {
