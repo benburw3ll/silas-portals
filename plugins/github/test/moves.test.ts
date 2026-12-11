@@ -3,10 +3,10 @@
 import type { StartedBy } from '@silas/sdk'
 import { fakeContext } from '@silas/sdk/testing'
 import { describe, expect, it } from 'vitest'
-import { Boards, Moved } from '../contract.ts'
+import { Boards, BoardView, Moved } from '../contract.ts'
 import { writes } from '../server/schema.ts'
 import type { Fetch } from '../server/api.ts'
-import { boardFetch, boardHarness, boardWorld } from './fake-board.ts'
+import { BETA, boardFetch, boardHarness, boardWorld } from './fake-board.ts'
 import { ALPHA, harness, NOW } from './fake-github.ts'
 
 type Harness = ReturnType<typeof boardHarness>
@@ -200,6 +200,34 @@ describe('the moves refuse', () => {
     expect(rows).toHaveLength(14)
     expect(rows.every((r) => r[3] === 'refused')).toBe(true)
     expect(rows.slice(0, 3).map((r) => r[0])).toEqual(['other', 'other', 'body'])
+  })
+
+  it("another repository's sub-issue: not listed, and no write to this repository's issue with its number", async () => {
+    const w = boardWorld()
+    const one = w.issues.find((i) => i.repo === ALPHA && i.number === 1)
+    if (one === undefined) throw new Error('fixture')
+    // Beta's #20 under alpha's card 1, and alpha's own #20 on no card.
+    one.elsewhere = [{ repo: BETA, number: 20 }]
+    w.issues.push({
+      repo: ALPHA,
+      number: 20,
+      id: 1020,
+      title: 'An unrelated made-up issue',
+      open: true,
+      milestone: null,
+      labels: [],
+      body: null,
+      subs: [],
+    })
+    const t = await ready(w)
+    const listed = BoardView.parse(await t.call('github.board', { repo: ALPHA, milestone: 1 }))
+    expect(listed.issues.map((i) => i.number)).toEqual([10, 11, 12])
+    const mark = t.gh.calls.length
+    await expect(move(t, 'github.moveIssue', { issue: 20, milestone: 2 })).rejects.toMatchObject({
+      code: 'unknown_issue',
+    })
+    expect(sent(t, mark)).toEqual([])
+    expect(w.issues.find((i) => i.repo === ALPHA && i.number === 20)?.milestone).toBeNull()
   })
 
   it('a token without the project scope, in plain words', async () => {

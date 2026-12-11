@@ -306,12 +306,12 @@ describe("the board's deletes (#1309)", () => {
     const w = milestoneWorld()
     const three = w.issues.find((i) => i.repo === ALPHA && i.number === 3)
     if (three === undefined) throw new Error('fixture')
-    // Beta's #20 under alpha's card 3: the board lists it as #20 (its read takes the card's word).
+    // Beta's #20 under alpha's card 3: alpha's board leaves it out, and a delete of #20 is refused.
     three.elsewhere = [{ repo: BETA, number: 20 }]
     const t = boardHarness(w)
     await t.job('github.poll')
     const listed = BoardView.parse(await t.call('github.board', { repo: ALPHA, card: 3 }))
-    expect(listed.issues.map((i) => i.number)).toContain(20)
+    expect(listed.issues.map((i) => i.number)).not.toContain(20)
     const mark = t.gh.calls.length
 
     const refused = (name: string, input: object, code: string, startedBy?: 'silas' | 'other') =>
