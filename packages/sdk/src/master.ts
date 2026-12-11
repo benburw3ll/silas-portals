@@ -47,7 +47,7 @@ export interface PortalMaster {
    * ("HH:MM"), with a `.describe()`, and defaults to "no goal" (`null` or off).
    */
   wants?: z.ZodObject
-  /** Default automations in #109's shape, each one off. Empty until #109 lands. */
+  /** Always empty: a default automation goes in `definePlugin({ automations })` (#109). */
   watches?: readonly []
   /** Nudges (#145) and end-of-day check-ins, shipped off; the owner switches them on. */
   nudges?: readonly (MasterCheckIn | MasterNudge)[]
@@ -142,7 +142,11 @@ export function masterProblems(
   }
   // Typed empty, but a plugin built against a later SDK could still list some.
   const watches: readonly unknown[] = master.watches ?? []
-  if (watches.length > 0) problems.push('master "watches" stays empty until #109')
+  if (watches.length > 0) {
+    problems.push(
+      'master "watches" stays empty: a default automation goes in definePlugin({ automations })',
+    )
+  }
   const nudges = master.nudges ?? []
   if (nudges.length > MAX_MASTER_ITEMS) problems.push('master "nudges" lists too many')
   const names = new Set<string>()

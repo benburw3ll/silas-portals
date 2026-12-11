@@ -6,7 +6,7 @@ import { z } from 'zod'
 import type { PluginContext } from './context.ts'
 import { assertQualifiedName } from './names.ts'
 
-/** A button's id: short, so "wa:<alert>:<button>" fits Telegram's 64 bytes. */
+/** A button's id: short, so "wa:<row id>:<button>" fits Telegram's 64 bytes. */
 export const ALERT_BUTTON_ID = /^[a-z][a-z0-9_-]{0,23}$/
 
 export const ALERT_PHOTO_TYPES = ['image/jpeg', 'image/png'] as const
