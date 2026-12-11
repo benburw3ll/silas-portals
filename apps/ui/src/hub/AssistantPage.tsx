@@ -67,6 +67,26 @@ const MORE: readonly (readonly [Section, string])[] = [
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
+type Rule = AssistantSettings['rules'][number]
+
+/**
+ * The draft's rules after core's went from `before` to `now` elsewhere: a rule core removed goes,
+ * one it added joins at the end, and one the draft left as it was takes core's version. A rule the
+ * draft changed or removed, or added and not yet saved (no id), stays as the draft has it.
+ */
+function mergeRules(before: readonly Rule[], draft: readonly Rule[], now: readonly Rule[]): Rule[] {
+  const was = new Map(before.map((r) => [r.id, r]))
+  const is = new Map(now.map((r) => [r.id, r]))
+  const kept = draft.flatMap((r) => {
+    if (r.id === '') return [r]
+    const core = is.get(r.id)
+    if (core === undefined) return []
+    return [same(r, was.get(r.id)) ? core : r]
+  })
+  const have = new Set(draft.map((r) => r.id))
+  return [...kept, ...now.filter((r) => !was.has(r.id) && !have.has(r.id))]
+}
+
 export function SilasPage() {
   const client = useCore()
   const queryClient = useQueryClient()
@@ -83,6 +103,20 @@ export function SilasPage() {
   const draft = edits ?? saved
   const dirty = edits !== null && saved !== undefined && !same(edits, saved)
   const daily = useDaily()
+
+  // Core replaces its rules whole on Save, so the rules a chat changed while edits were open
+  // ("from now on …" over Telegram, or "Try it") join the edits as they are read: a rule taught
+  // is added, one removed goes, and one the edits left alone takes core's words and switch. What
+  // the edits changed or removed stays as the owner left it.
+  const seen = useRef<Rule[] | null>(null)
+  const coreRulesNow = view.data?.settings.rules
+  useEffect(() => {
+    if (coreRulesNow === undefined) return
+    const before = seen.current ?? coreRulesNow
+    seen.current = coreRulesNow
+    if (before === coreRulesNow) return
+    setDraft((d) => (d === null ? d : { ...d, rules: mergeRules(before, d.rules, coreRulesNow) }))
+  }, [coreRulesNow])
 
   // The one open section; none when the page opens, so the first look is the band and "Try it".
   const [open, setOpen] = useState<Section | null>(null)
@@ -127,21 +161,10 @@ export function SilasPage() {
 
   /**
    * After a "Try it" answer. A message may add a rule ("from now on …") with no question, so the
-   * settings are read again and the rule shows. Edits in progress are a copy taken before it, so a
-   * rule core has now that it didn't have before the answer joins them too, and Save keeps it; a
-   * rule the edits removed stays removed.
+   * settings are read again and the rule shows; edits in progress take it in as above.
    */
   const answered = () => {
-    const before = new Set((view.data?.settings.rules ?? []).map((r) => r.id))
-    void view.refetch().then(({ data }) => {
-      const added = (data?.settings.rules ?? []).filter((r) => !before.has(r.id))
-      if (added.length === 0) return
-      setDraft((d) => {
-        if (d === null) return d
-        const have = new Set(d.rules.map((r) => r.id))
-        return { ...d, rules: [...d.rules, ...added.filter((r) => !have.has(r.id))] }
-      })
-    })
+    void view.refetch()
   }
 
   return (
