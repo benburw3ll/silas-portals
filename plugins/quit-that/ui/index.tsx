@@ -143,7 +143,7 @@ const minuteOf = (value: string): number | null => {
   return m === null ? null : Number(m[1]) * 60 + Number(m[2])
 }
 
-/** The time now, again every minute, so "ago" and "in" times move on their own. */
+/** Quit That's clock ticks every minute, so "ago" and "in" times move on their own. */
 const EVERY_MINUTE = 60_000
 
 const splitAliases = (text: string) =>

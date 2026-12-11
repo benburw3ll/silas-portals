@@ -59,7 +59,7 @@ export function useNow(everyMs = 30_000): Date {
 
 /**
  * The width of the box `watch` is given, from its own layout, and whether it is at least `from`
- * wide (Lights' studio, Physique's body). Once wide it stays wide down to 24 px under `from`, so a
+ * wide (Lights' studio; Physique keeps its own copy for now). Once wide it stays wide down to 24 px under `from`, so a
  * scroll bar coming and going can't flip the body back and forth. 0 and narrow until measured: a
  * test DOM without a ResizeObserver stays narrow.
  */
