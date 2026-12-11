@@ -283,6 +283,26 @@ describe('AssistantStore', () => {
     expect(again.get()).toEqual(store.get())
     expect(again.updatedAt).not.toBeNull()
   })
+
+  it('keeps every one of several changes made at once', async () => {
+    const store = await openStore()
+    await store.update({ rules: [] })
+    // Two rules from one reply: each starts before the other is saved.
+    const added = await Promise.all([
+      store.addRule('Always answer in one line', 'chat'),
+      store.addRule('Never use emoji', 'chat'),
+    ])
+    expect(added.map((a) => a.rule.text)).toEqual(['Always answer in one line', 'Never use emoji'])
+    expect(store.get().rules.map((r) => r.text)).toEqual([
+      'Always answer in one line',
+      'Never use emoji',
+    ])
+    // A settings change beside a rule change: neither undoes the other.
+    await Promise.all([store.update({ limits: { memoryTurns: 3 } }), store.setRule('1', false)])
+    expect(store.get().limits.memoryTurns).toBe(3)
+    expect(store.get().rules.map((r) => r.on)).toEqual([false, true])
+    expect((await openStore()).get()).toEqual(store.get())
+  })
 })
 
 const settingsWith = (patch: Partial<AssistantSettings> = {}): AssistantSettings => ({

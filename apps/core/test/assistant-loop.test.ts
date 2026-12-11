@@ -291,6 +291,28 @@ describe('the tool loop', () => {
     expect(resultsOf(late.fakeAi.requests[1])[0]).toMatchObject({ is_error: true })
   })
 
+  it('saves both rules when one reply adds two', async () => {
+    // Parallel calls run together: each change to Silas's settings must build on the one before.
+    const t = await appWith(
+      script(
+        {
+          content: [
+            use('assistant_rules', { action: 'add', text: 'Always answer in one line' }),
+            use('assistant_rules', { action: 'add', text: 'Never use emoji' }),
+          ],
+        },
+        { text: 'Both rules are saved.' },
+      ),
+    )
+    await t.assistant.store.update({ rules: [] })
+    const result = await ask(t, 'from now on answer in one line, and never use emoji')
+    expect(result.ran.map((r) => r.outcome)).toEqual(['done', 'done'])
+    expect(t.assistant.store.get().rules.map((r) => r.text)).toEqual([
+      'Always answer in one line',
+      'Never use emoji',
+    ])
+  })
+
   it('sends an answer that promises a later check back once, to check now', async () => {
     const t = await appWith(
       script(
