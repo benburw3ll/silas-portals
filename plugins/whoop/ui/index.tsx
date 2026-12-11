@@ -48,6 +48,12 @@ export { recoveryTone }
 const n = (v: number | null, digits: number) => (v === null ? '--' : v.toFixed(digits))
 const pct = (v: number | null) => (v === null ? '--' : `${v.toFixed(0)}%`)
 
+/** Skin temperature in the owner's unit (their profile's): WHOOP gives it in °C. */
+const skinTemp = (c: number | null, fahrenheit: boolean): { value: string; unit: string } =>
+  fahrenheit
+    ? { value: n(c === null ? null : (c * 9) / 5 + 32, 1), unit: '°F' }
+    : { value: n(c, 1), unit: '°C' }
+
 /** 7.7 h as "7h 42m", as the design shows hours slept. */
 export function hoursText(hours: number | null): string {
   if (hours === null) return '--'
@@ -174,6 +180,7 @@ export default function Widget() {
   const query = useQuery(dashboard, {}, { refreshOn: [updated] })
   const offline = useConnection() === 'offline'
   const owner = useOwner()
+  const fahrenheit = owner?.units.temperature === 'f'
   const view = query.data
   const now = useNow()
   // The body's own width, not where it is: the pane, a kept body and the grown console alike.
@@ -212,7 +219,13 @@ export default function Widget() {
         {query.error !== null && <p role="alert">{query.error.message}</p>}
         {signIn && <ConnectCard />}
         {data !== null && !signIn && <Body data={data} tall={roomy} />}
-        {view !== undefined && !signIn && (roomy ? <Numbers data={data} /> : <More data={data} />)}
+        {view !== undefined &&
+          !signIn &&
+          (roomy ? (
+            <Numbers data={data} fahrenheit={fahrenheit} />
+          ) : (
+            <More data={data} fahrenheit={fahrenheit} />
+          ))}
       </div>
     </WidgetFrame>
   )
@@ -420,7 +433,8 @@ function Tile({ title, value, unit }: { title: string; value: string; unit: stri
  * day's other numbers as a grid of stat tiles, then Refresh now. No new data: the snapshot's own
  * fields.
  */
-function Numbers({ data }: { data: Good | null }) {
+function Numbers({ data, fahrenheit }: { data: Good | null; fahrenheit: boolean }) {
+  const skin = skinTemp(data?.recovery.skin_temp_c ?? null, fahrenheit)
   return (
     <section aria-label="More" style={{ marginTop: 4 }}>
       <p style={heading}>More</p>
@@ -429,7 +443,7 @@ function Numbers({ data }: { data: Good | null }) {
           <Tile title="Resting HR" value={n(data.recovery.resting_hr, 0)} unit="bpm" />
           <Tile title="HRV" value={n(data.recovery.hrv_ms, 0)} unit="ms" />
           <Tile title="SpO2" value={n(data.recovery.spo2, 0)} unit="%" />
-          <Tile title="Skin temp" value={n(data.recovery.skin_temp_c, 1)} unit="°C" />
+          <Tile title="Skin temp" value={skin.value} unit={skin.unit} />
           <Tile title="Sleep performance" value={n(data.sleep.performance_pct, 0)} unit="%" />
           <Tile title="Sleep efficiency" value={n(data.sleep.efficiency_pct, 0)} unit="%" />
           <Tile title="Average HR" value={n(data.strain.avg_hr, 0)} unit="bpm" />
@@ -442,8 +456,9 @@ function Numbers({ data }: { data: Good | null }) {
 }
 
 /** A narrow body's folded line: the rest of the night's numbers and Refresh now. */
-function More({ data }: { data: Good | null }) {
+function More({ data, fahrenheit }: { data: Good | null; fahrenheit: boolean }) {
   const rec = data?.recovery
+  const skin = skinTemp(rec?.skin_temp_c ?? null, fahrenheit)
   return (
     <details style={{ marginTop: 8 }}>
       <summary
@@ -453,7 +468,7 @@ function More({ data }: { data: Good | null }) {
       </summary>
       {rec !== undefined && (
         <p style={info}>
-          {`RHR ${n(rec.resting_hr, 0)} bpm · SpO2 ${n(rec.spo2, 0)}% · Skin ${n(rec.skin_temp_c, 1)}°C`}
+          {`RHR ${n(rec.resting_hr, 0)} bpm · SpO2 ${n(rec.spo2, 0)}% · Skin ${skin.value}${skin.unit}`}
         </p>
       )}
       <RefreshNow />

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The WHOOP widget against a mock core, with synthetic data: the golden "typical" snapshot, and
 // an invented "design" snapshot with the numbers the v1 screens show.
-import { act, cleanup, render, screen, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
@@ -192,6 +192,28 @@ describe('the WHOOP widget', () => {
     expect(within(more).getByRole('button', { name: 'Refresh now' })).toBeTruthy()
     const chart = screen.getByRole('img', { name: 'Recovery over the last 7 days' })
     expect(Number(chart.getAttribute('height'))).toBe(150)
+  })
+
+  it('shows skin temperature in °F when that is the owner’s unit', async () => {
+    boxesAre(615)
+    const mock = new MockCore().handle(dashboard, () => view({ snapshot: design() }))
+    mock.owner = { ...mock.owner, units: { ...mock.owner.units, temperature: 'f' } }
+    show(mock)
+    const more = await screen.findByRole('region', { name: 'More' })
+    await waitFor(() => {
+      expect(within(more).getByRole('region', { name: 'Skin temp' }).textContent).toBe(
+        'Skin temp91.6°F',
+      )
+    })
+    cleanup()
+    client?.close()
+    // Folded in a narrow body too.
+    boxesAre(390)
+    show(mock)
+    const folded = (await screen.findByText('More')).closest('details')
+    await waitFor(() => {
+      expect(folded?.textContent).toContain('Skin 91.6°F')
+    })
   })
 
   it('a narrow body folds resting heart rate, SpO2, skin and Refresh now under More', async () => {
