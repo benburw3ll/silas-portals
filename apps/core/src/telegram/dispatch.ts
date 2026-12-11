@@ -96,6 +96,7 @@ import {
   md2html,
   sendPhotoAlbum,
   sendReply,
+  split,
   type Reply,
 } from './format.ts'
 import type { ProposalTelegram } from './proposals.ts'
@@ -1959,7 +1960,8 @@ export class TelegramDispatch {
 
   /**
    * A press of a rule's button under /rules (#290): On and Off apply at once and the list is
-   * edited; Remove asks the same Confirm question as Silas's tool. The id in the data is checked
+   * edited, or sent anew when it is longer than one message or the edit fails; Remove asks the
+   * same Confirm question as Silas's tool. The id in the data is checked
    * against the list now, so a stale list can't switch another rule. A press made while core was
    * away runs nothing.
    */
@@ -1996,26 +1998,28 @@ export class TelegramDispatch {
     }
     await store.setRule(rule.id, op === 'on')
     const list = this.#rules()
-    if (message === undefined) {
-      await deliver(this.#client, chat, list, this.#log)
-      return
+    // Only a list of one message is edited: a longer one went out in parts, with the buttons on
+    // the last, which can't hold the whole list. It goes anew, as it does when the edit fails.
+    if (message !== undefined && split(list.text).length === 1) {
+      const markup =
+        list.buttons === undefined ? {} : { reply_markup: { inline_keyboard: list.buttons } }
+      const body = { chat_id: chat, message_id: message.message_id, text: list.text }
+      const edited = await this.#client
+        .editMessage({ ...body, parse_mode: 'HTML', ...markup }, false)
+        .then(
+          () => true,
+          (err: unknown) => {
+            if (err instanceof TelegramError && /not modified/i.test(err.message)) return true
+            this.#log.warn(
+              { error: errorName(err) },
+              'could not edit the rules list; sending it anew',
+            )
+            return false
+          },
+        )
+      if (edited) return
     }
-    const markup =
-      list.buttons === undefined ? {} : { reply_markup: { inline_keyboard: list.buttons } }
-    await this.#client
-      .editMessage(
-        {
-          chat_id: chat,
-          message_id: message.message_id,
-          text: list.text,
-          parse_mode: 'HTML',
-          ...markup,
-        },
-        false,
-      )
-      .catch((err: unknown) => {
-        this.#log.warn({ error: errorName(err) }, 'could not edit the rules list')
-      })
+    await deliver(this.#client, chat, list, this.#log)
   }
 
   /**
