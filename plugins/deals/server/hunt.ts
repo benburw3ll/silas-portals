@@ -78,6 +78,46 @@ async function inWaves<T, R>(
   }
 }
 
+/** How long the structuring call waits before its one retry (FR-4). */
+export const STRUCTURE_RETRY_MS = 5_000
+/** Codes of a moment that the structuring call tries once more: Claude out of reach or busy. */
+const MOMENTARY: ReadonlySet<string> = new Set(['ai_unavailable', 'ai_rate_limited'])
+
+/** Waits `ms`, or less when the signal aborts first; never rejects. */
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve) => {
+    if (signal.aborted) {
+      resolve()
+      return
+    }
+    const done = () => {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', done)
+      resolve()
+    }
+    const timer = setTimeout(done, ms)
+    signal.addEventListener('abort', done, { once: true })
+  })
+}
+
+/**
+ * Runs the structuring call, and once more after STRUCTURE_RETRY_MS when Claude was out of reach
+ * or busy (FR-4). It runs after every search is paid, and the job requeues a hunt that fails of
+ * the moment, which would pay every search again. A cap, a refusal or a reply that didn't parse
+ * would fail the same way again, so those go up at once, as does a run that core is stopping.
+ */
+async function onceMore<R>(call: () => Promise<R>, ctx: PluginContext): Promise<R> {
+  try {
+    return await call()
+  } catch (err) {
+    if (!(err instanceof ActionError) || !MOMENTARY.has(err.code)) throw err
+    ctx.log.warn({ code: err.code }, 'the structuring call failed; trying it once more')
+    await pause(STRUCTURE_RETRY_MS, ctx.signal)
+    if (ctx.signal.aborted) throw err
+    return await call()
+  }
+}
+
 // What the structuring call writes. Loose on purpose (structured outputs only describe limits):
 // the code below checks and clamps every value.
 const FoundDiscount = z.object({
@@ -611,18 +651,18 @@ export async function runHunt(req: HuntRequest, ctx: PluginContext): Promise<Hun
   const said = notes.map((n) => n.text).join('\n')
   const linked = [...sources].filter((u) => said.includes(u))
   const rest = [...sources].filter((u) => !said.includes(u))
-  const reply = await ctx.ai.askJson(Structured, {
-    model: plan.structureModel,
-    effort: EFFORT,
-    maxTokens: plan.structureMaxTokens,
-    system: STRUCTURE_SYSTEM,
-    messages: [
-      {
-        role: 'user',
-        content: structurePrompt(req, notes, [...linked, ...rest].slice(0, MAX_SOURCES)),
-      },
-    ],
-  })
+  const content = structurePrompt(req, notes, [...linked, ...rest].slice(0, MAX_SOURCES))
+  const reply = await onceMore(
+    () =>
+      ctx.ai.askJson(Structured, {
+        model: plan.structureModel,
+        effort: EFFORT,
+        maxTokens: plan.structureMaxTokens,
+        system: STRUCTURE_SYSTEM,
+        messages: [{ role: 'user', content }],
+      }),
+    ctx,
+  )
   count(reply)
 
   const rules: Rules = {

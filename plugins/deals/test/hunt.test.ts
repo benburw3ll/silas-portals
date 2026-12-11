@@ -1,7 +1,7 @@
 import { ActionError, type AiReply, type AiRequest } from '@silas/sdk'
 import { fakeContext } from '@silas/sdk/testing'
-import { describe, expect, it } from 'vitest'
-import { readChecks, runHunt, UNCONFIRMED } from '../server/hunt.ts'
+import { describe, expect, it, vi } from 'vitest'
+import { readChecks, runHunt, STRUCTURE_RETRY_MS, UNCONFIRMED } from '../server/hunt.ts'
 import { landed } from '../server/money.ts'
 import type { HuntRequest } from '../server/types.ts'
 import { NO_SHOPPING } from './defaults.ts'
@@ -497,5 +497,42 @@ describe('runHunt', () => {
   it('fails when the first search hits the AI cap', async () => {
     const f = fakeContext({ capped: true, json: structured([]) })
     await expect(runHunt(request(), f.ctx)).rejects.toMatchObject({ code: 'ai_cap_reached' })
+  })
+
+  it('tries the structuring call once more when Claude was busy, so the searches are paid once (FR-4)', async () => {
+    let tries = 0
+    const answer = structured([found()])
+    const f = fakeContext({
+      reply: searched,
+      json: () => {
+        if (++tries === 1) throw new ActionError('ai_rate_limited', 'Try again shortly.', 429)
+        return answer()
+      },
+    })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const hunting = runHunt(request(), f.ctx)
+      await vi.advanceTimersByTimeAsync(STRUCTURE_RETRY_MS)
+      const out = await hunting
+      expect(tries).toBe(2)
+      expect(f.asked.filter((r: AiRequest) => r.web !== undefined && !isCheck(r))).toHaveLength(3)
+      expect(out.searches).toBe(9)
+      expect(out.offers[0]).toMatchObject({ store: 'Shop B' })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('lets a reply that did not parse go up at once, with no second try (FR-4)', async () => {
+    let tries = 0
+    const f = fakeContext({
+      reply: searched,
+      json: () => {
+        tries++
+        return { summary: 'no offers field' }
+      },
+    })
+    await expect(runHunt(request(), f.ctx)).rejects.toThrow()
+    expect(tries).toBe(1)
   })
 })
