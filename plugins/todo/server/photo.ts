@@ -14,7 +14,7 @@ import { MAX_BLOCK_MINUTES, MAX_TITLE_CHARS, type PhotoAdvice } from '../contrac
 import { keepPhoto, type RoomPhotoRow } from './room-photos.ts'
 import { areas } from './schema.ts'
 import { cleanLines, cutLine, SMARTS_MODEL } from './smarts-util.ts'
-import { saveSuggestion, toAdvice, type StoredSuggestion } from './suggestions.ts'
+import { openSuggestion, saveSuggestion, toAdvice, type StoredSuggestion } from './suggestions.ts'
 
 export interface PhotoInput {
   /** The photo's bytes. */
@@ -122,7 +122,8 @@ export function cleanAdvice(
 /**
  * The one path: keep the photo (a refusal here, such as bytes that are no image, throws and
  * keeps nothing), ask Claude once, store the list. An AI refusal comes back as `error` beside the
- * kept photo.
+ * kept photo. The same photo sent again with no question, while the list made of it is the open
+ * one, answers that list: no second call, no second list.
  */
 export async function photoToList(ctx: PluginContext, input: PhotoInput): Promise<PhotoOutcome> {
   const { row: photo, again } = await keepPhoto(ctx, {
@@ -132,6 +133,13 @@ export async function photoToList(ctx: PluginContext, input: PhotoInput): Promis
     roomId: input.roomId,
     source: input.source,
   })
+  if (again && input.question.trim() === '') {
+    const open = await openSuggestion(ctx)
+    if (open?.photoId === photo.id) {
+      ctx.log.info({ photo: photo.id, suggestion: open.id }, 'photo sent again, its list kept')
+      return { photo, again, advice: toAdvice(open), error: null }
+    }
+  }
   let stored: StoredSuggestion
   try {
     stored = await adviseOn(ctx, photo, input)
