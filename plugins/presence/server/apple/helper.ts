@@ -167,17 +167,3 @@ export interface FindMyHelper {
   /** Stops the helper if it runs: on a pause and when core stops. Safe to call twice. */
   stop(): Promise<void>
 }
-
-/** The helper that isn't there: every request fails as `missing`. */
-export function missingHelper(): FindMyHelper {
-  const missing = () => Promise.reject(new HelperError('missing'))
-  return {
-    version: missing,
-    signIn: missing,
-    submitCode: missing,
-    devices: missing,
-    playSound: missing,
-    touch: missing,
-    stop: () => Promise.resolve(),
-  }
-}

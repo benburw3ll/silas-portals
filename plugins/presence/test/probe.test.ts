@@ -2,9 +2,9 @@
 // command lines it runs. Documentation addresses only (RFC 7042, RFC 5737).
 import { describe, expect, it } from 'vitest'
 import type { NetworkInterfaceInfo } from 'node:os'
+import { MAX_NAMED_DEVICES } from '../contract.ts'
 import {
   hubNetwork,
-  MAX_DEVICES,
   namedAmong,
   parseDevices,
   ProbeError,
@@ -39,7 +39,7 @@ describe('the probe', () => {
   })
 
   it('refuses a secret that is not a list of plain devices, before anything runs', () => {
-    const many = Array.from({ length: MAX_DEVICES + 1 }, (_, i) => ({
+    const many = Array.from({ length: MAX_NAMED_DEVICES + 1 }, (_, i) => ({
       id: `Device ${String(i)}`,
       mac: `00-00-5e-00-53-${String(10 + i)}`,
     }))
