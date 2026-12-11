@@ -408,3 +408,16 @@
   margin-left: 4px;
   font: 11px var(--wb-font-number);
 }
+
+/* At a phone's width the line's value gives its column to the name and the state word, which
+   share what is left, so "Needs setup" and a portal's name read whole. */
+@media (max-width: 599.98px) {
+  .table td:nth-child(4) {
+    display: none;
+  }
+
+  .table th,
+  .table td:nth-child(3) {
+    width: auto;
+  }
+}
