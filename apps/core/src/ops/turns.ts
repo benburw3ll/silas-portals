@@ -38,38 +38,47 @@ export interface TurnsArgs {
   json: boolean
 }
 
-/** `--flag value` pairs and bare `--flag`s; anything else is a CliError with the usage. */
-function flags(rest: readonly string[], bare: readonly string[]): Map<string, string> {
+/** A refusal that says what was wrong with the input, then the usage. */
+const refuse = (why: string, usage: string) => new CliError(`${why}\n\n${usage}`)
+
+/** `--flag value` pairs and bare `--flag`s; anything else is a CliError naming it. */
+function flags(rest: readonly string[], bare: readonly string[], usage: string) {
   const out = new Map<string, string>()
   for (let i = 0; i < rest.length; i++) {
     const flag = rest[i] ?? ''
-    if (!flag.startsWith('--')) throw new CliError(TURNS_USAGE)
+    if (!flag.startsWith('--')) throw refuse(`"${flag}" is not a flag.`, usage)
     if (bare.includes(flag)) {
       out.set(flag, '')
       continue
     }
     const value = rest[++i]
-    if (value === undefined || value.startsWith('--')) throw new CliError(TURNS_USAGE)
+    if (value === undefined || value.startsWith('--')) {
+      throw refuse(`${flag} needs a value.`, usage)
+    }
     out.set(flag, value)
   }
   return out
 }
 
 export function parseTurnsArgs(rest: readonly string[]): TurnsArgs {
-  const f = flags(rest, ['--json', '--marked'])
+  const f = flags(rest, ['--json', '--marked'], TURNS_USAGE)
   const known = ['--since', '--chat', '--stop', '--held', '--marked', '--limit', '--json']
-  if ([...f.keys()].some((k) => !known.includes(k))) throw new CliError(TURNS_USAGE)
+  const unknown = [...f.keys()].find((k) => !known.includes(k))
+  if (unknown !== undefined) throw refuse(`Unknown flag ${unknown}.`, TURNS_USAGE)
   const since = f.get('--since')
   if (since !== undefined && !/^\d{1,4}d$/.test(since) && !isDayKey(since)) {
-    throw new CliError(TURNS_USAGE)
+    throw refuse(`--since is 7d or a day like 2026-12-01, not "${since}".`, TURNS_USAGE)
   }
-  const limit = Number(f.get('--limit') ?? '50')
-  if (!Number.isInteger(limit) || limit < 1 || limit > 10_000) throw new CliError(TURNS_USAGE)
+  const rawLimit = f.get('--limit') ?? '50'
+  const limit = Number(rawLimit)
+  if (!Number.isInteger(limit) || limit < 1 || limit > 10_000) {
+    throw refuse(`--limit is a whole number from 1 to 10000, not "${rawLimit}".`, TURNS_USAGE)
+  }
   const chat = f.get('--chat')
   const stop = f.get('--stop')
   const held = f.get('--held')
   if (held !== undefined && !(HELD_ANSWERS as readonly string[]).includes(held)) {
-    throw new CliError(TURNS_USAGE)
+    throw refuse(`--held is ${HELD_ANSWERS.join(', ')}, not "${held}".`, TURNS_USAGE)
   }
   return {
     ...(held === undefined ? {} : { held: held as HeldAnswer }),
@@ -84,10 +93,14 @@ export function parseTurnsArgs(rest: readonly string[]): TurnsArgs {
 
 /** `forget --before <day>` (that day's turns stay) or `forget --all` (null). */
 export function parseForgetArgs(rest: readonly string[]): string | null {
-  const f = flags(rest, ['--all'])
+  const f = flags(rest, ['--all'], TURNS_USAGE)
   const before = f.get('--before')
-  if (f.size !== 1 || (before === undefined) === !f.has('--all')) throw new CliError(TURNS_USAGE)
-  if (before !== undefined && !isDayKey(before)) throw new CliError(TURNS_USAGE)
+  if (f.size !== 1 || (before === undefined) === !f.has('--all')) {
+    throw refuse('forget takes --before <YYYY-MM-DD> or --all, and nothing else.', TURNS_USAGE)
+  }
+  if (before !== undefined && !isDayKey(before)) {
+    throw refuse(`--before is a day like 2026-12-01, not "${before}".`, TURNS_USAGE)
+  }
   return before ?? null
 }
 
@@ -169,10 +182,13 @@ export function parseMarksArgs(rest: readonly string[]): { open: boolean; days?:
   const open = rest.includes('--open')
   const others = rest.filter((a) => a !== '--open')
   if (others.length === 0) return { open }
-  const n = Number(others[1])
-  if (others.length !== 2 || others[0] !== '--days' || !Number.isInteger(n) || n < 1) {
-    throw new CliError(MARKS_USAGE)
+  const [flag = '', value, ...more] = others
+  if (flag !== '--days') throw refuse(`Unknown flag or word "${flag}".`, MARKS_USAGE)
+  const n = Number(value)
+  if (value === undefined || !Number.isInteger(n) || n < 1) {
+    throw refuse(`--days is a whole number from 1, not "${value ?? ''}".`, MARKS_USAGE)
   }
+  if (more.length > 0) throw refuse(`Unknown flag or word "${more[0] ?? ''}".`, MARKS_USAGE)
   return { open, days: n }
 }
 
@@ -198,10 +214,13 @@ export function closeMark(
 ): Promise<number> {
   const [id, done, ref, ...more] = rest
   const n = Number(id)
-  if (!Number.isInteger(n) || n < 1 || !(MARK_DONE as readonly string[]).includes(done ?? '')) {
-    throw new CliError(MARKS_USAGE)
+  if (!Number.isInteger(n) || n < 1) {
+    throw refuse(`A mark's id is a whole number from 1, not "${id ?? ''}".`, MARKS_USAGE)
   }
-  if (more.length > 0) throw new CliError(MARKS_USAGE)
+  if (!(MARK_DONE as readonly string[]).includes(done ?? '')) {
+    throw refuse(`A mark is done as ${MARK_DONE.join(', ')}, not "${done ?? ''}".`, MARKS_USAGE)
+  }
+  if (more.length > 0) throw refuse(`One <ref> at most, not "${more.join(' ')}".`, MARKS_USAGE)
   return withDatabase(config, async (db) => {
     if (!(await new TurnMarks(db).done(n, done as MarkDone, ref ?? null, now))) {
       throw new CliError(`No open mark #${String(n)}.`)
