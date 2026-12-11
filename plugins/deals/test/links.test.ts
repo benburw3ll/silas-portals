@@ -25,5 +25,23 @@ describe('offer links', () => {
     expect(cleanUrl('not a link')).toBeNull()
   })
 
+  it('refuses a hop to another site by any parameter or path, and keeps a link to its own site', () => {
+    const hops = [
+      'https://deals.example/click?lno=12&u2=https%3A%2F%2Fstore.example%2Fp%2F1',
+      'https://search.example/aclk?sa=l&ai=abc&adurl=https://store.example/p/1',
+      'https://hop.example/track?id=9&dl=https%3A%2F%2Fother.example%2Fp',
+      'https://hop.example/ck?u=a1aHR0cHM6Ly9zdG9yZS5leGFtcGxlL3AvMQ',
+      'https://deals.example/out/https%3A%2F%2Fstore.example%2Fp%2F1',
+      'https://www.amazon.com/gp/redirect.html?location=https%3A%2F%2Fother.example%2Fp',
+    ]
+    for (const hop of hops) expect(cleanUrl(hop)).toBeNull()
+    expect(
+      cleanUrl('https://store.example/p/1?img=https%3A%2F%2Fcdn.store.example%2F1.jpg&sku=7'),
+    ).toBe('https://store.example/p/1?img=https%3A%2F%2Fcdn.store.example%2F1.jpg&sku=7')
+    expect(cleanUrl('https://shop.example/p/1?utm_referrer=https%3A%2F%2Fdeals.example')).toBe(
+      'https://shop.example/p/1',
+    )
+  })
+
   // noLinks, which takes every link out of page text, is @silas/sdk's: its test is there (DC-22).
 })
