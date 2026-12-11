@@ -1,13 +1,13 @@
 // Receipts (intake lane): one vision call reads the lines of a photo or a PDF. The file is never
 // kept; only what was bought, where and for how much.
-import { randomUUIDv7 } from 'node:crypto'
+import { createHash, randomUUIDv7 } from 'node:crypto'
 import { ActionError, MAX_AI_DOCUMENT_BYTES, type AiContent, type PluginContext } from '@silas/sdk'
 import { z } from 'zod'
 import { purchaseNoted, type Item, type Money, type RECEIPT_TYPES } from '../contract.ts'
 import { fits, RECEIPT_CEILING_USD } from './budget.ts'
 import { MAX_PHOTO_BYTES } from './identify.ts'
 import { receipts } from './schema.ts'
-import { notePurchase } from './staples.ts'
+import { knownRefs, notePurchase } from './staples.ts'
 import type { ReceiptLine, ReceiptRead } from './types.ts'
 
 export const RECEIPT_MODEL = 'claude-haiku-5-5'
@@ -126,12 +126,19 @@ export async function readReceiptFile(file: ReceiptFile, ctx: PluginContext): Pr
 /**
  * Reads a receipt and notes every line as a purchase (staples.notePurchase), keeping a
  * deals_receipts row with the store, day, total and line count only. Used by the widget's
- * deals.readReceipt and by a photo captioned "receipt".
+ * deals.readReceipt and by a photo captioned "receipt". Each line's purchase carries the file's
+ * hash as its ref, so the same file sent twice (a retry, a second send) is refused before it is
+ * read again, and never noted twice.
  */
 export async function readAndNote(
   file: ReceiptFile,
   ctx: PluginContext,
 ): Promise<{ store: string | null; day: string | null; lines: number; items: Item[] }> {
+  const sig = createHash('sha256').update(file.data).digest('hex').slice(0, 24)
+  const ref = (line: number): string => `receipt:${sig}:${String(line)}`
+  if ((await knownRefs([ref(0)], ctx)).size > 0) {
+    throw new ActionError('already_read', 'That receipt was read already.', 409)
+  }
   const fit = fits(await ctx.ai.usage(), RECEIPT_CEILING_USD, { sweep: false })
   if (!fit.ok) throw new ActionError('over_budget', fit.reason, 429)
   const read = await readReceiptFile(file, ctx)
@@ -160,7 +167,7 @@ export async function readAndNote(
   })
   // One at a time: two lines of the same product must land on one item, not race to add two.
   const items = new Map<string, Item>()
-  for (const l of read.lines) {
+  for (const [i, l] of read.lines.entries()) {
     const item = await notePurchase(
       {
         name: l.name,
@@ -171,6 +178,7 @@ export async function readAndNote(
         quantity: l.quantity,
         boughtAt,
         source: 'receipt',
+        ref: ref(i),
         receiptId: id,
       },
       ctx,

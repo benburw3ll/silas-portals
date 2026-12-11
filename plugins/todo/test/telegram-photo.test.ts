@@ -3,7 +3,6 @@
 // the numbered list, waiting. A photo naming no room asks which, and its buttons add the list in
 // that room. A made-up house and synthetic pictures only.
 import {
-  ActionError,
   MAX_BUTTON_DATA_BYTES,
   type CommandReply,
   type IncomingPhoto,
@@ -40,10 +39,8 @@ const ctxNow = () =>
     now: NOW,
     db,
     blobs,
-    json: () => {
-      if (capped) throw new ActionError('ai_cap', "Today's AI budget is spent.", 429)
-      return REPLY
-    },
+    capped,
+    json: () => REPLY,
   }).ctx
 const act = async (contract: { name: string }, input: unknown) =>
   await plugin.actions.find((a) => a.contract === contract)?.run(input, ctxNow())
@@ -129,7 +126,9 @@ describe("a room's photo in Telegram", () => {
   it('keeps the photo and says why there is no list when Claude cannot be asked', async () => {
     capped = true
     const reply = await sendPhoto('todo, the Study', 3)
-    expect(reply?.text).toBe("**Study** · photo kept. ⚠️ Today's AI budget is spent.")
+    expect(reply?.text).toBe(
+      '**Study** · photo kept. ⚠️ This would pass the daily AI cap of $1.00. It resets at midnight.',
+    )
     expect(blobs.size).toBe(1)
   })
 })

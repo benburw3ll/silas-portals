@@ -1,6 +1,6 @@
 // The data catalog (#106): core's own entries cover every table core defines and name no other;
-// the read side answers a portal's entries and classes and an action's classes; a memory fact's
-// class defaults from its portal's catalog (ADR-0076 decision 6). Synthetic portals only.
+// the read side answers a portal's entries and classes; a memory fact's class defaults from its
+// portal's catalog (ADR-0076 decision 6). Synthetic portals only.
 import { readdir } from 'node:fs/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
@@ -16,11 +16,9 @@ import { getTableName, is } from 'drizzle-orm'
 import { SQLiteTable } from 'drizzle-orm/sqlite-core'
 import { describe, expect, it } from 'vitest'
 import {
-  actionClasses,
   classesOf,
   entriesOf,
   memoryClassDefault,
-  mostSensitiveOf,
   type CatalogPlugin,
 } from '../src/data-catalog/read.ts'
 import { CORE_DATA } from '../src/db/schema/data-catalog.ts'
@@ -95,27 +93,17 @@ describe('the read side', () => {
     portal('blip'),
   ]
 
-  it("answers a portal's entries, classes and most sensitive class, and core's", () => {
+  it("answers a portal's entries and classes, and core's", () => {
     expect(entriesOf(plugins, 'zorbulon').map((e) => e.name)).toEqual([
       'zorbulon_moods',
       'zorbulon_rooms',
       'zorbulon_snaps',
     ])
     expect(classesOf(plugins, 'zorbulon')).toEqual(['general', 'health', 'media'])
-    expect(mostSensitiveOf(plugins, 'zorbulon')).toBe('media')
     expect(entriesOf(plugins, 'core')).toBe(CORE_DATA)
-    expect(mostSensitiveOf(plugins, 'core')).toBe('secret')
     // A portal with no entries, and one that isn't there, have none.
     expect(classesOf(plugins, 'blip')).toEqual([])
-    expect(mostSensitiveOf(plugins, 'blip')).toBeNull()
     expect(entriesOf(plugins, 'nowhere')).toEqual([])
-  })
-
-  it("answers the classes an action's result carries, from every entry that names it", () => {
-    expect(actionClasses(plugins, 'zorbulon.moods')).toEqual(['general', 'health'])
-    expect(actionClasses(plugins, 'zorbulon.rooms')).toEqual(['general'])
-    expect(actionClasses(plugins, 'assistant.memory')).toEqual(['media'])
-    expect(actionClasses(plugins, 'zorbulon.unnamed')).toEqual([])
   })
 
   it("defaults a memory fact to its portal's most sensitive text class", () => {

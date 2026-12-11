@@ -32,7 +32,6 @@ const OUTSIDE = {
   XDG_DATA_HOME: 'xdg-data',
   XDG_CACHE_HOME: 'xdg-cache',
   XDG_STATE_HOME: 'xdg-state',
-  CODEX_HOME: 'codex',
 } as const
 
 /**

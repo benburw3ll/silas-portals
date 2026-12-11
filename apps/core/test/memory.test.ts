@@ -8,6 +8,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { defineManifest, definePlugin, SDK_API_VERSION } from '@silas/sdk'
+import { eq } from 'drizzle-orm'
 import { pino } from 'pino'
 import { describe, expect, it } from 'vitest'
 import { openDatabase } from '../src/db/client.ts'
@@ -170,7 +171,86 @@ describe('the memory store (#151)', () => {
       })),
     )
     expect(await t.memory.count()).toBe(MEMORY_RULES.maxFacts)
-    await expect(t.memory.add(extra)).rejects.toMatchObject({ code: 'too_many_facts' })
+    await expect(t.memory.add({ ...extra, text: 'One fact too many' })).rejects.toMatchObject({
+      code: 'too_many_facts',
+    })
+    // A fact said again needs no room: the one kept is confirmed.
+    expect(await t.memory.add(extra)).toMatchObject({ id: loose.id })
+  })
+
+  it('keeps one fact when the same one is said again, confirmed now (a double submit)', async () => {
+    const t = await testApp()
+    const post = () => t.call('POST', '/v1/memory', { token: t.admin, body: { text: TEXT } })
+    // Two at once, as a double press sends them.
+    const [a, b] = await Promise.all([post(), post()])
+    expect([a.status, b.status]).toEqual([201, 201])
+    const first = (await json(a)).fact as MemoryFact
+    expect(((await json(b)).fact as MemoryFact).id).toBe(first.id)
+    expect(await t.memory.count()).toBe(1)
+    // The same words in another case and spacing are the same fact; another portal's are not.
+    const shouted = `  ${TEXT.toUpperCase()}\n`
+    const again = await t.memory.add({ text: shouted, portal: 'general', source: 'chat' })
+    expect(again).toMatchObject({ id: first.id, text: TEXT, source: 'owner' })
+    await t.memory.add({ text: TEXT, portal: 'example', source: 'owner' })
+    expect(await t.memory.count()).toBe(2)
+    // Said again, a fact gone stale counts as confirmed now, and a pin asked for is given.
+    const old = new Date(Date.now() - 1000 * 86_400_000).toISOString()
+    await t.db.orm
+      .update(memoryFacts)
+      .set({ lastConfirmedAt: old })
+      .where(eq(memoryFacts.id, first.id))
+    expect((await t.memory.get(first.id))?.stale).toBe(true)
+    const fresh = await t.memory.add({
+      text: TEXT,
+      portal: 'general',
+      source: 'owner',
+      pinned: true,
+    })
+    expect(fresh).toMatchObject({ id: first.id, stale: false, pinned: true })
+    expect(await t.memory.count()).toBe(2)
+  })
+
+  it('said again, a fact takes the higher confidence, the owner as source and the stricter class', async () => {
+    const t = await testApp()
+    const stats = await t.memory.add({
+      text: 'Quux hums louder after a long glow',
+      portal: 'general',
+      source: 'weekly-review',
+      confidence: 0.5,
+    })
+    expect(stats).toMatchObject({
+      source: 'weekly-review',
+      confidence: 0.5,
+      sensitivity: 'general',
+    })
+    // The owner says the same words with a stricter class: the owner's trust and the class win.
+    const owned = await t.memory.add({
+      text: 'Quux hums louder after a long glow',
+      portal: 'general',
+      source: 'owner',
+      sensitivity: 'health',
+    })
+    expect(owned).toMatchObject({
+      id: stats.id,
+      source: 'owner',
+      confidence: 1,
+      sensitivity: 'health',
+    })
+    // Said again with a looser class, or by a weaker source, nothing is loosened or lowered.
+    const loose = await t.memory.add({
+      text: 'Quux hums louder after a long glow',
+      portal: 'general',
+      source: 'nudge-stats',
+      confidence: 0.6,
+      sensitivity: 'general',
+    })
+    expect(loose).toMatchObject({
+      id: stats.id,
+      source: 'owner',
+      confidence: 1,
+      sensitivity: 'health',
+    })
+    expect(await t.memory.list({ portal: 'general' })).toHaveLength(1)
   })
 
   it('ages a fact on read: halved at its half-life, stale below the floor unless pinned', () => {

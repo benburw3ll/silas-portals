@@ -140,22 +140,49 @@
   outline-offset: 1px;
 }
 
-/* At a phone's width the row is too wide for the wall, which then scrolls sideways and hides
-   the down buttons past its edge: up sits over down, and the cells give back some padding. */
+/* At a phone's width the row is too wide for the card: the controls (a portal's glance views
+   most of all) pushed up and down past its edge. The glyph, the name and up and down stay on one
+   line, and the controls take their own line under the name. */
 @media (max-width: 599.98px) {
+  .table,
+  .table tbody {
+    display: block;
+  }
+
+  .table tr {
+    display: grid;
+    grid-template-columns: 40px minmax(0, 1fr) auto;
+    align-items: center;
+  }
+
+  .table tr + tr {
+    border-top: 1px solid var(--wb-card-border);
+  }
+
+  .table tr + tr > * {
+    border-top: 0;
+  }
+
   .table td,
   .table th {
     padding-right: 8px;
   }
 
-  .table .moves {
-    width: 36px;
-    white-space: normal;
+  .table th {
+    width: auto;
   }
 
-  .moves button {
-    display: block;
-    margin: 2px 0 2px auto;
+  .table .moves {
+    grid-row: 1;
+    grid-column: 3;
+  }
+
+  .table td:nth-child(3) {
+    grid-row: 2;
+    grid-column: 2 / -1;
+    height: auto;
+    padding-top: 0;
+    padding-bottom: 10px;
   }
 }
 

@@ -447,12 +447,9 @@ describe('AI', () => {
       const { ctx } = make()
       return { ...ctx, ai: { ...ctx.ai, ask } }
     }
-    const capped = with_(() =>
-      Promise.reject(new ActionError('ai_cap', 'The daily AI cap is reached.', 429)),
-    )
-    expect(await call(freshTake, { habit: 'Habit A' }, capped)).toEqual({
+    expect(await call(freshTake, { habit: 'Habit A' }, make(T0, { capped: true }).ctx)).toEqual({
       text: null,
-      note: 'The daily AI cap is reached.',
+      note: 'This would pass the daily AI cap of $1.00. It resets at midnight.',
     })
     const broken = with_(() => Promise.reject(new Error('down')))
     expect((await call(freshTake, { habit: 'Habit A' }, broken)).note).toMatch(

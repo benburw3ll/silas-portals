@@ -1,7 +1,8 @@
 import { defineManifest, definePlugin, needsSetup, READY } from '@silas/sdk'
-import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { runBackup } from '../src/backup/run.ts'
 import { keyIdOf } from '../src/backup/format.ts'
 import { writeExported, writeFolder } from '../src/backup/settings.ts'
@@ -221,9 +222,10 @@ describe('doctor', () => {
   it('is green for a home in use, with core running', async () => {
     const config = await preparedHome()
     core = await startCore(config, { stdout: false, plugins: [examplePlugin] })
-    // A backup folder and a fresh backup in it (ADR-0021); without them the doctor warns.
-    const folder = join(home, 'offsite')
-    await mkdir(folder)
+    // A backup folder and a fresh backup in it (ADR-0021); without them the doctor warns. The
+    // folder is outside the data home: one inside it is lost with it, and the doctor warns.
+    const folder = await mkdtemp(join(tmpdir(), 'wb-offsite-'))
+    onTestFinished(() => rm(folder, { recursive: true, force: true }))
     await writeFolder(core.db, folder)
     const key = await fileProvider(core.paths.devMasterKey).loadKey()
     if (key === null) throw new Error('no key')

@@ -127,6 +127,30 @@ describe('checkFiles', () => {
     ])
   })
 
+  it("refuses core's code, the Anthropic SDK and files outside plugins/, and passes the SDK and the UI kit", async () => {
+    await goodPlugin()
+    await write(
+      'server/x.ts',
+      [
+        "import { reserve } from '../../../apps/core/src/ai/service.ts'",
+        "import { db } from '@silas/core'",
+        "import { App } from '@silas/app/src/main.tsx'",
+        "import Anthropic from '@anthropic-ai/sdk'",
+        "const sdk = await import('@anthropic-ai/claude-agent-sdk')",
+        "import { definePlugin } from '@silas/sdk'",
+        "import { Button } from '@silas/ui'",
+        "import { helper } from './helper.ts'",
+      ].join('\n'),
+    )
+    expect(await checkFiles(dir, 'notes')).toEqual([
+      'server/x.ts imports "../../../apps/core/src/ai/service.ts", a file outside plugins/; a portal reaches core only through ctx and @silas/sdk',
+      'server/x.ts imports "@silas/core", core\'s own code; a portal reaches core only through ctx and @silas/sdk',
+      'server/x.ts imports "@silas/app/src/main.tsx", the app\'s own code; a portal reaches core only through ctx and @silas/sdk',
+      'server/x.ts imports "@anthropic-ai/sdk", the Anthropic SDK; a portal reaches Claude only through ctx.ai, so every call is capped and counted',
+      'server/x.ts imports "@anthropic-ai/claude-agent-sdk", the Anthropic SDK; a portal reaches Claude only through ctx.ai, so every call is capped and counted',
+    ])
+  })
+
   it('refuses a folder name that is not a plugin id', async () => {
     await goodPlugin()
     expect((await checkFiles(dir, 'My_Notes'))[0]).toMatch(/must be a plugin id/)
@@ -168,6 +192,29 @@ describe('plugin tables', () => {
       '// no ctx.db.select().all() here, and no ctx.db.transaction(...)',
     ]
     for (const source of fine) expect(syncDbCalls(source), source).toEqual([])
+  })
+
+  it('catches the database and its queries held under another name', async () => {
+    const held = [
+      'const q = ctx.db.select().from(notes)\nconst rows = q.all()',
+      'const d = ctx.db\nd.run(sql`DELETE FROM notes_items`)',
+      'const { db: d } = ctx\nawait d.transaction(async () => {})',
+      'function wipe(store: PluginDb) {\n  return store.all(sql`SELECT 1`)\n}',
+    ]
+    for (const source of held) expect(syncDbCalls(source), source).not.toEqual([])
+    // An awaited query is its rows: their .values() is an array's.
+    expect(syncDbCalls('const rows = await ctx.db.select().from(notes)\nrows.values()')).toEqual([])
+    expect(
+      syncDbCalls('const q = ctx.db\n  .select()\n  .from(notes)\nconst out = q.get()'),
+    ).toEqual(['.get()'])
+    // Outside test/, a bare .all() or .run() is refused whatever holds it; tests keep theirs.
+    await goodPlugin()
+    const bare = 'export const rows = (await queryOf(ctx)).all()\nhelper.run()\n'
+    await write('server/x.ts', bare)
+    await write('test/b.test.ts', `${bare}await timers[0]?.run()\n`)
+    expect(await checkFiles(dir, 'notes')).toEqual([
+      'server/x.ts uses .all(), .run(); await ctx.db queries, and send writes that must land together with ctx.db.batch',
+    ])
   })
 
   it("keeps plugins off core's settings and AI ledger, where the caps live", () => {

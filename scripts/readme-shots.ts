@@ -222,13 +222,47 @@ async function api(token: string, method: string, path: string, body?: unknown):
   return res.json()
 }
 
-/** A context whose pages get window.__WB__ as the shell gives it (apps/ui/e2e/fixtures.ts). */
+/**
+ * One `plugin:<id>` token per portal of this core, minted with the admin token as the shell mints a
+ * body window's (#851): a body that read core under the admin token got the admin's answer, in a
+ * shape its reader refuses (#1289).
+ */
+async function portalTokens(token: string): Promise<Record<string, string>> {
+  const { plugins } = (await api(token, 'GET', '/v1/plugins')) as { plugins: { id: string }[] }
+  const out: Record<string, string> = {}
+  for (const { id } of plugins) {
+    const minted = (await api(token, 'POST', '/v1/auth/tokens', {
+      name: `window:${id}`,
+      scopes: [`plugin:${id}`],
+      ephemeral: true,
+    })) as { token?: unknown }
+    if (typeof minted.token !== 'string') throw new Error(`core minted no token for ${id}`)
+    out[id] = minted.token
+  }
+  return out
+}
+
+/**
+ * A context whose pages get window.__WB__ as the shell gives it (apps/ui/e2e/fixtures.ts): a
+ * portal's body (widget.html#/<id>) its portal's token, every other page the admin token.
+ */
 async function appContext(browser: Browser, token: string): Promise<BrowserContext> {
   const health = (await (await fetch(`${origin}/v1/health`)).json()) as { apiVersion: number }
-  const boot = { coreUrl: origin, token, apiVersion: health.apiVersion }
+  const boot = {
+    coreUrl: origin,
+    admin: token,
+    portals: await portalTokens(token),
+    apiVersion: health.apiVersion,
+  }
   const context = await browser.newContext({ deviceScaleFactor: SCALE })
+  // A string, as the page's other scripts here: these scripts are typed without the DOM.
   await context.addInitScript({
-    content: `window.__WB__ = Object.freeze(${JSON.stringify(boot)})`,
+    content: `(() => {
+      const b = ${JSON.stringify(boot)}
+      const m = location.pathname === '/widget.html' ? /^#[/]?([a-z][a-z0-9-]*)/.exec(location.hash) : null
+      const token = (m === null ? undefined : b.portals[m[1]]) ?? b.admin
+      window.__WB__ = Object.freeze({ coreUrl: b.coreUrl, token, apiVersion: b.apiVersion })
+    })()`,
   })
   return context
 }

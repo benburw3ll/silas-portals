@@ -257,6 +257,85 @@ describe('the tool loop', () => {
     expect(second?.tools).toEqual(first?.tools)
   })
 
+  it('never runs or holds a tool call that max_tokens cut off, and tells Claude so', async () => {
+    // The reply ends inside its last block: that call's input is only the part that arrived.
+    const calls = [
+      use('lights_set', { room: 'kitchen', on: false }),
+      use('lights_set', { room: 'den', on: false }),
+    ]
+    const t = await appWith(
+      script({ content: calls, stop: 'max_tokens' }, { text: 'Kitchen off.' }),
+    )
+    const result = await ask(t, 'kitchen and den off')
+    // The complete call before it ran; the cut one did not.
+    expect(result.ran).toEqual([expect.objectContaining({ tool: 'lights_set', outcome: 'done' })])
+    expect(result.tools).toEqual(['lights_set', 'lights_set'])
+    const [done, cut] = resultsOf(t.fakeAi.requests[1])
+    expect(done).toEqual({
+      type: 'tool_result',
+      tool_use_id: calls[0]?.id,
+      content: '{"room":"kitchen","on":false}',
+    })
+    expect(cut).toMatchObject({ tool_use_id: calls[1]?.id, is_error: true })
+    expect(JSON.parse(cut?.content as string)).toMatchObject({ error: 'failed', code: 'cut_off' })
+
+    // An old message holds every change for the owner's yes (#86): a cut one is not held either.
+    const late = await appWith(
+      script({ content: [use('lights_set', { room: 'den', on: false })], stop: 'max_tokens' }),
+    )
+    const held = await late.assistant.ask('hub', 'hub', 'den off', new AbortController().signal, {
+      late: { sentAt: new Date(Date.now() - 3_600_000) },
+    })
+    expect(held.held).toBeUndefined()
+    expect(held.ran).toEqual([])
+    expect(resultsOf(late.fakeAi.requests[1])[0]).toMatchObject({ is_error: true })
+  })
+
+  it('treats a reply the context window cut off like one max_tokens cut off', async () => {
+    // It too ends inside its last block: the call there never runs, and the text is cut short.
+    const cut = use('lights_set', { room: 'den', on: false })
+    const t = await appWith(
+      script(
+        { content: [cut], stop: 'model_context_window_exceeded' },
+        { content: [use('lights_set', { room: 'hall', on: false })] },
+        { text: 'Hall is o', stop: 'model_context_window_exceeded' },
+      ),
+    )
+    const result = await ask(t, 'den and hall off')
+    expect(resultsOf(t.fakeAi.requests[1])[0]).toMatchObject({
+      tool_use_id: cut.id,
+      is_error: true,
+    })
+    expect(JSON.parse(resultsOf(t.fakeAi.requests[1])[0]?.content as string)).toMatchObject({
+      code: 'cut_off',
+    })
+    // Only the whole call (the hall's) ran; the answer after it says it was cut short.
+    expect(result.ran).toEqual([expect.objectContaining({ tool: 'lights_set', outcome: 'done' })])
+    expect(result).toMatchObject({ text: 'Hall is o …(cut short)', stop: 'cut-short' })
+  })
+
+  it('saves both rules when one reply adds two', async () => {
+    // Parallel calls run together: each change to Silas's settings must build on the one before.
+    const t = await appWith(
+      script(
+        {
+          content: [
+            use('assistant_rules', { action: 'add', text: 'Always answer in one line' }),
+            use('assistant_rules', { action: 'add', text: 'Never use emoji' }),
+          ],
+        },
+        { text: 'Both rules are saved.' },
+      ),
+    )
+    await t.assistant.store.update({ rules: [] })
+    const result = await ask(t, 'from now on answer in one line, and never use emoji')
+    expect(result.ran.map((r) => r.outcome)).toEqual(['done', 'done'])
+    expect(t.assistant.store.get().rules.map((r) => r.text)).toEqual([
+      'Always answer in one line',
+      'Never use emoji',
+    ])
+  })
+
   it('sends an answer that promises a later check back once, to check now', async () => {
     const t = await appWith(
       script(

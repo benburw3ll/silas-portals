@@ -99,8 +99,8 @@ export function DevicesCard() {
             if (name.trim() !== '') pair.mutate(name.trim())
           }}
         >
-          <label>
-            Device name{' '}
+          <label className={styles.field}>
+            Device name
             <input
               value={name}
               maxLength={64}
@@ -110,9 +110,12 @@ export function DevicesCard() {
               }}
             />
           </label>
-          <Button type="submit" disabled={pair.isPending || name.trim() === ''}>
-            Pair a device
-          </Button>
+          {/* Its own width, at the field's foot: a row stretches every child otherwise. */}
+          <div className={styles.actions} style={{ flex: 'none', alignSelf: 'end' }}>
+            <Button type="submit" disabled={pair.isPending || name.trim() === ''}>
+              Pair a device
+            </Button>
+          </div>
         </form>
         {pair.error !== null && <p className={styles.error}>{pair.error.message}</p>}
         {made !== null && left !== null && (

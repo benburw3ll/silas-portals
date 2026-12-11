@@ -1,4 +1,0 @@
-interface:
-  display_name: 'Silas Story Worker'
-  short_description: 'Pick the next Codex batch on Silas Portals, build it in one PR, report to Claude'
-  default_prompt: 'Use $codex-silas-story-worker to pick the next batch of Silas Portals issues for Codex, build it in one pull request, and write the report for Claude.'

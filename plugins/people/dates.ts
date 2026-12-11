@@ -140,7 +140,7 @@ export const nameWithAge = (b: Pick<UpcomingBirthday, 'name' | 'turns'>): string
   b.turns === null ? b.name : `${b.name} (turns ${String(b.turns)})`
 
 /** At most `max` characters, cut at a word and marked with "…". */
-function clip(text: string, max: number): string {
+export function clip(text: string, max: number): string {
   if (text.length <= max) return text
   const space = text.lastIndexOf(' ', max - 1)
   return `${text.slice(0, space > 0 ? space : max - 1).trimEnd()}…`

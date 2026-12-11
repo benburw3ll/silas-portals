@@ -19,7 +19,7 @@ import {
 import { areaKey } from '../quick.ts'
 import { areas, tasks } from './schema.ts'
 import { getSettings } from './settings.ts'
-import { shiftDay } from './smarts-util.ts'
+import { addDays } from './time.ts'
 
 /** "Done lately": the last 30 owner days, today included. */
 export const DONE_DAYS = 30
@@ -72,9 +72,9 @@ interface Data {
 /** Three small queries, two bounded to the window and one grouped. */
 async function load(ctx: PluginContext): Promise<Data> {
   const today = ctx.dayOf()
-  const since = shiftDay(today, -(COMES_BACK_DAYS - 1))
+  const since = addDays(today, -(COMES_BACK_DAYS - 1))
   // A day early, so a time zone ahead of UTC loses nothing; the owner day filters below.
-  const from = `${shiftDay(since, -1)}T00:00:00.000Z`
+  const from = `${addDays(since, -1)}T00:00:00.000Z`
   const [areaRows, taskRows, counts] = await Promise.all([
     ctx.db
       .select({ id: areas.id, name: areas.name, createdAt: areas.createdAt })
@@ -144,7 +144,7 @@ const finding = (
 ): Finding => ({ kind, text, areaId: ids.areaId ?? null, taskId: ids.taskId ?? null, value })
 
 /** The owner days `days` back from today, today included, start first. */
-const windowStart = (data: Data, days: number) => shiftDay(data.today, -(days - 1))
+const windowStart = (data: Data, days: number) => addDays(data.today, -(days - 1))
 
 /** How many rows of one status each category has since `from`; no category counts under null. */
 function tally(data: Data, status: Row['status'], from: string): Map<string | null, number> {
@@ -210,8 +210,8 @@ function comesBack(data: Data): Finding[] {
  * Backlog is the owner's own list of put-off tasks, so the word means one thing, ADR-0055).
  */
 function waiting(data: Data): Finding[] {
-  const before = shiftDay(data.today, -WAITING_DAYS)
-  const doneLately = tally(data, 'done', shiftDay(before, 1))
+  const before = addDays(data.today, -WAITING_DAYS)
+  const doneLately = tally(data, 'done', addDays(before, 1))
   const open = tally(data, 'open', '')
   let best: { area: Data['areas'][number]; waiting: number } | null = null
   for (const area of data.areas) {
@@ -302,7 +302,7 @@ function loose(data: Data): Finding[] {
 
 /** Categories that only ever held the one task still open in them. */
 function merge(data: Data): Finding[] {
-  const before = shiftDay(data.today, -MERGE_AFTER_DAYS)
+  const before = addDays(data.today, -MERGE_AFTER_DAYS)
   const open = tally(data, 'open', '')
   const single = data.areas.filter(
     (a) =>

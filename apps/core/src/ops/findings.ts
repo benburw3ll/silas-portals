@@ -6,9 +6,8 @@
 // replaced, never written through. It deletes nothing. Output names files and counts, never a
 // finding's text beyond the list's line.
 import { randomUUID } from 'node:crypto'
-import { statSync } from 'node:fs'
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { pino } from 'pino'
 import type { Config } from '../config.ts'
 import type { Db } from '../db/client.ts'
@@ -18,7 +17,8 @@ import { BlobService } from '../plugins/blobs.ts'
 import { ProfileStore } from '../profile/store.ts'
 import { clockTime, dayKey } from '../time.ts'
 import { CliError, withDatabase } from './database.ts'
-import { canonical, realHomes, within } from './dev-door.ts'
+import { realHomes } from './dev-door.ts'
+import { canonical, landsIn } from './inside.ts'
 
 const silent = pino({ level: 'silent' })
 
@@ -79,28 +79,6 @@ export interface ExportReport {
   captures: number
   /** Findings whose capture file was gone: listed without a picture. */
   missing: number
-}
-
-/** A folder's identity on disk, or null when it isn't there. */
-const idOf = (path: string): string | null => {
-  try {
-    const st = statSync(path, { bigint: true })
-    return `${String(st.dev)}:${String(st.ino)}`
-  } catch {
-    return null
-  }
-}
-
-/** Whether `path`, or the nearest part of it that exists, is one of `homes` or inside one. */
-export function landsIn(path: string, homes: readonly string[]): boolean {
-  if (homes.some((h) => within(path, h))) return true
-  // The same folder by another name (a mapped or substituted drive): compare what's on disk.
-  const ids = new Set(homes.map(idOf).filter((id) => id !== null))
-  for (let at = canonical(path); ; at = dirname(at)) {
-    const id = idOf(at)
-    if (id !== null && ids.has(id)) return true
-    if (dirname(at) === at) return false
-  }
 }
 
 /** Writes beside `file` and renames over it: a link already there is replaced, not followed. */

@@ -118,6 +118,18 @@ describe('useQuery', () => {
     })
     expect(mock.calls).toHaveLength(1)
   })
+
+  it('reports a portal that needs setup at once: its 503 is no passing failure', async () => {
+    const mock = new MockCore().handle(history, () => {
+      throw new MockActionError('not_set_up', 'Connect the scale first.', 503)
+    })
+    const { wrapper } = setup(mock)
+    const { result } = renderHook(() => useQuery(history, { days: 30 }), { wrapper })
+    await waitFor(() => {
+      expect(result.current.error?.code).toBe('not_set_up')
+    })
+    expect(mock.calls).toHaveLength(1)
+  })
 })
 
 describe('useAction', () => {

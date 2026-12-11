@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest'
+import { MAX_ACTION_BODY_BYTES, MAX_BODY_BYTES } from '../src/http/app.ts'
 import { API_VERSION, APP_VERSION } from '../src/version.ts'
 import { TEST_PORT, testApp, type TestApp } from './helpers.ts'
 
@@ -96,5 +97,42 @@ describe('host and origin guard', () => {
     const res = await t.call('GET', '/nope')
     expect(res.status).toBe(404)
     expect(await res.json()).toEqual({ error: 'not_found' })
+  })
+})
+
+describe('request bodies', () => {
+  const over = 'x'.repeat(MAX_BODY_BYTES + 1)
+
+  it('refuses a body over the limit before the route reads it', async () => {
+    // Streamed: refused once it passes the limit.
+    const streamed = await t.call('PATCH', '/v1/profile', {
+      token: t.admin,
+      body: { aboutMe: over },
+    })
+    expect(streamed.status).toBe(413)
+    expect(await streamed.json()).toMatchObject({ error: 'too_large' })
+    // Declared: refused from its Content-Length, before any of it is read.
+    const declared = await t.call('PATCH', '/v1/profile', {
+      token: t.admin,
+      body: {},
+      headers: { 'content-length': String(MAX_BODY_BYTES + 1) },
+    })
+    expect(declared.status).toBe(413)
+  })
+
+  it("lets an action's body carry a portal's files, up to its own larger limit", async () => {
+    // The same body reaches the action, whose contract refuses the long text itself.
+    const echo = await t.call('POST', '/v1/actions/example.echo', {
+      token: t.admin,
+      body: { text: over },
+    })
+    expect(echo.status).toBe(400)
+    expect(await echo.json()).not.toMatchObject({ error: 'too_large' })
+    const declared = await t.call('POST', '/v1/actions/example.echo', {
+      token: t.admin,
+      body: { text: 'hi' },
+      headers: { 'content-length': String(MAX_ACTION_BODY_BYTES + 1) },
+    })
+    expect(declared.status).toBe(413)
   })
 })

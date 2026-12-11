@@ -416,6 +416,8 @@ const RetryPayload = z.object({
   text: z.string(),
   quoted: z.string().optional(),
   from: z.enum(['text', 'button', 'forward']),
+  /** What core attached for Silas when it came (a proposal after its Edit press, #148). */
+  attached: z.string().optional(),
 })
 const RETRY_BUTTONS = [{ id: RUN, text: '↻ Try again' }] as const
 const RerunPayload = z.union([
@@ -665,8 +667,9 @@ export class TelegramDispatch {
     this.#confirms?.on(
       RETRY_KIND,
       async (payload, _button, { chat, signal }) => {
-        const { text, quoted, from } = RetryPayload.parse(payload)
-        await this.message(chat, text, signal, from, quoted)
+        const { text, quoted, from, attached } = RetryPayload.parse(payload)
+        // With what core attached then, or nothing: the first try spent its Edit window (#148).
+        await this.message(chat, text, signal, from, quoted, null, undefined, attached ?? null)
         return '↻ Tried again. The answer is below.'
       },
       RETRY_BUTTONS,
@@ -785,6 +788,11 @@ export class TelegramDispatch {
     late: Late | null = null,
     /** That message's id (#306): a reply to one of Silas's own answers is not outside text. */
     quotedId?: number,
+    /**
+     * Try again's (#1439): what core attached when the message first came, or null for nothing.
+     * A message run again isn't the owner's next one, so it takes no Edit window (#148).
+     */
+    retried?: string | null,
   ): Promise<void> {
     const t0 = performance.now()
     const name: LogName =
@@ -797,6 +805,8 @@ export class TelegramDispatch {
     let reply: Reply
     // Messages that go after the reply: an old question's held calls, with their buttons.
     const after: SentLater[] = []
+    // What core attaches for Silas: kept for Try again, since the window it came from is spent.
+    let attached: string | undefined
     try {
       if (from === 'forward') {
         // Never a command, a claim or a finding: someone else's words are only read (#306).
@@ -818,9 +828,14 @@ export class TelegramDispatch {
       } else {
         // The words after an Edit press (#148) go to Silas with the proposal attached; any next
         // message ends the window, and a command keeps its own meaning.
-        const edit = from === 'text' ? await this.#proposals?.takeEdit(chat) : null
+        const edit =
+          retried !== undefined
+            ? retried
+            : from === 'text'
+              ? await this.#proposals?.takeEdit(chat)
+              : null
         // The proposal is core's own text: it goes beside a reply's quote, never as one (#306).
-        const attached = typeof edit === 'string' && !text.trim().startsWith('/') ? edit : undefined
+        attached = typeof edit === 'string' && !text.trim().startsWith('/') ? edit : undefined
         // A reply's quote is text the owner didn't type now (#306), unless it is one of Silas's
         // own answers of a turn that read none. An id core doesn't know stays outside.
         const outside = quoted !== undefined && !this.#ownAnswer(chat, quotedId)
@@ -845,7 +860,14 @@ export class TelegramDispatch {
         err,
         t0,
         signal,
-        late === null ? { text, from, ...(quoted === undefined ? {} : { quoted }) } : undefined,
+        late === null
+          ? {
+              text,
+              from,
+              ...(quoted === undefined ? {} : { quoted }),
+              ...(attached === undefined ? {} : { attached }),
+            }
+          : undefined,
       )
       return
     }
@@ -892,6 +914,9 @@ export class TelegramDispatch {
     }
     let reply: Reply
     try {
+      // The owner's own photo is their next message too: it ends an Edit press's window (#148),
+      // and carries no proposal. A forwarded one is someone else's and ends none.
+      if (sent.forwarded !== true) await this.#proposals?.takeEdit(chat)
       reply = await this.#photo(chat, sent, signal, name, late, after, got)
     } catch (err) {
       // A claim stands though its run failed: the album's other photos still go to its portal.
@@ -1286,6 +1311,10 @@ export class TelegramDispatch {
     const words = caption === '' ? text : `${caption}\n${text}`
     let reply: Reply
     try {
+      // The owner's own note answers an Edit press as typed words do (#148): the proposal goes to
+      // Silas with it, and the window ends. A forwarded one is someone else's and takes none.
+      const edit = forwarded ? null : await this.#proposals?.takeEdit(chat)
+      const attached = typeof edit === 'string' ? edit : undefined
       const commands = this.#commands
       const said = forClaims(words)
       const claimed = commands === null || forwarded ? null : await commands.claim(said, signal)
@@ -1309,6 +1338,9 @@ export class TelegramDispatch {
           after,
           undefined,
           true,
+          false,
+          false,
+          attached,
         )
       }
     } catch (err) {

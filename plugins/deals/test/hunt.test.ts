@@ -3,7 +3,8 @@ import { fakeContext } from '@silas/sdk/testing'
 import { describe, expect, it } from 'vitest'
 import { readChecks, runHunt, UNCONFIRMED } from '../server/hunt.ts'
 import { landed } from '../server/money.ts'
-import { NO_SHOPPING, type HuntRequest } from '../server/types.ts'
+import type { HuntRequest } from '../server/types.ts'
+import { NO_SHOPPING } from './defaults.ts'
 
 const request = (over: Partial<HuntRequest> = {}): HuntRequest => ({
   id: 'h1',
@@ -458,12 +459,7 @@ describe('runHunt', () => {
   })
 
   it('fails when the first search hits the AI cap', async () => {
-    const f = fakeContext({
-      reply: () => {
-        throw new ActionError('ai_cap', 'The daily AI cap is reached.', 429)
-      },
-      json: structured([]),
-    })
-    await expect(runHunt(request(), f.ctx)).rejects.toThrow('cap')
+    const f = fakeContext({ capped: true, json: structured([]) })
+    await expect(runHunt(request(), f.ctx)).rejects.toMatchObject({ code: 'ai_cap_reached' })
   })
 })

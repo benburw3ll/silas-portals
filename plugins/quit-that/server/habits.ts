@@ -45,7 +45,7 @@ import {
 import { entries, habits, type BenefitRow, type PresetRow } from './schema.ts'
 import { keepDays, keepFrom, keepHabit } from './timeline.ts'
 
-export { normalize, wordForms } from './names.ts'
+export { normalize } from './names.ts'
 
 export type HabitRow = typeof habits.$inferSelect
 type Plan = z.output<typeof PlanSettings>

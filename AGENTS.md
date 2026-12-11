@@ -81,7 +81,7 @@ The app is for one owner now. A second person later should mean packaging, not a
 ### Codex (retired)
 
 - The owner retired Codex on 2026-11-22. Claude takes every issue, including any still labelled `codex`, `codex: claimed` or `codex-safe`, and every issue's Agent is Claude. New issues get none of those labels and no "For Codex" section; an old "For Codex" section is just part of the brief.
-- `docs/codex/` (the Codex worker skill) and the Agent field's Codex option are history. A leftover `codex/` branch is never pushed to: build from `main` on a branch of your own.
+- The Codex worker skill and the Agent field's Codex option are history. A leftover `codex/` branch is never pushed to: build from `main` on a branch of your own.
 
 ## Platform
 

@@ -63,6 +63,7 @@ import {
   type Item,
   type Row,
 } from '../glance.ts'
+import { manifest } from '../manifest.ts'
 import { DayFacts, DayFigure, History, partsOf, TrainingChips, weekdayOf } from './calendar.tsx'
 import { DayBar } from './daybar.tsx'
 import { Extras } from './extras.tsx'
@@ -154,7 +155,7 @@ export default function Widget() {
   return (
     <WidgetFrame
       family="glass"
-      title="Meals"
+      title={manifest.name}
       subtitle={subtitle}
       compact={compactLine(data, offline, query.error !== null)}
       width={WIDTH}
@@ -323,7 +324,7 @@ function Body(props: {
       {bar}
       <div
         role="tablist"
-        aria-label="Meals"
+        aria-label={manifest.name}
         style={{
           display: 'flex',
           gap: 18,
@@ -1482,7 +1483,7 @@ export function FailTile() {
   return (
     <button
       type="button"
-      title="Open Meals"
+      title={`Open ${manifest.name}`}
       data-meal-fail-tile=""
       onClick={() => {
         expand()

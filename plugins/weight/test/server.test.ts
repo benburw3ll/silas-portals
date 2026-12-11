@@ -5,7 +5,8 @@ import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
 import { Dashboard, History } from '../contract.ts'
-import { localIso, weightPlugin } from '../server/index.ts'
+import { weightPlugin } from '../server/index.ts'
+import { localIso } from '../server/save.ts'
 
 const NOW = new Date('2026-03-05T14:00:00.000Z')
 const FILE = 'weight-log.csv'

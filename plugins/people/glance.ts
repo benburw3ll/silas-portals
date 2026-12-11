@@ -12,8 +12,6 @@ import { inDaysLabel, shortDay } from './dates.ts'
 export const PEOPLE_LINE_VIEW = 'line'
 /** The `due` view: the next birthday, with no clock time (`at` is null). */
 export const PEOPLE_NEXT_VIEW = 'next'
-/** The `card` view: the Coming up tile, drawn by the widget's `cards.coming`. */
-export const PEOPLE_COMING_VIEW = 'coming'
 
 /** How far ahead the views look: every person's next birthday falls within it. */
 export const YEAR_DAYS = 366

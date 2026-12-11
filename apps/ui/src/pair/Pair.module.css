@@ -14,7 +14,14 @@
   margin-top: 1.5rem;
 }
 
+/* The code field looks like the hub's fields (Hub.module.css, .field input). */
 .form input {
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid rgb(255 255 255 / 0.15);
+  border-radius: 8px;
+  background: #15151a;
+  color: #eeeeee;
   font: inherit;
   letter-spacing: 0.08em;
   text-transform: uppercase;

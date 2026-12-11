@@ -59,7 +59,6 @@ export function Gallery() {
 
       <h2 className={styles.heading}>v0.1 widgets, rebuilt</h2>
       <div className={styles.row}>
-        <UsageWidget />
         <HueWidget />
         <WhoopWidget />
         <WeightWidget />
@@ -68,7 +67,6 @@ export function Gallery() {
       <h2 className={styles.heading}>In the console (the page sets the family)</h2>
       <div className={styles.row}>
         <WidgetFamilyOverride value="console">
-          <UsageWidget />
           <HueWidget />
           <WhoopWidget />
         </WidgetFamilyOverride>
@@ -88,26 +86,6 @@ export function Gallery() {
         ))}
       </div>
     </div>
-  )
-}
-
-function UsageWidget() {
-  return (
-    <WidgetFrame family="glass" title="Usage" subtitle="Updated just now" width={340}>
-      <Card title="Claude" accent="warn">
-        <ProgressBar label="5-hour" value={64} valueText="64% left" meta="Resets in 2 h 10 min" />
-        <ProgressBar label="Weekly" value={18} valueText="18% left" meta="Resets Tue 9:00" />
-      </Card>
-      <Card title="Codex" accent="info">
-        <ProgressBar label="5-hour" value={92} valueText="92% left" />
-      </Card>
-      <Card title="API spend" accent="good">
-        <div className={styles.stats}>
-          <Stat label="Today" value="$0.21" sub="of $1.00" />
-          <Stat label="This month" value="$1.84" sub="of $5.00" />
-        </div>
-      </Card>
-    </WidgetFrame>
   )
 }
 

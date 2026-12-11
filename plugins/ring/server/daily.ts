@@ -1,8 +1,9 @@
 // The cameras portal's daily line (ADR-0025): how many events the day had, from its own table;
-// it never asks Ring.
+// it never asks Ring. A day with none says so only when Ring was read on it or after: a home not
+// signed in, or a day Ring was down, has no line rather than a zero it never measured.
 import type { PluginContext } from '@silas/sdk'
 import { and, gte, lt } from 'drizzle-orm'
-import { events } from './schema.ts'
+import { events, state } from './schema.ts'
 
 const DAY_MS = 86_400_000
 
@@ -27,5 +28,11 @@ export const eventsLine = (n: number): string =>
   n === 0 ? 'No camera events.' : `${String(n)} camera ${n === 1 ? 'event' : 'events'}.`
 
 export async function dailyLine(day: string, ctx: PluginContext): Promise<string | null> {
-  return eventsLine(await eventsOn(day, ctx))
+  const n = await eventsOn(day, ctx)
+  if (n === 0) {
+    const [read] = await ctx.db.select({ at: state.readAt }).from(state).limit(1)
+    const at = read?.at ?? null
+    if (at === null || ctx.dayOf(new Date(at)) < day) return null
+  }
+  return eventsLine(n)
 }

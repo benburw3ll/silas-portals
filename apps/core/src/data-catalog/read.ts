@@ -27,22 +27,6 @@ const inOrder = (entries: readonly DataEntry[]): DataClass[] =>
 export const classesOf = (plugins: readonly CatalogPlugin[], portal: string): DataClass[] =>
   inOrder(entriesOf(plugins, portal))
 
-/** The most sensitive class of a portal's data; null when it has no entries. */
-export const mostSensitiveOf = (
-  plugins: readonly CatalogPlugin[],
-  portal: string,
-): DataClass | null => classesOf(plugins, portal).at(-1) ?? null
-
-/**
- * The classes an action's result carries: those of every entry whose `readBy` names it, each
- * once, least to most sensitive. It takes the action's current name: resolve an alias first.
- * Empty for an action no entry names.
- */
-export function actionClasses(plugins: readonly CatalogPlugin[], action: string): DataClass[] {
-  const all = [CORE_DATA, ...plugins.map((p) => p.manifest.master?.knows?.data ?? [])].flat()
-  return inOrder(all.filter((e) => e.readBy.includes(action)))
-}
-
 /** The classes a memory fact takes by default: a fact is text, so never media, activity or secret. */
 export const FACT_DEFAULT_CLASSES = ['general', 'health', 'finance'] as const
 export type FactDefaultClass = (typeof FACT_DEFAULT_CLASSES)[number]

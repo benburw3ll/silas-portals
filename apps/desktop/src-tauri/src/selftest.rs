@@ -1129,8 +1129,7 @@ fn wide_body(app: &AppHandle, portal: &str) -> Value {
 }
 
 /// hubOrBody (#436): the hub and a body never show together. Entering the hub closes an open
-/// body, and opening a body leaves the hub; the console has no collection to open. Ends with
-/// neither open.
+/// body, and opening a body leaves the hub. Ends with neither open.
 fn hub_or_body(app: &AppHandle, portal: &str) -> Value {
     let label = format!("{WIDGET_PREFIX}{portal}");
     let body = scene::request_focus(app, Some(portal), false).is_ok() && wait_fitted(app, &label);
@@ -1143,17 +1142,12 @@ fn hub_or_body(app: &AppHandle, portal: &str) -> Value {
     let reopened =
         scene::request_focus(app, Some(portal), false).is_ok() && wait_fitted(app, &label);
     let body_left_hub = reopened && !scene::hub_open(app) && app.get_webview_window(HUB).is_none();
-    // #695: the console has no collection: asking for it opens nothing and leaves the body open.
-    let no_collection = scene::set_collection(app, true).is_ok()
-        && !scene::collection_open(app)
-        && scene::focus_plugin(app).as_deref() == Some(portal);
     scene::leave(app);
     let _ = scene::request_focus(app, None, false);
     json!({
-        "ok": body && hub_closed_body && body_left_hub && no_collection,
+        "ok": body && hub_closed_body && body_left_hub,
         "hubClosesTheBody": hub_closed_body,
         "bodyLeavesTheHub": body_left_hub,
-        "noCollectionInTheConsole": no_collection,
     })
 }
 

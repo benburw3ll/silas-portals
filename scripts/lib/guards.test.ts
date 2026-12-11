@@ -31,6 +31,10 @@ describe('forbiddenPaths', () => {
       'archive/old.ps1',
       'apps/core/.dev-home/wb.db',
       '.dev-bot-home/silas-portals.db',
+      '.dev-fixture-home/silas-portals.db',
+      '.e2e-home/silas-portals.db',
+      '.readme-shots-home/blobs/a.jpg',
+      '.evals/2026-01-02/transcript.json',
       'profile.local.json',
       'anthropic.key',
       '.env',
@@ -40,7 +44,13 @@ describe('forbiddenPaths', () => {
   })
 
   it('allows normal source files, docs and the env example', () => {
-    const ok = ['apps/core/src/main.ts', 'docs/adr/README.md', '.env.example']
+    const ok = [
+      'apps/core/src/main.ts',
+      'docs/adr/README.md',
+      '.env.example',
+      'scripts/evals/home.ts',
+      'apps/core/src/ops/legacy-home.ts',
+    ]
     expect(forbiddenPaths(ok)).toEqual([])
   })
 

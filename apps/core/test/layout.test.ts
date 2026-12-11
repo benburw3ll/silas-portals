@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { openDatabase, type Db } from '../src/db/client.ts'
 import { migrate } from '../src/db/migrate.ts'
 import { CORE_MIGRATIONS } from '../src/db/sources.ts'
-import { SCENE } from '../src/auth/scopes.ts'
+import { LAYOUT, SCENE } from '../src/auth/scopes.ts'
 import { startCore } from '../src/core.ts'
 import { settings } from '../src/db/schema/core.ts'
 import { SCENE_CHANGED } from '../src/events/core-events.ts'
@@ -255,6 +255,13 @@ describe('/v1/layout', () => {
     t.bus.subscribe([SCENE_CHANGED.topic], (e) => seen.push(e.payload))
     const scene = t.tokens.createEphemeral('window:scene', [SCENE]).token
     const widget = t.tokens.createEphemeral('window:example', ['plugin:example']).token
+    // A paired screen's `layout` (#75) reaches all but the hub shell's own state.
+    const screen = t.tokens.createEphemeral('window:hub', [LAYOUT]).token
+    const hubShell = [
+      'PATCH /v1/layout/hotkeys',
+      'PUT /v1/layout/hotkeys/status',
+      'PUT /v1/layout/monitors',
+    ]
     const answers: Record<string, unknown> = {}
     const routes: [string, string, unknown][] = [
       ['GET', '/v1/layout/scene', undefined],
@@ -278,6 +285,8 @@ describe('/v1/layout', () => {
       expect((await t.call(method, path, { token: widget, body })).status, key).toBe(403)
       const asScene = (await t.call(method, path, { token: scene, body })).status
       expect(asScene, key).toBe(key === 'GET /v1/layout/scene' ? 200 : 403)
+      const asScreen = (await t.call(method, path, { token: screen, body })).status
+      expect(asScreen, key).toBe(hubShell.includes(key) ? 403 : 200)
       const res = await t.call(method, path, { token: t.admin, body })
       expect(res.status, key).toBe(200)
       answers[key] = await res.json()
@@ -302,6 +311,24 @@ describe('/v1/layout', () => {
     const body = (await res.json()) as { error: string; issues: unknown[] }
     expect(body.error).toBe('invalid_request')
     expect(body.issues.length).toBeGreaterThan(0)
+  })
+
+  it('refuses a cluster for an id that is no portal with a widget, "scene" too, saving nothing', async () => {
+    const t = await testApp()
+    for (const id of ['zorbulon', 'scene']) {
+      const res = await t.call('PUT', `/v1/layout/${id}/cluster`, {
+        token: t.admin,
+        body: { cluster: 'home' },
+      })
+      expect(res.status, id).toBe(404)
+      expect(((await res.json()) as { error: string }).error, id).toBe('unknown_portal')
+    }
+    expect(await t.layout.clusters()).toEqual({})
+    const ok = await t.call('PUT', '/v1/layout/example/cluster', {
+      token: t.admin,
+      body: { cluster: 'home' },
+    })
+    expect(ok.status).toBe(200)
   })
 })
 

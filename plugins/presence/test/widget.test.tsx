@@ -2,6 +2,7 @@
 // Presence's body (O46, docs/design/v1-screens.md section 10): "Find my phone" walked to Keep,
 // Home and Away with the away time changed in place, the pause, what is kept behind its fold, the
 // compact line, and no Places, Items, minutes or device pick in any state. Invented values only.
+import { MockActionError } from '@silas/sdk/testing'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
@@ -217,6 +218,19 @@ describe("Presence's body", () => {
     })
     // The body goes back to "Find my phone".
     await screen.findByRole('button', { name: 'Find my phone' })
+  })
+
+  it("says core's one line when the status read fails, never Loading for good", async () => {
+    show(
+      coreOf(() => {
+        throw new MockActionError('disabled', 'Presence is switched off.', 409)
+      }),
+    )
+    expect((await screen.findByTestId('presence-failed')).textContent).toBe(
+      'Presence is switched off.',
+    )
+    expect(screen.queryAllByText('Loading…')).toEqual([])
+    expect(screen.queryByTestId('presence-now')).toBeNull()
   })
 
   it('says Home or Away and since when on the compact line, Paused, or Find my phone', () => {

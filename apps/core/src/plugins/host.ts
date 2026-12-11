@@ -10,10 +10,12 @@ import {
   failing,
   DEFAULT_ACTION_TIMEOUT_MS,
   MAX_AFTER_MS,
+  MAX_NAME_LENGTH,
   MAX_NUDGE_KEY_CHARS,
   needsSetup,
   ownerOf,
   mayRunService,
+  QUALIFIED_NAME,
   SERVICE_STOP_TIMEOUT_MS,
   type ActionImpl,
   type EventContract,
@@ -214,6 +216,9 @@ const UNDER_OK = Symbol('under the owner’s OK')
 /** The audit row's outcome for a call that ran under its automation's OK (ADR-0082 decision 8). */
 export const RAN_UNDER_OK = 'ok:under-ok'
 
+/** The audit row's action for a refused ctx.call whose name isn't name-shaped. */
+export const NOT_A_NAME = '(not an action name)'
+
 /** Chains whose contexts get no AI (ADR-0026): Silas or an automation does the thinking. */
 const NO_AI_CHAINS: ReadonlySet<CauseKind> = new Set(['assistant', 'mcp', 'automation'])
 
@@ -241,7 +246,7 @@ export type CallWatcher = (call: WatchedCall) => Promise<CallEnd | null>
 /** The endings of an action that ran, or may still be running: a write may have landed. */
 const CUT_OFF: ReadonlySet<string> = new Set(['timeout', 'aborted', 'invalid_output'])
 
-/** Actions that aren't a compiled-in plugin's: v0.1's through the bridge, and the assistant's. */
+/** Actions that aren't a compiled-in plugin's: the assistant's, and core's for nudges and rules. */
 export interface ActionSource {
   readonly actions: readonly ActionImpl[]
   action(name: string): ActionImpl | undefined
@@ -520,7 +525,7 @@ export class PluginHost {
       nudges?: () => Pick<NudgeEngine, 'startRun' | 'switchedOn' | 'endRun'> | undefined
       /** The shared timeline (#105): ctx.timeline is unavailable when not given. */
       timeline?: Pick<Timeline, 'forPlugin'>
-      /** Actions from outside the compiled-in plugins: the v0.1 bridge and the assistant. */
+      /** Actions from outside the compiled-in plugins: the assistant's, and core's own. */
       extraActions?: readonly ActionSource[]
       /** Where portals' and automations' calls are audited (#157); nowhere when not given. */
       audit?: CallAudit
@@ -636,6 +641,20 @@ export class PluginHost {
     const callOther = async (name: string, input: object, opts?: { output?: z.ZodType }) => {
       const target = this.registry.resolveAction(name)
       if (!this.registry.usesOf(pluginId).has(target)) {
+        // A refused call leaves its row too (ADR-0026). The name can be built at run time, so
+        // it is kept only when it is name-shaped, as anything else could be the owner's words.
+        const next = called(chain)
+        await this.#record({
+          at: this.#now().toISOString(),
+          callerKind: 'plugin',
+          callerId: pluginId,
+          action:
+            QUALIFIED_NAME.test(target) && target.length <= MAX_NAME_LENGTH ? target : NOT_A_NAME,
+          outcome: 'not_in_uses',
+          ms: 0,
+          causeId: next.origin,
+          depth: next.depth,
+        })
         throw new Error(
           `"${pluginId}" can't call "${name}": add it to the manifest's "uses" first.`,
         )

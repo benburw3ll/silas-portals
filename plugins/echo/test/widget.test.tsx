@@ -3,7 +3,7 @@
 // the controllers, the switches with their toggles, add and remove, and "Forget pairing" behind a
 // confirmation; tokens only, no colour values. Invented values only.
 import { CoreProvider } from '@silas/sdk/react'
-import { MockCore } from '@silas/sdk/testing'
+import { MockActionError, MockCore } from '@silas/sdk/testing'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -279,6 +279,26 @@ describe('the Echo widget', () => {
       .handle(switches, () => list({}))
     show(core)
     await screen.findByText('Port 5540 is in use.')
+  })
+
+  it("says core's words when a read fails, never Loading or an empty list for good", async () => {
+    const off = () => {
+      throw new MockActionError('disabled', 'Echo is switched off.', 409)
+    }
+    const core = new MockCore().handle(status, off).handle(switches, off).handle(sayings, off)
+    show(core)
+    await waitFor(() => {
+      expect(screen.getAllByRole('alert').map((a) => a.textContent)).toEqual([
+        'Echo is switched off.',
+        'Echo is switched off.',
+        'Echo is switched off.',
+      ])
+    })
+    expect(screen.queryByText('Loading…')).toBeNull()
+    expect(screen.queryByText('No switches yet.')).toBeNull()
+    expect(screen.queryByText(/^No sayings yet/)).toBeNull()
+    fireEvent.change(screen.getByLabelText('New switch name'), { target: { value: 'Switch C' } })
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Add' }).disabled).toBe(true)
   })
 
   it('uses tokens only, no colour values', () => {

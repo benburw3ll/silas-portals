@@ -10,14 +10,10 @@ import { checks, history, planVersions, state } from '../server/schema.ts'
 /** Thursday of the week of Monday 2026-03-02. */
 const TODAY = '2026-03-05'
 
-function setup() {
+function setup(now = '2026-03-05T14:00:00.000Z') {
   const plugin = mealPlugin()
   const db = testDb(plugin.migrations)
-  const { ctx } = fakeContext({
-    db,
-    now: new Date('2026-03-05T14:00:00.000Z'),
-    owner: { timeZone: 'UTC' },
-  })
+  const { ctx } = fakeContext({ db, now: new Date(now), owner: { timeZone: 'UTC' } })
   const line = (day: string) => plugin.knows?.dailyLine(day, ctx)
   return { ctx, line }
 }
@@ -77,6 +73,30 @@ describe('the meal master', () => {
     })
     await ctx.db.insert(checks).values({ day: 'Wed', item: oats, done: true })
     expect(await line('2026-03-04')).toBeNull()
+    expect(await line(TODAY)).toBeNull()
+  })
+
+  it('counts the meal day in progress as today until it turns at 04:00, as the console shows it', async () => {
+    // 01:30 on Friday: the calendar is on Friday, the meal day still on Thursday.
+    const { ctx, line } = setup('2026-03-06T01:30:00.000Z')
+    const plan = fromLegacy(
+      { split: [], groups: [{ name: 'Meal 1', items: ['Oats', 'Eggs'] }], pins: [] },
+      null,
+    )
+    const oats = plan.foods[0]?.id ?? ''
+    await ctx.db.insert(planVersions).values({ savedAt: '2026-03-01', source: 'pdf', plan })
+    await ctx.db.insert(state).values({
+      id: 1,
+      week: '2026-03-02',
+      cur: 'Thu',
+      split: {},
+      trained: [],
+      left: null,
+      top: null,
+    })
+    await ctx.db.insert(checks).values({ day: 'Thu', item: oats, done: true })
+    expect(await line('2026-03-06')).toBe('1 of 2 meal items checked off.')
+    // Thursday is a past calendar day: never counted from its ticks.
     expect(await line(TODAY)).toBeNull()
   })
 

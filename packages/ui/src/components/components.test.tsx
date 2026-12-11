@@ -242,8 +242,8 @@ describe('Gallery', () => {
     for (const name of ['Weight', 'Glass family', 'Panel family', 'Console family']) {
       expect(screen.getByRole('region', { name })).toBeTruthy()
     }
-    // Usage, Lights and WHOOP show twice: as their plugin draws them, and in the console.
-    for (const name of ['Usage', 'Lights', 'WHOOP']) {
+    // Lights and WHOOP show twice: as their plugin draws them, and in the console.
+    for (const name of ['Lights', 'WHOOP']) {
       const families = screen
         .getAllByRole('region', { name })
         .map((r) => r.closest('[data-wb-family]')?.getAttribute('data-wb-family'))

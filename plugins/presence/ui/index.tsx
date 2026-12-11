@@ -19,7 +19,7 @@ import { manifest } from '../manifest.ts'
 import { AppleCard, DevicesCard, useDeviceList } from './apple.tsx'
 import { KeptCard } from './kept.tsx'
 import { isSetUp, NowCard } from './now.tsx'
-import { useTimes } from './shared.tsx'
+import { Failure, useTimes } from './shared.tsx'
 
 /**
  * The compact tile's and the rail row's words: Home or Away and since when; paused, "Paused";
@@ -88,16 +88,23 @@ export default function PresenceWidget() {
         />
       }
     >
-      <NowCard data={data} at={now.dataUpdatedAt} offline={offline} reread={reread} />
-      <DevicesCard data={data} offline={offline} devices={devices} noHelper={noHelper} />
-      <AppleCard
-        data={data}
-        offline={offline}
-        noHelper={noHelper}
-        onNoHelper={onNoHelper}
-        reread={reread}
-      />
-      <KeptCard data={data} offline={offline} />
+      {/* The status read failed and nothing was read before: core's one line, not "Loading…". */}
+      {now.error !== null && data === undefined && !offline ? (
+        <Failure testId="presence-failed">{now.error.message}</Failure>
+      ) : (
+        <>
+          <NowCard data={data} at={now.dataUpdatedAt} offline={offline} reread={reread} />
+          <DevicesCard data={data} offline={offline} devices={devices} noHelper={noHelper} />
+          <AppleCard
+            data={data}
+            offline={offline}
+            noHelper={noHelper}
+            onNoHelper={onNoHelper}
+            reread={reread}
+          />
+          <KeptCard data={data} offline={offline} />
+        </>
+      )}
     </WidgetFrame>
   )
 }

@@ -18,6 +18,7 @@ import { networkInterfaces, type NetworkInterfaceInfo } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
+import { MAX_NAMED_DEVICES } from '../contract.ts'
 
 /** One named device, from the secret `presence.devices`: its id, hardware address and address. */
 export interface Device {
@@ -64,8 +65,6 @@ const DEVICE_ID = /^[A-Za-z0-9](?:[A-Za-z0-9 _-]{0,30}[A-Za-z0-9])?$/
 /** A hardware address no device has: an empty or a broadcast entry. */
 const NO_DEVICE = new Set(['00-00-00-00-00-00', 'ff-ff-ff-ff-ff-ff'])
 
-export const MAX_DEVICES = 8
-
 const normalMac = (mac: string): string => mac.toLowerCase().replaceAll(':', '-')
 
 const Stored = z
@@ -84,7 +83,7 @@ const Stored = z
     }),
   )
   .min(1)
-  .max(MAX_DEVICES)
+  .max(MAX_NAMED_DEVICES)
 
 /**
  * The devices in the secret's text, checked, with hardware addresses normalised; null when it

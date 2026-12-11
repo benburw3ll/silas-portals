@@ -134,17 +134,46 @@ export async function migrate(
     'INSERT INTO _migrations (owner, id, checksum, applied_at) VALUES (?, ?, ?, ?)',
   )
   for (const { owner, migration } of pending) {
-    sqlite.exec('BEGIN IMMEDIATE')
+    // SQLite ignores `PRAGMA foreign_keys` inside a transaction, so a migration that turns them
+    // off (drizzle-kit's table rebuild) gets them off before its transaction, has them checked
+    // before COMMIT, and on again after, whatever happened.
+    const keysOff = FOREIGN_KEYS_OFF.test(migration.sql)
+    const keysWere = keysOff ? foreignKeysOn(sqlite) : false
+    if (keysOff) sqlite.exec('PRAGMA foreign_keys = OFF')
     try {
-      sqlite.exec(migration.sql)
-      record.run(owner, migration.id, migration.checksum, new Date().toISOString())
-      sqlite.exec('COMMIT')
-    } catch (err) {
-      sqlite.exec('ROLLBACK')
-      throw new Error(`Migration ${owner}/${migration.id} failed and was rolled back`, {
-        cause: err,
-      })
+      sqlite.exec('BEGIN IMMEDIATE')
+      try {
+        sqlite.exec(migration.sql)
+        if (keysOff) checkForeignKeys(sqlite)
+        record.run(owner, migration.id, migration.checksum, new Date().toISOString())
+        sqlite.exec('COMMIT')
+      } catch (err) {
+        sqlite.exec('ROLLBACK')
+        throw new Error(`Migration ${owner}/${migration.id} failed and was rolled back`, {
+          cause: err,
+        })
+      }
+    } finally {
+      if (keysOff) sqlite.exec(`PRAGMA foreign_keys = ${keysWere ? 'ON' : 'OFF'}`)
     }
   }
   return { applied: pending.map(({ owner, migration }) => ({ owner, id: migration.id })) }
+}
+
+/** drizzle-kit's `PRAGMA foreign_keys=OFF;`, in any case and spacing. */
+const FOREIGN_KEYS_OFF = /\bPRAGMA\s+foreign_keys\s*=\s*(?:OFF|0|FALSE|NO)\b/i
+
+function foreignKeysOn(sqlite: DatabaseSync): boolean {
+  const row = sqlite.prepare('PRAGMA foreign_keys').get() as { foreign_keys: number } | undefined
+  return row?.foreign_keys === 1
+}
+
+/** Throws when a row points at a parent that isn't there; names tables only, never values. */
+function checkForeignKeys(sqlite: DatabaseSync): void {
+  const broken = sqlite.prepare('PRAGMA foreign_key_check').all() as { table: string }[]
+  if (broken.length === 0) return
+  const tables = [...new Set(broken.map((r) => r.table))].sort().join(', ')
+  throw new Error(
+    `${String(broken.length)} row(s) in ${tables} point at a row that isn't there after this migration.`,
+  )
 }

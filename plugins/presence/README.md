@@ -39,7 +39,7 @@ While the portal is paused the check asks nothing; it reads the pause again befo
 
 ## Events
 
-- `presence.state` (retained) `{ home, since }`: home or away and since when. It goes on the bus at the first check after core starts and on every change. An automation reads it as a condition: `{ "latest": "presence.state", "path": "home", "op": "eq", "value": true }`.
+- `presence.state` (retained) `{ home, since }`: home or away and since when. It goes on the bus at the first check after core starts and on every change, and leaves it when the last kept device is removed. An automation reads it as a condition: `{ "latest": "presence.state", "path": "home", "op": "eq", "value": true }`.
 - `presence.arrived` `{ at }` and `presence.left` `{ at }` (not retained): for automations and other portals. `presence.state` goes first, so a condition on it already sees the change.
 - `presence.updated` `{ at }` (not retained): for the body, when the state or what is kept changes.
 
@@ -75,7 +75,7 @@ The body's "What is kept" fold (`presence.kept`) shows the counts with their old
 
 ## Actions
 
-One is a tool for Silas: `presence.status`. One is a check a rule asks about now (#1419): `presence.now {}` answers `{ known, home, paused }` from the stored state, as `presence.status` reads it: `known` is false until Presence has seen a named device once (an empty home, or after **Delete everything**), and `home` is false while away or not known. It holds switches only, no time, device or place; it is not a tool, and Auto in the portal master. Every other action is the owner's alone, in the body: not a tool, `automatable: false`, and Never in the portal master, so no automation, nudge or other portal can call them.
+One is a tool for Silas: `presence.status`. One is a check a rule asks about now (#1419): `presence.now {}` answers `{ known, home, paused }` from the stored state, as `presence.status` reads it: `known` is false until Presence has seen a named device once (an empty home, after **Delete everything**, or while no device is kept), and `home` is false while away or not known. It holds switches only, no time, device or place; it is not a tool, and Auto in the portal master. Every other action is the owner's alone, in the body: not a tool, `automatable: false`, and Never in the portal master, so no automation, nudge or other portal can call them.
 
 ## The body
 

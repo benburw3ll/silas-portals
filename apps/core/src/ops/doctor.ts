@@ -8,7 +8,8 @@ import { existsSync } from 'node:fs'
 import { access, constants, readdir, stat } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { join, resolve, sep, win32 } from 'node:path'
-import { isInside } from './inside.ts'
+import { realHomes } from './dev-door.ts'
+import { isInside, leadsIntoHome } from './inside.ts'
 import { count } from 'drizzle-orm'
 import { pino } from 'pino'
 import { Budget, formatUsd, nearCap } from '../ai/budget.ts'
@@ -293,6 +294,8 @@ export async function doctor(config: Config, opts: DoctorOptions = {}): Promise<
   const log: Logger = pino({ level: 'silent' })
   const paths = resolvePaths(config.home)
   const homeKind = isRealHome(config.home, config.localAppData) ? 'real home' : 'other home'
+  const others = realHomes(config.localAppData)
+  const intoHome = (folder: string) => leadsIntoHome(folder, config.home, others)
   // Asked first: a running core's own word on its poller beats the stored settings (#195).
   const probe = await probeCore(paths.coreFile)
 
@@ -412,14 +415,14 @@ export async function doctor(config: Config, opts: DoctorOptions = {}): Promise<
       add('Export folders', 'fail', message(err))
     }
     try {
-      await checkPortalFolders(db, add)
+      await checkPortalFolders(db, add, intoHome)
     } catch (err) {
       add('Portal folders', 'fail', message(err))
     }
   }
   if (db !== null) {
     try {
-      await checkBackups(db, paths.backups, add, opts.now?.() ?? new Date())
+      await checkBackups(db, paths.backups, add, opts.now?.() ?? new Date(), intoHome)
     } catch (err) {
       add('Backups', 'fail', message(err))
     }
@@ -484,17 +487,31 @@ async function checkExports(db: Db, add: Add, log: Logger): Promise<void> {
   }
 }
 
-/** The portals' own folders (ADR-0041), when the owner set any. Read-only. */
-async function checkPortalFolders(db: Db, add: Add): Promise<void> {
+/**
+ * The portals' own folders (ADR-0041), when the owner set any: warns about a missing one, and
+ * about one that leads into the data home (set before `plugins folder` followed links). Read-only.
+ */
+async function checkPortalFolders(
+  db: Db,
+  add: Add,
+  intoHome: (folder: string) => boolean,
+): Promise<void> {
   const folders = Object.entries(await readPortalFolders(db))
   if (folders.length === 0) return
+  const named = (list: [string, string][]) => list.map(([id, f]) => `${id}: ${f}`).join(', ')
   const missing = folders.filter(([, f]) => !existsSync(f))
-  const all = folders.map(([id, f]) => `${id}: ${f}`).join(', ')
-  if (missing.length === 0) add('Portal folders', 'ok', all)
-  else {
-    const names = missing.map(([id, f]) => `${id}: ${f}`).join(', ')
-    add('Portal folders', 'warn', `missing: ${names}; copies there fail`)
-  }
+  const inHome = folders.filter(([, f]) => intoHome(f))
+  const problems = [
+    ...(missing.length === 0 ? [] : [`missing: ${named(missing)}; copies there fail`]),
+    ...(inHome.length === 0
+      ? []
+      : [
+          `${named(inHome)} ${inHome.length === 1 ? 'leads' : 'lead'} into the data home: ` +
+            'a copy there is lost with it',
+        ]),
+  ]
+  if (problems.length === 0) add('Portal folders', 'ok', named(folders))
+  else add('Portal folders', 'warn', problems.join('; '))
 }
 
 const DAY_MS = 24 * 60 * 60_000
@@ -510,10 +527,17 @@ function ageOf(ms: number): string {
 
 /**
  * The backups (ADR-0021): the backup folder, and the last good snapshot, its age and where it is.
- * Warns when no folder is set (no copy off this disk), when the folder failed, and when the last
- * good snapshot is over a day old or gone. Reads only the status the runs record, and the folder.
+ * Warns when no folder is set (no copy off this disk), when the folder leads into the data home
+ * (set before `backup folder` followed links), when the folder failed, and when the last good
+ * snapshot is over a day old or gone. Reads only the status the runs record, and the folder.
  */
-async function checkBackups(db: Db, homeBackups: string, add: Add, now: Date): Promise<void> {
+async function checkBackups(
+  db: Db,
+  homeBackups: string,
+  add: Add,
+  now: Date,
+  intoHome: (folder: string) => boolean,
+): Promise<void> {
   const folder = await readFolder(db)
   const { last, failed, pruneStopped, lastFolder, blobProblems } = await readStatus(db)
   if (folder === null) {
@@ -528,6 +552,13 @@ async function checkBackups(db: Db, homeBackups: string, add: Add, now: Date): P
       'Backup folder',
       'warn',
       `${folder} is missing or offline: backups go to the data home until it is back`,
+    )
+  } else if (intoHome(folder)) {
+    add(
+      'Backup folder',
+      'warn',
+      `${folder} leads into the data home: a copy there is lost with it; ` +
+        'pick another with "cli backup folder <folder>"',
     )
   } else if (failed?.place === 'folder') {
     add(

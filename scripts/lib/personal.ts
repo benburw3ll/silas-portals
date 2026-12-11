@@ -1,6 +1,6 @@
 // Finds personal values in code and docs. The owner's details belong in the owner profile, never
-// in source (AGENTS.md hard rule 2, ADR-0007), so the code (the new platform, its scripts, the
-// skills' and the Codex worker's scripts) may not name a user folder, hard-code a time zone
+// in source (AGENTS.md hard rule 2, ADR-0007), so the code (the new platform, its scripts and the
+// skills' scripts) may not name a user folder, hard-code a time zone
 // outside tests, stamp a fixture with an offset of the owner's kind, or contain the owner's name;
 // every Markdown file may not either, and may not use the few words the owner keeps out of the
 // docs (#791). A finding names the file, the line and the kind, never the value.
@@ -18,12 +18,13 @@ export interface PersonalFinding {
 }
 
 /**
- * The code: the new platform and its scripts, the skills' scripts, the scribe's facts view and the
- * Codex worker's. A `.tmpl` file (a new plugin's starting files) counts as the file it becomes.
+ * The code: the new platform and its scripts, the migrations, the docs' pages, CI, the root's
+ * configs, the skills' scripts and the scribe's facts view. A `.tmpl` file (a new plugin's
+ * starting files) counts as the file it becomes.
  */
 const SCANNED =
-  /^(?:(?:apps|packages|plugins|scripts|\.claude\/skills|docs\/codex)\/|\.claude\/scribe-facts\.mjs$)/
-const CODE = /\.(ts|tsx|js|mjs|cjs|json|css|html|rs|toml|ps1|ya?ml)$/i
+  /^(?:(?:apps|packages|plugins|scripts|docs|\.github|\.claude\/skills)\/|\.claude\/scribe-facts\.mjs$|[^/]+$)/
+const CODE = /\.(ts|tsx|js|mjs|cjs|json|css|html|rs|toml|ps1|ya?ml|sql|py|sh|cmd|bat)$/i
 const TEST = /(^|\/)(test|e2e)\/|\.(test|spec)\.[cm]?[jt]sx?$/
 /**
  * The docs (#791): every Markdown file, anywhere and in any case (the root pages, .github's

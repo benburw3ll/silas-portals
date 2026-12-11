@@ -6,10 +6,10 @@
 // lock keeps a second dev core off the dev bot, so two pollers never meet. The scripts that run
 // them are scripts/dev-chat.ts and scripts/dev-bot.ts, which plain `node` runs too (no pnpm).
 import type { PluginDef } from '@silas/sdk'
-import { existsSync, realpathSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
-import { isInside } from './inside.ts'
+import { join } from 'node:path'
+import { within } from './inside.ts'
 import { DEFAULT_HOME_DIR, loadConfig, type Config } from '../config.ts'
 import { startCore } from '../core.ts'
 import { openDatabase } from '../db/client.ts'
@@ -44,27 +44,6 @@ export function realHomes(localAppData: string | null, userHome: string = homedi
     const old = legacyDefaultHome(home, base)
     return old === null ? [home] : [home, old]
   })
-}
-
-/** A path as the file system has it, links and junctions followed, for the part that exists. */
-export function canonical(path: string): string {
-  let head = resolve(path)
-  const tail: string[] = []
-  for (;;) {
-    try {
-      return join(realpathSync.native(head), ...tail)
-    } catch {
-      const up = dirname(head)
-      if (up === head) return resolve(path)
-      tail.unshift(basename(head))
-      head = up
-    }
-  }
-}
-
-/** Whether `path` is `root` or inside it, ignoring case (Windows paths). */
-export function within(path: string, root: string): boolean {
-  return isInside(canonical(path).toLowerCase(), canonical(root).toLowerCase())
 }
 
 /** Refuses a home that is, or is inside, the real data home: a dev core never runs there. */

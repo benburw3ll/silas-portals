@@ -154,6 +154,15 @@ describe('log scrubbing', () => {
     expect(text.match(/\[secret\]/g)?.length).toBeGreaterThanOrEqual(4)
   })
 
+  it('masks a longer value whole when a shorter one inside it was added first', () => {
+    const id = randomBytes(6).toString('hex')
+    const token = `${id}:${randomBytes(16).toString('hex')}`
+    const fresh = new Scrubber()
+    fresh.add(id)
+    fresh.add(token)
+    expect(fresh.scrubText(`bot${token}/send and ${id}`)).toBe('bot[secret]/send and [secret]')
+  })
+
   it('also registers secrets that existed before the store opened', async () => {
     const value = fakeKey()
     await store.set('anthropic.api-key', value)

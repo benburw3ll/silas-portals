@@ -17,6 +17,11 @@ export class Scrubber {
   readonly #named = new Map<string, Set<string>>()
   /** Values with no secret name: never forgotten. */
   readonly #unnamed = new Set<string>()
+  /**
+   * The masked values, longest first, so a value inside a longer one never breaks the longer one
+   * before it is masked whole. Made again after a change.
+   */
+  #longestFirst: string[] | null = null
 
   /**
    * Registers a secret; JSON secrets also register each string inside them. With `name` (the
@@ -28,6 +33,7 @@ export class Scrubber {
       if (holder.has(v)) continue
       holder.add(v)
       this.#holders.set(v, (this.#holders.get(v) ?? 0) + 1)
+      this.#longestFirst = null
     }
   }
 
@@ -44,7 +50,10 @@ export class Scrubber {
       holder.delete(v)
       const left = (this.#holders.get(v) ?? 1) - 1
       if (left > 0) this.#holders.set(v, left)
-      else this.#holders.delete(v)
+      else {
+        this.#holders.delete(v)
+        this.#longestFirst = null
+      }
     }
   }
 
@@ -54,8 +63,9 @@ export class Scrubber {
   }
 
   scrubText(text: string): string {
+    this.#longestFirst ??= [...this.#holders.keys()].sort((a, b) => b.length - a.length)
     let out = text
-    for (const v of this.#holders.keys()) if (out.includes(v)) out = out.replaceAll(v, MASK)
+    for (const v of this.#longestFirst) if (out.includes(v)) out = out.replaceAll(v, MASK)
     return out
   }
 

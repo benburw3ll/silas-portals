@@ -157,6 +157,81 @@ describe('migrate', () => {
   })
 })
 
+describe('migrate: a table rebuild with foreign keys off', () => {
+  // A parent and a child that points at it, one row each, as a portal's first migration.
+  const INIT =
+    'CREATE TABLE `demo_habits` (`id` integer PRIMARY KEY, `name` text NOT NULL);\n--> statement-breakpoint\n' +
+    'CREATE TABLE `demo_entries` (`id` integer PRIMARY KEY, `habit_id` integer NOT NULL, ' +
+    'CONSTRAINT `fk` FOREIGN KEY (`habit_id`) REFERENCES `demo_habits`(`id`));'
+  /** drizzle-kit's rebuild of the parent for a column change; `keep` filters the copied rows. */
+  const rebuild = (keep = '1 = 1') =>
+    'PRAGMA foreign_keys=OFF;--> statement-breakpoint\n' +
+    'CREATE TABLE `__new_demo_habits` (`id` integer PRIMARY KEY, `name` text NOT NULL, `note` text);\n--> statement-breakpoint\n' +
+    `INSERT INTO \`__new_demo_habits\`("id", "name") SELECT "id", "name" FROM \`demo_habits\` WHERE ${keep};--> statement-breakpoint\n` +
+    'DROP TABLE `demo_habits`;--> statement-breakpoint\n' +
+    'ALTER TABLE `__new_demo_habits` RENAME TO `demo_habits`;--> statement-breakpoint\n' +
+    'PRAGMA foreign_keys=ON;'
+
+  async function homeWithRows(): Promise<MigrationSource> {
+    const source = { owner: 'demo', dir: await writeMigrations('fk', { '0001_init': INIT }) }
+    await migrate(db.sqlite, [source])
+    db.sqlite.exec("INSERT INTO demo_habits VALUES (1, 'synthetic habit')")
+    db.sqlite.exec('INSERT INTO demo_entries VALUES (1, 1)')
+    return source
+  }
+  const foreignKeys = () => db.sqlite.prepare('PRAGMA foreign_keys').get()
+  const recorded = (id: string) =>
+    db.sqlite
+      .prepare("SELECT count(*) AS n FROM _migrations WHERE owner = 'demo' AND id = ?")
+      .get(id)
+
+  it('rebuilds a table other rows point at, keeps every row and turns foreign keys back on', async () => {
+    const source = await homeWithRows()
+    await writeMigrations('fk', { '0002_rebuild': rebuild() })
+    expect((await migrate(db.sqlite, [source])).applied).toEqual([
+      { owner: 'demo', id: '0002_rebuild' },
+    ])
+    expect(db.sqlite.prepare('SELECT id, name, note FROM demo_habits').all()).toEqual([
+      { id: 1, name: 'synthetic habit', note: null },
+    ])
+    expect(db.sqlite.prepare('SELECT id, habit_id FROM demo_entries').all()).toEqual([
+      { id: 1, habit_id: 1 },
+    ])
+    expect(foreignKeys()).toEqual({ foreign_keys: 1 })
+    expect(db.sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+    // Still enforced afterwards: a child pointing at nothing is refused.
+    expect(() => {
+      db.sqlite.exec('INSERT INTO demo_entries VALUES (2, 99)')
+    }).toThrow(/FOREIGN KEY/)
+  })
+
+  it('rolls back a rebuild that leaves a child pointing at nothing, or fails, unrecorded', async () => {
+    const source = await homeWithRows()
+    // The copy drops the row the child points at: foreign_key_check finds it before COMMIT.
+    await writeMigrations('fk', { '0002_rebuild': rebuild('"id" <> 1') })
+    const failed = await migrate(db.sqlite, [source]).then(
+      () => null,
+      (err: unknown) => err as Error,
+    )
+    expect(failed?.message).toMatch(/demo\/0002_rebuild failed/)
+    expect((failed?.cause as Error | undefined)?.message).toMatch(
+      /^1 row\(s\) in demo_entries point at a row/,
+    )
+    expect(recorded('0002_rebuild')).toEqual({ n: 0 })
+    expect(db.sqlite.prepare('SELECT id FROM demo_habits').all()).toEqual([{ id: 1 }])
+    expect(foreignKeys()).toEqual({ foreign_keys: 1 })
+
+    // A statement that fails outright also leaves foreign keys on.
+    await writeMigrations('fk', { '0002_rebuild': `${rebuild()}\nSELECT * FROM demo_missing;` })
+    await expect(migrate(db.sqlite, [source])).rejects.toThrow(/demo\/0002_rebuild failed/)
+    expect(recorded('0002_rebuild')).toEqual({ n: 0 })
+    expect(db.sqlite.prepare('SELECT id, name FROM demo_habits').all()).toEqual([
+      { id: 1, name: 'synthetic habit' },
+    ])
+    expect(foreignKeys()).toEqual({ foreign_keys: 1 })
+  })
+})
+
 describe('backups', () => {
   it('makes a consistent copy that opens on its own', async () => {
     await migrate(db.sqlite, [CORE_MIGRATIONS])

@@ -14,9 +14,10 @@
 // portals in TALL, whose grown layouts were fitted to it (#1301 to #1303); a body with honestly
 // short content asks for less `wide.height`. No portal has a number of its own. A portal that
 // waits on its set-up (core's state, #206) shows its steps, not its layout: it is measured and
-// reported, not held. Ring and WHOOP wait on an outside account here, so the second test routes
-// their answers (invented data; nothing reaches Ring, WHOOP or the dev core's portals) and holds
-// their grown layouts with data, and WHOOP's dials in one row at its compact width. Portals that
+// reported, not held. Lights (hue) waits on a bridge here, and Ring and WHOOP on an outside
+// account, so the second test routes their answers (invented data; nothing reaches a bridge, Ring,
+// WHOOP or the dev core's portals) and holds their grown layouts with data (#1287), and WHOOP's
+// dials in one row at its compact width. Portals that
 // are off in the dev home (a network bridge, an outside account) aren't opened: GitHub, off with
 // no token, is held by github.spec.ts on routed answers. With SILAS_E2E_SHOTS set, each body is
 // captured in both places for a look.
@@ -369,8 +370,101 @@ function whoopAnswer(name: string): unknown {
   }
 }
 
+/** An invented light: on in `color`, or off; a white-only one has no hue or saturation. */
+function bulb(id: string, name: string, color: string | null, kind = 'color'): unknown {
+  return {
+    id,
+    name,
+    on: color !== null,
+    reachable: true,
+    bri: color === null ? 120 : 210,
+    color,
+    kind,
+    ct: { min: 153, max: 500 },
+    hue: kind === 'color' ? 8000 : null,
+    sat: kind === 'color' ? 140 : null,
+    ctNow: 366,
+    heldBy: null,
+  }
+}
+
+/** An invented room or zone with its lights and scenes. */
+function room(
+  id: string,
+  name: string,
+  lights: { id: string; color: string | null }[],
+  extra: { type?: 'Room' | 'Zone'; scenes?: string[] } = {},
+): unknown {
+  const on = lights.flatMap((l) => (l.color === null ? [] : [l.color]))
+  return {
+    id,
+    name,
+    type: extra.type ?? 'Room',
+    anyOn: on.length > 0,
+    allOn: on.length === lights.length,
+    bri: on.length > 0 ? 210 : 120,
+    lightsOn: on.length,
+    lightsTotal: lights.length,
+    onSince: on.length > 0 ? ago(95) : null,
+    colors: on,
+    lights: lights.map((l, i) => bulb(l.id, `${name} lamp ${String(i + 1)}`, l.color)),
+    scenes: (extra.scenes ?? []).map((s, i) => ({
+      id: `${id}-s${String(i)}`,
+      name: s,
+      swatches: ['#ffb46b', '#7a5cff'],
+    })),
+    timer: null,
+  }
+}
+
+/** Lights' answer (Hue waits on a bridge here): four rooms and a zone, two of them lit. */
+function hueAnswer(name: string): unknown {
+  if (name !== 'hue.dashboard') return undefined
+  const rooms = [
+    room(
+      '1',
+      'Zorbulon Den',
+      [
+        { id: '11', color: '#ff9f4a' },
+        { id: '12', color: '#7a5cff' },
+        { id: '13', color: null },
+      ],
+      { scenes: ['Calm', 'Bright', 'Nightfall'] },
+    ),
+    room('2', 'Quillet Kitchen', [
+      { id: '21', color: '#fff1d6' },
+      { id: '22', color: '#fff1d6' },
+    ]),
+    room('3', 'Varnish Bedroom', [
+      { id: '31', color: null },
+      { id: '32', color: null },
+    ]),
+    room('4', 'Hallway', [{ id: '41', color: null }]),
+    room(
+      '5',
+      'Downstairs',
+      [
+        { id: '11', color: '#ff9f4a' },
+        { id: '21', color: '#fff1d6' },
+      ],
+      { type: 'Zone' },
+    ),
+  ]
+  return {
+    rooms,
+    lightsOn: 4,
+    lightsTotal: 8,
+    error: null,
+    updatedAt: ago(1),
+    effects: [],
+    restorable: 0,
+    signals: [],
+  }
+}
+
 /** The portals whose answers the second test routes, by id: an action's output, or none. */
 const ROUTED: Readonly<Record<string, (action: string) => unknown>> = {
+  hue: hueAnswer,
   ring: ringAnswer,
   whoop: whoopAnswer,
 }
@@ -398,7 +492,7 @@ function dialRow(place: Element): DialRow | null {
   }
 }
 
-test('Ring and WHOOP with data use the grown room they ask for, and fit the pane', async ({
+test('Lights, Ring and WHOOP with data use the grown room they ask for, and fit the pane', async ({
   page,
   baseURL,
 }) => {

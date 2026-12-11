@@ -3,7 +3,8 @@
 import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
-import { create, find, resolve, wordForms } from '../server/habits.ts'
+import { create, find, resolve } from '../server/habits.ts'
+import { wordForms } from '../server/names.ts'
 import { quitThatPlugin } from '../server/index.ts'
 
 const T0 = new Date('2026-03-03T15:00:00.000Z')

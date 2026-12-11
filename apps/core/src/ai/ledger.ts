@@ -1,5 +1,5 @@
 // Where AI spend is recorded and summed, behind one interface (ADR-0008). Core's own table is the
-// only ledger; v0.1's spend came in once through `cli ai import-ledger` (legacy-import.ts).
+// only ledger; the rows v0.1 brought in keep its caller names.
 import type { AiUsage } from '@silas/sdk'
 import { count, eq, like, sql } from 'drizzle-orm'
 import type { Db } from '../db/client.ts'

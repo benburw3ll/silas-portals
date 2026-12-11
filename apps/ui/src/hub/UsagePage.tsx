@@ -70,15 +70,19 @@ export function UsagePage() {
                 valueText={`${usd(u.spend.month)} of ${usd(u.caps.monthlyUsd)}`}
                 {...bar(u.spend.month, u.caps.monthlyUsd, u.caps.warnPct)}
               />
-              {u.caps.totalUsd === null ? (
-                <Stat label="In total" value={usd(u.spend.total)} sub="no total cap" />
-              ) : (
-                <ProgressBar
-                  label="In total"
-                  valueText={`${usd(u.spend.total)} of ${usd(u.caps.totalUsd)}`}
-                  {...bar(u.spend.total, u.caps.totalUsd, u.caps.warnPct)}
-                />
-              )}
+              {/* All time beside all time: the calls sit with the total, not under today. */}
+              <div className={styles.row}>
+                {u.caps.totalUsd === null ? (
+                  <Stat label="In total" value={usd(u.spend.total)} sub="no total cap" />
+                ) : (
+                  <ProgressBar
+                    label="In total"
+                    valueText={`${usd(u.spend.total)} of ${usd(u.caps.totalUsd)}`}
+                    {...bar(u.spend.total, u.caps.totalUsd, u.caps.warnPct)}
+                  />
+                )}
+                <Stat label="Calls" value={String(u.spend.calls)} sub="all time" />
+              </div>
               <p className={styles.hint}>
                 Each caller may spend {usd(u.caps.callerDailyUsd)} a day.
               </p>
@@ -102,7 +106,6 @@ export function UsagePage() {
               )}
             </ul>
             <div className={styles.row}>
-              <Stat label="Calls" value={String(u.spend.calls)} sub="all time" />
               <Stat label="In progress" value={usd(u.reservedUsd)} sub="reserved" />
             </div>
           </Card>

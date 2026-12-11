@@ -41,11 +41,12 @@ export const esc = (s: string): string =>
 
 /**
  * The assistant's Markdown as Telegram HTML: bullets, **bold** and `code`, as v0.1 does it, and
- * [links](https://…) to a web address, so the owner taps words, not raw Markdown.
+ * [links](https://…) to a web address, so the owner taps words, not raw Markdown. An address may
+ * hold pairs of brackets one deep ("…/Zorb_(unit)"); any other bracket ends it.
  */
 export const md2html = (s: string): string =>
   esc(s)
-    .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)"]+)\)/g, '<a href="$2">$1</a>')
+    .replace(/\[([^\]\n]+)\]\((https?:\/\/(?:[^\s()"]|\([^\s()"]*\))+)\)/g, '<a href="$2">$1</a>')
     .replace(/^[ \t]*[-*] /gm, '• ')
     .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
     .replace(/`([^`\n]+)`/g, '<code>$1</code>')
@@ -62,14 +63,86 @@ export const plain = (html: string): string =>
 
 export { head }
 
-/** A line cut into pieces of at most PART_CHARS UTF-16 units, never between an emoji's halves. */
+/** The longest of esc()'s entities, "&amp;". */
+const ENTITY_CHARS = 5
+
+/**
+ * Where to cut a piece of Telegram HTML so its end holds no half of an entity ("&am") or of a tag
+ * ('<a href="…'): before the "&" or the "<" that starts it. Telegram shows half an entity as it
+ * is and refuses half a tag, and the plain resend can't strip one. The piece's whole length when
+ * its end is clean, or when the cut would leave nothing.
+ */
+function cleanCut(piece: string): number {
+  let cut = piece.length
+  const amp = piece.lastIndexOf('&')
+  if (amp > piece.length - ENTITY_CHARS && !piece.includes(';', amp)) cut = amp
+  const tag = piece.lastIndexOf('<', cut - 1)
+  if (tag >= 0 && !piece.slice(tag, cut).includes('>')) cut = tag
+  return cut > 0 ? cut : piece.length
+}
+
+/** An opening or closing HTML tag. Telegram's tags have no self-closing form. */
+const TAG = /<(\/?)([a-z][a-z0-9-]*)(?:\s[^>]*)?>/gi
+
+/** Opening tags at the very end of a piece. */
+const TRAILING_OPENERS = /(?:<[a-z][^>]*>)+$/i
+
+/** The tags `html` leaves open at its end, outermost first, each as it was written. */
+function openTags(html: string): { name: string; tag: string }[] {
+  const open: { name: string; tag: string }[] = []
+  for (const [tag, close, name = ''] of html.matchAll(TAG)) {
+    const lower = name.toLowerCase()
+    if (close === '') open.push({ name: lower, tag })
+    else {
+      const at = open.findLastIndex((t) => t.name === lower)
+      if (at >= 0) open.splice(at)
+    }
+  }
+  return open
+}
+
+/**
+ * The next piece of `rest`, at most PART_CHARS with the closing tags it needs: cut clean (see
+ * cleanCut), with any opening tags at its very end left for the next piece. Shorter while the
+ * tags it leaves open don't fit after it.
+ */
+function nextPiece(rest: string): { piece: string; open: { name: string; tag: string }[] } {
+  for (let room = PART_CHARS; room > 0;) {
+    const whole = head(rest, room)
+    const clean = whole.slice(0, cleanCut(whole))
+    const bare = clean.replace(TRAILING_OPENERS, '')
+    const piece = bare === '' ? clean : bare
+    const open = openTags(piece)
+    const closing = open.reduce((n, t) => n + t.name.length + 3, 0)
+    if (piece.length + closing <= PART_CHARS) return { piece, open }
+    room = Math.min(room - 1, PART_CHARS - closing)
+  }
+  return { piece: rest, open: [] }
+}
+
+/**
+ * A line cut into pieces of at most PART_CHARS UTF-16 units, never between an emoji's halves nor
+ * inside an HTML entity or tag. A tag open at a cut is closed at the piece's end and opened again
+ * at the next one's start, so each piece is valid HTML on its own (Telegram refuses one that
+ * isn't) and a link's plain resend keeps its address.
+ */
 function cutLine(line: string): string[] {
   const pieces: string[] = []
   let rest = line
   while (rest.length > PART_CHARS) {
-    const piece = head(rest, PART_CHARS)
-    pieces.push(piece)
-    rest = rest.slice(piece.length)
+    const { piece, open } = nextPiece(rest)
+    const next = open.map((t) => t.tag).join('') + rest.slice(piece.length)
+    if (piece.length < rest.length && next.length < rest.length) {
+      const closing = open.map((t) => `</${t.name}>`).reverse()
+      pieces.push(piece + closing.join(''))
+      rest = next
+    } else {
+      // Tags too long to open again with room to spare: cut as it falls, so the line still ends.
+      const whole = head(rest, PART_CHARS)
+      const cut = whole.slice(0, cleanCut(whole))
+      pieces.push(cut)
+      rest = rest.slice(cut.length)
+    }
   }
   pieces.push(rest)
   return pieces

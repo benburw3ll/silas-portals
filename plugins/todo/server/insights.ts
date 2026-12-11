@@ -16,8 +16,8 @@ import {
 } from '../contract.ts'
 import { findPatterns } from './patterns.ts'
 import { areas, insights, tasks } from './schema.ts'
-import { cleanLines, cutLine, shiftDay, SMARTS_MODEL } from './smarts-util.ts'
-import { weekdaysOf } from './time.ts'
+import { cleanLines, cutLine, SMARTS_MODEL } from './smarts-util.ts'
+import { addDays, weekdaysOf } from './time.ts'
 
 /** The window the insights read. */
 export const INSIGHT_DAYS = 28
@@ -144,7 +144,7 @@ export function insightsRequest(lines: readonly string[]): AiRequest {
 /** Asks Claude, stores the answer in todo_insights and returns it. */
 export async function askForInsights(ctx: PluginContext): Promise<Insights> {
   const p = await findPatterns(ctx, INSIGHT_DAYS)
-  const doneSince = `${shiftDay(p.from, -1)}T00:00:00.000Z`
+  const doneSince = `${addDays(p.from, -1)}T00:00:00.000Z`
   const [areaRows, taskRows] = await Promise.all([
     ctx.db.select({ id: areas.id, name: areas.name }).from(areas),
     ctx.db

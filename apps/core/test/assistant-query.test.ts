@@ -235,6 +235,25 @@ describe('the query tools (#107)', () => {
     })
   })
 
+  it('counts the day after an event that fell just before the stretch', async () => {
+    const t = await testApp({ plugins: [zorb, lab] })
+    const from = addDays(today(), -10)
+    for (let k = 0; k < 10; k++) {
+      await ctxOf(t, 'zorb').timeline.metric('glow', addDays(from, k), 25_000_000 + 1000 * k)
+    }
+    // One blink the day before the stretch: with a lag of a day, the stretch's first day is its.
+    await ctxOf(t, 'zorb').timeline.event('blink', { at: `${addDays(from, -1)}T12:00:00.000Z` })
+    const out = await call(t, COMPARE_ACTION, {
+      metric: 'zorb.glow',
+      by: 'event',
+      event: 'zorb.blink',
+      lag: 1,
+      from,
+      to: addDays(from, 9),
+    })
+    expect(out).toMatchObject({ from, a: { n: 1 }, b: { n: 9 } })
+  })
+
   it('refuses a metric no portal declares, and says so without listing anything', async () => {
     const t = await testApp({ plugins: [zorb, lab] })
     for (const [action, input] of [

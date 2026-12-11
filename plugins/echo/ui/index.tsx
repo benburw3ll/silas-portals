@@ -265,7 +265,14 @@ export default function EchoWidget() {
   const bridgeCard = (
     <Card title="Bridge">
       {data === undefined ? (
-        <p style={line}>Loading…</p>
+        // A failed read says core's words; only a read on its way says "Loading…".
+        bridge.error !== null ? (
+          <p role="alert" style={line}>
+            {bridge.error.message}
+          </p>
+        ) : (
+          <p style={line}>Loading…</p>
+        )
       ) : data.state === 'needs-setup' && data.pairing !== undefined ? (
         <div data-testid="echo-pairing">
           <QrCode modules={data.pairing.modules} />
@@ -409,7 +416,16 @@ export default function EchoWidget() {
     )
   const switchesCard = (
     <Card title="Switches">
-      {choices.length === 0 ? <p style={line}>No switches yet.</p> : null}
+      {/* "No switches yet" only once the list is read; a failed read says so instead. */}
+      {list.data === undefined ? (
+        list.error !== null ? (
+          <p role="alert" style={line}>
+            {list.error.message}
+          </p>
+        ) : null
+      ) : choices.length === 0 ? (
+        <p style={line}>No switches yet.</p>
+      ) : null}
       <ul data-testid="echo-switches" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
         {choices.map((c) =>
           removing === c.id ? (
@@ -484,7 +500,10 @@ export default function EchoWidget() {
             }}
             style={field}
           />
-          <Button type="submit" disabled={!labelOk || add.isPending || offline}>
+          <Button
+            type="submit"
+            disabled={!labelOk || add.isPending || offline || list.data === undefined}
+          >
             Add
           </Button>
         </form>
@@ -496,7 +515,13 @@ export default function EchoWidget() {
   const sayingsCard = (
     <Card title="Sayings">
       {/* How a saying works is said while there is none yet, not above the list for ever (#853). */}
-      {lineChoices.length === 0 ? (
+      {lines.data === undefined ? (
+        lines.error !== null ? (
+          <p role="alert" style={line}>
+            {lines.error.message}
+          </p>
+        ) : null
+      ) : lineChoices.length === 0 ? (
         <p style={line}>
           No sayings yet. Each saying is a sensor in the Echo&apos;s app: a routine there speaks
           your words when it opens or closes. The words stay in the routine.
@@ -593,7 +618,7 @@ export default function EchoWidget() {
           <Button
             type="submit"
             aria-label="Add saying"
-            disabled={!lineOk || addLine.isPending || offline}
+            disabled={!lineOk || addLine.isPending || offline || lines.data === undefined}
           >
             Add
           </Button>

@@ -11,6 +11,7 @@
 //   isn't sent (Telegram off, the alert switched off) doesn't stop the off. An off that comes late
 //   (core was down, the PC slept) happens on the first poll.
 // - hue.onTooLong leaves out a room with a timer: its own rule replaces the general ask.
+// - Clearing or changing a timer resolves the room's open warning, so the next one is sent.
 // Nothing turns off until the owner sets a room's timer. No AI. Logs carry room ids and counts.
 import { ActionError, type AlertDef, type PluginContext } from '@silas/sdk'
 import { eq } from 'drizzle-orm'
@@ -174,6 +175,8 @@ export function createRoomTimers(deps: TimerDeps) {
       const { room, offAfterMinutes } = input
       if (offAfterMinutes === null) {
         await ctx.db.delete(roomTimers).where(eq(roomTimers.room, room))
+        // Its open warning is over: left open, it would swallow the next timer's warning.
+        await ctx.alerts.resolve(alert(), room)
         warned.delete(room)
         ctx.log.info({ room }, 'room timer cleared')
         return { timer: null }
@@ -198,6 +201,8 @@ export function createRoomTimers(deps: TimerDeps) {
         .insert(roomTimers)
         .values(row)
         .onConflictDoUpdate({ target: roomTimers.room, set: row })
+      // The timer counts from now: an open warning's minutes no longer hold, and the next goes.
+      await ctx.alerts.resolve(alert(), room)
       warned.delete(room)
       ctx.log.info({ room, offAfterMinutes, warnMinutes }, 'room timer set')
       return { timer: { room, offAfterMinutes, warnMinutes } }
@@ -225,5 +230,3 @@ export function createRoomTimers(deps: TimerDeps) {
     },
   }
 }
-
-export type RoomTimers = ReturnType<typeof createRoomTimers>

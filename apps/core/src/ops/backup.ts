@@ -4,7 +4,8 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, resolve } from 'node:path'
-import { isInside } from './inside.ts'
+import { realHomes } from './dev-door.ts'
+import { leadsIntoHome } from './inside.ts'
 import { pino } from 'pino'
 import { DatabaseSync } from 'node:sqlite'
 import { BackupFormatError, exists, keyIdOf, readHeader, WrongKeyError } from '../backup/format.ts'
@@ -294,7 +295,7 @@ export function formatVerify(r: VerifyReport): string[] {
 /**
  * `cli backup folder [<folder> | none]`: shows the backup folder, or sets it. Only the owner runs
  * this; nothing else in core changes it (ADR-0013). The folder must exist, be writable and lie
- * outside the data home; it is never created here.
+ * outside the data home, with links and junctions followed; it is never created here.
  */
 export function backupFolder(config: Config, arg: string | undefined): Promise<string | null> {
   return withDatabase(config, async (db) => {
@@ -305,7 +306,7 @@ export function backupFolder(config: Config, arg: string | undefined): Promise<s
     }
     if (!isAbsolute(arg)) throw new CliError(`Give the folder's full path, like D:\\Backups.`)
     const folder = resolve(arg)
-    if (isInside(folder, config.home) || isInside(config.home, folder)) {
+    if (leadsIntoHome(folder, config.home, realHomes(config.localAppData))) {
       throw new CliError(
         'Pick a folder outside the data home, and not one that holds it: a backup there is lost with the home.',
       )

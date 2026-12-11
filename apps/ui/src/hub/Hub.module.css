@@ -41,6 +41,13 @@
   overflow-y: auto;
 }
 
+/* On the hub screen the plate's 1 px hairline sits inside the window's height, so the side and
+   the wall are 2 px shorter; at 100vh they pushed the window 1 px past its edge, and WebView2
+   drew its classic scroll bar, arrows and all, down the right side of every page. */
+.hub[data-scene] > * {
+  height: calc(100vh - 2px);
+}
+
 /* Telegram has failed for a while (#195): the phone can't say so, so every hub page does. */
 .notice {
   max-width: 1320px;

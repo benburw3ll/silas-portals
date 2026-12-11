@@ -250,7 +250,7 @@ export interface WeeklyBriefDeps {
   settings: () => AssistantSettings
   ownerName: () => string
   timeZone: () => string
-  daily: Pick<DailySummary, 'rows' | 'mayGoToAi' | 'mayGoTo' | 'names'>
+  daily: Pick<DailySummary, 'rows' | 'ensureYesterday' | 'mayGoToAi' | 'mayGoTo' | 'names'>
   /** The running portals, their hooks' contexts and the owner's values for their masters. */
   plugins: () => readonly PluginDef[]
   host: Pick<PluginHost, 'context'>
@@ -407,6 +407,8 @@ export class WeeklyBrief {
     const portalFits = (id: string) => fits(id, { line: '', class: null })
     const names = d.daily.names()
     const byPortal = new Map<string, { day: string; line: string }[]>()
+    // A brief due just after midnight comes before the nightly job: the day that ended is built.
+    await d.daily.ensureYesterday()
     for (const row of await d.daily.rows(from, to)) {
       for (const [id, l] of Object.entries(row.lines)) {
         // The nudges' line is counted for the whole week below.

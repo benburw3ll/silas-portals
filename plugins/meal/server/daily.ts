@@ -13,7 +13,7 @@ import { kcalOf } from './estimate.ts'
 import { counting } from './extras.ts'
 import { readPlan } from './plan.ts'
 import { checks, extras, failDays, history, state } from './schema.ts'
-import { dayDate, dueOn, optionalItem } from './week.ts'
+import { dayDate, dueOn, mealDayAt, optionalItem } from './week.ts'
 
 const line = (done: number, due: number): string | null =>
   due > 0 ? `${String(done)} of ${String(due)} meal items checked off.` : null
@@ -68,11 +68,14 @@ async function countLine(day: string, ctx: PluginContext): Promise<string | null
     .orderBy(desc(history.id))
     .limit(1)
   if (ended !== undefined) return fromRecord(ended.record)
-  // The meal day moves only on End day, so it can be yesterday's still. A past day isn't
-  // counted from its ticks: the nightly row would keep a half-ticked day for good.
+  // A past day isn't counted from its ticks: the nightly row would keep a half-ticked day for
+  // good. Today's line counts the meal day in progress: today's, or until it turns at 04:00 the
+  // day before (mealDayAt), as the console's list and the reminder read it.
   if (day !== ctx.dayOf()) return null
   const [s] = await ctx.db.select().from(state).where(eq(state.id, 1))
-  if (s === undefined || dayDate(s.week, s.cur as Day) !== day) return null
+  const inProgress = s === undefined ? null : dayDate(s.week, s.cur as Day)
+  const mealDay = mealDayAt(ctx.now(), ctx.owner().timeZone)
+  if (s === undefined || (inProgress !== day && inProgress !== mealDay)) return null
   const due = dueOn(await readPlan(ctx), s.week, s.cur as Day).filter((e) => !optionalItem(e.text))
   const ticked = new Set(
     (await ctx.db.select().from(checks).where(eq(checks.day, s.cur)))

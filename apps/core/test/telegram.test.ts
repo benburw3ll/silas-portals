@@ -581,8 +581,44 @@ describe('Plugin commands (ADR-0014)', () => {
     expect(t.fakeAi.requests).toHaveLength(1)
     expect((await say('/broken refuse'))?.text).toBe('⚠️ Not like &lt;that&gt;.')
     expect((await say('/broken slow'))?.text).toBe('⚠️ /broken took too long to answer.')
-    expect((await say('/broken long'))?.text).toBe(FAULT_LINE)
+    // Its reply can't be shown (a button over the limit), but it ran: the line says so.
+    expect((await say('/broken long'))?.text).toBe(
+      '⚠️ /broken ran, but its reply could not be shown.',
+    )
     expect((await say('/broken'))?.text).toBe(FAULT_LINE)
+  })
+
+  it('never offers Try again for a command that ran but whose reply could not be shown', async () => {
+    let runs = 0
+    const counted = definePlugin({
+      manifest: manifest('counted'),
+      commands: [
+        defineCommand({
+          command: 'counted',
+          description: 'x',
+          run: () => {
+            runs++
+            // A button built from data that came out too long.
+            return { text: 'Saved.', buttons: [[{ text: 'Undo', command: `/${'x'.repeat(100)}` }]] }
+          },
+        }),
+      ],
+    })
+    const t = await testApp({ plugins: [counted] })
+    const client = new FakeTelegramClient()
+    const log = silentLogger()
+    const dispatch = new TelegramDispatch({
+      client,
+      assistant: t.assistant,
+      log,
+      commands: new PluginCommands(t.host, log),
+      confirms: new ConfirmService({ db: t.db, client, log }),
+    })
+    await dispatch.message(CHAT, '/counted', new AbortController().signal)
+    expect(runs).toBe(1)
+    // No button under it: a press would run the command, and its write, a second time.
+    expect(client.sent.at(-1)?.text).toBe('⚠️ /counted ran, but its reply could not be shown.')
+    expect(client.sent.at(-1)?.reply_markup).toBeUndefined()
   })
 })
 
@@ -633,6 +669,19 @@ describe('Telegram messages', () => {
     )
   })
 
+  it('keeps a pair of brackets inside a link’s address, and a bracket after the link outside it', () => {
+    expect(md2html('See [Zorb](https://example.org/wiki/Zorb_(unit)) here')).toBe(
+      'See <a href="https://example.org/wiki/Zorb_(unit)">Zorb</a> here',
+    )
+    expect(md2html('[Zorb](https://example.org/wiki/Zorb_(unit)#use)')).toBe(
+      '<a href="https://example.org/wiki/Zorb_(unit)#use">Zorb</a>',
+    )
+    // A link inside brackets of the sentence's own: its closing one stays in the text.
+    expect(md2html('(see [x](https://example.org/c))')).toBe(
+      '(see <a href="https://example.org/c">x</a>)',
+    )
+  })
+
   it('splits a long answer, with the buttons on the last part', async () => {
     const client = new FakeTelegramClient()
     const long = Array.from({ length: 100 }, (_, i) => `Line ${String(i)} `.padEnd(50, '.')).join(
@@ -659,6 +708,54 @@ describe('Telegram messages', () => {
     const parts = split(line)
     expect(parts.join('')).toBe(line)
     expect(parts.every((p) => p.length <= PART_CHARS && p.isWellFormed())).toBe(true)
+  })
+
+  it('never cuts a long line inside an HTML entity or a tag', () => {
+    // The cut would fall inside "&amp;", and inside "<b>".
+    for (const html of [
+      md2html(`${'a'.repeat(PART_CHARS - 3)}&b`),
+      md2html(`${'a'.repeat(PART_CHARS - 2)}**zorb**`),
+    ]) {
+      const parts = split(html)
+      expect(parts.join('')).toBe(html)
+      expect(parts.every((p) => p.length <= PART_CHARS)).toBe(true)
+      expect(parts.filter((p) => /&[a-z]*$|<[^>]*$/.test(p))).toEqual([])
+    }
+  })
+
+  it('closes the tags open at a cut and opens them again in the next part', () => {
+    /** Every tag closed in the order it opened, none left open: valid HTML on its own. */
+    const balanced = (html: string): boolean => {
+      const open: string[] = []
+      for (const [, close, name] of html.matchAll(/<(\/?)([a-z]+)[^>]*>/g)) {
+        if (close === '') open.push(name ?? '')
+        else if (open.pop() !== name) return false
+      }
+      return open.length === 0
+    }
+    const link = 'https://example.org/zorb'
+    // The cut falls inside <b>, inside a link's words, and inside <b><code>.
+    for (const html of [
+      md2html(`**${'b'.repeat(PART_CHARS + 50)}**`),
+      md2html(`See [${'l'.repeat(PART_CHARS + 50)}](${link}) now`),
+      md2html(`**\`${'c'.repeat(PART_CHARS * 2)}\`**`),
+    ]) {
+      const parts = split(html)
+      expect(parts.length).toBeGreaterThan(1)
+      // No part grows past the limit for the tags added, and each stands alone.
+      expect(parts.every((p) => p.length <= PART_CHARS)).toBe(true)
+      expect(parts.filter((p) => !balanced(p))).toEqual([])
+      // Every word kept, in order: only tags were added.
+      const words = (h: string) => h.replace(/<[^>]+>/g, '')
+      expect(parts.map(words).join('')).toBe(words(html))
+    }
+    // A plain resend of either part keeps the link's address.
+    const parts = split(md2html(`See [${'l'.repeat(PART_CHARS + 50)}](${link}) now`))
+    expect(parts.map((p) => plain(p).includes(`(${link})`))).toEqual([true, true])
+    expect(parts[1]?.startsWith(`<a href="${link}">`)).toBe(true)
+    expect(split(md2html(`**\`${'c'.repeat(PART_CHARS)}\`**`))[0]?.endsWith('</code></b>')).toBe(
+      true,
+    )
   })
 
   it('a send that fails twice and then succeeds reaches the chat once (#194)', async () => {

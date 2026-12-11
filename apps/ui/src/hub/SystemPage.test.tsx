@@ -1,14 +1,6 @@
 // The System page's job times (#821): short, with no seconds, and a word for the next day.
 import { describe, expect, it } from 'vitest'
-import { lastRan, lastRunLine, nextRun } from './SystemPage.tsx'
-
-describe("a job's last run (#866)", () => {
-  it('says so when it failed or timed out, and nothing otherwise', () => {
-    expect(lastRunLine('error')).toBe('failed last run')
-    expect(lastRunLine('timeout')).toBe('timed out last run')
-    for (const quiet of ['ok', 'aborted', null]) expect(lastRunLine(quiet)).toBeNull()
-  })
-})
+import { lastRan, nextRun } from './SystemPage.tsx'
 
 describe('when a job last ran (#1441)', () => {
   const now = new Date(2026, 0, 5, 22, 0, 0)

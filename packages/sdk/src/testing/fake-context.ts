@@ -12,7 +12,15 @@
 // leaves the same rows. Its event rows carry no id.
 import type { z } from 'zod'
 import { ActionError } from '../action.ts'
-import type { AiEstimate, AiModel, AiReply, AiRequest, AiUsageStatus, PluginAi } from '../ai.ts'
+import type {
+  AiEstimate,
+  AiJsonReply,
+  AiModel,
+  AiReply,
+  AiRequest,
+  AiUsageStatus,
+  PluginAi,
+} from '../ai.ts'
 import type { AlertMessage, AlertStatus, PluginAlerts } from '../alert.ts'
 import {
   blobTypeFor,
@@ -30,6 +38,7 @@ import type { ListenerEvent } from '../listener.ts'
 import type { PluginLoopback } from '../loopback.ts'
 import type { PluginManifest } from '../manifest.ts'
 import type { PortalFact } from '../memory.ts'
+import { ownerOf } from '../names.ts'
 import { MAX_NUDGE_KEY_CHARS, type NudgeStartAnswer } from '../nudge.ts'
 import type { OwnerInfo } from '../profile.ts'
 import type { ProposalInput } from '../proposals.ts'
@@ -40,9 +49,16 @@ export interface FakeContextOptions {
   now?: Date
   /**
    * The portal's manifest: ctx.timeline (#105) writes as its id and refuses what its master's
-   * `knows.data` doesn't declare, as core does. Without it every ctx.timeline call rejects.
+   * `knows.data` doesn't declare, as core does. Without it every ctx.timeline call rejects. With
+   * it, ctx.call refuses a name its `uses` doesn't list, and ctx.emit and ctx.dropRetained another
+   * portal's event, as core does (#156, #157).
    */
-  manifest?: Pick<PluginManifest, 'id' | 'master'>
+  manifest?: Pick<PluginManifest, 'id' | 'master' | 'uses'>
+  /**
+   * The context is a listener's (#156): ctx.ai.ask and askJson reject with `no_ai` (409), and
+   * ctx.after throws, as core's do (ADR-0026). Reading the usage and estimating stay allowed.
+   */
+  listener?: boolean
   /**
    * The portal's own timeline rows, from another fakeContext's `timeline`: a second context (a
    * job's after an action's) then sees and changes the same rows. A new, empty store by default.
@@ -59,6 +75,12 @@ export interface FakeContextOptions {
   reply?: (request: AiRequest) => Partial<AiReply>
   /** What ctx.ai.askJson answers, before the schema checks it; askJson rejects when unset. */
   json?: (request: AiRequest) => unknown
+  /**
+   * The AI caps are reached: ctx.ai.ask and askJson reject as core's do, with an ActionError
+   * `ai_cap_reached` (429), and nothing is asked. Use it rather than a `reply` that throws a code
+   * of the test's own.
+   */
+  capped?: boolean
   /** What ctx.ai.usage() reports; nothing spent by default. */
   usage?: Partial<AiUsageStatus>
   /**
@@ -101,7 +123,8 @@ export interface FakeContextOptions {
   /**
    * Other portals' actions for ctx.call, by name: each gets the input and answers the output, or
    * throws an ActionError as the target would. A name with no handler throws, as core does for a
-   * name the manifest doesn't list in `uses`.
+   * name the manifest doesn't list in `uses`. A write's `needs_ok` from a job or a listener is the
+   * handler's to throw: the fake doesn't know which names write.
    */
   calls?: Record<string, (input: unknown) => unknown>
   /** What ctx.nudges.start answers (#525); `{ started: true }` by default. */
@@ -208,6 +231,18 @@ const fakeEstimate = ({ model, promptTokens, outputTokens, searches }: AiEstimat
     (promptTokens * r.input + outputTokens * r.output) / 1e6 + (searches ?? 0) * FAKE_SEARCH_USD
   )
 }
+
+/** Why core's ctx.ai refuses in a listener and down its chain (apps/core/src/plugins/host.ts). */
+const NO_AI_IN_LISTENERS =
+  'A listener or an automation, and what it starts, run without AI (ADR-0026): leave the thinking to Silas or a job.'
+
+/** What core's AI service rejects with once a call would pass a cap (apps/core/src/ai/budget.ts). */
+const capReached = () =>
+  new ActionError(
+    'ai_cap_reached',
+    'This would pass the daily AI cap of $1.00. It resets at midnight.',
+    429,
+  )
 
 /** ctx.exports over a map, with one folder and the same checks. */
 function fakeExports(files: Map<string, Uint8Array>): PluginExports {
@@ -387,33 +422,43 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
   const proposed: ProposalInput[] = []
   const nudgesStarted: FakeContext['nudgesStarted'] = []
   const nudgesEnded: FakeContext['nudgesEnded'] = []
-  const ai: PluginAi = {
-    ask: (request) => {
+  // Core's ask and askJson are async: whatever goes wrong, a reply or a schema that throws
+  // included, the call rejects and never throws. A listener's call and a reached cap reject
+  // before anything is asked, as core's do; then a fake that isn't set up.
+  const asking = <T>(request: AiRequest, answer: () => T, unset?: string): Promise<T> =>
+    Promise.resolve().then(() => {
+      if (opts.listener === true) throw new ActionError('no_ai', NO_AI_IN_LISTENERS, 409)
+      if (opts.capped === true) throw capReached()
+      if (unset !== undefined) throw new Error(unset)
       asked.push(request)
-      return Promise.resolve({
+      return answer()
+    })
+  const ai: PluginAi = {
+    ask: (request) =>
+      asking<AiReply>(request, () => ({
         text: 'ok',
         stopReason: 'end_turn',
         model: request.model ?? 'claude-opus-5-5',
         usd: 0,
         usage: { inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0 },
         ...opts.reply?.(request),
-      })
-    },
-    askJson: (schema, request) => {
-      if (opts.json === undefined) {
-        return Promise.reject(new Error('fakeContext: askJson is not set up (pass json)'))
-      }
-      asked.push(request)
-      const answer = opts.json(request)
-      return Promise.resolve({
-        text: JSON.stringify(answer),
-        stopReason: 'end_turn',
-        model: request.model ?? 'claude-opus-5-5',
-        usd: 0,
-        usage: { inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0 },
-        output: schema.parse(answer),
-      })
-    },
+      })),
+    askJson: (schema, request) =>
+      asking<AiJsonReply<z.output<typeof schema>>>(
+        request,
+        () => {
+          const answer = opts.json?.(request)
+          return {
+            text: JSON.stringify(answer),
+            stopReason: 'end_turn',
+            model: request.model ?? 'claude-opus-5-5',
+            usd: 0,
+            usage: { inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0 },
+            output: schema.parse(answer),
+          }
+        },
+        opts.json === undefined ? 'fakeContext: askJson is not set up (pass json)' : undefined,
+      ),
     usage: () =>
       Promise.resolve({
         today: 0,
@@ -429,6 +474,13 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
   const handed: { run: (ctx: PluginContext) => Promise<void>; timeoutMs: number | null }[] = []
   const dayOf = (at = now) =>
     new Intl.DateTimeFormat('en-CA', { timeZone: owner.timeZone }).format(at)
+  /** Given the manifest, refuses another portal's event, as core's emit and dropRetained do. */
+  const ownEvent = (verb: 'emit' | 'drop', topic: string) => {
+    const id = opts.manifest?.id
+    if (id !== undefined && ownerOf(topic) !== id) {
+      throw new Error(`"${id}" can't ${verb} "${topic}": it isn't one of its events.`)
+    }
+  }
   const timeline = fakeTimeline({
     id: opts.manifest?.id ?? null,
     entries: opts.manifest?.master?.knows?.data ?? [],
@@ -445,16 +497,22 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
     dayOf,
     wants: () => Promise.resolve({ ...opts.wants }),
     // Checked as core checks it. Core logs and drops a payload outside its schema; this throws, so
-    // the plugin's tests catch it.
+    // the plugin's tests catch it. Given the manifest, only the portal's own events, as core.
     emit: (event, payload) => {
+      ownEvent('emit', event.topic)
       const checked = checkPayload(event, payload)
       if (!checked.ok) throw new PayloadError(event.topic, checked.problems)
       emitted.push({ topic: event.topic, payload: checked.payload })
     },
     dropRetained: (event) => {
+      ownEvent('drop', event.topic)
       dropped.push(event.topic)
     },
     call: async (name: string, input: object, callOpts?: { output?: z.ZodType }) => {
+      const id = opts.manifest?.id
+      if (id !== undefined && !(opts.manifest?.uses ?? []).includes(name)) {
+        throw new Error(`"${id}" can't call "${name}": add it to the manifest's "uses" first.`)
+      }
       const handler = opts.calls?.[name]
       if (handler === undefined) {
         throw new Error(`fakeContext: "${name}" isn't in calls (core refuses a name not in uses)`)
@@ -464,6 +522,11 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
       return callOpts?.output === undefined ? output : callOpts.output.parse(output)
     },
     after: (run, afterOpts) => {
+      if (opts.listener === true) {
+        throw new Error(
+          "fakeContext: a listener can't hand work over: ctx.after serves an action, a Telegram command or an alert's button.",
+        )
+      }
       handed.push({ run, timeoutMs: afterOpts?.timeoutMs ?? null })
     },
     ai,

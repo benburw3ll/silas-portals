@@ -35,6 +35,14 @@ describe('namedBy (ADR-0056)', () => {
     )
   })
 
+  it('never names a time by its minutes or seconds: only a folder’s colon is followed by a space', () => {
+    expect(by('add 30 minutes of cardio', { at: '07:30' })).toBe(false)
+    expect(by('use 00', { at: '2026-12-11T07:30:00' })).toBe(false)
+    // The whole time, and a folder's item, are still named.
+    expect(by('at 07:30 please', { at: '07:30' })).toBe(true)
+    expect(by('tick Rice', { item: 'Meal 2: Rice' })).toBe(true)
+  })
+
   it('tells a change of the same kind from another op or a switch the other way', () => {
     const optional = (item: string, on: boolean) => ({
       changes: [{ op: 'set_optional', item, optional: on }],

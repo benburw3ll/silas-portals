@@ -763,7 +763,8 @@ export function queryTools(deps: QueryTools): ActionImpl[] {
     else if (event === null) how = { by: 'weekdays' }
     else {
       const lag = input.lag ?? 0
-      const days = (await seriesOf(event, at.from, at.to))
+      // Read from `lag` days before the stretch: an event then leads to a day inside it.
+      const days = (await seriesOf(event, addDays(at.from, -lag), at.to))
         .filter((r) => r.value > 0)
         .map((r) => addDays(r.day, lag))
       const what = labelOf(event.kind).replace(/ count$/, '')

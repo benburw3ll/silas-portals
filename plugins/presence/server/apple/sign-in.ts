@@ -88,16 +88,6 @@ export class AppleSignIns {
     this.#helper = helper
   }
 
-  /** Sign-ins waiting for a code; for tests. */
-  get waiting(): number {
-    return this.#attempts.size
-  }
-
-  /** What the helper said it is made of, if it has said: never asks it. */
-  get knownVersion(): VersionAnswer | null {
-    return this.#version
-  }
-
   /** What the helper is made of: asked once per process, and again only after a failure. */
   async version(signal?: AbortSignal): Promise<VersionAnswer> {
     this.#version ??= await this.#helper.version(signal)

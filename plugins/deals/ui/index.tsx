@@ -19,7 +19,7 @@ import {
   type CompactLine,
   type Tone,
 } from '@silas/ui'
-import { useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   find,
   items,
@@ -110,7 +110,7 @@ export default function DealsWidget() {
 
   const findCard = (
     <Card title="Find it cheaper">
-      <FindForm />
+      <FindForm recent={recent} />
       {data !== undefined && <BudgetLine budget={data.budget} />}
     </Card>
   )
@@ -184,9 +184,24 @@ export default function DealsWidget() {
   )
 }
 
-/** The ask: what, what the owner pays now, and how hard to look. */
-function FindForm() {
+/** A hunt still on its way: queued, running, or held for the AI budget. */
+const ON_ITS_WAY: readonly Hunt['status'][] = ['queued', 'running', 'waiting']
+
+/**
+ * The ask: what, what the owner pays now, and how hard to look. Once asked, one fixed line says
+ * the hunt is on its way, until Hunts lists it finished. The answer's `note` is Silas's words (an
+ * action's name, a budget figure frozen at the ask), so the body never shows it.
+ */
+function FindForm({ recent }: { recent: readonly Hunt[] }) {
   const run = useAction(find, { invalidates: [overview] })
+  const asked = run.data?.hunt.id
+  const finished =
+    asked !== undefined && recent.some((h) => h.id === asked && !ON_ITS_WAY.includes(h.status))
+  // Once done, the ask is forgotten: the line never comes back when newer hunts push it off Hunts.
+  const { reset } = run
+  useEffect(() => {
+    if (finished) reset()
+  }, [finished, reset])
   const [query, setQuery] = useState('')
   const [paid, setPaid] = useState('')
   const [size, setSize] = useState('')
@@ -282,9 +297,9 @@ function FindForm() {
           {run.error.message}
         </p>
       )}
-      {run.data !== undefined && (
+      {asked !== undefined && !finished && (
         <p aria-live="polite" style={plain}>
-          {run.data.note}
+          Queued. It shows under Hunts when it is done.
         </p>
       )}
     </form>

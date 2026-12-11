@@ -138,9 +138,10 @@ describe('a weekly task that holds a room red until it is done (ADR-0088)', () =
     expect(due.draft.problems).toEqual([])
     expect(due.draft.dryRun).toContain('if what it asks holds then')
     expect(due.draft.dryRun).toBe(unknown.draft.dryRun)
-    // The hold reads as one line: what is held, until what, and for how long at most.
+    // The hold reads as one line: what is held, until what, for how long at most, and the action
+    // that ends it, so no call rides in the line unseen.
     expect(due.draft.summary).toBe(
-      'At 20:00 on fri, if a task today (Task) says due: lock lights in a colour (Room) until a task is marked done and chore id is the set task, at most 4 hours',
+      'At 20:00 on fri, if a task today (Task) says due: lock lights in a colour (Room) until a task is marked done and chore id is the set task, at most 4 hours, then end a lock',
     )
     expect(due.draft.needs.map((n) => n.action)).toEqual(['hue.lock', 'hue.unlock'])
     // A setting spelt as the lights don't take it would be dropped unread: named, so it is fixed.

@@ -17,9 +17,9 @@ concurrency:
 # private it is `silas`: the jobs run on the owner's own Windows runners (`silas-pc-N`), which cost
 # no Actions minutes (a private repo on the free plan has 2,000 a month, gone in about a day). Those
 # runners carry pnpm 12, gitleaks and cargo-deny on their PATH and set SILAS_E2E_PORT (one per runner)
-# and SILAS_E2E_CHANNEL=msedge for the UI smoke. While the repo is public it is unset and the jobs
-# run on GitHub's runners: unset it before the repo is ever public again, so a stranger's PR never
-# runs on the owner's machine.
+# and SILAS_E2E_CHANNEL=msedge for the UI smoke. While the repo is public (it is, since 2026-12-09)
+# it is unset and the jobs run on GitHub's runners: it must be unset whenever the repo is public, so
+# a stranger's PR never runs on the owner's machine.
 #
 # On the owner's runners each job keeps its workspace between runs (`clean: false` on checkout, then
 # a `git clean` that spares node_modules and the Rust target): the checkout's own clean failed on

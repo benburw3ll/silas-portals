@@ -1,5 +1,5 @@
 // The Lights studio (#938): the body when it has the room, from STUDIO_FROM px wide (the hub
-// screen's page). The rooms in a column on the left; the selected room on the stage: its name,
+// screen's page, the console's grown pane). The rooms in a column on the left; the selected room on the stage: its name,
 // state and on-for time, a big brightness slider, its switch, the animation running there, its
 // lights as tiles that glow in their own colours, and the panels (themes, animations, scenes).
 // From SPLIT_FROM px the stage splits, the lights on the left and the panels on the right.
@@ -34,8 +34,13 @@ import {
 } from './shared.tsx'
 import { ThemesPanel, type Target } from './themes.tsx'
 
-/** From this wide (the widget's own box) the body is the studio. */
-export const STUDIO_FROM = 640
+/**
+ * From this wide (the widget's own box) the body is the studio: the console's grown pane (680 px,
+ * the manifest's `wide`) gives the body 638, its padding (2 x 20) and the frame's border (2 x 1)
+ * taken (#1287). Once the studio, it stays down to 24 px less (useBox), still over the plain pane's
+ * 613, where the body is rows.
+ */
+export const STUDIO_FROM = 638
 /** From this wide the stage splits: the lights on the left, the panels on the right. */
 export const SPLIT_FROM = 1100
 

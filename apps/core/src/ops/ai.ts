@@ -1,42 +1,17 @@
 // `cli ai caps [set ...]` shows and changes the home's AI caps (ai/caps.ts).
 // `cli ai spend [YYYY-MM]` shows a month's spend by caller and feature (read-only).
 // `cli ai voice [set ...]` shows and changes the home's voice-note setting (ADR-0028).
-// `cli ai import-ledger <file>...`: adds v0.1's AI cost logs to core's ledger, once, so the caps
-// keep counting v0.1's spend (ai/legacy-import.ts). Safe while core runs, and to run again.
-import { readFile } from 'node:fs/promises'
 import { pino } from 'pino'
 import { formatUsd } from '../ai/budget.ts'
 import { CapsError, CapsStore, type Caps } from '../ai/caps.ts'
 import { GROQ_MIN_SECONDS, groqWhisperUsd } from '../ai/pricing.ts'
 import { GROQ_KEY_SECRETS, VoiceError, VoiceStore, type VoiceSettings } from '../ai/transcribe.ts'
 import { listSecrets } from './secrets.ts'
-import { importLegacyLedger, type LedgerImport } from '../ai/legacy-import.ts'
 import { SqliteLedger, type FeatureSpend } from '../ai/ledger.ts'
 import { dayKey } from '../time.ts'
 import type { Config } from '../config.ts'
 import { ProfileStore } from '../profile/store.ts'
 import { CliError, withDatabase } from './database.ts'
-
-export async function importLedger(
-  config: Config,
-  files: readonly string[],
-): Promise<LedgerImport[]> {
-  // Every file is read first, so a wrong path imports nothing.
-  const logs = await Promise.all(
-    files.map(async (file) => {
-      try {
-        return { file, text: await readFile(file, 'utf8') }
-      } catch (err) {
-        const code = (err as NodeJS.ErrnoException).code ?? 'unreadable'
-        throw new CliError(`Could not read ${file} (${code}), so nothing was imported.`)
-      }
-    }),
-  )
-  return await withDatabase(config, async (db) => {
-    const profile = await ProfileStore.open(db, pino({ level: 'silent' }))
-    return importLegacyLedger(db, logs, profile.timeZone())
-  })
-}
 
 /** `cli ai spend [YYYY-MM]`: a month's AI spend by caller and feature, the owner's month by default. */
 export async function showSpend(

@@ -99,7 +99,7 @@ export const aiUsage = sqliteTable(
     at: text('at').notNull(),
     /** The owner's calendar day at the time (YYYY-MM-DD), for the daily and monthly caps. */
     day: text('day').notNull(),
-    /** "core:<plugin>"; lines imported from v0.1 keep their own names. */
+    /** "core:<plugin>", or the name a line v0.1's ledger import brought in had there. */
     source: text('source').notNull(),
     model: text('model').notNull(),
     inputTokens: integer('input_tokens').notNull(),

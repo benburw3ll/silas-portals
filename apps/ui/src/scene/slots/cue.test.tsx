@@ -267,6 +267,11 @@ describe('a tile’s cue on the rail', () => {
     const slots = { count: 1, views: [{ portal: 'zorbulon', view: 'line' }] }
     const drawn = render(<SlotRail rects={rects} slots={slots} core={core} variant="console" />)
     await screen.findByText('3 notes')
+    // The text is drawn a task before the tile's first paint is seen (the cue's effect), and on a
+    // busy machine the test got here first and moved the clock under it: the quiet time then
+    // started at the new clock and the tile never swept (#1455). React runs a commit's effects
+    // before the next one, so drawn again the first paint is seen at this clock.
+    drawn.rerender(<SlotRail rects={rects} slots={slots} core={core} variant="console" />)
     const tile = document.querySelector<HTMLElement>('[data-slot="1"]')
     expect(tile?.dataset.cue).toBeUndefined()
     const changed = {
@@ -279,12 +284,21 @@ describe('a tile’s cue on the rail', () => {
     answer.value = '4 notes'
     answer.tone = 'warn'
     // Every cue the tile takes, in order (#1346): the sweep runs on real timers for CUE_MS, so
-    // on a busy machine the new text may be found only once it rests on its glow.
+    // on a busy machine the new text may be found only once it rests on its glow. Read from the
+    // records, not the tile: each holds the value before its change, so two changes delivered
+    // together both count.
     const cues: (string | undefined)[] = []
-    const watch = new MutationObserver(() => {
-      if (cues.at(-1) !== tile?.dataset.cue) cues.push(tile?.dataset.cue)
+    const watch = new MutationObserver((records) => {
+      const after = [...records.slice(1).map((r) => r.oldValue ?? undefined), tile?.dataset.cue]
+      for (const cue of after) if (cues.at(-1) !== cue) cues.push(cue)
     })
-    if (tile !== null) watch.observe(tile, { attributes: true, attributeFilter: ['data-cue'] })
+    if (tile !== null) {
+      watch.observe(tile, {
+        attributes: true,
+        attributeFilter: ['data-cue'],
+        attributeOldValue: true,
+      })
+    }
     act(() => {
       mock.emit(changed, { portal: 'zorbulon', view: 'line' })
     })
