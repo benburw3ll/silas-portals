@@ -49,10 +49,11 @@ export interface PortalSizesAnswer {
 }
 
 /**
- * /v1/layout (admin only: the shell and the hub): each portal's cluster, the desktop scene, the
- * hotkeys and what the shell reports about the monitors. The scene window's one read (ADR-0030)
- * is GET /scene, under its own `scene` scope. Widget windows' routes (places, locks, sizes,
- * compact, the dock, tidy) went with them (ADR-0039): they answer 404.
+ * /v1/layout (admin, the shell and the hub, or `layout`, a paired screen, #75): each portal's
+ * cluster, the desktop scene, the hotkeys and what the shell reports about the monitors; the
+ * hotkeys' and monitors' writes are admin only. The scene window's one read (ADR-0030) is GET
+ * /scene, under its own `scene` scope. Widget windows' routes (places, locks, sizes, compact, the
+ * dock, tidy) went with them (ADR-0039): they answer 404.
  */
 export function layoutRoutes(
   store: LayoutStore,
@@ -102,9 +103,9 @@ export function layoutRoutes(
   r.use(requireAnyScope(ADMIN, LAYOUT))
   const hubShell = requireScope(ADMIN)
 
-  // Every scene write is admin only, and each publishes the retained core.sceneChanged; none
-  // restarts core. `mode` isn't a part since ADR-0039, so PATCH /scene/mode answers 404. Before
-  // /:widget/..., so "scene" is never read as a widget id.
+  // Every scene write is admin's or `layout`'s, and each publishes the retained
+  // core.sceneChanged; none restarts core. `mode` isn't a part since ADR-0039, so PATCH
+  // /scene/mode answers 404. Before /:widget/..., so "scene" is never read as a widget id.
   r.patch('/scene/:part', async (c) => {
     const part = ScenePart.safeParse(c.req.param('part'))
     if (!part.success) return c.json({ error: 'not_found' }, 404)
@@ -220,7 +221,8 @@ export function layoutRoutes(
 
   // ADR-0040: one portal Off, at a Glance or Full, changed in both lists in one transaction
   // (store.ts setDesktop), so the hub's table never writes a whole list and can't undo a keep made
-  // from a body. Admin only, like the kept route; PATCH too (the hub's client sends PATCH).
+  // from a body. Admin or `layout` (a paired screen), like the kept route; PATCH too (the hub's
+  // client sends PATCH).
   r.on(['PUT', 'PATCH'], '/:widget/desktop', async (c) => {
     const widget = WidgetId.safeParse(c.req.param('widget'))
     const body = DesktopBody.safeParse(await c.req.json().catch(() => null))
@@ -278,7 +280,7 @@ export function layoutRoutes(
 
   // ADR-0046: where the owner locked a kept body, saved by the shell when the body's lock closes,
   // or forgotten (null) when it is put back. Only a kept portal has one, and letting the body go
-  // forgets it (store.ts). Admin only, like the kept route; PATCH too. The place isn't in the
+  // forgets it (store.ts). Admin or `layout`, like the kept route; PATCH too. The place isn't in the
   // scene's event, so the event is published whether or not the scene changed: its readers read
   // GET /v1/layout again.
   r.on(['PUT', 'PATCH'], '/:widget/kept/place', async (c) => {
