@@ -28,6 +28,7 @@ import {
   ordinal,
   pacingLine,
   perDay,
+  toThousandth,
   unitOf,
   verdictEmoji,
   VERDICT_LABEL,
@@ -296,7 +297,7 @@ export interface LoggedProduct {
 function todayWords(s: StatusData): string {
   const limit = s.plan.limit
   const dose =
-    s.amount !== null && s.amountUnit !== null ? ` · ${perDay(s.amount)} ${s.amountUnit}` : ''
+    s.amount !== null && s.amountUnit !== null ? ` · ${toThousandth(s.amount)} ${s.amountUnit}` : ''
   if (s.limitBy === 'amount' && limit !== null) {
     return `${perDay(s.total)} of ${String(limit)}${unitOf(s)}`
   }
@@ -325,7 +326,7 @@ export function loggedText(
   }
   if (product !== undefined) {
     const sized = sizeWords(product.size, product.sizeUnit, product.sizeName)
-    const dose = s.amountUnit === null ? '' : `: ${perDay(product.dose)} ${s.amountUnit}`
+    const dose = s.amountUnit === null ? '' : `: ${toThousandth(product.dose)} ${s.amountUnit}`
     return `✅ Logged ${product.name} ${sized}${dose}, your ${ordinal(s.count)} today at ${clock(at, timeZone)}. Today: ${todayWords(s)}.`
   }
   const limit = s.plan.limit
