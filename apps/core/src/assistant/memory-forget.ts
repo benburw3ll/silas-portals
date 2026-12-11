@@ -3,7 +3,10 @@
 // questions (#86), and only its handler, on a press that claimed the question, deletes. Two kinds:
 // Silas's (`memory-forget`: Confirm and Cancel, which the hub can press too) and Telegram's own
 // (`memory-pick`: Forget for one fact; a numbered button per fact and Forget all for several;
-// Cancel). Their payloads carry fact ids only, never a fact's text, and so do the logs.
+// Cancel). Their payloads carry fact ids and a digest of each fact's words as the question showed
+// them, never a fact's text, and the logs carry ids only. A fact whose words changed before the
+// press (an edit in the hub) is kept, and the answer says so.
+import { createHash } from 'node:crypto'
 import { ActionError } from '@silas/sdk'
 import { z } from 'zod'
 import { CANCEL, type ConfirmButton, type ConfirmService } from '../confirm/service.ts'
@@ -33,9 +36,25 @@ const PICK_BUTTONS: readonly ConfirmButton[] = [
   { id: CANCEL, text: '✖ Cancel' },
 ]
 
-const Payload = z.object({ ids: z.array(z.string().min(1).max(64)).min(1).max(MAX_PICKS) })
+// `sums` is missing from a question asked before it was added: no check then (it lasts 30 minutes).
+const Payload = z.object({
+  ids: z.array(z.string().min(1).max(64)).min(1).max(MAX_PICKS),
+  sums: z.array(z.string().max(64)).max(MAX_PICKS).optional(),
+})
 
 type Store = Pick<MemoryStore, 'get' | 'list' | 'forget'>
+
+/** A fact's words as a short digest: a press forgets the words its question showed, or none. */
+const sumOf = (text: string): string =>
+  createHash('sha256').update(text, 'utf8').digest('base64url').slice(0, 22)
+
+/** A forget question's payload: the facts' ids and their words' digests, never their text. */
+export const forgetPayload = (
+  facts: readonly Pick<MemoryFact, 'id' | 'text'>[],
+): z.infer<typeof Payload> => ({
+  ids: facts.map((f) => f.id),
+  sums: facts.map((f) => sumOf(f.text)),
+})
 
 /** Whether a fact's class may go to a destination now (#112), by the store's policy. */
 export async function shownTo(
@@ -48,8 +67,8 @@ export async function shownTo(
 
 /**
  * What a press forgets: Confirm, Forget and Forget all, every fact the question holds (one, for
- * the first two); a numbered button, the fact in its place. Answers the line that replaces the
- * question, with no fact's text.
+ * the first two); a numbered button, the fact in its place. A fact whose words changed since the
+ * question stays. Answers the line that replaces the question, with no fact's text.
  */
 async function pressed(
   store: Store,
@@ -57,21 +76,38 @@ async function pressed(
   payload: unknown,
   button: string,
 ): Promise<string> {
-  const { ids } = Payload.parse(payload)
+  const { ids, sums } = Payload.parse(payload)
   const at = PICK_LETTERS.indexOf(button)
-  const picked = at >= 0 ? ids.slice(at, at + 1) : ids
-  if (picked.length === 0) return 'That button no longer works.'
+  const places = at >= 0 ? (at < ids.length ? [at] : []) : ids.map((_, i) => i)
+  if (places.length === 0) return 'That button no longer works.'
   let gone = 0
-  for (const id of picked) if (await store.forget(id)) gone++
-  const missing = picked.length - gone
-  log.info({ asked: picked.length, forgot: gone, missing }, 'memory forget pressed')
-  if (picked.length === 1) {
+  let changed = 0
+  for (const i of places) {
+    const id = ids[i] ?? ''
+    const sum = sums?.[i]
+    if (sum !== undefined) {
+      const fact = await store.get(id)
+      if (fact !== undefined && sumOf(fact.text) !== sum) {
+        changed++
+        continue
+      }
+    }
+    if (await store.forget(id)) gone++
+  }
+  const missing = places.length - gone - changed
+  log.info({ asked: places.length, forgot: gone, missing, changed }, 'memory forget pressed')
+  if (places.length === 1) {
+    if (changed === 1) return 'That fact changed since I asked, so I kept it.'
     if (gone === 0) return 'That fact was already gone.'
     return at >= 0 ? `🗑 Forgot number ${String(at + 1)}. The others stay.` : '🗑 Forgotten.'
   }
   const already =
     missing === 0 ? '' : ` ${String(missing)} ${missing === 1 ? 'was' : 'were'} already gone.`
-  return `🗑 Forgot ${String(gone)}.${already}`
+  const kept =
+    changed === 0
+      ? ''
+      : ` ${String(changed)} changed since I asked, so ${changed === 1 ? 'it stays' : 'they stay'}.`
+  return `🗑 Forgot ${String(gone)}.${already}${kept}`
 }
 
 /** Registers Silas's question: only a press of its Confirm forgets the fact. */
@@ -111,9 +147,10 @@ export async function askMemoryForget(
   if (fact === undefined || !(await shownTo(deps.store, fact, 'ai'))) {
     throw new ActionError('unknown_fact', 'No fact has that id: list them first.', 404)
   }
-  const { id: question, buttons } = await deps.confirms.question(MEMORY_FORGET_KIND, {
-    ids: [fact.id],
-  })
+  const { id: question, buttons } = await deps.confirms.question(
+    MEMORY_FORGET_KIND,
+    forgetPayload([fact]),
+  )
   deps.log.info({ fact: fact.id, portal: fact.portal, question }, 'memory forget asked')
   const named =
     (await shownTo(deps.store, fact, 'telegram')) && (await shownTo(deps.store, fact, 'screen'))

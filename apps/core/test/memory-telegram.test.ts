@@ -239,6 +239,28 @@ describe('"forget …" (#152)', () => {
     expect(t.fakeAi.requests.length).toBe(before)
   })
 
+  it('keeps a fact whose words changed after the question, and a pin alone changes nothing', async () => {
+    const t = await door()
+    tick()
+    const fact = await t.memory.add({ text: FACTS.honey, portal: 'general', source: 'owner' })
+    await text(t, 'forget zorbulon honey')
+    const asked = last(t)
+    expect(asked?.text).toBe(`Forget this fact?\n<i>${FACTS.honey}</i> · General`)
+    // Rewritten in the hub before the press: the question showed other words.
+    const edited = 'Zorbulon tea needs honey and lemon.'
+    await t.memory.edit(fact.id, { text: edited })
+    await press(t, button(asked, /Forget/))
+    expect(lastEdit(t)).toBe('That fact changed since I asked, so I kept it.')
+    expect(await texts(t)).toEqual([edited])
+    // Pinned after the question, its words the same: the press forgets it.
+    await text(t, 'forget zorbulon honey')
+    const again = last(t)
+    await t.memory.pin(fact.id, true)
+    await press(t, button(again, /Forget/))
+    expect(lastEdit(t)).toBe('🗑 Forgotten.')
+    expect(await t.memory.count()).toBe(0)
+  })
+
   it('takes "forget it …" with no comma as never mind, and matches whole words only', async () => {
     const t = await door()
     for (const words of [FACTS.office, FACTS.steak]) {

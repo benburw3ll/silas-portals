@@ -7,12 +7,14 @@
 //   with a button each and Forget all; none sends the message on to Silas as usual, so "forget
 //   it, lights off" still works. "Forget the rule about …" is the rules' (Silas's) to answer.
 // Nothing is forgotten here: every button is one of core's questions (`memory-pick`, its row
-// holding fact ids only), and only a press of it forgets. Button data carries a fact's id or the
+// holding fact ids and their words' digests, never the words), and only a press of it forgets,
+// and only facts whose words are still the ones shown. Button data carries a fact's id or the
 // question's row, never a fact's text.
 import { MAX_BUTTON_DATA_BYTES } from '@silas/sdk'
 import {
   FORGET_ALL,
   FORGET_ONE,
+  forgetPayload,
   MAX_PICKS,
   MEMORY_PICK_KIND,
   PICK_LETTERS,
@@ -158,7 +160,7 @@ async function forgetOne(
 }
 
 async function askOne(door: MemoryDoor, confirms: ConfirmService, f: MemoryFact): Promise<Reply> {
-  const { id } = await confirms.question(MEMORY_PICK_KIND, { ids: [f.id] })
+  const { id } = await confirms.question(MEMORY_PICK_KIND, forgetPayload([f]))
   return {
     text: `Forget this fact?\n<i>${esc(f.text)}</i> · ${esc(nameOf(door, f.portal))}`,
     buttons: confirms.buttons(MEMORY_PICK_KIND, id, [FORGET_ONE, CANCEL]),
@@ -233,7 +235,7 @@ export async function forgetReply(
     return hubLine.length === 0 ? one : { ...one, text: [one.text, ...hubLine].join('\n') }
   }
   const picks = shown.slice(0, MAX_PICKS)
-  const { id } = await confirms.question(MEMORY_PICK_KIND, { ids: picks.map((f) => f.id) })
+  const { id } = await confirms.question(MEMORY_PICK_KIND, forgetPayload(picks))
   const over = shown.length - picks.length
   const letters = PICK_LETTERS.slice(0, picks.length)
   return {
