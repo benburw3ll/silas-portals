@@ -375,8 +375,9 @@ const column = (share: number): CSSProperties => ({
 })
 
 export default function Widget() {
-  const query = useQuery(dashboard, {}, { refreshOn: [updated] })
-  const days = useQuery(history, {}, { refreshOn: [updated] })
+  // Both read again at the owner's midnight too: "today" turns with nothing logged to say so.
+  const query = useQuery(dashboard, {}, { refreshOn: [updated], refreshOnDayTurn: true })
+  const days = useQuery(history, {}, { refreshOn: [updated], refreshOnDayTurn: true })
   const offline = useConnection() === 'offline'
   const [adding, setAdding] = useState(false)
   // The benefits draft of the habit added last, by name: it outlives the closed form.

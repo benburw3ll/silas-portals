@@ -130,6 +130,34 @@ describe('useQuery', () => {
     })
     expect(mock.calls).toHaveLength(1)
   })
+
+  it('reads again once the owner’s day turns, with no event, and not before', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      // The owner's zone is UTC in MockCore: two minutes to midnight.
+      vi.setSystemTime(new Date('2026-03-03T23:58:00.000Z'))
+      let count = 3
+      const mock = new MockCore().handle(history, () => ({ count }))
+      const { wrapper } = setup(mock)
+      const { result } = renderHook(
+        () => useQuery(history, { days: 30 }, { refreshOnDayTurn: true }),
+        { wrapper },
+      )
+      await waitFor(() => {
+        expect(result.current.data).toEqual({ count: 3 })
+      })
+      count = 4
+      await act(() => vi.advanceTimersByTimeAsync(90_000))
+      expect(mock.calls).toHaveLength(1)
+      // Past midnight: the "today" it answered is yesterday now.
+      await act(() => vi.advanceTimersByTimeAsync(60_000))
+      await waitFor(() => {
+        expect(result.current.data).toEqual({ count: 4 })
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 describe('useAction', () => {

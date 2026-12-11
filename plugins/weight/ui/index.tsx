@@ -120,7 +120,8 @@ function DayLabel({ day }: { day: string }) {
 }
 
 export default function Widget() {
-  const query = useQuery(dashboard, {}, { refreshOn: [updated] })
+  // Read again at the owner's midnight too: "today" turns with no weigh-in to say so.
+  const query = useQuery(dashboard, {}, { refreshOn: [updated], refreshOnDayTurn: true })
   const offline = useConnection() === 'offline'
   const { page } = useWidgetPage()
   const data = query.data
@@ -977,7 +978,7 @@ function TileCell({
  * it; it fills no slot by default.
  */
 export function GoalCard() {
-  const q = useQuery(dashboard, {}, { refreshOn: [updated] })
+  const q = useQuery(dashboard, {}, { refreshOn: [updated], refreshOnDayTurn: true })
   const offline = useConnection() === 'offline'
   const { expand } = useSlotCard()
   const data = q.data

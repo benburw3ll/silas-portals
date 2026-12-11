@@ -190,7 +190,11 @@ export function Graphs({ habit, onClose }: { habit: HabitName; onClose: () => vo
   // Only the console's pane can grow: a widget's own window is the narrow ring.
   const w = useWidgetPage().popOut === undefined ? W : PANE_W
   const days = rangeDays(range)
-  const q = useQuery(series, { habit: habit.id, days }, { refreshOn: [updated] })
+  const q = useQuery(
+    series,
+    { habit: habit.id, days },
+    { refreshOn: [updated], refreshOnDayTurn: true },
+  )
   const s = q.data
   return (
     <section aria-label={`Graphs for ${habit.name}`}>
@@ -259,7 +263,12 @@ const STRIP_DAYS = 14
  * and nothing is drawn until there are two days to compare.
  */
 export function GraphStrip({ habit, onOpen }: { habit: HabitName; onOpen: () => void }) {
-  const q = useQuery(series, { habit: habit.id, days: 30 }, { refreshOn: [updated] })
+  // Its last bar is today's: read again at the owner's midnight too.
+  const q = useQuery(
+    series,
+    { habit: habit.id, days: 30 },
+    { refreshOn: [updated], refreshOnDayTurn: true },
+  )
   const all = q.data?.days ?? []
   const tracked = all.filter((d) => d.had !== null)
   // A day at or under a limit says something at 0; a habit tracked only says nothing until a use.

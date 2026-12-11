@@ -42,15 +42,24 @@ const OWNER_EVERY_MS = 5 * 60_000
  * again never reaches it, and a time zone changed in the hub would otherwise stay old there.
  */
 export function useOwner(): OwnerInfo | undefined {
+  return useOwnerQuery(true)
+}
+
+/** useOwner's read; off (`enabled` false), it fetches nothing and gives what is cached. */
+function useOwnerQuery(enabled: boolean): OwnerInfo | undefined {
   const client = useCore()
   const q = useTanstackQuery({
     queryKey: ['wb-owner'],
     queryFn: ({ signal }) => client.request('GET', '/v1/profile', OwnerResponse, { signal }),
     staleTime: OWNER_EVERY_MS,
     refetchInterval: OWNER_EVERY_MS,
+    enabled,
   })
   return q.data?.profile
 }
+
+/** How often a query that reads again at the day turn checks the owner's day. */
+const DAY_CHECK_MS = 60_000
 
 /** Where this window's core is, which plugin it belongs to, and whether core is reachable. */
 export function useHost(): {
@@ -75,6 +84,13 @@ export interface UseQueryOptions {
    * event announces.
    */
   refetchOnWindowFocus?: boolean
+  /**
+   * Read again once the owner's day turns (midnight in their time zone): for an answer that says
+   * what "today" is, which no event announces when nothing was written. Checked once a minute, so
+   * a window kept open overnight, or a machine that slept through midnight, catches up within a
+   * minute.
+   */
+  refreshOnDayTurn?: boolean
 }
 
 /**
@@ -131,6 +147,25 @@ export function useQuery<C extends ActionContract>(
       window.removeEventListener('focus', again)
     }
   }, [onFocus, queryClient, action])
+  const dayTurn = opts.refreshOnDayTurn === true
+  const timeZone = useOwnerQuery(dayTurn)?.timeZone
+  const readAt = result.dataUpdatedAt
+  useEffect(() => {
+    // Never the browser's own zone: until the owner's is known, nothing is checked.
+    if (!dayTurn || timeZone === undefined || readAt === 0) return
+    const dayOf = new Intl.DateTimeFormat('en-CA', { timeZone })
+    // A read in a day's first minute counts as the day before's, so a clock a little ahead of
+    // core's (a screen's) still gets the new day's answer at the next check.
+    const read = dayOf.format(readAt - DAY_CHECK_MS)
+    const timer = setInterval(() => {
+      if (dayOf.format(Date.now()) !== read) {
+        void queryClient.invalidateQueries({ queryKey: actionKey(action) })
+      }
+    }, DAY_CHECK_MS)
+    return () => {
+      clearInterval(timer)
+    }
+  }, [dayTurn, timeZone, readAt, queryClient, action])
   return result
 }
 

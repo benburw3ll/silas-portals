@@ -74,7 +74,12 @@ export function Board({ habit, loading }: { habit: HabitName | null; loading: bo
 
 /** One habit's panel: its name and 7-day average, its trend in words, its two charts. */
 function HabitPanel({ habit, days }: { habit: HabitName; days: 30 | 90 }) {
-  const q = useQuery(series, { habit: habit.id, days }, { refreshOn: [updated] })
+  // The grown console stays open for days: read again at the owner's midnight too.
+  const q = useQuery(
+    series,
+    { habit: habit.id, days },
+    { refreshOn: [updated], refreshOnDayTurn: true },
+  )
   const s = q.data
   // With a unit, the average of its dose total in that unit (#1366).
   const unit = unitOfHabit(habit)
