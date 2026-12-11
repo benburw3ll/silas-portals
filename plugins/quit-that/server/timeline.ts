@@ -16,7 +16,7 @@ import {
   type TimelineDayWriter,
   type TimelineRange,
 } from '@silas/sdk'
-import { and, asc, eq, gte, inArray, lt, min } from 'drizzle-orm'
+import { and, asc, eq, gte, inArray, isNull, lt, min } from 'drizzle-orm'
 import { amountsByDay } from './amount.ts'
 import { dayRange } from './days.ts'
 import { planFor } from './plan.ts'
@@ -252,6 +252,29 @@ export async function keepHabit(ctx: PluginContext, habitId: string): Promise<vo
     return
   }
   await keepDays(ctx, days)
+}
+
+/**
+ * After a habit's default dose may have moved (a product added, changed, archived or restored, or
+ * its presets written): the days a use was logged on without an amount, which that dose prices
+ * (doseKg()), and `also`, the days a correction refigured. No other day's rows read the products.
+ */
+export async function keepUnpriced(
+  ctx: PluginContext,
+  habitId: string,
+  also: Iterable<string> = [],
+): Promise<void> {
+  let days: string[] = []
+  try {
+    const rows = await ctx.db
+      .selectDistinct({ day: entries.day })
+      .from(entries)
+      .where(and(eq(entries.habitId, habitId), eq(entries.kind, 'had'), isNull(entries.amount)))
+    days = rows.map((r) => r.day)
+  } catch (err) {
+    ctx.log.warn({ habit: habitId, kind: (err as Error).name }, 'Quit That timeline not written')
+  }
+  await keepDays(ctx, [...also, ...days])
 }
 
 /**

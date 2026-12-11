@@ -43,7 +43,7 @@ import {
   productsOf,
 } from './products.ts'
 import { entries, habits, type BenefitRow, type PresetRow } from './schema.ts'
-import { keepDays, keepFrom, keepHabit } from './timeline.ts'
+import { keepDays, keepFrom, keepHabit, keepUnpriced } from './timeline.ts'
 
 export { normalize } from './names.ts'
 
@@ -399,9 +399,11 @@ export async function update(
   delete set.presets
   await ctx.db.batch([ctx.db.update(habits).set(set).where(eq(habits.id, id)), ...productWrites])
   // The shared timeline (#105): a restarted plan moves today's limit, from today on (the days
-  // before keep the limit they had); a new unit moves the dose of every day it is tracked on.
+  // before keep the limit they had); a new unit moves the dose of every day it is tracked on, and
+  // written presets may move the default dose a use logged without an amount counts.
   if (input.plan !== undefined || limitByChanged) await keepDays(ctx, [next.planStart])
   if (next.amountUnit !== row.amountUnit) await keepHabit(ctx, id)
+  else if (productWrites.length > 0) await keepUnpriced(ctx, id)
   next.presets = presetsOf(await productsOf(ctx, [id]), next.amountUnit)
   ctx.log.info(
     {

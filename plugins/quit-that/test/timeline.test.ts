@@ -6,7 +6,7 @@ import { fakeContext, type FakeTimeline } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
 import type { z } from 'zod'
-import { addHabit, log, undo } from '../contract.ts'
+import { addHabit, addProduct, log, undo } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { quitThatPlugin } from '../server/index.ts'
 
@@ -105,6 +105,20 @@ describe('the shared timeline (#105)', () => {
     expect(rows().metrics.filter((r) => r.metric === 'dose')).toEqual([
       metric('dose', id, '2026-03-03', 0.00016, 'kg'),
     ])
+  })
+
+  it('reprices a use logged without an amount when the default product changes', async () => {
+    const { at, call, rows } = setup()
+    const { id } = await call(addHabit, { name: 'Zorbles', amountUnit: 'mg' })
+    await call(log, { habit: 'Zorbles' })
+    const dose = () => rows().metrics.filter((r) => r.metric === 'dose')
+    expect(dose()).toEqual([metric('dose', id, '2026-03-03', 0.000001, 'kg')])
+    await call(
+      addProduct,
+      { habit: 'Zorbles', name: 'Fizz', sizeUnit: 'piece', dose: 80 },
+      at(minutes(1)).ctx,
+    )
+    expect(dose()).toEqual([metric('dose', id, '2026-03-03', 0.00008, 'kg')])
   })
 
   it('backfills every day from the tables as the actions wrote them, the same twice', async () => {
