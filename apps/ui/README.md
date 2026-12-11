@@ -9,8 +9,9 @@ The Silas Portals web UI. Core serves its build (`apps/core/src/http/ui.ts`) and
   - `#/desktop`: "On the desktop": one table of every portal, each Off, Glance or Full and in its order, and the console's screen (ADR-0040);
   - `#/automations`: the inbox of proposals, then every automation by cluster and portal and the owner's own, with its switch, params, dry run and run history (#159);
   - `#/silas`: Silas (ADR-0011): a band of four tiles (its name and tone, how many rules are on, the last 14 days, the tools its prompt loads) over a "Try it" box (real AI calls through core), and one section open at a time below them: each tile opens its own (the name and voice, the rules, the days, the exact prompt), and a quiet row under "Try it" opens the rest (limits and model, Telegram's state, the nudge settings for every portal, a portal gone quiet);
+  - `#/memory`: the facts Silas keeps long term, per portal, which the owner sees, edits, pins, exports and forgets (ADR-0076);
   - `#/usage`: AI spend against the caps;
-  - `#/settings`: the owner profile and the hotkeys;
+  - `#/settings`: the owner profile, the hotkeys, the consent grid and the paired devices;
   - `#/system`: what core has loaded (portals by name), its scheduled jobs, and findings;
   - `#/gallery`: the design system, in a dev build only.
 
