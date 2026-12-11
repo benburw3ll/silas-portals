@@ -143,9 +143,14 @@ export interface PluginContext {
    */
   readonly timeline: PluginTimeline
   /**
-   * Core's data home, for files a plugin writes outside its tables, such as a page's skeleton
-   * under logs\ (no portal writes one today); null only in tests that don't give one. Keep the
-   * plugin's own data in its tables, ctx.blobs and ctx.secrets.
+   * Deprecated: no shipped portal reads it since the usage portal and Amazon's page skeletons
+   * went (ADR-0091). Kept, with the same value, for a folder plugin (ADR-0041) that may still
+   * read it; don't use it in a new one. Keep the plugin's data in its tables, ctx.blobs and
+   * ctx.secrets, and a copy for the owner in ctx.exports. Core's data home, or null in a test
+   * that doesn't give one.
+   *
+   * Not tagged `@deprecated` yet: the lint's no-deprecated rule would then refuse core's own
+   * context, which still sets it.
    */
   readonly dataHome: string | null
   /**
