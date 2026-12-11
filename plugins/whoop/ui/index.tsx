@@ -114,8 +114,9 @@ const statusLine = (
 }
 
 /**
- * The one line (#295): the recovery, then strain and sleep, each named ("Strain 11.4 · Sleep 7 h
- * 10 min", #1442, as Meal's facts line writes them), or the state when there is none.
+ * The one line (#295): the recovery, then strain and sleep, each named as Meal's facts line names
+ * them ("Strain 11.4 · Sleep 7h 10m", #1442, the hours as `hoursText` writes them), or the state
+ * when there is none.
  */
 export function compactLine(view: View | undefined, offline: boolean): CompactLine {
   const state = (key: keyof typeof COMPACT_STATE_TEXT): CompactLine => ({
