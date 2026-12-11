@@ -4,7 +4,7 @@
 import { clamp } from '@silas/sdk'
 import type { CoreError } from '@silas/sdk/client'
 import { useAction } from '@silas/sdk/react'
-import { Button, COMPACT_STATE_TEXT, Num, Slider } from '@silas/ui'
+import { Button, COMPACT_STATE_TEXT, GLANCE_STATE_WORD, Num, Slider } from '@silas/ui'
 import {
   useCallback,
   useEffect,
@@ -374,7 +374,9 @@ export function themePaint(t: Theme, direction = '90deg'): string {
  */
 export function statusLine(data: Dashboard | undefined): ReactNode {
   if (data === undefined) return 'Hue · Connecting…'
-  if (isSetupStep(data.error)) return `Hue · ${COMPACT_STATE_TEXT.needsSetup}`
+  // The body shows the step itself under this line, so the line names the state, as the hub
+  // does, and never sends the owner elsewhere ("Set up in the hub" is the console tile's word).
+  if (isSetupStep(data.error)) return `Hue · ${GLANCE_STATE_WORD.needsSetup}`
   // No rooms come with a failing bridge, so "All off" would be wrong: say what the line says.
   if (data.error !== null) return `Hue · ${COMPACT_STATE_TEXT.failing}`
   const rooms = data.rooms.filter((r) => r.type === 'Room')

@@ -185,7 +185,8 @@ describe('the Lights widget', () => {
     // The command as code, without its backticks.
     expect(step.textContent).toBe('Store the Hue bridge with cli secrets set hue.bridge.')
     expect(step.querySelector('code')?.textContent).toBe('cli secrets set hue.bridge')
-    expect(screen.getByText('Hue · Set up in the hub')).toBeTruthy()
+    // The line names the state; the step is right under it, not in the hub.
+    expect(screen.getByText('Hue · Needs setup')).toBeTruthy()
     expect(screen.queryByRole('switch', { name: 'All lights' })).toBeNull()
     expect(screen.queryByRole('button', { name: /Describe a mood/ })).toBeNull()
   })
