@@ -862,8 +862,9 @@ function EditList(props: {
   const [folder, setFolder] = useState('')
   const [armed, setArmed] = useState<string | null>(null)
   const [renaming, setRenaming] = useState<{ name: string; text: string } | null>(null)
-  const run = (c: Change) => {
-    change.mutate({ changes: [c] })
+  /** Sends one change; `landed` runs once it lands, so a refusal leaves what was typed in place. */
+  const run = (c: Change, landed?: () => void) => {
+    change.mutate({ changes: [c] }, landed === undefined ? undefined : { onSuccess: landed })
   }
   /** Fires on the second tap of the same control; the first arms it. */
   const twice = (key: string, go: () => void) => {
@@ -922,8 +923,9 @@ function EditList(props: {
           e.preventDefault()
           const text = food.trim()
           if (text === '' || busy) return
-          run({ op: 'add_item', text })
-          setFood('')
+          run({ op: 'add_item', text }, () => {
+            setFood((now) => (now.trim() === text ? '' : now))
+          })
         }}
       >
         <input
@@ -946,8 +948,9 @@ function EditList(props: {
           e.preventDefault()
           const text = folder.trim()
           if (text === '' || busy) return
-          run({ op: 'add_folder', folder: text })
-          setFolder('')
+          run({ op: 'add_folder', folder: text }, () => {
+            setFolder((now) => (now.trim() === text ? '' : now))
+          })
         }}
       >
         <input
@@ -999,10 +1002,15 @@ function EditList(props: {
                       onSubmit={(e) => {
                         e.preventDefault()
                         const text = renaming.text.trim()
-                        setRenaming(null)
-                        if (text !== '' && text !== s.name && !busy) {
-                          run({ op: 'rename_folder', folder: s.name, text })
+                        if (busy) return
+                        if (text === '' || text === s.name) {
+                          setRenaming(null)
+                          return
                         }
+                        // Open until it lands: a refused name stays in the box to change.
+                        run({ op: 'rename_folder', folder: s.name, text }, () => {
+                          setRenaming(null)
+                        })
                       }}
                     >
                       <input
