@@ -532,6 +532,15 @@ export function readBoardsNow(ctx: PluginContext, http: Fetch): Promise<void> {
   return read
 }
 
+/**
+ * Reads every board again after a board word changed: a read already under way took the old
+ * words when it started, so it is waited out, not joined, and a fresh one runs.
+ */
+export async function rereadBoards(ctx: PluginContext, http: Fetch): Promise<void> {
+  await reading.get(http)?.catch(() => undefined)
+  await readBoardsNow(ctx, http)
+}
+
 async function readAll(ctx: PluginContext, http: Fetch): Promise<void> {
   const token = await tokenOf(ctx)
   const view = (await readStored(ctx))?.view

@@ -27,7 +27,7 @@ import {
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { TOKEN_SECRET, type Fetch } from './api.ts'
-import { boardTerms, readBoard, readBoards, readBoardsNow } from './boards.ts'
+import { boardTerms, readBoard, readBoards, readBoardsNow, rereadBoards } from './boards.ts'
 import { runIssueDelete, runMilestoneDelete } from './deletes.ts'
 import { dailyLine, githubStatus, glance, SETUP_STEP } from './knows.ts'
 import { look } from './look.ts'
@@ -155,7 +155,7 @@ export function githubPlugin(opts: { fetch?: Fetch } = {}) {
         await saveSettings(ctx, next)
         await lookAfresh(ctx)
         const words = (s: typeof next) => [s.cardLabel, s.laneField, s.waitingStatus].join('\n')
-        if (words(next) !== words(before)) await readBoardsNow(ctx, http)
+        if (words(next) !== words(before)) await rereadBoards(ctx, http)
         return await view(ctx)
       }),
 
