@@ -1,7 +1,18 @@
+import {
+  defineAction,
+  defineManifest,
+  defineMaster,
+  definePlugin,
+  implement,
+  SDK_API_VERSION,
+} from '@silas/sdk'
 import { beforeAll, describe, expect, it } from 'vitest'
+import { z } from 'zod'
+import { pluginScope } from '../src/auth/scopes.ts'
 import { MAX_ACTION_BODY_BYTES, MAX_BODY_BYTES } from '../src/http/app.ts'
+import { actionBodyLimit } from '../src/http/body-limit.ts'
 import { API_VERSION, APP_VERSION } from '../src/version.ts'
-import { TEST_PORT, testApp, type TestApp } from './helpers.ts'
+import { examplePlugin, randomToken, TEST_PORT, testApp, type TestApp } from './helpers.ts'
 
 let t: TestApp
 beforeAll(async () => {
@@ -120,19 +131,89 @@ describe('request bodies', () => {
     expect(declared.status).toBe(413)
   })
 
-  it("lets an action's body carry a portal's files, up to its own larger limit", async () => {
-    // The same body reaches the action, whose contract refuses the long text itself.
+  // This test once expected the action's own 400 here, when every action took 512 MB: an action
+  // whose input is a few fields now has the small limit too.
+  it('refuses a body over the small limit to an action that carries no file', async () => {
     const echo = await t.call('POST', '/v1/actions/example.echo', {
       token: t.admin,
       body: { text: over },
     })
-    expect(echo.status).toBe(400)
-    expect(await echo.json()).not.toMatchObject({ error: 'too_large' })
-    const declared = await t.call('POST', '/v1/actions/example.echo', {
-      token: t.admin,
-      body: { text: 'hi' },
+    expect(echo.status).toBe(413)
+    expect(await echo.json()).toMatchObject({ error: 'too_large' })
+  })
+
+  it('lets an action that carries a file take a larger body, and only for a token that may call it', async () => {
+    const files = definePlugin({
+      manifest: defineManifest({
+        id: 'files',
+        name: 'files',
+        version: '0.1.0',
+        description: 'test',
+        apiVersion: SDK_API_VERSION,
+        master: defineMaster({}),
+      }),
+      actions: [
+        implement(
+          defineAction({
+            name: 'files.keep',
+            description: 'test',
+            input: z.object({ data: z.base64() }),
+            output: z.object({ length: z.int() }),
+            tool: false,
+          }),
+          ({ data }) => ({ length: data.length }),
+        ),
+      ],
+    })
+    const f = await testApp({ plugins: [examplePlugin, files] })
+    const big = 'A'.repeat(2 * MAX_BODY_BYTES)
+    const kept = await f.call('POST', '/v1/actions/files.keep', {
+      token: f.admin,
+      body: { data: big },
+    })
+    expect(kept.status).toBe(200)
+    expect(await kept.json()).toEqual({ output: { length: big.length } })
+    const declared = await f.call('POST', '/v1/actions/files.keep', {
+      token: f.admin,
+      body: { data: 'AAAA' },
       headers: { 'content-length': String(MAX_ACTION_BODY_BYTES + 1) },
     })
     expect(declared.status).toBe(413)
+
+    // Another portal's token gets the small limit, as for an action that doesn't exist.
+    const other = randomToken()
+    f.tokens.addEphemeral(other, 'example widget', [pluginScope('example')])
+    const refused = await f.call('POST', '/v1/actions/files.keep', {
+      token: other,
+      body: { data: big },
+    })
+    expect(refused.status).toBe(413)
+    const small = await f.call('POST', '/v1/actions/files.keep', {
+      token: other,
+      body: { data: 'AAAA' },
+    })
+    expect(small.status).toBe(403)
+  })
+})
+
+describe("an action's body limit", () => {
+  const limitOf = (input: z.ZodType) =>
+    actionBodyLimit(defineAction({ name: 'x.y', description: 'test', input, output: z.object({}) }))
+
+  it('is what the input schema allows, within the small and the largest limit', () => {
+    expect(limitOf(z.object({ text: z.string().max(200) }))).toBe(MAX_BODY_BYTES)
+    // No bound and no file: the small limit.
+    expect(limitOf(z.object({ text: z.string() }))).toBe(MAX_BODY_BYTES)
+    // A file with no length set: the largest.
+    expect(limitOf(z.object({ data: z.base64() }))).toBe(MAX_ACTION_BODY_BYTES)
+    // A file with one: its length and a little room.
+    const four = 4 * MAX_BODY_BYTES
+    const file = limitOf(z.object({ data: z.base64().max(four), note: z.string().max(100) }))
+    expect(file).toBeGreaterThan(four)
+    expect(file).toBeLessThan(four + 0.1 * MAX_BODY_BYTES)
+    // A long list of short fields, as an import sends: every character counted at its longest.
+    const people = z.array(z.object({ name: z.string().max(80) })).max(5000)
+    expect(limitOf(z.object({ people }))).toBeGreaterThan(5000 * 80 * 6)
+    expect(limitOf(z.object({ people: z.array(z.string().max(1)) }))).toBe(MAX_BODY_BYTES)
   })
 })

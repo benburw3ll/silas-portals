@@ -9,6 +9,7 @@ import {
   type PluginRegistry,
 } from '../../plugins/registry.ts'
 import { actionSchemas } from '../../plugins/tools.ts'
+import { actionBodyLimit, limitBody, MAX_BODY_BYTES } from '../body-limit.ts'
 import type { AuthVariables } from '../middleware/auth.ts'
 
 type Ctx = Context<{ Variables: AuthVariables }>
@@ -132,6 +133,14 @@ export function actionRoutes(host: PluginHost): Hono<{ Variables: AuthVariables 
     return c.json({ error, message, issues }, status)
   }
 
+  // The action's own body limit (body-limit.ts), for a token that may call it. Any other gets the
+  // small one, so a limit never tells a token which actions exist outside its plugins.
+  const limitFor = (c: Ctx, name: string) => {
+    const action = allowed(c, name) ? host.action(host.registry.resolveAction(name)) : undefined
+    return limitBody(action === undefined ? MAX_BODY_BYTES : actionBodyLimit(action.contract))
+  }
+
+  r.post('/:name', async (c, next) => await limitFor(c, c.req.param('name'))(c, next))
   r.post('/:name', async (c) => {
     const name = c.req.param('name')
     if (isCoreForPortals(name)) return await callCoreAction(c, host.registry.resolveAction(name))
