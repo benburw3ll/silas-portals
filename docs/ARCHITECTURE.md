@@ -261,7 +261,7 @@ From M0 to M8, v0.1 ran beside the new platform and was replaced one piece at a 
   - secrets: `cli secrets set <name>` stores keys and tokens instead of copying them from v0.1;
   - Telegram: `/usage` became the usage plugin's command (the plugin and its command were retired on 2026-11-20); `/status`, `/restart`, `/show`, `/hide` and the widget-down alerts were dropped;
   - the AI ledger: SQLite only, and `cli ai import-ledger <file>...` brings v0.1's jsonl files in once (it skips `core:` lines and is safe to run again);
-  - Claude's plan limits: `core\claude-statusline.mjs` (the statusline, or `--save [json]` for a scheduled task) writes `<data home>\claude-limits.json`, which plugins reach through `ctx.dataHome`;
+  - Claude's plan limits: `core\claude-statusline.mjs` (the statusline, or `--save [json]` for a scheduled task) writes `<data home>\claude-limits.json`, which the usage plugin read through `ctx.dataHome` until it was retired (2026-11-20; nothing in the app reads the file now);
   - the shell: its own autostart replaced v0.1's Startup shortcut, and it took back Win+Shift+W.
 
 ## Roadmap
