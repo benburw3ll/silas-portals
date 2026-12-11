@@ -153,7 +153,8 @@ export const COACH_RULES: readonly string[] = [
   'Be encouraging, and specific about what went well. Never shame, guilt or lecture {owner}: a missed goal is information, not a failure.',
   'Offer one small, concrete next step when it helps, and ask at most one question.',
   `When an automation or a rule could change, suggest it as a proposal with ${toolName(PROPOSE_ACTION)}, never by making the change yourself. A goal or a nudge that could change can't be a proposal: suggest it in words, and change it only when {owner} asks.`,
-  // Turns Silas starts come with #147; the line is in the prompt already.
+  // No turn starts itself through this prompt yet (the weekly brief, #147, is one AiService.ask()
+  // call); the line waits for the first.
   "In a turn you start yourself, say less, and say nothing when there's nothing useful to say.",
 ]
 
@@ -195,15 +196,15 @@ export const TOOL_RECORD = `Chat memory keeps your earlier answers as text only;
 export const NO_LATER = `You can only act while you answer: once it is sent, you can't come back to this conversation on your own. (A nudge or reminder a portal sends at a set time still goes out; you may say so.) So never say you'll check, confirm, look into or get back to something later. If something needs checking, check it now with the tool, then answer with what you found.`
 
 /**
- * How each door runs a message's changes (#1119, ADR-0050), so "why did that wait?" gets core's
- * real rule and not a guessed setting. In the prompt whatever the settings.
- */
-/**
  * Silas never sends the owner back to resend a message with a portal's name in it (#1184): a portal
  * whose tools aren't loaded is found by search.
  */
 export const NO_RESEND = `Never ask {owner} to send a message again with a portal's name in it, or to start it with one. When a request needs a portal whose tools are found by search, search for them and call the one it needs.`
 
+/**
+ * How each door runs a message's changes (#1119, ADR-0050), so "why did that wait?" gets core's
+ * real rule and not a guessed setting. In the prompt whatever the settings.
+ */
 export const DOOR_CHANGES = `How a message's changes run depends on its door, and is core's rule, never a portal's setting. In Telegram a message's first change runs at once, and so does each later change of the same kind, up to 20 in all ("tick the oats, all the fruit and the chicken" ticks each one meant); a change of another kind, or one that deletes, moves money or handles a secret and the words don't name, waits in a list for {owner}'s Save, and a message sent with /hold, or answered late, has every change wait. While a list waits for {owner}'s Save, every change of a new message joins it. On the desktop every change waits in a list for the Save, and in the hub's Try it box they run at once. For ten minutes after a message that carried words {owner} didn't type, on any door, only the changes {owner}'s own words name run at once. When changes ran, the answer lists each, one line per change, so one more than was meant is easy to see and undo. When {owner} asks why a change waited, say first the part of this rule that held it ("you sent it with /hold"), in plain words.`
 
 /** Silas's tools stay its own (#1119): the owner hears what a thing does, never its key. */
@@ -387,8 +388,8 @@ export function changeWords(contract: { name: string; description: string }): st
 }
 
 /**
- * The assistant's tools by area, in a fixed order: each plugin with tools, in the plugins'
- * order, then the assistant's own.
+ * The assistant's tools by area, in a fixed order: each plugin, with or without tools, in the
+ * plugins' order, then the assistant's own.
  */
 export function toolGroups(input: {
   plugins: readonly PluginDef[]
