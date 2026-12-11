@@ -200,17 +200,23 @@ describe('migrate: a table rebuild with foreign keys off', () => {
     expect(foreignKeys()).toEqual({ foreign_keys: 1 })
     expect(db.sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([])
     // Still enforced afterwards: a child pointing at nothing is refused.
-    expect(() => db.sqlite.exec('INSERT INTO demo_entries VALUES (2, 99)')).toThrow(/FOREIGN KEY/)
+    expect(() => {
+      db.sqlite.exec('INSERT INTO demo_entries VALUES (2, 99)')
+    }).toThrow(/FOREIGN KEY/)
   })
 
   it('rolls back a rebuild that leaves a child pointing at nothing, or fails, unrecorded', async () => {
     const source = await homeWithRows()
     // The copy drops the row the child points at: foreign_key_check finds it before COMMIT.
     await writeMigrations('fk', { '0002_rebuild': rebuild('"id" <> 1') })
-    await expect(migrate(db.sqlite, [source])).rejects.toMatchObject({
-      message: expect.stringMatching(/demo\/0002_rebuild failed/),
-      cause: { message: expect.stringMatching(/^1 row\(s\) in demo_entries point at a row/) },
-    })
+    const failed = await migrate(db.sqlite, [source]).then(
+      () => null,
+      (err: unknown) => err as Error,
+    )
+    expect(failed?.message).toMatch(/demo\/0002_rebuild failed/)
+    expect((failed?.cause as Error | undefined)?.message).toMatch(
+      /^1 row\(s\) in demo_entries point at a row/,
+    )
     expect(recorded('0002_rebuild')).toEqual({ n: 0 })
     expect(db.sqlite.prepare('SELECT id FROM demo_habits').all()).toEqual([{ id: 1 }])
     expect(foreignKeys()).toEqual({ foreign_keys: 1 })
