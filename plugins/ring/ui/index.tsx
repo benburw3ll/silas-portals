@@ -91,9 +91,6 @@ const row: CSSProperties = { display: 'flex', alignItems: 'center', gap: 6, marg
 // ---------------------------------------------------------------------------------------------
 // Words and times, as v0.1 shows them
 
-// Shared with the server's glance hook (#388), and exported here as before.
-export { clockTime, eventLabel, eventTime, shortTime, snapshotCaption } from '../glance.ts'
-
 /** v0.1's event icon. */
 export function eventIcon(e: Pick<RingEvent, 'kind' | 'detection'>): string {
   if (e.kind === 'ding') return '🔔'
