@@ -124,7 +124,10 @@ function allFinds(hunt: Hunt): string {
 
 /** The message for a watched item the sweep found cheaper. */
 export function cheaperMessage(hunt: Hunt, best: Offer): AlertMessage {
-  const pct = best.savingsPct === null ? '' : ` ${String(Math.round(best.savingsPct))}% less`
+  const pct =
+    best.savingsPct === null
+      ? ''
+      : ` ${String(Math.round(best.savingsPct))}% less${best.landedKnown ? '' : ' before fees'}`
   const text = [
     `**Cheaper:** ${hunt.query}${pct}`,
     resultsText(hunt).split('\n').slice(1).join('\n'),
