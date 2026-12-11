@@ -247,6 +247,8 @@ export default function EchoWidget() {
   const lineOk = Label.safeParse(lineLabel).success
 
   const data = bridge.data
+  // Switched off for this home: core's one sentence, once, where each card would say it again.
+  const portalOff = data === undefined && bridge.error?.code === 'portal_off'
   const choices = list.data?.choices ?? []
   const on = list.data?.on ?? {}
   const onCount = choices.filter((c) => on[c.id] === true).length
@@ -633,20 +635,27 @@ export default function EchoWidget() {
     <WidgetFrame
       family="glass"
       title={manifest.name}
-      subtitle={data === undefined ? undefined : STATE_TEXT[data.state]}
+      subtitle={portalOff ? 'Off' : data === undefined ? undefined : STATE_TEXT[data.state]}
       compact={compactOf(data, onCount, offline)}
       width={320}
       page={page ? 'wide' : undefined}
       actions={
-        <StaleBadge
-          updatedAt={bridge.dataUpdatedAt > 0 ? new Date(bridge.dataUpdatedAt) : null}
-          staleAfterMs={Number.POSITIVE_INFINITY}
-          offline={offline}
-        />
+        // Off, no data is what's expected: no "No data yet" beside "Off".
+        portalOff ? undefined : (
+          <StaleBadge
+            updatedAt={bridge.dataUpdatedAt > 0 ? new Date(bridge.dataUpdatedAt) : null}
+            staleAfterMs={Number.POSITIVE_INFINITY}
+            offline={offline}
+          />
+        )
       }
     >
       {/* Paired, the part used every day leads and the setup cards follow (#853). */}
-      {data?.state === 'ready' ? (
+      {portalOff ? (
+        <p role="alert" style={line}>
+          {bridge.error?.message}
+        </p>
+      ) : data?.state === 'ready' ? (
         <>
           {failedLine}
           {switchesCard}

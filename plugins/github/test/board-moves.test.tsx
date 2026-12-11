@@ -86,7 +86,7 @@ describe('moving a milestone', () => {
     expect(lane('Everyday')).toEqual([900, 101, 102, 103, 110])
     await waitFor(() => {
       expect(callsOf(mock, moveCard.name)).toEqual([
-        { repo: ALPHA, card: 110, lane: 'Everyday', after: 103 },
+        { repo: ALPHA, card: 110, lane: 'L1', after: 103 },
       ])
     })
     answers[0]?.resolve({ line: 'Moved.' })
@@ -102,7 +102,7 @@ describe('moving a milestone', () => {
       expect(callsOf(mock, moveCard.name)[1]).toEqual({
         repo: ALPHA,
         card: 111,
-        lane: 'Later',
+        lane: 'L3',
         after: null,
       })
     })
@@ -121,7 +121,7 @@ describe('moving a milestone', () => {
     expect(pickedCard()).toBe('102')
     await waitFor(() => {
       expect(callsOf(mock, moveCard.name)).toEqual([
-        { repo: ALPHA, card: 102, lane: 'Advanced', after: 111 },
+        { repo: ALPHA, card: 102, lane: 'L2', after: 111 },
       ])
     })
     answers[0]?.resolve({ line: 'Moved.' })
@@ -137,7 +137,7 @@ describe('moving a milestone', () => {
       expect(callsOf(mock, moveCard.name)[1]).toEqual({
         repo: ALPHA,
         card: 110,
-        lane: 'Everyday',
+        lane: 'L1',
         after: 900,
       })
     })

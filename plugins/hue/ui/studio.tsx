@@ -1,14 +1,17 @@
 // The Lights studio (#938): the body when it has the room, from STUDIO_FROM px wide (the hub
 // screen's page, the console's grown pane). The rooms in a column on the left; the selected room on the stage: its name,
-// state and on-for time, a big brightness slider, its switch, the animation running there, its
-// lights as tiles that glow in their own colours, and the panels (themes, animations, scenes).
+// state and on-for time, its light rules as chips (rules.tsx), a big brightness slider, its
+// switch, the animation running there, its lights as tiles that glow in their own colours, each
+// with its rule chips, and the panels (themes, animations, scenes). Rules for every light sit
+// under the stage, as under the pane's rows.
 // From SPLIT_FROM px the stage splits, the lights on the left and the panels on the right.
 // Chrome stays in the family's tokens; the lights' own colours are the content and glow.
 import { useOwner } from '@silas/sdk/react'
-import { Button, Num, Slider, Toggle } from '@silas/ui'
+import { Button, Num, Slider, Toggle, useFocusRing, useNow } from '@silas/ui'
 import { useId, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import type { Light, Room, RunningEffect } from '../contract.ts'
 import { EffectsPanel, RunningLine } from './effects.tsx'
+import { EveryLightRules, RuleChips, RulePanels } from './rules.tsx'
 import {
   colourName,
   cut,
@@ -26,8 +29,6 @@ import {
   stateLine,
   UNSATURATED,
   unpressed,
-  useFocusRing,
-  useNow,
   warn,
   type ApplyInput,
   type Dashboard,
@@ -115,6 +116,7 @@ export function Studio(props: {
           onScope={setScope}
         />
       </div>
+      <EveryLightRules rooms={data.rooms} style={{ marginTop: 16 }} />
       <MoodFold />
     </div>
   )
@@ -305,6 +307,8 @@ function Stage(props: {
           }}
         />
       </div>
+      {/* The room's light rules, as on its row in the pane (ADR-0068 decision 3). */}
+      <RuleChips target={{ kind: 'room', id: r.id }} room={r} add />
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 14 }}>
         <div style={{ flex: 1, minWidth: 0, opacity: r.anyOn ? 1 : 0.5 }}>
           <Slider
@@ -375,6 +379,10 @@ function Stage(props: {
               ))}
             </div>
           )}
+          {/* A tile's open rule or builder sits under the tiles, too wide for a tile. */}
+          {r.lights.map((l) => (
+            <RulePanels key={l.id} target={{ kind: 'light', id: l.id }} light={l} />
+          ))}
           {/* The open light's controls sit under the tiles (#938), as a row's sit under it. */}
           {light !== undefined && (
             <Picker
@@ -539,6 +547,7 @@ function LightTile(props: {
           }}
         />
       </div>
+      <RuleChips target={{ kind: 'light', id: l.id }} light={l} add panels={false} />
     </div>
   )
 }

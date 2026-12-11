@@ -307,7 +307,7 @@ function FindForm({ recent }: { recent: readonly Hunt[] }) {
       )}
       {asked !== undefined && !finished && (
         <p aria-live="polite" style={plain}>
-          Queued. It shows under Hunts when it is done.
+          Queued: follow it under Hunts.
         </p>
       )}
     </form>

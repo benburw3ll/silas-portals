@@ -288,6 +288,29 @@ describe('a failed write', () => {
     ])
   })
 
+  it('reads the board again when a write landed but its answer never came (SQ-9)', async () => {
+    const w = boardWorld()
+    const base = boardFetch(w)
+    // The milestone PATCH lands at GitHub, and its answer is lost, as by the call's time limit.
+    const http: Fetch = async (input, init) => {
+      const answer = await base.http(input, init)
+      if (init?.method === 'PATCH') throw new Error('timed out')
+      return answer
+    }
+    const t = harness({ http, calls: base.calls }, w)
+    await t.job('github.poll')
+    await t.call('github.board', { repo: ALPHA, milestone: 1 })
+    const mark = t.gh.calls.length
+    await expect(move(t, 'github.moveIssue', { issue: 10, milestone: 2 })).rejects.toMatchObject({
+      code: 'github_failed',
+      message:
+        "The move may not have gone through: Couldn't reach GitHub. The board was read again to show where it stands.",
+    })
+    const after = t.gh.calls.slice(mark).map((c) => c.method)
+    expect(after[0]).toBe('PATCH')
+    expect(after.slice(1)).toContain('GET')
+  })
+
   it('drops old records from the board’s job too, with no new move', async () => {
     const t = await ready()
     await move(t, 'github.moveIssue', { issue: 12, after: null })

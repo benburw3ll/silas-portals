@@ -20,6 +20,24 @@ describe('quick add', () => {
     })
   })
 
+  it('reads words joined by " & " as one area, and a plain space as the end of the tag', () => {
+    expect(parseQuickAdd('weed the bed 20m #Home & Garden')).toEqual({
+      title: 'weed the bed',
+      minutes: 20,
+      area: 'Home & Garden',
+      when: null,
+    })
+    expect(parseQuickAdd('#garden & yard water the plants')?.area).toBe('garden & yard')
+    // Longer than a category's name can be: the first word only, as before.
+    const long = `#${'z'.repeat(30)} & ${'q'.repeat(30)}`
+    expect(parseQuickAdd(`sort the shed ${long}`)).toEqual({
+      title: `sort the shed & ${'q'.repeat(30)}`,
+      minutes: null,
+      area: 'z'.repeat(30),
+      when: null,
+    })
+  })
+
   it('reads "for 10 minutes", hours and hours with minutes', () => {
     expect(parseQuickAdd('water the plants for 10 minutes')).toEqual({
       title: 'water the plants',

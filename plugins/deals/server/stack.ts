@@ -36,7 +36,7 @@ const SUBSCRIPTION: ReadonlySet<DiscountLayer> = new Set([
  * A store whose rules aren't known: one of its own discounts (the one that saves most), plus
  * cashback. The maker's coupon and a rebate app count only when none of its own does.
  */
-export const CAUTIOUS: StackRule = { together: [], codeOnSubscription: false, makerOnTop: false }
+const CAUTIOUS: StackRule = { together: [], codeOnSubscription: false, makerOnTop: false }
 
 /**
  * Stores' published terms, by store key, as known when this was written; a store not here gets

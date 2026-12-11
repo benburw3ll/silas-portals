@@ -18,6 +18,7 @@ import {
   COMPACT_STATE_TEXT,
   COMPACT_STATE_TONE,
   StaleBadge,
+  useNow,
   useWidgetPage,
   WidgetFrame,
   type CompactLine,
@@ -177,20 +178,6 @@ function compactLine(
     state: `${eventLabel(latest)} · ${eventTime(latest.at, timeZone)}`,
     tone: 'good',
   }
-}
-
-/** The time now, again every 30 seconds, for "today" and the stale badge. */
-function useNow(): Date {
-  const [now, setNow] = useState(() => new Date())
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setNow(new Date())
-    }, 30_000)
-    return () => {
-      clearInterval(timer)
-    }
-  }, [])
-  return now
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -530,13 +517,28 @@ function useLive(): { state: LiveState; start: (cameraId: string) => void; stop:
   const client = useCore()
   const current = useRef<Live | null>(null)
   const [state, setState] = useState<LiveState>({ status: 'off' })
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    // A hidden console ends live view, so no camera streams unseen; the owner presses it again.
+    const end = () => {
+      if (current.current === null) return
+      current.current.stop()
+      current.current = null
+      setState({ status: 'off' })
+    }
+    const changed = () => {
+      if (document.visibilityState === 'hidden') end()
+    }
+    document.addEventListener('visibilitychange', changed)
+    // The shell's hotkey hides its windows without telling the page; it says so first with
+    // `wb:hidden` (HIDDEN_EVENT in apps/ui/src/shell.ts, which a plugin can't import).
+    window.addEventListener('wb:hidden', end)
+    return () => {
+      document.removeEventListener('visibilitychange', changed)
+      window.removeEventListener('wb:hidden', end)
       current.current?.stop()
       current.current = null
-    },
-    [],
-  )
+    }
+  }, [])
   const stop = () => {
     current.current?.stop()
     current.current = null

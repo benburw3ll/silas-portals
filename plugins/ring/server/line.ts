@@ -5,22 +5,13 @@
 // null, which core shows as "No data yet". It reads the portal's own table only and writes
 // nothing; kinds and days only, never a camera's name. The tone is neutral: nothing here waits
 // on the owner.
-import type { LineGlance, PluginContext } from '@silas/sdk'
+import { daysAgo, type LineGlance, type PluginContext } from '@silas/sdk'
 import { desc } from 'drizzle-orm'
 import { eventsLine, eventsOn } from './daily.ts'
 import { isPerson } from './format.ts'
 import { events } from './schema.ts'
 
 const DAY_MS = 86_400_000
-
-/** How long ago, from whole owner's days: "today", "yesterday", "4 days ago", "3 weeks ago". */
-export function daysAgo(days: number): string {
-  if (days <= 0) return 'today'
-  if (days === 1) return 'yesterday'
-  if (days < 14) return `${String(days)} days ago`
-  if (days < 60) return `${String(Math.floor(days / 7))} weeks ago`
-  return `${String(Math.floor(days / 30))} months ago`
-}
 
 /** What an event was, as the line names it: "doorbell ring", "person seen", "motion"... */
 export function eventNoun(kind: string, detection: string | null): string {

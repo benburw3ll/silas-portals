@@ -3,6 +3,7 @@
 // sends it to the chat, "Just keep it" only keeps it. Nothing is kept or sent before a press.
 // Telegram takes a JPEG or PNG of at most 10 MB whose sides add up to 10,000 px at most; any
 // other photo goes as a JPEG copy made here with a canvas, and the original stays in Files.
+import { toBase64 } from '@silas/sdk'
 import { useAction } from '@silas/sdk/react'
 import { Button } from '@silas/ui'
 import { useState, type CSSProperties } from 'react'
@@ -19,15 +20,6 @@ const MAX_SIDES = 10_000
 const MAX_RATIO = 20
 
 const muted: CSSProperties = { fontSize: 11, color: 'var(--wb-text-muted)' }
-
-/** Base64 of bytes, in chunks so a large photo doesn't overflow the call stack. */
-export function toBase64(bytes: Uint8Array): string {
-  let binary = ''
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
-  }
-  return btoa(binary)
-}
 
 /** The images among chosen, pasted or dropped files. */
 export const imagesOf = (files: FileList | readonly File[] | null | undefined): File[] =>

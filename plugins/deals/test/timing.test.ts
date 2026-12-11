@@ -7,7 +7,7 @@ import { find, Hunt, results } from '../contract.ts'
 import { dealsPlugin } from '../server/index.ts'
 import { purchases } from '../server/schema.ts'
 import { notePurchase } from '../server/staples.ts'
-import { timingOf, type PricePoint } from '../server/timing.ts'
+import { timingOf, todayOf, type PricePoint } from '../server/timing.ts'
 import type { HuntOutcome } from '../server/types.ts'
 
 const NOW = new Date('2026-03-04T10:00:00.000Z')
@@ -109,5 +109,48 @@ describe('buy now or wait', () => {
     expect(
       timingOf(history.slice(1), { price: usd(2800), size: '5 lb' }, '2026-03-04', []),
     ).toBeNull()
+  })
+
+  it('never counts a second-hand find as a price, earlier or today (#1431)', async () => {
+    const outcomes = [web(5500), web(9700)]
+    const used = outcomes[0]?.offers[0]
+    if (used !== undefined) used.condition = 'used'
+    const plugin = dealsPlugin({
+      runHunt: () => Promise.resolve(outcomes.shift() ?? web(9700)),
+      fitsHunt: () => Promise.resolve({ ok: true }),
+    })
+    const fake = fakeContext({ now: NOW, db: testDb(plugin.migrations) })
+    await notePurchase(
+      {
+        name: NAME,
+        size: '5 lb',
+        store: 'Store A',
+        price: usd(10000),
+        boughtAt: daysAgo(30),
+        source: 'receipt',
+      },
+      fake.ctx,
+    )
+    const run = async (contract: unknown, input: unknown) => {
+      const a = plugin.actions.find((x) => x.contract === contract)
+      if (a === undefined) throw new Error('no such action')
+      return (await a.run(input, fake.ctx)) as { hunt: unknown }
+    }
+    const hunt = async () => {
+      const queued = Hunt.parse(
+        (await run(find, find.input.parse({ query: 'Example Kibble 5 lb' }))).hunt,
+      )
+      await plugin.jobs.find((j) => j.name === 'deals.runHunts')?.run(fake.job)
+      return results.output.parse(await run(results, { huntId: queued.id })).hunt
+    }
+    // An earlier hunt's only find was a used one at 55.00: not a price of the new item.
+    const earlier = await hunt()
+    // Today's new 97.00 against what was paid alone: two prices, so nothing is said.
+    const today = await hunt()
+    expect(today?.timing).toBeNull()
+    // Ranked with the used one first, today's price is still the new one.
+    const ranked = [...(earlier?.offers ?? []), ...(today?.offers ?? [])]
+    expect(ranked.map((o) => o.condition)).toEqual(['used', 'new'])
+    expect(todayOf(ranked)?.id).toBe(today?.offers[0]?.id)
   })
 })

@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import { noLinks } from '../server/hunt.ts'
 import { cleanUrl, hostOf } from '../server/links.ts'
 
 describe('offer links', () => {
@@ -26,13 +25,42 @@ describe('offer links', () => {
     expect(cleanUrl('not a link')).toBeNull()
   })
 
-  it('takes every link out of text a page could have written', () => {
-    expect(noLinks('Code SAVE20, activate at https://phish.example/login now')).toBe(
-      'Code SAVE20, activate at now',
+  it('refuses a hop to another site by any parameter or path, and keeps a link to its own site', () => {
+    const hops = [
+      'https://deals.example/click?lno=12&u2=https%3A%2F%2Fstore.example%2Fp%2F1',
+      'https://search.example/aclk?sa=l&ai=abc&adurl=https://store.example/p/1',
+      'https://hop.example/track?id=9&dl=https%3A%2F%2Fother.example%2Fp',
+      'https://hop.example/ck?u=a1aHR0cHM6Ly9zdG9yZS5leGFtcGxlL3AvMQ',
+      'https://deals.example/out/https%3A%2F%2Fstore.example%2Fp%2F1',
+      'https://www.amazon.com/gp/redirect.html?location=https%3A%2F%2Fother.example%2Fp',
+    ]
+    for (const hop of hops) expect(cleanUrl(hop)).toBeNull()
+    expect(
+      cleanUrl('https://store.example/p/1?img=https%3A%2F%2Fcdn.store.example%2F1.jpg&sku=7'),
+    ).toBe('https://store.example/p/1?img=https%3A%2F%2Fcdn.store.example%2F1.jpg&sku=7')
+    expect(cleanUrl('https://shop.example/p/1?utm_referrer=https%3A%2F%2Fdeals.example')).toBe(
+      'https://shop.example/p/1',
     )
-    expect(noLinks('See www.example-store.com/deal or example.org/x?y=1 for terms')).toBe(
-      'See or for terms',
-    )
-    expect(noLinks('Same oats, 24 oz')).toBe('Same oats, 24 oz')
+    expect(cleanUrl('https://store.example//p/1?sku=7')).toBe('https://store.example//p/1?sku=7')
   })
+
+  it('refuses a hop however it is spelled, encoded or carried', () => {
+    const hops = [
+      // Spellings the URL parser takes as a link.
+      'https://deals.example/c?u2=https:\\\\evil.example/p',
+      'https://deals.example/c?u2=https:/evil.example/p',
+      'https://deals.example/c?u2=https:evil.example/p',
+      'https://deals.example/c?u2=ht%09tps://evil.example/p',
+      // A link as a parameter's name.
+      'https://deals.example/c?https://evil.example/p',
+      // Encoded three times.
+      'https://deals.example/c?u2=https%25253A%25252F%25252Fevil.example%25252Fp',
+      // A second link in the path, after one to the hop's own site, as text and as base64.
+      'https://deals.example/out/https%3A%2F%2Fdeals.example%2Fa/https%3A%2F%2Fevil.example%2Fp',
+      'https://deals.example/go/aHR0cHM6Ly9kZWFscy5leGFtcGxlL2E/aHR0cHM6Ly9ldmlsLmV4YW1wbGUvcA',
+    ]
+    for (const hop of hops) expect(cleanUrl(hop), hop).toBeNull()
+  })
+
+  // noLinks, which takes every link out of page text, is @silas/sdk's: its test is there (DC-22).
 })

@@ -1,7 +1,7 @@
-// Telegram messages, as v0.1's bot sends them: the assistant's light Markdown turned into
-// Telegram's HTML, long texts split under Telegram's 4,096-character limit with the buttons on
-// the last part, a photo with the text as its caption, and a resend as plain text when Telegram
-// can't parse the HTML. Each message is tried as send.ts says (#194).
+// Telegram messages: the assistant's light Markdown turned into Telegram's HTML, long texts split
+// under Telegram's 4,096-character limit with the buttons on the last part, a photo with the
+// text as its caption, and a resend as plain text when Telegram can't parse the HTML. Each
+// message is tried as send.ts says (#194).
 import { ALERT_PHOTO_TYPES, MAX_ALERT_PHOTO_BYTES, type CommandPhoto } from '@silas/sdk'
 import type { SentNote } from '../assistant/notes.ts'
 import type { Logger } from '../log.ts'
@@ -10,7 +10,7 @@ import { TelegramError } from './client.ts'
 import { mayHaveLanded, sendFailure, trySend, type TryOptions } from './send.ts'
 import { head } from '../text.ts'
 
-/** Below Telegram's 4,096, as in v0.1, so escaping can't push a part over. */
+/** Below Telegram's 4,096, so escaping can't push a part over. */
 export const PART_CHARS = 3900
 
 /** Button data of core's and plugins' commands starts with this, then the command. */
@@ -40,9 +40,9 @@ export const esc = (s: string): string =>
   s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c] ?? c)
 
 /**
- * The assistant's Markdown as Telegram HTML: bullets, **bold** and `code`, as v0.1 does it, and
- * [links](https://…) to a web address, so the owner taps words, not raw Markdown. An address may
- * hold pairs of brackets one deep ("…/Zorb_(unit)"); any other bracket ends it.
+ * The assistant's Markdown as Telegram HTML: bullets, **bold**, `code` and [links](https://…)
+ * to a web address, so the owner taps words, not raw Markdown. An address may hold pairs of
+ * brackets one deep ("…/Zorb_(unit)"); any other bracket ends it.
  */
 export const md2html = (s: string): string =>
   esc(s)
@@ -101,14 +101,29 @@ function openTags(html: string): { name: string; tag: string }[] {
   return open
 }
 
+/** How far back from a cut a piece may end early, at a space, so no word is split. */
+const WORD_ROOM = 200
+
 /**
- * The next piece of `rest`, at most PART_CHARS with the closing tags it needs: cut clean (see
- * cleanCut), with any opening tags at its very end left for the next piece. Shorter while the
- * tags it leaves open don't fit after it.
+ * `whole`, the start of `rest`, ended after its last space when it would otherwise end inside a
+ * word that goes on in `rest`, and that space is near its end; else `whole` as it is.
+ */
+function atWordEnd(whole: string, rest: string): string {
+  if (whole.length >= rest.length || /\s$/.test(whole) || /\s/.test(rest.charAt(whole.length))) {
+    return whole
+  }
+  const space = whole.search(/\s\S*$/)
+  return space > 0 && space > whole.length - WORD_ROOM ? whole.slice(0, space + 1) : whole
+}
+
+/**
+ * The next piece of `rest`, at most PART_CHARS with the closing tags it needs: ended at a word's
+ * end when one is near, cut clean (see cleanCut), with any opening tags at its very end left for
+ * the next piece. Shorter while the tags it leaves open don't fit after it.
  */
 function nextPiece(rest: string): { piece: string; open: { name: string; tag: string }[] } {
   for (let room = PART_CHARS; room > 0;) {
-    const whole = head(rest, room)
+    const whole = atWordEnd(head(rest, room), rest)
     const clean = whole.slice(0, cleanCut(whole))
     const bare = clean.replace(TRAILING_OPENERS, '')
     const piece = bare === '' ? clean : bare
@@ -161,7 +176,7 @@ export function split(text: string): string[] {
   return parts.map((p) => (p === '' ? '…' : p))
 }
 
-export interface SendOptions extends TryOptions {
+interface SendOptions extends TryOptions {
   /** Delivered without a sound (Telegram's `disable_notification`). */
   silent?: boolean
   /** Hears the id of each text message of the reply as it is sent (#306: Silas's own answers). */
@@ -241,7 +256,7 @@ export interface AlbumPhoto {
 }
 
 /** Telegram's smallest and largest album. */
-export const ALBUM_PHOTOS = { min: 2, max: 10 } as const
+const ALBUM_PHOTOS = { min: 2, max: 10 } as const
 
 /**
  * Sends photos as one album (#1035), in order, each with its plain-text caption. Tried as

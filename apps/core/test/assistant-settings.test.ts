@@ -661,7 +661,7 @@ describe('the coach prompt (#144)', () => {
     expect(text.replace(door, '')).not.toMatch(/widget|butler|telegram/i)
     // Core's own tools are no portal: they get their own list.
     expect(text).toContain(
-      '- Usage: Claude limits and API spend: usage_status\n\nYour own tools, apart from the portals:\n- Assistant rules: ',
+      '- Usage: Claude limits and API spend: usage_status\n\nYour own tools, apart from the portals:\n- Core: your rules and memory, ',
     )
     expect(text).toContain('- Keep it short: one to three sentences, and one suggestion at a time.')
     // The proposals line is in with #148's tool, and "remember …" is a fact, never a rule (#152).

@@ -27,16 +27,16 @@ import { toolName } from '../plugins/tools.ts'
 import type { TelegramClient } from './client.ts'
 import { esc, sendReply, type Reply } from './format.ts'
 
-export const PROPOSAL_KIND = 'proposal'
+const PROPOSAL_KIND = 'proposal'
 
-export const PROPOSAL_BUTTONS: readonly ConfirmButton[] = [
+const PROPOSAL_BUTTONS: readonly ConfirmButton[] = [
   { id: 'approve', text: 'Approve' },
   { id: 'edit', text: 'Edit' },
   { id: 'decline', text: 'Decline' },
 ]
 
 /** How long after Edit the owner's next message goes to Silas with the proposal. */
-export const EDIT_WINDOW_MS = 10 * 60_000
+const EDIT_WINDOW_MS = 10 * 60_000
 export const EDIT_QUESTION =
   'What should change? Reply within 10 minutes. /proposals shows its buttons again.'
 export const EMPTY_LINE = 'No experiments waiting for your yes.'
@@ -45,15 +45,15 @@ const Payload = z.object({ proposal: z.int() })
 /** The question kind of a proposal kind with its own buttons (#513). */
 const ownKind = (kind: string): string => `${PROPOSAL_KIND}:${kind}`
 /** The choice that asks what would help (#513). */
-export const EASIER = 'easier'
+const EASIER = 'easier'
 /** What the message asks after Make it easier. */
-export const easierQuestion = (name: string): string =>
+const easierQuestion = (name: string): string =>
   `What would make ${name} easier? Reply within 10 minutes.`
 const HOUR_MS = 60 * 60_000
 const DAY_MS = 24 * HOUR_MS
 
 /** "Expires in 7 days", "Expires in 1 day", "Expires today". */
-export function expiresLine(expires: string, now: Date): string {
+function expiresLine(expires: string, now: Date): string {
   // An hour's grace, so a message sent a moment after the proposal still says 7 days.
   const days = Math.floor((Date.parse(expires) - now.getTime() + HOUR_MS) / DAY_MS)
   if (days < 1) return 'Expires today'

@@ -5,6 +5,7 @@
 import {
   defineManifest,
   definePlugin,
+  FILE_BLOB_TYPE,
   IMAGE_BLOB_TYPES,
   SDK_API_VERSION,
   type LoopbackRequest,
@@ -193,6 +194,18 @@ describe('ctx.blobs', () => {
     expect(await blobs('a').delete(id)).toBe(true)
     expect(await blobs('a').get(id)).toBeNull()
     expect(await blobs('a').delete(id)).toBe(false)
+  })
+
+  it('deletes an id kept under two types, a file first and then a video, whole', async () => {
+    const b = blobs()
+    expect((await b.put(MP4, { types: [FILE_BLOB_TYPE] })).type).toBe(FILE_BLOB_TYPE)
+    expect((await b.put(MP4)).type).toBe('video/mp4')
+    expect((await readdir(join(home, 'blobs', 'notes'))).sort()).toEqual([
+      `${sha(MP4)}.bin`,
+      `${sha(MP4)}.mp4`,
+    ])
+    expect(await b.delete(sha(MP4))).toBe(true)
+    expect(await readdir(join(home, 'blobs', 'notes'))).toEqual([])
   })
 
   it('counts what the folder holds, for the doctor', async () => {

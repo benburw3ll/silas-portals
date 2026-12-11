@@ -7,7 +7,7 @@
 //   answered by the assistant too, with the photo, after the portal's reply.
 // - A voice note (#212, ADR-0028) becomes text through the AI service, is shown back in one line,
 //   and is then handled as typed words (spoken()), never as a command.
-// - /reset, /rules, /memory, /day, /start and /help are core's; then plugins' commands. A plain
+// - Core's own commands (`CORE_COMMANDS`) answer first; then plugins' commands. A plain
 //   "forget …" that names facts is core's too (#152): a question with buttons, and no AI.
 // - A message whose later change it doesn't name, or one sent with /hold, ends as a plan
 //   (ADR-0050, ADR-0056, #1002): the changes it names run at once ("tick A, B and C"), and what
@@ -18,11 +18,12 @@
 // - Buttons whose data starts with "wa:" are alerts' (ADR-0015), and go to the alert's plugin.
 // - Buttons whose data starts with "wc:" answer core's questions (confirm/service.ts), such as
 //   Run again on an update a stop or a crash cut off (#202).
-// Any other command or button (such as one under an old v0.1 message) gets a short "unknown"
-// reply. A tool's chat photo goes to the chat before the assistant's answer. A portal command's
-// reply, once sent, joins the owner's conversation as a note (#208), so "why?" has something to
-// refer to. Silas's answer shows as drafts while it is written (drafts.ts, #210), then goes as
-// the reply. Logs record the command's name, how it came and lengths, never the text.
+// Any other command or button (such as one from a portal switched off or removed) gets a short
+// "unknown" reply. A tool's chat photo goes to the chat before the assistant's answer. A portal
+// command's reply, once sent, joins the owner's conversation as a note (#208), so "why?" has
+// something to refer to. Silas's answer shows as drafts while it is written (drafts.ts, #210),
+// then goes as the reply. Logs record the command's name, how it came and lengths, never the
+// text.
 //
 // Nothing old acts unasked (#86). A message sent more than 5 minutes before it is handled, or a
 // press made while core was away, is "late": a question to Silas runs with every call that would
@@ -96,6 +97,7 @@ import {
   md2html,
   sendPhotoAlbum,
   sendReply,
+  split,
   type Reply,
 } from './format.ts'
 import type { ProposalTelegram } from './proposals.ts'
@@ -129,8 +131,6 @@ import {
   type SentVoice,
 } from './voice.ts'
 
-export { CORE_CALLBACK }
-
 /** What the owner is told above the Run and Cancel of a turn that read outside text (#306). */
 export const OUTSIDE_LEAD =
   "That carried words you didn't type, so I held what would change something"
@@ -143,13 +143,13 @@ export const MEMORY_LEAD =
  * How many of Silas's own answers a chat's replies are checked against (#306): the ids of the
  * newest ones, in memory only.
  */
-export const OWN_ANSWERS_KEPT = 300
+const OWN_ANSWERS_KEPT = 300
 
 /**
  * A finding sent by text (#505): "Clunky: <text>" (any case) or "/finding <text>". Its words, ''
  * when there are none, or null when the message isn't one.
  */
-export function findingOf(text: string): string | null {
+function findingOf(text: string): string | null {
   const t = text.trim()
   const clunky = /^clunky:([\s\S]*)$/i.exec(t)
   if (clunky !== null) return (clunky[1] ?? '').trim()
@@ -190,7 +190,7 @@ const FINDING_USAGE =
 const TURN_COMMANDS: ReadonlySet<string> = new Set(['/ask', '/think', '/hold', '/reset'])
 
 /** A plan's buttons under its list message (ADR-0050): core's question buttons for its row. */
-export const PLAN_SAVE = 'save'
+const PLAN_SAVE = 'save'
 const PLAN_BUTTONS = [
   { id: PLAN_SAVE, text: '💾 Save' },
   { id: CANCEL, text: '✖ Cancel' },
@@ -210,7 +210,7 @@ export const RESET_PLAN_LINE = '✖ Cancelled by /reset. Nothing in it was saved
 export const RESET_TEXT = '🧹 Conversation memory cleared.'
 
 /** /reset's answer (#1062): as before, or with the waiting list it cancelled. */
-export const resetText = (waiting: number | null): string =>
+const resetText = (waiting: number | null): string =>
   waiting === null
     ? RESET_TEXT
     : `🧹 Conversation memory cleared, and the waiting list of ${String(waiting)} ${waiting === 1 ? 'change' : 'changes'} was cancelled. Nothing in it was saved.`
@@ -274,7 +274,7 @@ export function planListText(plan: Pick<Plan, 'items'>): { text: string; whole: 
 }
 
 /** What replaces the list after Save: each item's result, in the list's order. */
-export function planSavedText(items: readonly PlanItem[], results: readonly PlanResult[]): string {
+function planSavedText(items: readonly PlanItem[], results: readonly PlanResult[]): string {
   const by = new Map(results.map((r) => [r.n, r]))
   const lines = items.map((i) => {
     const portal = esc(i.portalName)
@@ -392,7 +392,7 @@ export const commandName = (text: string): string =>
  * made while core was away (Telegram doesn't say when a button was pressed).
  */
 export type Late = { sentAt: Date; ageMs: number } | { sentAt: null; ageMs: null }
-export const PRESSED_AWAY: Late = { sentAt: null, ageMs: null }
+const PRESSED_AWAY: Late = { sentAt: null, ageMs: null }
 
 /** Questions about late commands and alert presses (confirm/service.ts kinds). */
 const COMMAND_KIND = 'command'
@@ -415,6 +415,12 @@ const RETRY_KIND = 'retry'
 const RetryPayload = z.object({
   text: z.string(),
   quoted: z.string().optional(),
+  /**
+   * The quoted message's id (#306): a reply to one of Silas's own answers stays the owner's own
+   * words on Try again, while this run still knows that answer. A question kept before the id
+   * was has none, and its quote counts as outside text, as it did then.
+   */
+  quotedId: z.number().int().optional(),
   from: z.enum(['text', 'button', 'forward']),
   /** What core attached for Silas when it came (a proposal after its Edit press, #148). */
   attached: z.string().optional(),
@@ -442,7 +448,7 @@ const photoShown = (p: SentPhoto): string =>
   p.caption === '' ? 'a photo' : `a photo, <code>${esc(clip(p.caption))}</code>`
 
 /** An image for Silas's turn (#211): held in memory for the turn only. */
-export interface TurnImage {
+interface TurnImage {
   mediaType: AiImageType
   data: Uint8Array
 }
@@ -474,15 +480,18 @@ export interface AlbumClaim {
 }
 
 /** An album's first photo (#678): what became of it, and whether a claimed one's reply waits. */
-export interface AlbumFirst {
+interface AlbumFirst {
   /** Its portal's claim, or null when none took it (Silas, a finding, too big, failed, late). */
   outcome(claim: AlbumClaim | null): void
-  /** A claimed photo's reply: true when the album keeps it for its one reply, unsent here. */
-  hold(reply: Reply): boolean
+  /**
+   * A claimed photo's reply: true when the album keeps it for its one reply, unsent here. `now`:
+   * it goes at once, as the album's one reply, since Silas's answer to its caption follows it.
+   */
+  hold(reply: Reply, now: boolean): boolean
 }
 
 /** The line an album's one reply ends with when some of its photos couldn't be read (#678). */
-export const albumMissedLine = (n: number): string =>
+const albumMissedLine = (n: number): string =>
   `${String(n)} photo${n === 1 ? '' : 's'} of that album couldn't be read.`
 
 /** A reply that goes out after the answer; `sent` hears the id of the message it became. */
@@ -495,7 +504,7 @@ const planChat = (chat: number): PlanChat => ({ channel: 'telegram', chat: Strin
 const lateLead = (late: Late): string =>
   late.sentAt === null ? 'You pressed this while I was away' : `This came in ${ago(late.ageMs)} ago`
 
-export interface DispatchDeps {
+interface DispatchDeps {
   client: TelegramClient
   assistant: Assistant
   log: Logger
@@ -667,9 +676,9 @@ export class TelegramDispatch {
     this.#confirms?.on(
       RETRY_KIND,
       async (payload, _button, { chat, signal }) => {
-        const { text, quoted, from, attached } = RetryPayload.parse(payload)
+        const { text, quoted, quotedId, from, attached } = RetryPayload.parse(payload)
         // With what core attached then, or nothing: the first try spent its Edit window (#148).
-        await this.message(chat, text, signal, from, quoted, null, undefined, attached ?? null)
+        await this.message(chat, text, signal, from, quoted, null, quotedId, attached ?? null)
         return '↻ Tried again. The answer is below.'
       },
       RETRY_BUTTONS,
@@ -865,6 +874,7 @@ export class TelegramDispatch {
               text,
               from,
               ...(quoted === undefined ? {} : { quoted }),
+              ...(quotedId === undefined ? {} : { quotedId }),
               ...(attached === undefined ? {} : { attached }),
             }
           : undefined,
@@ -931,7 +941,8 @@ export class TelegramDispatch {
     const caption = sent.caption.trim()
     const asks =
       got.claim !== null && got.image !== null && ask === true && caption !== '' ? caption : null
-    const held = got.claim !== null && album?.hold(shown) === true
+    // Never held when it asks: the turn below may outlast core, and the reply must lead it.
+    const held = got.claim !== null && album?.hold(shown, asks !== null) === true
     const landed = held ? false : await this.#send(chat, shown)
     await this.#sendLater(chat, after)
     this.#log.info(
@@ -1118,8 +1129,8 @@ export class TelegramDispatch {
       return await this.#ask(chat, photoNote(theirs), signal, sent.quoted, false, null, after, seen)
     }
     // The caption may still be a portal's keyword or a command, as it was before photos were
-    // read (#196): those answer as typed, for free, and the photo isn't kept. /ask and /think
-    // take the photo to Silas.
+    // read (#196): those answer as typed, for free; the portals that keep photos have it already
+    // (ADR-0041). /ask and /think take the photo to Silas.
     const words = sent.caption
     let said = words
     let think = false
@@ -1128,6 +1139,8 @@ export class TelegramDispatch {
       if (cmd !== '/ask' && cmd !== '/think') {
         name.command = cmd
         name.via = 'slash'
+        // A photo keeps no id of the message it quotes, so a quote here is outside text (#306)
+        // even when it is one of Silas's own answers: its changes wait for Run.
         const quotes = sent.quoted !== undefined
         return await this.#command(chat, words, signal, name, sent.quoted, null, after, quotes)
       }
@@ -1409,7 +1422,7 @@ export class TelegramDispatch {
       }
       return
     }
-    // No one's button now, such as one under an old v0.1 message.
+    // No one's button now, such as one from a portal switched off or removed.
     this.#log.info({ button: data.split(':')[0] }, 'unknown telegram button')
     await deliver(this.#client, chat, { text: UNKNOWN_BUTTON }, this.#log)
   }
@@ -1921,9 +1934,14 @@ export class TelegramDispatch {
     const title = day === today ? `<b>Today, ${when}</b>, so far` : `<b>${when}</b>`
     return {
       text: [title, ...(lines.length > 0 ? lines : ['No portal had a line.'])].join('\n'),
-      // One press to the day before (#1439), as /day yesterday.
+      // One press to the day before the one shown (#1439), by its key: a press on a later day,
+      // or one made while core was away, still shows that day.
       ...(day === today
-        ? { buttons: [[{ text: 'Yesterday', callback_data: `${CORE_CALLBACK}/day yesterday` }]] }
+        ? {
+            buttons: [
+              [{ text: 'Yesterday', callback_data: `${CORE_CALLBACK}/day ${addDays(today, -1)}` }],
+            ],
+          }
         : {}),
     }
   }
@@ -1955,7 +1973,8 @@ export class TelegramDispatch {
 
   /**
    * A press of a rule's button under /rules (#290): On and Off apply at once and the list is
-   * edited; Remove asks the same Confirm question as Silas's tool. The id in the data is checked
+   * edited, or sent anew when it is longer than one message or the edit fails; Remove asks the
+   * same Confirm question as Silas's tool. The id in the data is checked
    * against the list now, so a stale list can't switch another rule. A press made while core was
    * away runs nothing.
    */
@@ -1992,26 +2011,28 @@ export class TelegramDispatch {
     }
     await store.setRule(rule.id, op === 'on')
     const list = this.#rules()
-    if (message === undefined) {
-      await deliver(this.#client, chat, list, this.#log)
-      return
+    // Only a list of one message is edited: a longer one went out in parts, with the buttons on
+    // the last, which can't hold the whole list. It goes anew, as it does when the edit fails.
+    if (message !== undefined && split(list.text).length === 1) {
+      const markup =
+        list.buttons === undefined ? {} : { reply_markup: { inline_keyboard: list.buttons } }
+      const body = { chat_id: chat, message_id: message.message_id, text: list.text }
+      const edited = await this.#client
+        .editMessage({ ...body, parse_mode: 'HTML', ...markup }, false)
+        .then(
+          () => true,
+          (err: unknown) => {
+            if (err instanceof TelegramError && /not modified/i.test(err.message)) return true
+            this.#log.warn(
+              { error: errorName(err) },
+              'could not edit the rules list; sending it anew',
+            )
+            return false
+          },
+        )
+      if (edited) return
     }
-    const markup =
-      list.buttons === undefined ? {} : { reply_markup: { inline_keyboard: list.buttons } }
-    await this.#client
-      .editMessage(
-        {
-          chat_id: chat,
-          message_id: message.message_id,
-          text: list.text,
-          parse_mode: 'HTML',
-          ...markup,
-        },
-        false,
-      )
-      .catch((err: unknown) => {
-        this.#log.warn({ error: errorName(err) }, 'could not edit the rules list')
-      })
+    await deliver(this.#client, chat, list, this.#log)
   }
 
   /**

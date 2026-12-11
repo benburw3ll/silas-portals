@@ -30,6 +30,7 @@ import {
   StaleBadge,
   Stat,
   Toggle,
+  useNow,
   useWidgetPage,
   WidgetFrame,
   type CompactLine,
@@ -64,6 +65,7 @@ import {
 } from '../contract.ts'
 import {
   benefitsFor,
+  doseAverage,
   duration,
   easingLine,
   lastLine,
@@ -72,6 +74,7 @@ import {
   pacingLine,
   perDay,
   shortDay,
+  toThousandth,
   unitOf,
   verdictEmoji,
   verdictLabel,
@@ -142,19 +145,8 @@ const minuteOf = (value: string): number | null => {
   return m === null ? null : Number(m[1]) * 60 + Number(m[2])
 }
 
-/** The time now, again every minute, so "ago" and "in" times move on their own. */
-function useNow(everyMs = 60_000): Date {
-  const [now, setNow] = useState(() => new Date())
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setNow(new Date())
-    }, everyMs)
-    return () => {
-      clearInterval(timer)
-    }
-  }, [everyMs])
-  return now
-}
+/** Quit That's clock ticks every minute, so "ago" and "in" times move on their own. */
+const EVERY_MINUTE = 60_000
 
 const splitAliases = (text: string) =>
   text
@@ -203,7 +195,7 @@ function weekAverage(data: Row): { value: number; unit: string | null } | null {
 function averageLine(data: Row): string {
   const avg = weekAverage(data)
   if (avg === null) return 'No average yet'
-  return `7-day average ${perDay(avg.value)}${avg.unit === null ? '' : ` ${avg.unit}`}`
+  return `7-day average ${avg.unit === null ? perDay(avg.value) : `${doseAverage(avg.value)} ${avg.unit}`}`
 }
 
 /** The row's line under the name: "≤ 2 a day", "Measuring, day 3 of 7". */
@@ -294,7 +286,7 @@ function DayBars({
               d === null
                 ? undefined
                 : unit !== null
-                  ? `${shortDay(d.day)}: ${perDay(valueOf(d))} ${unit}`
+                  ? `${shortDay(d.day)}: ${toThousandth(valueOf(d))} ${unit}`
                   : `${shortDay(d.day)}: ${perDay(d.total)}${d.limit === null ? '' : ` of ${String(d.limit)}`}`
             }
             style={{
@@ -653,7 +645,7 @@ function inYouNowLine(
   if (s.inYou === null || s.amountUnit === null || halfLifeMinutes === null) return null
   const since = readAt === null ? 0 : Math.max(0, (now.getTime() - Date.parse(readAt)) / 60_000)
   const left = s.inYou * 0.5 ** (since / halfLifeMinutes)
-  return `In you now ~${perDay(left)} ${s.amountUnit} (estimate)`
+  return `In you now ~${toThousandth(left)} ${s.amountUnit} (estimate)`
 }
 
 /** A habit tracked only, in the progress bar's place: today's total and the 7-day average. */
@@ -671,7 +663,7 @@ function TrackStats({ data }: { data: Row }) {
       />
       <Stat
         label="7-day average"
-        value={avg === null ? '--' : perDay(avg.value)}
+        value={avg === null ? '--' : avg.unit === null ? perDay(avg.value) : doseAverage(avg.value)}
         {...(avg?.unit == null ? {} : { unit: avg.unit })}
         sub="a day"
       />
@@ -681,7 +673,7 @@ function TrackStats({ data }: { data: Row }) {
 
 function HabitCard({ data, readAt }: { data: Row; readAt: string | null }) {
   const timeZone = useOwner()?.timeZone ?? 'UTC'
-  const now = useNow()
+  const now = useNow(EVERY_MINUTE)
   // Grown, the habit's graphs are open beside the rows: no second way to them here.
   const { page } = useWidgetPage()
   const [view, setView] = useState<'card' | 'check-in' | 'settings' | 'graphs'>('card')
@@ -875,7 +867,7 @@ function CheckInPanel({
   products: readonly ProductData[]
   onClose: () => void
 }) {
-  const now = useNow()
+  const now = useNow(EVERY_MINUTE)
   const start = useAction(checkIn)
   const fresh = useAction(freshTake)
   const decide = useAction(log, { invalidates: [dashboard] })
@@ -1468,7 +1460,7 @@ function AmountFields({
             placeholder="such as mg"
             maxLength={20}
             value={unit}
-            style={{ ...field, width: 90 }}
+            style={{ ...field, width: 110 }}
             onChange={(e) => {
               onUnit(e.currentTarget.value)
             }}

@@ -59,6 +59,7 @@ import {
   type DetailDraft,
 } from './details.tsx'
 import { draftOf, draftPatch, PersonFields, type PersonDraft } from './fields.tsx'
+import { useComing } from './pieces.tsx'
 
 export interface PersonViewProps {
   /** The person to show; the card loads them with people.get. */
@@ -363,10 +364,13 @@ function Facts({
 
 /**
  * The birthday as one row: "Birthday · 15 Apr, turns 40 in 6 days" (no age without a year), or
- * "Birthday · not set", with the "Birthday text" switch at the right once there is one.
+ * "Birthday · not set", with the "Birthday text" switch at the right once there is one. While
+ * the texts have no time (people.upcoming's `texts.at`), the switch is muted and says so: it
+ * keeps the person's choice, but no text goes.
  */
 function BirthdayRow({ p, today }: { p: PersonCard; today: string }) {
   const switching = useChange(update)
+  const textsOff = useComing().data?.texts.at === null
   // While the switch saves, it shows where it is going.
   const remind = switching.isPending ? (switching.variables.remind ?? p.remind) : p.remind
   return (
@@ -391,6 +395,11 @@ function BirthdayRow({ p, today }: { p: PersonCard; today: string }) {
         </p>
         {p.birthday !== null && (
           <label
+            title={
+              textsOff
+                ? 'Birthday texts are off: set a time and switch them on in the hub’s People page.'
+                : undefined
+            }
             style={{
               ...row,
               gap: 6,
@@ -400,14 +409,21 @@ function BirthdayRow({ p, today }: { p: PersonCard; today: string }) {
             }}
           >
             <span>Birthday text</span>
-            <Toggle
-              label="Birthday text"
-              checked={remind}
-              disabled={switching.isPending}
-              onChange={(on) => {
-                switching.mutate({ id: p.id, remind: on })
-              }}
-            />
+            {textsOff && (
+              <span data-texts-off="" style={muted}>
+                texts are off
+              </span>
+            )}
+            <span style={{ display: 'inline-flex', opacity: textsOff ? 0.55 : undefined }}>
+              <Toggle
+                label="Birthday text"
+                checked={remind}
+                disabled={switching.isPending}
+                onChange={(on) => {
+                  switching.mutate({ id: p.id, remind: on })
+                }}
+              />
+            </span>
           </label>
         )}
       </div>

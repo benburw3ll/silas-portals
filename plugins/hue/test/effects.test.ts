@@ -211,4 +211,26 @@ describe('hue.startEffect and the hue.effects job (#938)', () => {
     expect(await s.db.select().from(effects)).toHaveLength(1)
     expect(bridge.light('3').state.on && bridge.light('5').state.on).toBe(true)
   })
+
+  it("ends a newer build's animation alone, and steps the others (after a rollback)", async () => {
+    const s = setup()
+    expect(await s.run('hue.startEffect', { room: '7', effect: 'party' })).toEqual({
+      started: true,
+    })
+    // Written by a newer build, an effect this one doesn't know, waiting longer than room 7's.
+    await s.db.insert(effects).values({
+      room: '9',
+      effect: 'fireplace' as never,
+      theme: null,
+      speed: 'medium',
+      startedAt: new Date(T0.getTime() - 60_000).toISOString(),
+      endsAt: null,
+      snapshot: {},
+      state: { order: ['50'] },
+    })
+    const n = s.puts().length
+    await s.tick(0)
+    expect(s.puts().length).toBeGreaterThan(n)
+    expect((await s.db.select().from(effects)).map((r) => r.room)).toEqual(['7'])
+  })
 })

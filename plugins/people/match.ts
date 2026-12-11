@@ -81,7 +81,7 @@ const whole = (text: string, i: number): number => {
  * A note in at most SNIPPET_CHARS, cut at words and marked with "…" where it was cut, keeping the
  * word that matched (at `at`) in view: a late match starts the snippet a little before it.
  */
-export function snippetOf(text: string, at = 0): string {
+function snippetOf(text: string, at = 0): string {
   if (text.length <= SNIPPET_CHARS) return text
   let start = 0
   if (at > SNIPPET_CHARS - 2 * LEAD) {

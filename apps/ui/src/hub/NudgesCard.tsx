@@ -230,11 +230,11 @@ export function NudgeRows({ portal: only }: { portal?: string }) {
   )
 }
 
-/** "<name>'s page": a portal's own page (#616), where its goals and `may` are set. */
+/** "the <name> page": a portal's own page (#616), where its goals and `may` are set. */
 function PageLink({ id, name }: { id: string; name: string }) {
   return (
     <a className={styles.link} href={portalHref(id, location.hash)}>
-      {name}’s page
+      the {name} page
     </a>
   )
 }

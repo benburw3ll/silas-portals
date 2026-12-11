@@ -23,13 +23,13 @@ import { md2html, plain, refusedHtml, split } from './format.ts'
 import { sendFailure } from './send.ts'
 
 /** The fewest ms between two drafts. */
-export const DRAFT_EVERY_MS = 1_000
+const DRAFT_EVERY_MS = 1_000
 /** The fewest new characters of the answer worth a new draft. */
-export const DRAFT_MIN_CHARS = 40
+const DRAFT_MIN_CHARS = 40
 /** While the turn works, a draft is shown again after this long, before Telegram drops it. */
-export const DRAFT_REFRESH_MS = 20_000
+const DRAFT_REFRESH_MS = 20_000
 /** A draft's one try. The reply waits at most this long for one in flight. */
-export const DRAFT_TRY_MS = 5_000
+const DRAFT_TRY_MS = 5_000
 
 /** Tests make drafts quicker. */
 export interface DraftOptions {

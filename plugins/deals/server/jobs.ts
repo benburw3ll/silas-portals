@@ -12,7 +12,7 @@ import {
 } from './alerts.ts'
 import { answerLines } from './answer.ts'
 import { actOf, cartMath } from './cart.ts'
-import { bestOffer, rankOffers, winnerOf } from './money.ts'
+import { rankOffers, winnerOf } from './money.ts'
 import { shoppingFacts } from './shopping.ts'
 import {
   backfillSizes,
@@ -157,8 +157,9 @@ async function finished(hunt: Hunt, ctx: PluginContext): Promise<void> {
   // The watch stopped while the hunt ran: nothing to say about an item no longer watched.
   if ((await getItem(hunt.itemId, ctx))?.watch !== true) return
   const { minSavingsPct } = await ctx.alerts.options(cheaper)
-  const best = bestOffer(hunt.offers, minSavingsPct)
-  if (best === null) return
+  // The answer's own winner, or nothing: a find ranked below it never speaks for the hunt.
+  const best = winnerOf(hunt.offers, hunt.baseline)
+  if (best?.savingsPct == null || best.savingsPct < minSavingsPct) return
   ctx.emit(cheaperFound, {
     itemId: hunt.itemId,
     huntId: hunt.id,

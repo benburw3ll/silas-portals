@@ -223,6 +223,40 @@ describe('/rules (#290)', () => {
     expect(sent(t).at(-1)?.text).toBe('That rule is gone. Send /rules again.')
     expect(rules(t)).toEqual(before)
   })
+
+  it('a switch under a list longer than one message sends the list anew, and so does a refused edit', async () => {
+    const t = await door()
+    const long = (i: number) =>
+      `Zorbulon rule ${String(i)}: ${'keep the glimmer lamp calm before the evening walk. '.repeat(2)}`.trim()
+    for (let i = 1; i <= 30; i++) await t.assistant.store.addRule(long(i), 'chat')
+    const edits = () => t.fakeTelegram.calls.filter((c) => c.method === 'editMessage').length
+    let at = sent(t).length
+    await text(t, '/rules')
+    const parts = sent(t).slice(at)
+    expect(parts.length).toBeGreaterThan(1)
+    at = sent(t).length
+    await press(t, button(parts.at(-1), /^⏸ 3 Off$/), 321)
+    expect(rules(t)[2]?.on).toBe(false)
+    // No edit puts the whole list into the last part: the list goes again, in its parts.
+    expect(edits()).toBe(0)
+    const again = sent(t).slice(at)
+    expect(again.map((m) => m.text)).toHaveLength(parts.length)
+    expect(again[0]?.text).toMatch(/^<b>Your rules<\/b>\n/)
+    expect(again.map((m) => m.text).join('\n')).toContain('⏸ 3.')
+
+    // A list of one message whose edit Telegram refuses still reaches the chat, once.
+    for (const r of rules(t).slice(-30)) await t.assistant.store.removeRule(r.id)
+    await text(t, '/rules')
+    const short = sent(t).at(-1)
+    t.fakeTelegram.fail('editMessage', 400, 'Bad Request: message to edit not found')
+    at = sent(t).length
+    await press(t, button(short, /^▶ 3 On$/), 322)
+    expect(edits()).toBe(1)
+    expect(rules(t)[2]?.on).toBe(true)
+    const resent = sent(t).slice(at)
+    expect(resent).toHaveLength(1)
+    expect(resent[0]?.text).toMatch(/^<b>Your rules<\/b>\n[^]*✅ 3\./)
+  })
 })
 
 describe('no tool edits or removes a rule without a Confirm (#290)', () => {

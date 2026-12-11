@@ -21,7 +21,7 @@ const MAX_LISTED = 20
 const CHARS_PER_TOKEN = 3
 export const CORE_MARGIN = 1.05
 /** What the web search and web fetch tools' definitions may add to a call's count. */
-export const WEB_TOOLS_TOKENS = 500
+const WEB_TOOLS_TOKENS = 500
 /**
  * The most a hunt call's own prompt counts by core's count: a search's system prompt and question,
  * the structuring call's instructions and facts (its notes, sources and output format apart), and

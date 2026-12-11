@@ -60,6 +60,7 @@ const CycleRecord = z.looseObject({
 type CycleRecord = z.infer<typeof CycleRecord>
 
 const SleepRecord = z.looseObject({
+  cycle_id: z.union([z.number(), z.string()]).nullish(),
   nap: z.boolean().nullish(),
   start: str,
   end: str,
@@ -229,6 +230,8 @@ export async function snapshot(get: WhoopGet, now: Date): Promise<Data> {
       start: sl?.start ?? null,
       end: sl?.end ?? null,
       score_state: sl?.score_state ?? null,
+      // Not v0.1's: the cycle the sleep opens, so whoop_days puts it on its own day (days.ts).
+      cycle_id: sl?.cycle_id ?? null,
     },
   }
 }

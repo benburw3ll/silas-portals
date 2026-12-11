@@ -1855,44 +1855,58 @@ function Panel(props: {
           padding: '14px 16px 16px',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-          {!findings && card.code !== null && (
-            <span data-code-chip="">
-              <Chip glyph={<LaneMark colour={props.colour} />}>
-                <span style={{ ...codeFace, color: props.colour }}>{card.code}</span>
-              </Chip>
-            </span>
-          )}
-          <span style={{ flex: 1 }} />
-          {/* AI only on this press: one button for the milestone, none on an issue's row. */}
-          {open.length > 0 && !props.pending && (
-            <Button
-              data-summarize=""
-              style={{ fontSize: 12, padding: '3px 10px', whiteSpace: 'nowrap' }}
-              disabled={summaries.off}
-              onClick={summaries.run}
-            >
-              {summaries.label ?? (
-                <>
-                  Summarize <Num>{summaries.need}</Num> new
-                </>
-              )}
-            </Button>
-          )}
-          <a
-            href={cardUrl(repo, card)}
-            {...out}
+        {/* × keeps the corner: at the body's narrowest (560) the rest wraps under itself. */}
+        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, minWidth: 0 }}>
+          <div
             style={{
-              fontSize: 12,
-              color: 'var(--wb-text-secondary)',
-              textDecoration: 'none',
-              whiteSpace: 'nowrap',
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'flex-end',
+              gap: 8,
+              rowGap: 6,
+              flex: 1,
+              minWidth: 0,
             }}
           >
-            GitHub ↗
-          </a>
+            {!findings && card.code !== null && (
+              <span data-code-chip="">
+                <Chip glyph={<LaneMark colour={props.colour} />}>
+                  <span style={{ ...codeFace, color: props.colour }}>{card.code}</span>
+                </Chip>
+              </span>
+            )}
+            <span style={{ flex: 1 }} />
+            {/* AI only on this press: one button for the milestone, none on an issue's row. */}
+            {open.length > 0 && !props.pending && (
+              <Button
+                data-summarize=""
+                style={{ fontSize: 12, padding: '3px 10px', whiteSpace: 'nowrap' }}
+                disabled={summaries.off}
+                onClick={summaries.run}
+              >
+                {summaries.label ?? (
+                  <>
+                    Summarize <Num>{summaries.need}</Num> new
+                  </>
+                )}
+              </Button>
+            )}
+            <a
+              href={cardUrl(repo, card)}
+              {...out}
+              style={{
+                fontSize: 12,
+                color: 'var(--wb-text-secondary)',
+                textDecoration: 'none',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              GitHub ↗
+            </a>
+          </div>
           <Button
-            style={tool}
+            style={{ ...tool, flex: 'none' }}
             aria-label="Close the panel"
             title="Close (Esc)"
             onClick={props.onClose}

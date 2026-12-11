@@ -120,6 +120,17 @@ describe('the day’s dose total', () => {
     await call(updateHabit, { habit: 'Habit A', plan: { mode: 'track' } })
     expect((await call(checkIn, { habit: 'Habit A' })).reason).toBe('Tracking only: 160 mg today.')
   })
+
+  it('reads a small dose to a thousandth in the check-in, as the body does', async () => {
+    const { call } = setup()
+    await call(addHabit, { name: 'Habit A', amountUnit: 'mg' })
+    await call(updateHabit, { habit: 'Habit A', plan: { mode: 'track' } })
+    await call(addProduct, { habit: 'Habit A', name: 'Product C', sizeUnit: 'piece', dose: 0.125 })
+    for (let i = 0; i < 3; i++) await call(log, { habit: 'Habit A', method: 'Product C' })
+    expect((await call(checkIn, { habit: 'Habit A' })).reason).toBe(
+      'Tracking only: 0.375 mg today.',
+    )
+  })
 })
 
 describe('the dose average and its trend (#1366)', () => {

@@ -35,7 +35,7 @@ export interface MemoryDoor {
 }
 
 /** Facts on one /memory page. */
-export const MEMORY_PAGE = 10
+const MEMORY_PAGE = 10
 /** Buttons in one row under a list. */
 const ROW = 5
 

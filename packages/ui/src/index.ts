@@ -63,6 +63,7 @@ export {
   type TabsProps,
 } from './components/Tabs.tsx'
 export { Toggle, type ToggleProps } from './components/Toggle.tsx'
+export { useBox, useFocusRing, useNow } from './hooks.ts'
 export {
   COMPACT_STATE_TEXT,
   COMPACT_STATE_TONE,

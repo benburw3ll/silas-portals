@@ -105,12 +105,24 @@ export class BlobService {
         if (found === null) return null
         return { ...found.info, data: new Uint8Array(await readFile(found.file)) }
       },
+      // The id's file under every type, not only the first one found: the same bytes kept once as
+      // another file (`.bin`) and later as a video (`.mp4`) are two files under one id.
       delete: async (blob) => {
-        const found = await find(blob)
-        if (found === null) return false
-        await rm(found.file, { force: true })
-        log.debug({ blob: blob.slice(0, 12) }, 'blob deleted')
-        return true
+        if (!BLOB_ID.test(blob)) return false
+        let found = false
+        for (const type of BLOB_TYPES) {
+          const file = fileOf(blob, type)
+          try {
+            await stat(file)
+          } catch (err) {
+            if (isMissing(err)) continue
+            throw err
+          }
+          await rm(file, { force: true })
+          found = true
+        }
+        if (found) log.debug({ blob: blob.slice(0, 12) }, 'blob deleted')
+        return found
       },
     }
   }

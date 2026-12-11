@@ -6,21 +6,18 @@
 // Null with none of them, which core shows as "No data yet". It reads the portal's own tables and
 // writes nothing; counts and days only, never what was hunted. No tone asks for the owner: a hunt
 // waiting for the budget runs by itself when there is room.
-import { FREE_LINE_VIEW, type GlanceHook, type LineGlance, type PluginContext } from '@silas/sdk'
+import {
+  daysAgo,
+  FREE_LINE_VIEW,
+  type GlanceHook,
+  type LineGlance,
+  type PluginContext,
+} from '@silas/sdk'
 import { count, eq, inArray, max } from 'drizzle-orm'
 import { hunts } from './schema.ts'
 import { itemCounts } from './staples.ts'
 
 const DAY_MS = 86_400_000
-
-/** How long ago, from whole owner's days: "today", "yesterday", "4 days ago", "3 weeks ago". */
-export function daysAgo(days: number): string {
-  if (days <= 0) return 'today'
-  if (days === 1) return 'yesterday'
-  if (days < 14) return `${String(days)} days ago`
-  if (days < 60) return `${String(Math.floor(days / 7))} weeks ago`
-  return `${String(Math.floor(days / 30))} months ago`
-}
 
 const plural = (n: number, one: string, many: string) => `${String(n)} ${n === 1 ? one : many}`
 

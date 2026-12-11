@@ -301,6 +301,21 @@ describe('the Echo widget', () => {
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Add' }).disabled).toBe(true)
   })
 
+  it('says once that the portal is off, in place of the cards, and "Off" for "No data yet"', async () => {
+    const words = 'The Example portal is off. Switch it on to use it.'
+    const off = () => {
+      throw new MockActionError('portal_off', words, 409)
+    }
+    const core = new MockCore().handle(status, off).handle(switches, off).handle(sayings, off)
+    show(core)
+    await waitFor(() => {
+      expect(screen.getAllByRole('alert').map((a) => a.textContent)).toEqual([words])
+    })
+    expect(screen.getByText('Off')).toBeTruthy()
+    expect(screen.queryByText('No data yet')).toBeNull()
+    expect(screen.queryByLabelText('New switch name')).toBeNull()
+  })
+
   it('uses tokens only, no colour values', () => {
     const source = readFileSync(join(import.meta.dirname, '..', 'ui', 'index.tsx'), 'utf8')
     expect(source).not.toMatch(/['"`](#[0-9a-f]{3,8}|rgba?\(|hsla?\()/i)

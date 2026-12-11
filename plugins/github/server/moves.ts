@@ -120,8 +120,8 @@ export function scopeProblem(view: View, scope: string): string | null {
 
 /**
  * Makes the writes in order and records each. At the first that fails it records that one too,
- * reads the board again when an earlier write went through, and throws GitHub's answer in plain
- * words.
+ * reads the board again when an earlier write went through or GitHub didn't answer (the write may
+ * have landed), and throws GitHub's answer in plain words.
  */
 async function makeWrites(
   ctx: PluginContext,
@@ -157,10 +157,14 @@ async function makeWrites(
       { kind: failed?.kind ?? null, http: status, done: done.length },
       'GitHub move failed',
     )
-    if (done.length > 0) await afterMove(ctx, again)
+    // No answer (status 0) can still mean the write landed: the board read again shows which.
+    const unanswered = status === 0
+    if (done.length > 0 || unanswered) await afterMove(ctx, again)
     throw new ActionError(
       'github_failed',
-      `The move didn't go through: ${plainError(err)}`,
+      unanswered
+        ? `The move may not have gone through: ${plainError(err)} The board was read again to show where it stands.`
+        : `The move didn't go through: ${plainError(err)}`,
       status === 429 ? 429 : 503,
     )
   }

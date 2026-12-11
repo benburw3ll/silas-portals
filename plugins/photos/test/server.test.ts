@@ -56,6 +56,31 @@ describe('photos on the server', () => {
     expect(fake.files.size).toBe(0)
   })
 
+  it('keeps the row of an item whose bytes could not be deleted, and deletes the rest', async () => {
+    const fake = fakeContext({ now: NOW, db: testDb(plugin.migrations) })
+    for (let i = 0; i < 3; i++) await plugin.keepPhoto?.(photoOf(), fake.ctx)
+    const rows = await fake.ctx.db.select().from(items)
+    const held = rows[0]
+    if (held === undefined) throw new Error('no rows')
+    // A file held open (an antivirus scan, say) can't be removed.
+    const ctx = {
+      ...fake.ctx,
+      blobs: {
+        ...fake.ctx.blobs,
+        delete: (blob: string) =>
+          blob === held.blobId
+            ? Promise.reject(Object.assign(new Error('busy'), { code: 'EBUSY' }))
+            : fake.ctx.blobs.delete(blob),
+      },
+    }
+    await expect(action(remove).run({ ids: rows.map((r) => r.id) }, ctx)).rejects.toMatchObject({
+      code: 'delete_failed',
+    })
+    expect((await fake.ctx.db.select().from(items)).map((r) => r.id)).toEqual([held.id])
+    expect([...fake.blobs.keys()]).toEqual([held.blobId])
+    expect([...fake.files.keys()]).toEqual([held.fileName])
+  })
+
   it('keeps one file when the same photo arrives twice at once', async () => {
     const fake = fakeContext({ now: NOW, db: testDb(plugin.migrations) })
     const photo = photoOf()
@@ -215,8 +240,9 @@ describe('photos on the server', () => {
     expect(await action(send).run({ id }, off.ctx)).toEqual({ status: 'off' })
   })
 
-  it('names a file by when it came, in the owner’s time zone', () => {
-    expect(fileNameOf(NOW, 'UTC', 'image/png')).toMatch(/^2026-01-02 03\.04\.05-[0-9a-f]{4}\.png$/)
+  it('names a file by when it came, in the owner’s time zone, with 8 random hex characters', () => {
+    // Eight, not four: ten photos landing in one second must not share a folder file.
+    expect(fileNameOf(NOW, 'UTC', 'image/png')).toMatch(/^2026-01-02 03\.04\.05-[0-9a-f]{8}\.png$/)
     // A file keeps its own extension, unless Windows would run it on a double-click.
     expect([extensionOf('form.PDF'), extensionOf('setup.exe'), extensionOf('noext')]).toEqual([
       'pdf',

@@ -11,8 +11,9 @@
 //   time limit; after a timeout (or repeated failures) the client is disconnected and the next
 //   call makes a new one, after a wait that grows while Ring keeps failing (restartWaitMs, #1207)
 //   instead of a new client a minute. disconnect() clears the retry waits it has pending, not a
-//   try already out: a token that try hands out after the drop is still stored. It's only ever
-//   imported lazily: loading it costs memory and runs system probes.
+//   try already out: a token that try hands out after the drop is still stored. It clears every
+//   client's waits in the process, a sign-in's too, so it waits until no sign-in step is out.
+//   It's only ever imported lazily: loading it costs memory and runs system probes.
 // - Its push receiver is switched off (it fails on Node 26, and v0.1 never used it): alerts come
 //   from the minute poll of the event history, as v0.1's did.
 // - Its log lines go to the plugin log, without tokens, emails, URLs or camera names.
@@ -260,6 +261,15 @@ function describe(part: unknown): string {
   return String(part)
 }
 
+/** Lets a dropped client go. */
+function disconnect(api: RingApiLike): void {
+  try {
+    api.disconnect()
+  } catch {
+    // It's being dropped anyway.
+  }
+}
+
 export class CoreRing implements RingSource {
   /** Camera names, which the log never carries. */
   readonly names = new Set<string>()
@@ -293,6 +303,10 @@ export class CoreRing implements RingSource {
   #log: PluginLogger | null = null
   /** Values a sign-in has in flight (email, password, code), masked in the log too. */
   readonly #signingIn = new Set<string>()
+  /** Sign-in steps out: while any is, a dropped client's disconnect() waits (see #drop). */
+  #steps = 0
+  /** Dropped clients whose disconnect() waits for the last sign-in step out to end. */
+  #toDisconnect: RingApiLike[] = []
   #lastHttp: { status: number; at: number } | null = null
   #lastLine = { text: '', at: -Infinity }
   /** How many clients were made; for tests. */
@@ -333,10 +347,13 @@ export class CoreRing implements RingSource {
   async signingIn<T>(ctx: PluginContext, values: string[], run: () => Promise<T>): Promise<T> {
     this.#log ??= ctx.log
     for (const v of values) this.#signingIn.add(v)
+    this.#steps++
     try {
       return await run()
     } finally {
       for (const v of values) this.#signingIn.delete(v)
+      this.#steps--
+      if (this.#steps === 0) for (const api of this.#toDisconnect.splice(0)) disconnect(api)
     }
   }
 
@@ -384,11 +401,11 @@ export class CoreRing implements RingSource {
       session.end().catch(() => undefined)
     }
     this.#sessions.clear()
-    try {
-      api?.disconnect()
-    } catch {
-      // It's being dropped anyway.
-    }
+    if (api === null) return
+    // disconnect() clears every retry wait ring-client-api has pending in the process, a
+    // sign-in's too, which then never settles: it waits until no sign-in step is out.
+    if (this.#steps > 0) this.#toDisconnect.push(api)
+    else disconnect(api)
   }
 
   async #client(ctx: PluginContext): Promise<RingApiLike> {

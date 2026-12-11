@@ -14,6 +14,9 @@ import {
   COMPACT_STATE_TONE,
   StaleBadge,
   Toggle,
+  useBox,
+  useFocusRing,
+  useNow,
   useSlotCard,
   useWidgetPage,
   WidgetFrame,
@@ -44,9 +47,6 @@ import {
   statusLine,
   StepText,
   UNSATURATED,
-  useBox,
-  useFocusRing,
-  useNow,
   warn,
   type ApplyInput,
   type Dashboard,
@@ -169,13 +169,15 @@ export default function Widget() {
           </p>
         )}
         {studio ? (
-          <Studio
-            data={data}
-            readAt={query.dataUpdatedAt}
-            pending={change.isPending}
-            width={box.width}
-            set={set}
-          />
+          <RulesProvider signals={data.signals}>
+            <Studio
+              data={data}
+              readAt={query.dataUpdatedAt}
+              pending={change.isPending}
+              width={box.width}
+              set={set}
+            />
+          </RulesProvider>
         ) : (
           <>
             {data !== undefined && data.rooms.length > 0 && !setup && (
@@ -309,7 +311,6 @@ function RoomRow(props: {
               set({ kind: 'room', id: r.id, on: true, bri: v })
             }}
           />
-          <RuleChips target={{ kind: 'room', id: r.id }} room={r} add={open} />
         </div>
         <Toggle
           checked={r.anyOn}
@@ -318,6 +319,11 @@ function RoomRow(props: {
             set({ kind: 'room', id: r.id, on })
           }}
         />
+      </div>
+      {/* Under the row, in line with the name, so an open chip or the builder doesn't move the
+          dot and the switch down off the name (the dot's 22 px and the row's 12 px gap). */}
+      <div style={{ paddingLeft: 34 }}>
+        <RuleChips target={{ kind: 'room', id: r.id }} room={r} add={open} />
       </div>
       {open && (
         <div role="group" aria-label={`${r.name} lights and scenes`} style={{ marginTop: 8 }}>

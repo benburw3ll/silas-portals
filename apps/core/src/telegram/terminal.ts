@@ -20,7 +20,7 @@ import { plain } from './format.ts'
 import { TelegramStore, type TelegramState } from './store.ts'
 
 /** The chat the terminal speaks from when the home has none yet: a made-up id. */
-export const TERMINAL_CHAT_ID = 1001
+const TERMINAL_CHAT_ID = 1001
 
 /** How much of an action's output is shown. */
 const OUTPUT_CHARS = 600

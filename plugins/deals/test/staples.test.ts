@@ -22,7 +22,7 @@ import {
   relearn,
   setWatch,
 } from '../server/staples.ts'
-import type { HuntOutcome } from '../server/types.ts'
+import type { HuntOutcome, OfferDraft } from '../server/types.ts'
 
 const T0 = new Date('2026-03-02T12:00:00.000Z')
 const usd = (minor: number) => ({ minor, currency: 'USD' })
@@ -314,6 +314,44 @@ describe('the sweep and the hunts job', () => {
     expect(ran).toBe(1)
     expect(fake.raised).toEqual([])
     expect(fake.emitted.map((e) => e.topic)).not.toContain('deals.cheaperFound')
+  })
+
+  it("names the answer's own winner, and stays quiet when it saves less than the limit (SQ-2)", async () => {
+    const [base] = cheaperOffer.offers
+    if (base === undefined) throw new Error('no offer')
+    const find = (store: string, minor: number, over: Partial<OfferDraft> = {}): OfferDraft => ({
+      ...base,
+      store,
+      url: null,
+      price: usd(minor),
+      ...over,
+    })
+    const sweepWith = async (offers: OfferDraft[]) => {
+      const db = testDb(plugin.migrations)
+      const fake = fakeContext({ now: day(0), db })
+      await setWatch(
+        'Example Oats',
+        { price: usd(1000), store: null, size: null, watch: true },
+        fake.ctx,
+      )
+      const deps: HuntDeps = {
+        runHunt: () => Promise.resolve({ ...cheaperOffer, offers }),
+        fitsHunt: () => Promise.resolve({ ok: true }),
+      }
+      expect(await sweep(fake.ctx)).toBe(1)
+      expect(await runNextHunt(deps, fake.ctx)).not.toBeNull()
+      return fake.raised.filter((r) => r.alert === 'deals.cheaper')
+    }
+
+    // New at 8% leads a used find at 20% (not past its 15% margin): the answer is 8%, under 10%.
+    expect(
+      await sweepWith([find('Store A', 920), find('Store B', 800, { condition: 'used' })]),
+    ).toEqual([])
+    // The winner's fees are unknown: the header says so, as its line does.
+    const [raised] = await sweepWith([find('Store A', 880, { shipping: null })])
+    expect(raised?.message.text.split('\n')[0]).toBe(
+      '**Cheaper:** Example Oats 12% less before fees',
+    )
   })
 
   it('an item whose hunt fails for good waits its week, so the next watched item gets the slot', async () => {

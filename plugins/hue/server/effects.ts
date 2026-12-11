@@ -12,7 +12,8 @@
 //   snapshot, and one started over lights another room's animation holds takes their saved state
 //   and ends that animation, whose other lights go back. Stopping (or `minutes` running out)
 //   puts each light back as a lock's restore does (lock.ts); sunrise ends on its last look
-//   instead. An end found more than a minute late (the PC slept) writes nothing.
+//   instead. An end found more than a minute late (the PC slept) puts nothing back; a colorloop,
+//   which the bridge runs by itself, still gets `effect: none` and stays on the colour it reached.
 // - Only a run's first step turns a light on, so a light switched off since stays off; a reading
 //   that finds every light of a run off ends it, not put back.
 // - Any other change to a room's lights (hue.apply, hue.set, hue.paint, hue.mood, hue.cue,
@@ -25,7 +26,7 @@
 import { ActionError, type PluginContext } from '@silas/sdk'
 import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
-import type { EffectId, RunningEffect, Theme } from '../contract.ts'
+import { EffectId, EffectSpeed, type RunningEffect, type Theme } from '../contract.ts'
 import type { BridgeLight, HueBridge } from './bridge.ts'
 import { restoreBody, snapOf, SnapLightSchema, type Locks } from './lock.ts'
 import { CT_RANGE, kindOf, type Lights } from './model.ts'
@@ -55,7 +56,8 @@ const SUNRISE_MINUTES = 20
 const END_TT = 20
 /**
  * An end found later than this (the PC slept, core was stopped) is missed: the animation goes
- * without putting anything back or showing a last look, so no light changes hours late.
+ * without putting anything back or showing a last look, so no light changes hours late. A
+ * colorloop still gets `effect: none`, or the bridge would loop on by itself.
  */
 const MISSED_END_MS = 60_000
 
@@ -131,13 +133,17 @@ function readRow(row: Row): Running | null {
   const state = StateSchema.safeParse(row.state)
   const started = Date.parse(row.startedAt)
   const ends = row.endsAt === null ? null : Date.parse(row.endsAt)
+  // A newer build's effect or speed (read after a rollback) is a row this build can't step.
+  const effect = EffectId.safeParse(row.effect)
+  const speed = EffectSpeed.safeParse(row.speed)
   if (!snapshot.success || !state.success || !LIGHT_ID.test(row.room)) return null
+  if (!effect.success || !speed.success) return null
   if (Number.isNaN(started) || (ends !== null && Number.isNaN(ends))) return null
   return {
     room: row.room,
-    effect: row.effect,
+    effect: effect.data,
     theme: row.theme,
-    speed: row.speed,
+    speed: speed.data,
     startedIso: row.startedAt,
     started,
     endsIso: row.endsAt,

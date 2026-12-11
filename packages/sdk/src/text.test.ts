@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { LinePayload, MAX_GLANCE_TEXT_CHARS } from './glance.ts'
 import { exportPathSegments } from './exports.ts'
-import { clamp, dayWords, oneLine, squash } from './index.ts'
+import { clamp, daysAgo, dayWords, noLinks, oneLine, squash, toBase64 } from './index.ts'
 import { cleanStatus, MAX_STATUS_TEXT_CHARS } from './status.ts'
 
 /** A high surrogate with no low one after it: half an emoji, which shows as a broken glyph. */
@@ -44,6 +44,29 @@ describe('oneLine', () => {
   })
 })
 
+describe('noLinks', () => {
+  // Moved here from Deals' links test with the helper (DC-22).
+  it('takes every link out of text a page could have written', () => {
+    expect(noLinks('Code SAVE20, activate at https://phish.example/login now')).toBe(
+      'Code SAVE20, activate at now',
+    )
+    expect(noLinks('See www.example-store.com/deal or example.org/x?y=1 for terms')).toBe(
+      'See or for terms',
+    )
+    expect(noLinks('Same oats, 24 oz')).toBe('Same oats, 24 oz')
+  })
+})
+
+describe('toBase64', () => {
+  it('gives the base64 of the bytes, past one chunk and from a view into a larger buffer', () => {
+    const decoded = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
+    const bytes = Uint8Array.from({ length: 0x8000 * 2 + 5 }, (_, i) => (i * 7) % 256)
+    expect(decoded(toBase64(bytes))).toEqual(bytes)
+    expect(toBase64(bytes.subarray(1, 4))).toBe('Bw4V')
+    expect(toBase64(new Uint8Array())).toBe('')
+  })
+})
+
 describe('clamp', () => {
   it('keeps a number inside the range and pulls one outside to the nearer end', () => {
     expect(clamp(5, 1, 10)).toBe(5)
@@ -66,6 +89,18 @@ describe('dayWords', () => {
     expect(dayWords('2025-12-31', '2026-01-01')).toBe('yesterday')
     // With no today, a kept line never says yesterday.
     expect(dayWords('2026-11-30')).toBe('Mon, Nov 30')
+  })
+})
+
+describe('daysAgo', () => {
+  it('says days, then weeks from 14, then months from 60', () => {
+    expect(daysAgo(-1)).toBe('today')
+    expect(daysAgo(0)).toBe('today')
+    expect(daysAgo(1)).toBe('yesterday')
+    expect(daysAgo(13)).toBe('13 days ago')
+    expect(daysAgo(14)).toBe('2 weeks ago')
+    expect(daysAgo(59)).toBe('8 weeks ago')
+    expect(daysAgo(60)).toBe('2 months ago')
   })
 })
 

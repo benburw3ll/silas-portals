@@ -7,7 +7,13 @@
 // `when` null, and the task goes on today. Ordinary words stay words: "sat" and "sun" are no day
 // words (only "saturday" and "sunday"), and "backlog" after "the", "a" or "my" ("review the
 // backlog") is the title's. No Node imports: the widget uses it too.
-import { MAX_BLOCK_MINUTES, MAX_SHOP_ADD, MAX_SHOP_QUANTITY, MAX_TITLE_CHARS } from './contract.ts'
+import {
+  MAX_AREA_NAME_CHARS,
+  MAX_BLOCK_MINUTES,
+  MAX_SHOP_ADD,
+  MAX_SHOP_QUANTITY,
+  MAX_TITLE_CHARS,
+} from './contract.ts'
 
 export interface QuickAdd {
   title: string
@@ -48,8 +54,14 @@ export function whenToDay(when: QuickWhen, today: string): string | null {
   return new Date(start + ahead * 86_400_000).toISOString().slice(0, 10)
 }
 
-/** A tag starts with a letter, so "fix #3" stays in the title. */
-const TAG = /(?:^|\s)#(\p{L}[\p{L}\p{N}_-]{0,39})/u
+/**
+ * A tag starts with a letter, so "fix #3" stays in the title. It is one word, or words joined by
+ * " & " ("#Home & Garden"): a title's word never starts with "&", so the name can't be misread,
+ * where a plain space could be either. A joined name longer than a category's name can be reads
+ * its first word only (ONE_TAG).
+ */
+const TAG = /(?:^|\s)#(\p{L}[\p{L}\p{N}_-]{0,39}(?:\s+&\s+\p{L}[\p{L}\p{N}_-]{0,39})*)/u
+const ONE_TAG = /(?:^|\s)#(\p{L}[\p{L}\p{N}_-]{0,39})/u
 /** Minutes, then hours, each only at the end of what is left: "1h 30m", "for 20 minutes". */
 const MINUTES = /\s(?:for\s+)?(\d{1,3})\s*(?:m|min|mins|minute|minutes)\.?\s*$/iu
 const HOURS = /\s(?:for\s+)?(\d{1,2}(?:\.\d{1,2})?)\s*(?:h|hr|hrs|hour|hours)\.?\s*$/iu
@@ -131,9 +143,13 @@ export function parseQuickAdd(line: string, opts: { tag?: boolean } = {}): Quick
   let area: string | null = null
   let minutes: number | null = null
 
-  const tag = opts.tag === false ? null : TAG.exec(rest)
+  const joined = opts.tag === false ? null : TAG.exec(rest)
+  const tag =
+    joined !== null && (joined[1] ?? '').replace(/\s+/g, ' ').length > MAX_AREA_NAME_CHARS
+      ? ONE_TAG.exec(rest)
+      : joined
   if (tag !== null) {
-    area = tag[1] ?? null
+    area = (tag[1] ?? '').replace(/\s+/g, ' ')
     rest = cut(rest, tag)
   }
   rest = rest.replace(/[\s.,;:!]+$/u, ' ')

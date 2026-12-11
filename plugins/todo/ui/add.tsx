@@ -20,6 +20,8 @@ const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
  * that category whole, though the shared parser's tag (one word: a letter, then letters, digits,
  * "_" and "-") would read only part of it, or none. Longest name first; null when no known name is
  * tagged, and the shared parser reads the line's tag ("#home-office" still finds "Home Office").
+ * A known name followed by " & word" is the start of a longer one ("#Home & Garden" with only
+ * "Home" known): the parser reads that whole, as a new category.
  */
 function knownAreaTag(
   line: string,
@@ -31,7 +33,7 @@ function knownAreaTag(
     .sort((x, y) => y.length - x.length)
   for (const name of names) {
     const words = name.split(/\s+/).map(escape).join('\\s+')
-    const m = new RegExp(`(^|\\s)#${words}(?=\\s|$)`, 'iu').exec(line)
+    const m = new RegExp(`(^|\\s)#${words}(?=\\s|$)(?!\\s+&\\s+\\p{L})`, 'iu').exec(line)
     if (m !== null) {
       return { name, rest: `${line.slice(0, m.index)} ${line.slice(m.index + m[0].length)}` }
     }

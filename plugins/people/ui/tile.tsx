@@ -3,10 +3,10 @@
 // number face ("Today", "Sat 29 Nov"), the name and the days to it. A press anywhere opens the
 // body under the slot. The owner picks it in the hub; it fills no slot by default.
 import { useConnection } from '@silas/sdk/react'
-import { COMPACT_STATE_TEXT, useSlotCard } from '@silas/ui'
+import { COMPACT_STATE_TEXT, useFocusRing, useSlotCard } from '@silas/ui'
 import type { CSSProperties } from 'react'
 import { NO_BIRTHDAYS, tileRows, YEAR_DAYS } from '../glance.ts'
-import { ellipsis, muted, number, useComing, useFocusRing } from './pieces.tsx'
+import { ellipsis, muted, number, useComing } from './pieces.tsx'
 
 const press: CSSProperties = {
   all: 'unset',

@@ -230,7 +230,7 @@ describe('cli assistant tools', () => {
         { key: 'fizz', name: 'Fizz', tools: 1, chars: 1_000 },
         { key: 'wob', name: 'Wob', tools: 1, chars: 500 },
       ],
-      core: { key: 'assistant', name: 'Assistant rules', tools: 2, chars: 900 },
+      core: { key: 'assistant', name: 'Core', tools: 2, chars: 900 },
       tools: 9,
       chars: 5_200,
     })

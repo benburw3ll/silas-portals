@@ -11,7 +11,7 @@
 // the room's own timer (#1240) instead of a rule. No AI; every write is a click.
 import { CoreError } from '@silas/sdk/client'
 import { useAction, useCore, useQuery } from '@silas/sdk/react'
-import { Button, Slider } from '@silas/ui'
+import { Button, Slider, useFocusRing } from '@silas/ui'
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { z } from 'zod'
 import { ctRgb, hsRgb } from '../colour.ts'
@@ -36,7 +36,7 @@ import {
   type Then,
   type When,
 } from './rule-spec.ts'
-import { muted, plain, rgb, useFocusRing, warn } from './shared.tsx'
+import { muted, plain, rgb, warn } from './shared.tsx'
 import { useThemes } from './themes.tsx'
 import { keptWarning } from './timer.tsx'
 
@@ -312,7 +312,11 @@ export function RuleBuilder(props: {
     >
       <div style={{ ...line, justifyContent: 'space-between' }}>
         <span style={{ fontWeight: 600 }}>
-          {rule === null ? `New rule for ${props.name}` : 'Change rule'}
+          {savedOff !== null
+            ? shownTitle.trim()
+            : rule === null
+              ? `New rule for ${props.name}`
+              : 'Change rule'}
         </span>
         <button
           type="button"
@@ -405,7 +409,8 @@ export function RuleBuilder(props: {
         ) : (
           <>
             {check.summary !== null && <p style={{ margin: 0 }}>{check.summary}</p>}
-            {check.verdict !== null && (
+            {/* A rule that saves off and wouldn't run: the off line below says why, once. */}
+            {check.verdict !== null && (check.on || check.fires !== false) && (
               <p style={{ ...muted, margin: '2px 0 0' }}>Dry run: {check.verdict}</p>
             )}
             {check.problems.map((p) => (
@@ -418,9 +423,12 @@ export function RuleBuilder(props: {
                 {w}
               </p>
             ))}
-            {!check.on && check.problems.length === 0 && check.reason !== null && (
-              <p style={{ ...muted, margin: '2px 0 0' }}>Saves off: {check.reason}</p>
-            )}
+            {savedOff === null &&
+              !check.on &&
+              check.problems.length === 0 &&
+              check.reason !== null && (
+                <p style={{ ...muted, margin: '2px 0 0' }}>Saves off: {check.reason}</p>
+              )}
           </>
         )}
       </div>
@@ -516,6 +524,17 @@ function EventSelect(props: {
       ))}
     </select>
   )
+}
+
+/**
+ * An event in a few words after "Until": its label, else the first clause of its description
+ * without "Sent when". Descriptions are written for Silas, often two sentences; the option's
+ * title keeps the whole of it.
+ */
+function untilWords(e: RuleEvent): string {
+  if (e.label !== null) return e.label
+  const rest = e.description.replace(/^Sent (?:once )?when /, '')
+  return (rest.split(/[,.] /)[0] ?? rest).replace(/\.$/, '')
 }
 
 type WhenKind = When['kind']
@@ -878,6 +897,8 @@ function DoPart(props: {
       </label>
     )
   }
+  const portals = [...new Set(props.others.map((e) => e.portalName))]
+  // Another portal's events under its name, as the When side lists them, each in a few words.
   const thenOptions = (verb: string, none: string, now: Then) => (
     <>
       <option value="none">{none}</option>
@@ -886,10 +907,16 @@ function DoPart(props: {
           {verb} {span(m)}
         </option>
       ))}
-      {props.others.map((e) => (
-        <option key={e.topic} value={`e:${e.topic}`} title={e.description}>
-          Until {e.label ?? e.description}
-        </option>
+      {portals.map((p) => (
+        <optgroup key={p} label={p}>
+          {props.others
+            .filter((e) => e.portalName === p)
+            .map((e) => (
+              <option key={e.topic} value={`e:${e.topic}`} title={e.description}>
+                Until {untilWords(e)}
+              </option>
+            ))}
+        </optgroup>
       ))}
     </>
   )

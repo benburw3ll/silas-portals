@@ -92,31 +92,6 @@ const AMAZON_TRACKERS: ReadonlySet<string> = new Set([
   '_encoding',
 ])
 
-/** Parameters that often carry a link to go on to. */
-const REDIRECT_PARAMS: ReadonlySet<string> = new Set([
-  'url',
-  'u',
-  'q',
-  'r',
-  'redirect',
-  'redirect_url',
-  'redirect_uri',
-  'redirecturl',
-  'redir',
-  'dest',
-  'destination',
-  'target',
-  'to',
-  'out',
-  'goto',
-  'next',
-  'return',
-  'returnurl',
-  'return_url',
-  'link',
-  'murl',
-])
-
 const parse = (url: string): URL | null => {
   try {
     return new URL(url.trim())
@@ -135,12 +110,64 @@ const isPublicName = (host: string): boolean => {
 
 const isAmazon = (host: string): boolean => /(?:^|\.)amazon\.[a-z.]+$/.test(host)
 
-/** Whether a parameter's value is a link to another site. */
-const pointsElsewhere = (value: string, host: string): boolean => {
-  if (!/^(?:https?:)?\/\//i.test(value.trim())) return false
-  const target = parse(value.startsWith('//') ? `https:${value}` : value)
-  return target === null || hostOf(target.href) !== host
+/** One site within the other, as a store and its own CDN or shop subdomain are. */
+const sameSite = (a: string, b: string): boolean =>
+  a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`)
+
+/** How many times a text is decoded again, at most, to find a link hidden under its encodings. */
+const MAX_DECODES = 4
+
+/** A text as the URL parser reads it: no tabs or line breaks, backslashes as slashes. */
+const asParsed = (s: string): string =>
+  s
+    .replace(/[\t\n\r]/g, '')
+    .replace(/\\/g, '/')
+    .trim()
+
+/**
+ * What a text may hide: itself and each decoding of it until it stops changing (at most
+ * MAX_DECODES), and every base64 "http…" ("aHR0c…", which some ad and forum hops carry) in them.
+ */
+const readings = (text: string): string[] => {
+  const out = [asParsed(text)]
+  for (let i = 0; i < MAX_DECODES; i++) {
+    const last = out.at(-1) ?? ''
+    let next: string
+    try {
+      next = asParsed(decodeURIComponent(last))
+    } catch {
+      break
+    }
+    if (next === last) break
+    out.push(next)
+  }
+  for (const v of [...out]) {
+    for (const m of v.matchAll(/aHR0c/g)) {
+      out.push(asParsed(Buffer.from(v.slice(m.index), 'base64').toString('utf8')))
+    }
+  }
+  return out
 }
+
+/** Whether a text read as a link (as the URL parser would) goes to another site than `host`. */
+const leavesSite = (v: string, host: string): boolean => {
+  const target = parse(v.startsWith('//') ? `https:${v}` : v)
+  if (target === null) return /^(?:https?:|\/\/)/i.test(v)
+  if (target.protocol !== 'http:' && target.protocol !== 'https:') return false
+  const to = hostOf(target.href)
+  return to === null || !isPublicName(to) || !sameSite(to, host)
+}
+
+/**
+ * Whether a text (a parameter's name or value, or a path) carries a link to another site, from
+ * any "http(s):" in any of its readings and, with `fromStart`, from its start: a hop names its
+ * target `url`, `u2`, `adurl`, `dl` or anything else, and spells it however the parser takes it.
+ */
+const pointsElsewhere = (text: string, host: string, fromStart = true): boolean =>
+  readings(text).some((v) => {
+    const at = [...v.matchAll(/https?:/gi)].map((m) => m.index)
+    return (fromStart ? [0, ...at] : at).some((i) => leavesSite(v.slice(i), host))
+  })
 
 /** Whether a store as written is a site name, such as "walmart.com". */
 export const isHost = (s: string): boolean => /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(s)
@@ -171,10 +198,6 @@ export const cleanUrl = (url: string): string | null => {
   const host = hostOf(u.href)
   if (host === null || !isPublicName(host) || REDIRECT_HOSTS.has(host)) return null
   const keys = [...new Set(u.searchParams.keys())]
-  const redirects = (k: string): boolean =>
-    REDIRECT_PARAMS.has(k.toLowerCase()) &&
-    u.searchParams.getAll(k).some((v) => pointsElsewhere(v, host))
-  if (keys.some(redirects)) return null
   const amazon = isAmazon(host)
   const dropped = keys.filter((k) => {
     const key = k.toLowerCase()
@@ -182,6 +205,12 @@ export const cleanUrl = (url: string): string | null => {
     return amazon && (AMAZON_TRACKERS.has(key) || /^p[df]_rd_/.test(key))
   })
   for (const k of dropped) u.searchParams.delete(k)
+  // A hop to another site, by any parameter the link keeps (its name or its value) or in its path
+  // ("/out/https%3A…"): the owner's tap would leave the store. A path is read only from a link
+  // it carries, so a store's own "//" in a path stays.
+  const params = [...u.searchParams.keys(), ...u.searchParams.values()]
+  if (params.some((p) => pointsElsewhere(p, host))) return null
+  if (pointsElsewhere(u.pathname, host, false)) return null
   // Amazon also puts its ref trail in the path: /dp/B000000000/ref=sr_1_1.
   if (amazon) u.pathname = u.pathname.replace(/\/ref=[^/]*$/, '')
   u.hash = ''

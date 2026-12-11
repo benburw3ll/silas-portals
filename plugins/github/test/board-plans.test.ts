@@ -41,7 +41,7 @@ describe('the board’s plans', () => {
   it('keeps the findings card first: first in its lane is right after it', () => {
     const g = groups(CARDS)
     const top = placeCard(REPO, CARDS, g, 4, 'L1', null)
-    expect(top?.input).toEqual({ repo: REPO, card: 4, lane: 'Everyday', after: 9 })
+    expect(top?.input).toEqual({ repo: REPO, card: 4, lane: 'L1', after: 9 })
     expect(order(top?.cards)).toEqual(['L1:9', 'L1:4', 'L1:1', 'L1:2', 'L1:3', 'L3:5'])
     // Already right under it: nothing to move.
     expect(placeCard(REPO, CARDS, g, 1, 'L1', null)).toBeNull()
@@ -53,14 +53,14 @@ describe('the board’s plans', () => {
     expect(sideCard(REPO, CARDS, g, 2, 1)?.input).toEqual({
       repo: REPO,
       card: 2,
-      lane: 'Advanced',
+      lane: 'L2',
       after: 4,
     })
     // O4 on the first row goes under the findings card.
     expect(sideCard(REPO, CARDS, g, 4, -1)?.input).toEqual({
       repo: REPO,
       card: 4,
-      lane: 'Everyday',
+      lane: 'L1',
       after: 9,
     })
     expect(sideCard(REPO, CARDS, g, 4, 1)).toBeNull()
@@ -74,7 +74,7 @@ describe('the board’s plans', () => {
     expect(cardToLane(REPO, CARDS, g, 1, 'L2')?.input).toEqual({
       repo: REPO,
       card: 1,
-      lane: 'Advanced',
+      lane: 'L2',
       after: 4,
     })
     expect(cardToLane(REPO, CARDS, g, 1, 'L3')).toBeNull()

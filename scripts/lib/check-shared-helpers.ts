@@ -1,10 +1,29 @@
-// A plugin rule `pnpm check` runs (#1152): a plugin file doesn't define its own `oneLine`,
-// `squash` or `clamp`. @silas/sdk exports the three (packages/sdk/src/text.ts), so a fix to one
-// reaches every portal; before, each portal wrote its own and some cut an emoji in half.
+// A plugin rule `pnpm check` runs (#1152): a plugin file doesn't define its own copy of a helper
+// a shared package exports: @silas/sdk's text helpers (packages/sdk/src/text.ts) and command
+// reply, and @silas/ui's hooks (packages/ui/src/hooks.ts). A fix to one then reaches every
+// portal; before, each portal wrote its own and some cut an emoji in half (DC-22 moved more).
 // scripts/lib/check-plugins.ts calls this on every source file of every plugin.
 
-/** The helpers @silas/sdk exports, which a plugin imports instead of defining. */
-export const SHARED_HELPERS = ['oneLine', 'squash', 'clamp'] as const
+/**
+ * Each helper a plugin imports instead of defining, with the package that exports it. A name
+ * joins only once no plugin keeps a copy of its own.
+ */
+export const SHARED_HOMES = {
+  oneLine: '@silas/sdk',
+  squash: '@silas/sdk',
+  clamp: '@silas/sdk',
+  noLinks: '@silas/sdk',
+  answering: '@silas/sdk',
+  useFocusRing: '@silas/ui',
+} as const
+
+type SharedHelper = keyof typeof SHARED_HOMES
+
+/** The shared helpers' names. */
+export const SHARED_HELPERS = Object.keys(SHARED_HOMES) as SharedHelper[]
+
+/** The shared helpers one package exports, in SHARED_HOMES' order. */
+const exportedBy = (home: string) => SHARED_HELPERS.filter((name) => SHARED_HOMES[name] === home)
 
 const NAMES = SHARED_HELPERS.join('|')
 
@@ -36,8 +55,8 @@ export function sharedHelpersDefined(source: string): string[] {
  */
 export function sharedHelperProblems(file: string, source: string): string[] {
   if (isTest(file)) return []
-  return sharedHelpersDefined(source).map(
-    (name) =>
-      `${file} defines its own "${name}"; import { ${name} } from '@silas/sdk' instead (it exports ${SHARED_HELPERS.join(', ')}), or give a helper that works differently a name that says how`,
-  )
+  return sharedHelpersDefined(source).map((name) => {
+    const home = SHARED_HOMES[name as SharedHelper]
+    return `${file} defines its own "${name}"; import { ${name} } from '${home}' instead (it exports ${exportedBy(home).join(', ')}), or give a helper that works differently a name that says how`
+  })
 }

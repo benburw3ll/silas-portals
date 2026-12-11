@@ -253,7 +253,8 @@ describe('reading the summary', () => {
     expect(today.text).toBe(
       '<b>Today, Wed 2030-03-06</b>, so far\n• <b>Steps</b>: A walk.\n• <b>Lights</b>: Two rooms on.\n2 portals had nothing.',
     )
-    expect(today.buttons).toEqual([{ text: 'Yesterday', callback_data: 'wb:/day yesterday' }])
+    // The day before the day it shows, not before the press: one pressed tomorrow still means it.
+    expect(today.buttons).toEqual([{ text: 'Yesterday', callback_data: 'wb:/day 2030-03-05' }])
 
     const yesterday = await day('yesterday')
     expect(yesterday.text).toMatch(/^<b>Tue 2030-03-05<\/b>\n• <b>Steps<\/b>/)

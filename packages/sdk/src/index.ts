@@ -121,6 +121,7 @@ export {
   type ChatPhotoPick,
 } from './chat-photo.ts'
 export {
+  answering,
   COMMAND_NAME,
   DEFAULT_COMMAND_TIMEOUT_MS,
   defineCommand,
@@ -333,7 +334,7 @@ export {
   type PortalStatus,
   type PortalStatusHook,
 } from './status.ts'
-export { clamp, dayWords, oneLine, squash } from './text.ts'
+export { clamp, daysAgo, dayWords, noLinks, oneLine, squash, toBase64 } from './text.ts'
 export {
   checkTimelineAt,
   checkTimelineDay,

@@ -23,6 +23,7 @@
 //   as it then stands, in the photo's room. Rooms set up and none named: "Which room is this?".
 import {
   ActionError,
+  answering,
   defineCommand,
   type CommandButton,
   type CommandReply,
@@ -624,16 +625,6 @@ async function stopped(ctx: PluginContext, outcome: 'done' | 'stopped'): Promise
     [{ text: 'Done for today', command: '/todo close' }],
   ]
   return { text: `${head} ${nextWords(next)}`, buttons }
-}
-
-/** Errors the owner should read come back as the reply; anything else is core's to log. */
-async function answering(work: () => Promise<CommandReply>): Promise<CommandReply> {
-  try {
-    return await work()
-  } catch (err) {
-    if (err instanceof ActionError) return { text: `⚠️ ${err.message}` }
-    throw err
-  }
 }
 
 export const todoCommand = defineCommand({

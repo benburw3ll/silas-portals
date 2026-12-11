@@ -68,5 +68,9 @@ export function short(text: string, max = 160): string {
   return line.length <= max ? line : `${line.slice(0, max - 1)}…`
 }
 
-export const toBase64 = (bytes: Uint8Array): string =>
+/**
+ * `bytes` as base64 through Node's own Buffer, server side only: a clip of up to 25 MB goes
+ * without the binary string that @silas/sdk's `toBase64` (for widgets too) builds first.
+ */
+export const bufferBase64 = (bytes: Uint8Array): string =>
   Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64')

@@ -187,19 +187,19 @@ describe("Deals's widget", () => {
     fireEvent.click(screen.getByRole('switch', { name: 'Search hard' }))
     expect(screen.getByTestId('search-hard').textContent).toMatch(/used.*few minutes/)
     fireEvent.click(screen.getByRole('button', { name: 'Find' }))
-    await screen.findByText('Queued. It shows under Hunts when it is done.')
+    await screen.findByText('Queued: follow it under Hunts.')
     expect(document.body.textContent).not.toContain('deals.results')
     // The hunt finishes: the line goes once Hunts lists it done.
     recent[0] = hunt()
     core.emit(updated, { items: 0, watching: 0, queued: 0, at: AT })
     await waitFor(() => {
-      expect(screen.queryByText('Queued. It shows under Hunts when it is done.')).toBeNull()
+      expect(screen.queryByText('Queued: follow it under Hunts.')).toBeNull()
     })
     // Newer hunts push it off Hunts: the line stays gone.
     recent.length = 0
     core.emit(updated, { items: 0, watching: 0, queued: 0, at: AT })
     await screen.findByText('No hunts yet. Name something above and press Find.')
-    expect(screen.queryByText('Queued. It shows under Hunts when it is done.')).toBeNull()
+    expect(screen.queryByText('Queued: follow it under Hunts.')).toBeNull()
     const call = core.calls.find((c) => c.action === 'deals.find')
     expect(call?.input).toMatchObject({
       query: 'Oat drink 6 x 1 L',
@@ -209,7 +209,7 @@ describe("Deals's widget", () => {
     })
   })
 
-  it('drops "Queued." once newer hunts push the asked one off Hunts before it ends', async () => {
+  it('drops "Queued" once newer hunts push the asked one off Hunts before it ends', async () => {
     const recent: Hunt[] = []
     const core = mockCore(recent)
     const queued = hunt({ status: 'queued', offers: [], best: null, finishedAt: null })
@@ -227,7 +227,7 @@ describe("Deals's widget", () => {
       fireEvent.click(screen.getByRole('button', { name: 'Find' }))
     }
     ask()
-    await screen.findByText('Queued. It shows under Hunts when it is done.')
+    await screen.findByText('Queued: follow it under Hunts.')
     // Five newer hunts fill Hunts while the asked one still waits its turn.
     recent.splice(
       0,
@@ -240,13 +240,13 @@ describe("Deals's widget", () => {
     )
     core.emit(updated, { items: 0, watching: 0, queued: 6, at: AT })
     await screen.findByText('Item 6')
-    expect(screen.queryByText('Queued. It shows under Hunts when it is done.')).toBeNull()
+    expect(screen.queryByText('Queued: follow it under Hunts.')).toBeNull()
     // Asked again while it is still open, off Hunts: the line says it is on its way.
     ask()
     await waitFor(() => {
       expect(asks).toBe(2)
     })
-    await screen.findByText('Queued. It shows under Hunts when it is done.')
+    await screen.findByText('Queued: follow it under Hunts.')
   })
 
   it('says "fees unknown" in amber for an unknown fee, never a total (#1165)', async () => {

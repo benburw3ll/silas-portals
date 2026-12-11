@@ -13,6 +13,7 @@ import {
   Num,
   StaleBadge,
   Stat,
+  useNow,
   useWidgetPage,
   WidgetFrame,
   type CompactLine,
@@ -98,20 +99,6 @@ function useNudges(): [readonly Nudge[] | null, () => void, LockReady | null] {
     },
     lock,
   ]
-}
-
-/** The clock for the rules and the deadline: every 30 seconds. */
-function useNow(): Date {
-  const [now, setNow] = useState(() => new Date())
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setNow(new Date())
-    }, 30_000)
-    return () => {
-      clearInterval(timer)
-    }
-  }, [])
-  return now
 }
 
 /** The alarm's clock: every second while the page is visible, still while it is hidden. */

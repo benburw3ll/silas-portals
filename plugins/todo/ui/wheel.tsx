@@ -4,9 +4,9 @@
 // It turns by the mouse wheel (one notch, one row), a touch (the column scrolls and snaps to a
 // row), a click on a row, and the keyboard (Up, Down, Home, End). The pick is saved as the task's
 // length once the wheel rests, as the old length chips saved it (todo.update).
+import { useFocusRing } from '@silas/ui'
 import { useCallback, useEffect, useId, useRef, useState, type CSSProperties } from 'react'
 import { MAX_BLOCK_MINUTES } from '../contract.ts'
-import { useFocusRing } from './panel-shared.tsx'
 import { number } from './styles.ts'
 
 /** The wheel's grid: 5 to 120 minutes in fives. */

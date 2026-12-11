@@ -5,7 +5,7 @@
 // good after one confirm (todo.removeRoomPhoto), the one place this body uses red. A room's list
 // pages by offset (usePagedPhotos), so every photo can be reached, however many there are.
 import { useAction, useCore, useQuery } from '@silas/sdk/react'
-import { Button, Num } from '@silas/ui'
+import { Button, Num, useFocusRing } from '@silas/ui'
 import { useEffect, useState, type CSSProperties, type ReactElement } from 'react'
 import {
   board,
@@ -19,7 +19,7 @@ import {
   type RoomPhoto,
 } from '../contract.ts'
 import { select } from './list.tsx'
-import { plain, useFocusRing } from './panel-shared.tsx'
+import { plain } from './panel-shared.tsx'
 import { alertLine, buttons, muted, plainList, quiet, secondary, stack } from './styles.ts'
 import { daysBetween, pastDayWords } from './time.ts'
 

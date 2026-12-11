@@ -7,9 +7,10 @@ import { fakeContext, type FakeContextOptions, type FakeTimeline } from '@silas/
 import { testDb } from '@silas/sdk/testing/db'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
-import { Dashboard, Snapshot } from '../contract.ts'
+import { Dashboard, Snapshot, type Data } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { API, TOKEN_URL, type Fetch } from '../server/api.ts'
+import { daysOf } from '../server/days.ts'
 import { CONNECT_STEP, whoopPlugin } from '../server/index.ts'
 import { days, snapshots } from '../server/schema.ts'
 import { history, roundHalfEven } from '../server/snapshot.ts'
@@ -155,18 +156,26 @@ const withoutTime = (s: unknown) => {
   return rest
 }
 
-/** A snapshot without its history days' `day`, which v0.1 never had (#1296). */
-const withoutDay = (s: Record<string, unknown>) =>
-  Array.isArray(s.history)
-    ? {
-        ...s,
-        history: (s.history as Record<string, unknown>[]).map((h) => {
-          const rest = { ...h }
-          delete rest.day
-          return rest
-        }),
-      }
-    : s
+/**
+ * A snapshot without what v0.1 never had: its history days' `day` (#1296) and its sleep's
+ * `cycle_id`.
+ */
+const withoutDay = (s: Record<string, unknown>) => {
+  const out = { ...s }
+  if (s.sleep !== null && typeof s.sleep === 'object') {
+    const sleep = { ...(s.sleep as Record<string, unknown>) }
+    delete sleep.cycle_id
+    out.sleep = sleep
+  }
+  if (Array.isArray(s.history)) {
+    out.history = (s.history as Record<string, unknown>[]).map((h) => {
+      const rest = { ...h }
+      delete rest.day
+      return rest
+    })
+  }
+  return out
+}
 
 describe('roundHalfEven, as PowerShell 5.1 rounds', () => {
   it.each([
@@ -294,6 +303,57 @@ describe('whoop.days', () => {
       ['2026-03-11', '2026-03-11'],
     ])
     expect(week.filter((d) => d.cycle_id === null).every((d) => d.day === undefined)).toBe(true)
+  })
+
+  it('puts a sleep only on its own cycle’s day, never on an older recovery’s', () => {
+    // Read between WHOOP scoring the 10th's sleep (cycle 1009) and making its recovery: the
+    // latest recovery is still the 9th's (cycle 1008).
+    const none = { hrv_ms: null, resting_hr: null }
+    const data: Data = {
+      status: 'ok',
+      updated_at: NOW.toISOString(),
+      recovery: {
+        score: 60,
+        ...none,
+        spo2: null,
+        skin_temp_c: null,
+        score_state: 'SCORED',
+        cycle_id: 1008,
+        created_at: null,
+      },
+      strain: {
+        day_strain: null,
+        kilojoule: null,
+        avg_hr: null,
+        max_hr: null,
+        cycle_start: null,
+        cycle_end: null,
+        score_state: null,
+      },
+      history: [
+        {
+          date: '2026-03-08',
+          weekday: 'Sun',
+          cycle_id: 1008,
+          recovery: 60,
+          strain: 12,
+          ...none,
+          day: '2026-03-09',
+        },
+      ],
+      stress: { available: false, score: null, note: '' },
+      sleep: {
+        performance_pct: 88,
+        hours_slept: 7.4,
+        efficiency_pct: null,
+        respiratory_rate: null,
+        start: null,
+        end: null,
+        score_state: 'SCORED',
+        cycle_id: 1009,
+      },
+    }
+    expect(daysOf(data)).toEqual([{ date: '2026-03-09', ...blank, recovery: 60, strain: 12 }])
   })
 
   it('writes no day from a snapshot stored before the rule, whose days have no `day`', async () => {

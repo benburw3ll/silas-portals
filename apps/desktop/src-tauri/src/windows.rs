@@ -54,6 +54,9 @@ const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreen
 const SHARED_RENDERER_ARG: &str = "--renderer-process-limit=1";
 /// Dispatched on a widget's window when it's shown again, so it refetches (apps/ui/src/shell.ts).
 const SHOWN_EVENT: &str = "wb:shown";
+/// Dispatched on a window just before the hotkey hides it: a raw hide doesn't tell WebView2, so
+/// `visibilitychange` may never fire (apps/ui/src/shell.ts). Live view ends on it.
+const HIDDEN_EVENT: &str = "wb:hidden";
 /// A widget that hasn't asked to be fitted by then is shown at the size it has.
 const SHOW_ANYWAY_AFTER: Duration = Duration::from_secs(5);
 /// Bounds for a widget window's sides, in logical pixels.
@@ -978,6 +981,7 @@ pub fn toggle_widgets(app: &AppHandle) {
         if hidden {
             // Built hidden and shown with show_no_activate (place), so Tauri still thinks it is
             // hidden and its hide() does nothing: the body stayed on the desktop the hotkey hid.
+            let _ = w.eval(format!("dispatchEvent(new Event('{HIDDEN_EVENT}'))"));
             win::subclass::hide_now(hwnd(&w));
         } else {
             win::subclass::show_no_activate(hwnd(&w));
@@ -988,6 +992,7 @@ pub fn toggle_widgets(app: &AppHandle) {
     for w in scene::windows(app) {
         if hidden {
             // Shown with show_no_activate, so hidden the same way (a slot window, ADR-0032).
+            let _ = w.eval(format!("dispatchEvent(new Event('{HIDDEN_EVENT}'))"));
             win::subclass::hide_now(hwnd(&w));
         } else {
             win::subclass::show_no_activate(hwnd(&w));

@@ -1,10 +1,15 @@
 // The hunt's messages (#1160, #1171): each find is its store as a link, and the answer is one
 // fact a line, built from the numbers. Synthetic stores and prices only.
+import { fakeContext } from '@silas/sdk/testing'
+import { testDb } from '@silas/sdk/testing/db'
+import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import type { Hunt, Offer } from '../contract.ts'
-import { foundMessage, offerLine, resultsText } from '../server/alerts.ts'
+import { find, Hunt, type Offer } from '../contract.ts'
+import { found, foundMessage, offerLine, resultsText } from '../server/alerts.ts'
 import { answerLines } from '../server/answer.ts'
+import { dealsPlugin } from '../server/index.ts'
 import { formatMoney, unitPrice, yearlyOf } from '../server/money.ts'
+import { hunts } from '../server/schema.ts'
 import { HUNT_EXTRAS, OFFER_EXTRAS } from './defaults.ts'
 
 const usd = (minor: number) => ({ minor, currency: 'USD' })
@@ -268,5 +273,41 @@ describe('one clear message (#1171)', () => {
   it("lists a second-hand find's condition in All finds (#1431)", () => {
     expect(offerLine(offer({ condition: 'used' }))).toMatch(/, fees unknown, used$/)
     expect(offerLine(offer({}))).not.toMatch(/used|refurbished|open box/)
+  })
+})
+
+describe('Search deeper', () => {
+  it('queues one deep hunt however often the button is pressed', async () => {
+    const plugin = dealsPlugin({
+      runHunt: () =>
+        Promise.resolve({
+          summary: 'Found it.',
+          offers: [],
+          product: null,
+          searches: 6,
+          costUsd: 0.04,
+          checks: { coupons: true, pages: 0 },
+        }),
+      fitsHunt: () => Promise.resolve({ ok: true }),
+    })
+    const fake = fakeContext({
+      now: new Date('2026-03-04T10:00:00.000Z'),
+      db: testDb(plugin.migrations),
+    })
+    const action = plugin.actions.find((a) => a.contract === find)
+    const queued = Hunt.parse(
+      (
+        (await action?.run(find.input.parse({ query: 'Example Oats 24 oz' }), fake.ctx)) as {
+          hunt: unknown
+        }
+      ).hunt,
+    )
+    await plugin.jobs.find((j) => j.name === 'deals.runHunts')?.run(fake.job)
+
+    await found.onButton({ key: queued.id, button: 'deeper' }, fake.ctx)
+    const again = await found.onButton({ key: queued.id, button: 'deeper' }, fake.ctx)
+    expect(again.text).toMatch(/already searching hard/i)
+    const deep = await fake.ctx.db.select().from(hunts).where(eq(hunts.depth, 'deep'))
+    expect(deep).toHaveLength(1)
   })
 })

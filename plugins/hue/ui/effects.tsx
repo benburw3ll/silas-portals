@@ -4,7 +4,7 @@
 // content security policy refuses a style block a widget renders (red-light's rules.tsx, #701).
 // None moves when the owner asks for less motion.
 import { useAction } from '@silas/sdk/react'
-import { Button, Num, Slider } from '@silas/ui'
+import { Button, Num, Slider, useFocusRing } from '@silas/ui'
 import { useEffect, useId, useRef, useState, type CSSProperties } from 'react'
 import type { z } from 'zod'
 import { ctRgb, hsRgb } from '../colour.ts'
@@ -28,7 +28,6 @@ import {
   RAINBOW,
   rgb,
   unpressed,
-  useFocusRing,
   useReducedMotion,
   warn,
 } from './shared.tsx'

@@ -68,7 +68,7 @@ const EVENTS = [
     portal: 'todo',
     portalName: 'To-do',
     label: null,
-    description: 'Sent when a block starts.',
+    description: 'Sent when a block starts, with its minutes. A short block counts too.',
     fields: ['minutes'],
   },
   {
@@ -218,6 +218,40 @@ describe('the rule builder', () => {
     expect(sent('ownFor').length).toBeGreaterThan(1)
   })
 
+  it('says once why a rule saves off, and names the panel by the rule once it saved', async () => {
+    const { mock, sent } = show()
+    const why = 'It uses the sun, and no location is set: set one in Settings.'
+    mock
+      .route('POST', '/v1/actions/automations.checkOwn', () => ({
+        output: {
+          problems: [],
+          summary: 'A synthetic summary',
+          on: false,
+          reason: why,
+          next: null,
+          fires: false,
+          verdict: 'it would not run now: no location set',
+          warnings: [],
+        },
+      }))
+      .route('POST', '/v1/actions/automations.saveOwn', () => ({
+        output: { id: 'core.lights2', on: false, reason: why },
+      }))
+    const den = await openDen()
+    fireEvent.click(within(den).getByRole('button', { name: 'New rule for Den' }))
+    const panel = within(den).getByRole('group', { name: 'New rule for Den' })
+    pick('When', 'sun', panel)
+    await within(panel).findByText(`Saves off: ${why}`)
+    expect(within(panel).queryByText(/^Dry run/)).toBeNull()
+    fireEvent.click(within(panel).getByRole('button', { name: 'Save' }))
+    await within(panel).findByText(`Saved, and off: ${why}`)
+    expect(within(panel).queryByText(/^Saves off/)).toBeNull()
+    const title = sent('saveOwn')[0]?.title ?? ''
+    expect(title).not.toBe('')
+    expect(within(panel).getByText(title, { selector: 'span' })).toBeTruthy()
+    expect(within(panel).queryByText('New rule for Den')).toBeNull()
+  })
+
   it('lists the events of the portals that are on, and saves a signal on a light until one', async () => {
     const { sent } = show()
     const den = await openDen()
@@ -244,13 +278,31 @@ describe('the rule builder', () => {
         .map((o) => [o.textContent, o.getAttribute('title')]),
     ).toEqual([
       ['the example timer rings', 'Sent when the example timer rings.'],
-      ['Sent when a block starts.', 'Sent when a block starts.'],
+      [
+        'Sent when a block starts, with its minutes. A short block counts too.',
+        'Sent when a block starts, with its minutes. A short block counts too.',
+      ],
       ['Sent when a block ends.', 'Sent when a block ends.'],
     ])
     pick('Event', 'example.rang', panel)
     fireEvent.click(within(panel).getByRole('button', { name: 'Signal' }))
     fireEvent.click(within(panel).getByRole('button', { name: 'Green' }))
     pick('Show', 'pulse', panel)
+    // Until lists the events under their portals too, each in a few words.
+    const until = within(panel).getByRole('combobox', { name: 'Until' })
+    expect(
+      within(until)
+        .getAllByRole('group')
+        .map((g) => [
+          g.getAttribute('label'),
+          within(g)
+            .getAllByRole('option')
+            .map((o) => o.textContent),
+        ]),
+    ).toEqual([
+      ['Example', ['Until the example timer rings']],
+      ['To-do', ['Until a block starts', 'Until a block ends']],
+    ])
     pick('Until', 'e:todo.timerEnded', panel)
     await within(panel).findByText('A synthetic summary')
     fireEvent.click(within(panel).getByRole('button', { name: 'Save' }))

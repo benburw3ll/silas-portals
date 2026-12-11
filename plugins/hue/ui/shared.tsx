@@ -4,14 +4,12 @@
 import { clamp } from '@silas/sdk'
 import type { CoreError } from '@silas/sdk/client'
 import { useAction } from '@silas/sdk/react'
-import { Button, COMPACT_STATE_TEXT, GLANCE_STATE_WORD, Num, Slider } from '@silas/ui'
+import { Button, COMPACT_STATE_TEXT, GLANCE_STATE_WORD, Num, Slider, useFocusRing } from '@silas/ui'
 import {
-  useCallback,
   useEffect,
   useRef,
   useState,
   type CSSProperties,
-  type FocusEvent,
   type PointerEvent,
   type ReactNode,
 } from 'react'
@@ -53,48 +51,6 @@ export const percent = (bri: number) => Math.max(1, Math.round((bri / 254) * 100
 export const glow = (colour: string, pct: number) =>
   `color-mix(in srgb, ${colour} ${String(Math.round(pct))}%, transparent)`
 
-/**
- * A bare button's focus ring (#846): `plain` clears the browser's own, and an inline style can't
- * say :focus-visible, so the ring is state, on for keyboard focus only. Spread `ring` last.
- */
-export function useFocusRing(): {
-  ring: CSSProperties
-  focus: { onFocus: (e: FocusEvent<HTMLElement>) => void; onBlur: () => void }
-} {
-  const [on, setOn] = useState(false)
-  return {
-    ring: on ? { boxShadow: 'var(--wb-focus)' } : {},
-    focus: {
-      onFocus: (e) => {
-        let keyboard = true
-        try {
-          keyboard = e.currentTarget.matches(':focus-visible')
-        } catch {
-          // A DOM that doesn't know :focus-visible: show the ring.
-        }
-        setOn(keyboard)
-      },
-      onBlur: () => {
-        setOn(false)
-      },
-    },
-  }
-}
-
-/** The time now, again every 30 seconds, so on-for times move on their own. */
-export function useNow(everyMs = 30_000): Date {
-  const [now, setNow] = useState(() => new Date())
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setNow(new Date())
-    }, everyMs)
-    return () => {
-      clearInterval(timer)
-    }
-  }, [everyMs])
-  return now
-}
-
 const REDUCED = '(prefers-reduced-motion: reduce)'
 
 /** Whether the owner asked for less motion; false where the DOM can't say (a test DOM). */
@@ -114,44 +70,6 @@ export function useReducedMotion(): boolean {
     }
   }, [])
   return reduced
-}
-
-/**
- * The width of the box `watch` is given, from its own layout, and whether it is at least `from`
- * wide. Once wide it stays wide down to 24 px under `from`, so a scroll bar coming and going
- * can't flip the body back and forth. 0 and narrow until measured: a test DOM without a
- * ResizeObserver stays narrow.
- */
-export function useBox(
-  from: number,
-): [{ width: number; wide: boolean }, (el: HTMLElement | null) => void] {
-  const [box, setBox] = useState({ width: 0, wide: false })
-  const observer = useRef<ResizeObserver | null>(null)
-  // One function for the box's life, so the observer isn't made again on every render.
-  const watch = useCallback(
-    (el: HTMLElement | null) => {
-      observer.current?.disconnect()
-      observer.current = null
-      if (el === null || typeof ResizeObserver === 'undefined') return
-      const fit = (w: number) => {
-        if (w <= 0) return
-        const width = Math.floor(w)
-        setBox((b) => {
-          const wide = width >= (b.wide ? from - 24 : from)
-          return b.width === width && b.wide === wide ? b : { width, wide }
-        })
-      }
-      // Measured once before the first paint, then on every change.
-      fit(el.getBoundingClientRect().width)
-      const o = new ResizeObserver(([entry]) => {
-        fit(entry?.contentRect.width ?? 0)
-      })
-      o.observe(el)
-      observer.current = o
-    },
-    [from],
-  )
-  return [box, watch]
 }
 
 /**

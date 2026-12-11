@@ -165,7 +165,8 @@ describe('the photo claims', () => {
     })
     const noted = vi.mocked(notePurchase).mock.calls.map(([p]) => p)
     expect(noted).toHaveLength(3)
-    expect(noted[0]).toMatchObject({
+    // Lines are noted in a stable order of their own, not the receipt's (SQ-5).
+    expect(noted.find((p) => p.quantity === 2)).toMatchObject({
       name: 'Oat Milk',
       source: 'receipt',
       receiptId: row?.id,

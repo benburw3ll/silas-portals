@@ -2,6 +2,7 @@
 // optionally, whole plain messages and photos it claims (#211). Core answers these without the
 // assistant, so they cost no AI unless the command itself calls ctx.ai. A command's reply is
 // light Markdown that core turns into Telegram's HTML, so plugins never write HTML.
+import { ActionError } from './action.ts'
 import type { AlertPhotoType } from './alert.ts'
 import type { ImageBlobType } from './blobs.ts'
 import type { PluginContext } from './context.ts'
@@ -158,5 +159,18 @@ export function defineCommand(def: {
             fallback: photo.fallback ?? false,
           },
         }),
+  }
+}
+
+/**
+ * A command's reply from `work`, with a refusal the owner should read (an ActionError: "⚠️" and
+ * its message) as the reply too. Anything else is thrown on, for core to log.
+ */
+export async function answering(work: () => Promise<CommandReply>): Promise<CommandReply> {
+  try {
+    return await work()
+  } catch (err) {
+    if (err instanceof ActionError) return { text: `⚠️ ${err.message}` }
+    throw err
   }
 }

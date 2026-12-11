@@ -1,8 +1,8 @@
 // Buy now or wait (#1168): arithmetic on an item's stored prices, never AI and never a guess.
 // The prices are what the owner paid (the purchases Deals reads: never Amazon's orders, since
-// ADR-0091) and earlier hunts' best same-product finds, over the last 90 days. With under three
+// ADR-0091) and earlier hunts' best new same-product finds, over the last 90 days. With under three
 // prices, today's among them, a hunt says nothing. A sale the owner named counts; no calendar of
-// sales is guessed.
+// sales is guessed. A second-hand find (#1431) is never a price of the item, today's or earlier.
 import type { PluginContext } from '@silas/sdk'
 import { and, eq, inArray, isNotNull, ne, or, isNull } from 'drizzle-orm'
 import type { Money, Offer, OfferKind, SaleWeek, Timing } from '../contract.ts'
@@ -12,9 +12,9 @@ import { readShopping } from './shopping.ts'
 import { READ_PURCHASE } from './staples.ts'
 
 /** How far back a hunt looks, in days. */
-export const WINDOW_DAYS = 90
+const WINDOW_DAYS = 90
 /** The fewest prices, today's among them, that say anything. */
-export const MIN_PRICES = 3
+const MIN_PRICES = 3
 /** Within this share of its lowest is near its lowest: still buy now. */
 const NEAR_LOW = 0.02
 /** More than this share over its usual price is well above its range: wait. */
@@ -118,12 +118,15 @@ export function timingOf(
   }
 }
 
-/** Today's price of the item in a hunt: its best find of the same product with a known total. */
+/** Today's price of the item in a hunt: its best new find of the same product with a known total. */
 export const todayOf = (ranked: readonly Offer[]): Offer | null =>
-  ranked.find((o) => SAME_KINDS.has(o.kind) && o.quality !== 'unsure' && o.landedKnown) ?? null
+  ranked.find(
+    (o) =>
+      SAME_KINDS.has(o.kind) && o.quality !== 'unsure' && o.condition === 'new' && o.landedKnown,
+  ) ?? null
 
-/** Every price the item had: what the owner paid, earlier hunts' finds. */
-export async function priceHistory(
+/** Every price the item had: what the owner paid, earlier hunts' new finds. */
+async function priceHistory(
   itemId: string,
   huntId: string,
   ctx: PluginContext,
@@ -160,6 +163,7 @@ export async function priceHistory(
           ne(hunts.id, huntId),
           inArray(offers.kind, [...SAME_KINDS]),
           ne(offers.quality, 'unsure'),
+          eq(offers.condition, 'new'),
           or(isNull(offers.verdict), ne(offers.verdict, 'wrong')),
         ),
       ),

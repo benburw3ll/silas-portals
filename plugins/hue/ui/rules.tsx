@@ -11,7 +11,7 @@
 // own, made here or by asking Silas.
 import { CoreError } from '@silas/sdk/client'
 import { useAction, useCore, useEvent, useOwner } from '@silas/sdk/react'
-import { Button, useOpenPortal } from '@silas/ui'
+import { Button, useFocusRing, useOpenPortal } from '@silas/ui'
 import {
   createContext,
   useContext,
@@ -34,7 +34,7 @@ import {
 } from '../contract.ts'
 import { RuleBuilder } from './builder.tsx'
 import { span, type RuleTarget } from './rule-spec.ts'
-import { muted, plain, rgb, useFocusRing, warn, type Dashboard } from './shared.tsx'
+import { muted, plain, rgb, warn, type Dashboard } from './shared.tsx'
 
 export type { RuleTarget } from './rule-spec.ts'
 
@@ -201,10 +201,17 @@ const failed = (err: unknown) =>
 /**
  * A row's chips: its rules, then a room's timer and signals, or a light's Red Light hold and
  * signal, then `+ Rule` when `add`; the builder under them while it is open here. Nothing when
- * it has none of them, so a plain row stays a row.
+ * it has none of them, so a plain row stays a row. With `panels` false the open chip's detail and
+ * the builder are left to a RulePanels elsewhere (the studio's light tiles, too narrow for them).
  */
-export function RuleChips(props: { target: RuleTarget; room?: Room; light?: Light; add: boolean }) {
-  const { rules, signals, open, setOpen, building, setBuilding, reload } = useRules()
+export function RuleChips(props: {
+  target: RuleTarget
+  room?: Room
+  light?: Light
+  add: boolean
+  panels?: boolean
+}) {
+  const { rules, signals, open, setOpen, building, setBuilding } = useRules()
   const { target, room, light } = props
   const where = `${target.kind}:${target.id}`
   const mine = (rules ?? []).filter((r) => reaches(r, target))
@@ -231,7 +238,6 @@ export function RuleChips(props: { target: RuleTarget; room?: Room; light?: Ligh
   const toggle = (key: string) => {
     setOpen(opened === key ? null : `${where}/${key}`)
   }
-  const rule = mine.find((r) => r.id === opened)
   return (
     <div style={{ marginTop: 4 }}>
       <div
@@ -279,6 +285,27 @@ export function RuleChips(props: { target: RuleTarget; room?: Room; light?: Ligh
           </button>
         )}
       </div>
+      {props.panels !== false && <RulePanels target={target} room={room} light={light} />}
+    </div>
+  )
+}
+
+/** The open chip's detail, a room's timer, or the builder, for the row RuleChips names. */
+export function RulePanels(props: {
+  target: RuleTarget
+  room?: Room | undefined
+  light?: Light | undefined
+}) {
+  const { rules, open, setOpen, building, setBuilding, reload } = useRules()
+  const { target, room, light } = props
+  const where = `${target.kind}:${target.id}`
+  const opened = open?.startsWith(`${where}/`) === true ? open.slice(where.length + 1) : null
+  const rule = (rules ?? []).find((r) => r.id === opened && reaches(r, target))
+  const timer = room?.type === 'Room' ? room.timer : null
+  const builder = building?.where === where ? building : null
+  const name = room?.name ?? light?.name ?? ''
+  return (
+    <>
       {rule !== undefined && (
         <RuleDetail
           key={rule.id}
@@ -309,7 +336,7 @@ export function RuleChips(props: { target: RuleTarget; room?: Room; light?: Ligh
           onSaved={reload}
         />
       )}
-    </div>
+    </>
   )
 }
 
@@ -519,7 +546,7 @@ function TimerDetail(props: { room: Room; offAfter: number; warn: number }) {
  * Rules for every light, or that name no row, on one line under the rows, with the builder's
  * Change for them; nothing when there are none.
  */
-export function EveryLightRules(props: { rooms: readonly Room[] }) {
+export function EveryLightRules(props: { rooms: readonly Room[]; style?: CSSProperties }) {
   const { rules, open, setOpen, building, setBuilding, reload } = useRules()
   const ids = new Set(props.rooms.map((r) => r.id))
   const lights = new Set(props.rooms.flatMap((r) => r.lights.map((l) => l.id)))
@@ -534,7 +561,9 @@ export function EveryLightRules(props: { rooms: readonly Room[] }) {
   const opened = open?.startsWith(`${where}/`) === true ? open.slice(where.length + 1) : null
   const rule = rest.find((r) => r.id === opened)
   return (
-    <div style={{ padding: '8px 0 2px', borderTop: '1px solid var(--wb-card-border)' }}>
+    <div
+      style={{ padding: '8px 0 2px', borderTop: '1px solid var(--wb-card-border)', ...props.style }}
+    >
       <div style={{ ...muted, fontWeight: 600, margin: '0 2px 2px' }}>EVERY LIGHT</div>
       <div
         role="group"

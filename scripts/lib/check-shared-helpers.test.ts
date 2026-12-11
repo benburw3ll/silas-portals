@@ -44,7 +44,17 @@ describe('the shared-helpers rule in the plugin checks', () => {
         'export const title = (s: string) => oneLine(s)\n',
     })
     expect(await checkFiles(dir, 'notes')).toEqual([
-      `server/text.ts defines its own "oneLine"; import { oneLine } from '@silas/sdk' instead (it exports oneLine, squash, clamp), or give a helper that works differently a name that says how`,
+      `server/text.ts defines its own "oneLine"; import { oneLine } from '@silas/sdk' instead (it exports oneLine, squash, clamp, noLinks, answering), or give a helper that works differently a name that says how`,
+    ])
+  })
+
+  it('names @silas/ui for a hook it exports (DC-22)', async () => {
+    // The rule reads names, not folders: a file under server/ keeps the synthetic plugin small.
+    await plugin({
+      'server/focus.ts': 'export function useFocusRing() {\n  return { ring: {} }\n}\n',
+    })
+    expect(await checkFiles(dir, 'notes')).toEqual([
+      `server/focus.ts defines its own "useFocusRing"; import { useFocusRing } from '@silas/ui' instead (it exports useFocusRing), or give a helper that works differently a name that says how`,
     ])
   })
 

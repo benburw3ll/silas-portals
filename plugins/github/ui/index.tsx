@@ -414,8 +414,11 @@ function RepoPart({
               setMerged(!merged)
             }}
           >
-            <span aria-hidden>{merged ? '▾' : '▸'}</span> Merged today (
-            <Num>{repo.merged.length}</Num>)
+            <span aria-hidden>{merged ? '▾' : '▸'}</span>
+            {/* One span: the button's gap would split "(", the count and ")" apart. */}
+            <span>
+              Merged today (<Num>{repo.merged.length}</Num>)
+            </span>
           </Button>
           {merged && (
             <ul style={list} data-merged="">
