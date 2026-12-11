@@ -60,18 +60,10 @@ describe('readAndNote', () => {
     const real = testDb(new URL('../migrations/', import.meta.url))
     // The third line's write fails once, as a database error or a stop mid-loop would.
     let writes = 0
-    const db = new Proxy(real, {
-      get(target, prop) {
-        if (prop === 'batch') {
-          return (statements: Parameters<PluginDb['batch']>[0]) => {
-            writes++
-            return writes === 3
-              ? Promise.reject(new Error('the write failed'))
-              : target.batch(statements)
-          }
-        }
-        const value: unknown = Reflect.get(target, prop)
-        return typeof value === 'function' ? value.bind(target) : value
+    const db = Object.assign(Object.create(real) as PluginDb, {
+      batch: (statements: Parameters<PluginDb['batch']>[0]) => {
+        writes++
+        return writes === 3 ? Promise.reject(new Error('the write failed')) : real.batch(statements)
       },
     })
     const fake = fakeContext({

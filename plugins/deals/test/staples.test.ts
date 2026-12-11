@@ -317,8 +317,10 @@ describe('the sweep and the hunts job', () => {
   })
 
   it("names the answer's own winner, and stays quiet when it saves less than the limit (SQ-2)", async () => {
+    const [base] = cheaperOffer.offers
+    if (base === undefined) throw new Error('no offer')
     const find = (store: string, minor: number, over: Partial<OfferDraft> = {}): OfferDraft => ({
-      ...(cheaperOffer.offers[0] as OfferDraft),
+      ...base,
       store,
       url: null,
       price: usd(minor),
