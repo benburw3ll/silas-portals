@@ -563,7 +563,9 @@ function RepoBoard(props: {
 
   /**
    * Delete issue's Yes (#1309): the row leaves the open list at once, as a move shows, and comes
-   * back with GitHub's reason in the panel's red line when it refuses.
+   * back with GitHub's reason in the panel's red line when it refuses. Closed but still on its card
+   * (`onCard`, GitHub refused that step): the row stays gone, under Dropped once the panel reads
+   * the card again, and the red line says it still counts and how to finish.
    */
   const runDropIssue = (n: number) => {
     const plan = dropIssue(repo, open, n)
@@ -574,9 +576,10 @@ function RepoBoard(props: {
     setIssuesOver({ card: on, open: plan.issues })
     setMovingRow({ kind: 'issue', number: n })
     dropI.mutate(plan.input, {
-      onSuccess: () => {
+      onSuccess: (out) => {
         setIssuesOver(null)
         setMovingRow(null)
+        if (out.onCard === true) setPanelFailure({ card: on, words: out.line })
       },
       onError: (err) => {
         setIssuesOver(null)

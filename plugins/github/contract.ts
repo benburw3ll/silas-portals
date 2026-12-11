@@ -474,7 +474,8 @@ export const IssueDeleted = z.object({
   line: z.string().max(300),
   /**
    * Whether it is still under its card on GitHub, so the card still counts it: GitHub refused
-   * taking it off. A second press on it finishes, or the owner takes it off the card on GitHub.
+   * taking it off. The owner takes it off the card on GitHub: once the panel reads the card again
+   * it is listed under Dropped, which no delete names.
    */
   onCard: z.boolean().optional(),
 })

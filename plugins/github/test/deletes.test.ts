@@ -179,7 +179,7 @@ describe("the board's deletes (#1309)", () => {
     const first = await press()
     expect(first).toMatchObject({ closed: 1, onCard: true })
     expect(first.line).toBe(
-      `#10 is closed as not planned and out of O1, but still on its card, so it still counts: The token may not do this on ${ALPHA}. Press Delete issue again, or take it off the card on GitHub.`,
+      `#10 is closed as not planned and out of O1, but still on its card, so it still counts: The token may not do this on ${ALPHA}. Take it off the card on GitHub.`,
     )
 
     w.failWrites = null
