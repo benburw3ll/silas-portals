@@ -387,6 +387,12 @@ describe('what waits on the card', () => {
     expect(within(d).queryByRole('button', { name: '✅ Log it' })).toBeNull()
     await userEvent.click(within(d).getByRole('button', { name: '✏ Change' }))
     expect(within(d).getByLabelText('Size of Product D')).toBeTruthy()
+    // A figure alone can't log it: the hub would refuse it for want of the size.
+    await userEvent.type(within(d).getByLabelText('Figure for Product D'), '80')
+    const logIt = within(d).getByRole<HTMLButtonElement>('button', { name: '✅ Log it' })
+    expect(logIt.disabled).toBe(true)
+    await userEvent.type(within(d).getByLabelText('Size of Product D'), '12')
+    expect(logIt.disabled).toBe(false)
   })
 
   it('looks a failed one up again, and offers that for no other', async () => {
