@@ -138,7 +138,12 @@ export class MemoryStore {
     return run
   }
 
-  /** Saves a new fact after every rule; a MemoryError says which one refused it. */
+  /**
+   * Saves a new fact after every rule; a MemoryError says which one refused it. A fact its portal
+   * already holds (the same words, whatever their case or spacing) is never stored twice, as a
+   * double submit or a second "remember …" would: the one kept counts as confirmed now, is pinned
+   * when this asks for a pin, and is the answer. Its source, confidence and class stay its own.
+   */
   add(input: NewFact): Promise<MemoryFact> {
     return this.#inTurn(async () => {
       const text = this.#text(input.text)
@@ -147,6 +152,22 @@ export class MemoryStore {
         input.sensitivity === undefined ? this.#classOf(portal) : this.#class(input.sensitivity)
       const confidence = confidenceFor(input.source, input.confidence)
       const pinned = input.pinned ?? false
+      const kept = await this.#same(portal, text)
+      if (kept !== undefined) {
+        const pin = pinned && !kept.pinned
+        if (pin) await this.#roomToPin()
+        const at = this.#now().toISOString()
+        const row = await this.#update(kept.id, {
+          lastConfirmedAt: at,
+          updatedAt: at,
+          ...(pin ? { pinned: true } : {}),
+        })
+        this.#log.info(
+          { fact: row.id, portal, source: input.source, pinned: row.pinned },
+          'memory fact said again, confirmed',
+        )
+        return aged(row, this.#now())
+      }
       if ((await this.#count()) >= MEMORY_RULES.maxFacts) {
         throw new MemoryError(
           'too_many_facts',
@@ -307,6 +328,17 @@ export class MemoryStore {
       .from(memoryFacts)
       .where(portal === undefined ? undefined : eq(memoryFacts.portal, portal))
     return row?.n ?? 0
+  }
+
+  /** The portal's fact with these words (as kept: one line), whatever their case; the oldest. */
+  async #same(portal: string, text: string): Promise<FactRow | undefined> {
+    const words = text.toLowerCase()
+    const rows = await this.#db.orm
+      .select()
+      .from(memoryFacts)
+      .where(eq(memoryFacts.portal, portal))
+      .orderBy(memoryFacts.id)
+    return rows.find((r) => r.text.toLowerCase() === words)
   }
 
   async #roomToPin(): Promise<void> {
