@@ -1,8 +1,10 @@
 import {
   ActionError,
+  defineAction,
   defineCommand,
   defineManifest,
   definePlugin,
+  implement,
   MAX_BUTTON_DATA_BYTES,
   SDK_API_VERSION,
   type PluginDef,
@@ -10,7 +12,12 @@ import {
 import Anthropic from '@anthropic-ai/sdk'
 import { randomBytes } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
+import type { FakeReply } from '../src/ai/fake-client.ts'
+import { NOT_NOTED_LINE } from '../src/assistant/assistant.ts'
+import { ChatMemory } from '../src/assistant/memory.ts'
 import { ConfirmService } from '../src/confirm/service.ts'
+import { toolName } from '../src/plugins/tools.ts'
 import { Scrubber } from '../src/secrets/scrubber.ts'
 import { SecretStore } from '../src/secrets/store.ts'
 import type { TgUpdate } from '../src/telegram/client.ts'
@@ -457,6 +464,63 @@ describe('Telegram commands', () => {
     )
     const edits = client.calls.flatMap((c) => (c.method === 'editMessage' ? [c.body.text] : []))
     expect(edits.at(-1)).toBe('↻ Tried again. The answer is below.')
+  })
+
+  it('offers no Try again when a turn’s change went through and noting it failed', async () => {
+    let runs = 0
+    const tally = definePlugin({
+      manifest: defineManifest({
+        id: 'tally',
+        name: 'Tally',
+        version: '0.1.0',
+        description: 'Invented counts.',
+        apiVersion: SDK_API_VERSION,
+      }),
+      actions: [
+        implement(
+          defineAction({
+            name: 'tally.add',
+            description: 'Adds one zorb.',
+            input: z.object({}),
+            output: z.object({ count: z.number() }),
+            mutates: true,
+          }),
+          () => ({ count: ++runs }),
+        ),
+      ],
+    })
+    const replies: FakeReply[] = [
+      {
+        content: [
+          {
+            type: 'tool_use',
+            id: 'toolu_1',
+            name: toolName('tally.add'),
+            input: {},
+            caller: { type: 'direct' },
+          },
+        ],
+      },
+      { text: 'Added.' },
+    ]
+    const app = await testApp({ plugins: [tally], respond: () => replies.shift() ?? { text: 'x' } })
+    const log = silentLogger()
+    const confirms = new ConfirmService({ db: app.db, client, log })
+    const d = new TelegramDispatch({ client, assistant: app.assistant, log, confirms })
+    const remember = vi
+      .spyOn(ChatMemory.prototype, 'remember')
+      .mockRejectedValueOnce(
+        Object.assign(new Error('database is locked'), { name: 'SqliteError' }),
+      )
+    try {
+      await d.message(CHAT, 'add a tally zorb', new AbortController().signal)
+    } finally {
+      remember.mockRestore()
+    }
+    expect(runs).toBe(1)
+    // A press would run the message, and its change, a second time.
+    expect(client.sent.at(-1)?.text).toBe(`⚠️ ${NOT_NOTED_LINE}`)
+    expect(client.sent.at(-1)?.reply_markup).toBeUndefined()
   })
 
   it('names the AI budget and the question limit without a figure, and says what still works', async () => {
