@@ -17,7 +17,7 @@ Read `AGENTS.md` ("Terms", "Workflow") first. Memory notes from earlier sessions
 
 ## Rules that always hold here
 
-- Issues are written as public (`visibility: public`): the repo was public until 2026-11-20 and may be again. "The owner", never a name; no health, money, habit, machine, account or chat details; none of the owner's own examples. Obviously invented examples only (`Example Portal`, `Habit A`). `file.mjs` refuses a user folder, a time zone, an email address and the owner's name.
+- Issues are written as public (`visibility: public`): the repo is public (since 2026-12-09). "The owner", never a name; no health, money, habit, machine, account or chat details; none of the owner's own examples. Obviously invented examples only (`Example Portal`, `Habit A`). `file.mjs` refuses a user folder, a time zone, an email address and the owner's name.
 - Take the terms from `AGENTS.md`; the story decorates, it never renames.
 - Don't decide for the owner: anything under Decide, closing milestones, picking a lore name that is still open.
 - Don't touch other sessions' worktrees.
