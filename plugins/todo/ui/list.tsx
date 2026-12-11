@@ -595,24 +595,27 @@ function Moves(props: {
             Not now
           </Button>
         )}
-        <Button
-          style={quiet}
-          disabled={busy}
-          title="Suggests up to three small steps to look over before the task is split. Uses Claude."
-          onClick={() => {
-            drafting.mutate(
-              { id: t.id },
-              {
-                onSuccess: (out) => {
-                  shrinking.reset()
-                  setReview(out.steps)
+        {/* A repeating chore isn't split: its steps wouldn't repeat (the server refuses too). */}
+        {every === null && (
+          <Button
+            style={quiet}
+            disabled={busy}
+            title="Suggests up to three small steps to look over before the task is split. Uses Claude."
+            onClick={() => {
+              drafting.mutate(
+                { id: t.id },
+                {
+                  onSuccess: (out) => {
+                    shrinking.reset()
+                    setReview(out.steps)
+                  },
                 },
-              },
-            )
-          }}
-        >
-          {drafting.isPending ? 'Shrinking…' : 'Shrink it'}
-        </Button>
+              )
+            }}
+          >
+            {drafting.isPending ? 'Shrinking…' : 'Shrink it'}
+          </Button>
+        )}
         <Button
           style={quiet}
           disabled={busy}

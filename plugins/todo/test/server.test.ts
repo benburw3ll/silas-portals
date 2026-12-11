@@ -472,6 +472,52 @@ describe('To-do on the server', () => {
     )
   })
 
+  it('shrinks a task once when asked twice at once, and keeps one finished while Claude was asked', async () => {
+    const { ctx } = at(0)
+    const big = Task.parse(await action(add).run({ title: 'tidy the garage', area: 'Home' }, ctx))
+    vi.mocked(shrinkSteps).mockClear()
+    const [first, second] = await Promise.allSettled([
+      action(shrink).run({ id: big.id }, ctx),
+      action(shrink).run({ id: big.id }, ctx),
+    ])
+    expect(first.status).toBe('fulfilled')
+    expect(second).toMatchObject({ status: 'rejected', reason: { code: 'busy' } })
+    expect(shrinkSteps).toHaveBeenCalledTimes(1)
+    expect(Board.parse(await action(board).run({}, ctx)).tasks.map((t) => t.title)).toEqual([
+      'clear one corner',
+      'sort the papers there',
+    ])
+
+    // Done while Claude was asked: the split is refused and the done task stays.
+    const mail = Task.parse(await action(add).run({ title: 'sort the mail' }, ctx))
+    vi.mocked(shrinkSteps).mockImplementationOnce(async () => {
+      await action(done).run({ id: mail.id }, ctx)
+      return [{ title: 'open the envelopes', minutes: 5 }]
+    })
+    await expect(action(shrink).run({ id: mail.id }, ctx)).rejects.toMatchObject({
+      code: 'task_not_open',
+    })
+    const after = Board.parse(await action(board).run({}, ctx))
+    expect(after.tasks.find((t) => t.id === mail.id)?.status).toBe('done')
+    expect(after.tasks.map((t) => t.title)).not.toContain('open the envelopes')
+  })
+
+  it('refuses to shrink a repeating chore, before Claude is asked, and keeps it', async () => {
+    const { ctx } = at(0)
+    const chore = Task.parse(
+      await action(add).run({ title: 'water the plants', repeatDays: 7 }, ctx),
+    )
+    vi.mocked(shrinkSteps).mockClear()
+    await expect(action(shrinkDraft).run({ id: chore.id }, ctx)).rejects.toMatchObject({
+      code: 'repeats',
+    })
+    await expect(
+      action(shrink).run({ id: chore.id, steps: [{ title: 'fill the can', minutes: 2 }] }, ctx),
+    ).rejects.toMatchObject({ code: 'repeats' })
+    expect(shrinkSteps).not.toHaveBeenCalled()
+    expect(Board.parse(await action(board).run({}, ctx)).tasks.map((t) => t.id)).toEqual([chore.id])
+  })
+
   it('keeps what was done and what was dropped in the history, and reopen puts one back', async () => {
     const { ctx } = at(0)
     const mail = Task.parse(await action(add).run({ title: 'sort the mail', area: 'Home' }, ctx))

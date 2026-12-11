@@ -153,6 +153,7 @@ import {
   openTaskByTitle,
   planTask,
   reopenTask,
+  repeats,
   roomIdIn,
   runningRow,
   setArea as saveArea,
@@ -483,25 +484,62 @@ async function taskIdOf(
   return row.id
 }
 
-/** Claude's small steps for an open task, for the owner's review. Writes nothing. */
-async function draftSteps(ctx: PluginContext, id: string): Promise<SplitStep[]> {
+// Per core process: the tasks being drafted or split now, so a second press while Claude is asked
+// neither spends a second call nor adds the steps twice.
+const shrinking = new Set<string>()
+
+/** Runs `work` for task `id` unless a draft or split of it is running already. */
+async function oneAtATime<T>(id: string, work: () => Promise<T>): Promise<T> {
+  if (shrinking.has(id)) throw new ActionError('busy', 'Already splitting that task.', 409)
+  shrinking.add(id)
+  try {
+    return await work()
+  } finally {
+    shrinking.delete(id)
+  }
+}
+
+/**
+ * The task Shrink may split: an open one-off. A repeating chore is refused, before Claude is asked:
+ * its steps don't repeat, so the chore would never come back.
+ */
+async function shrinkable(ctx: PluginContext, id: string): Promise<TaskRow> {
   const task = await mustTask(ctx, id)
   if (task.status !== 'open') throw notOpen()
+  if (repeats(task)) {
+    throw new ActionError(
+      'repeats',
+      'Shrink a one-off task; a repeating chore keeps its repeat.',
+      409,
+    )
+  }
+  return task
+}
+
+/** Claude's small steps for an open task, for the owner's review. Writes nothing. */
+async function askSteps(ctx: PluginContext, task: TaskRow): Promise<SplitStep[]> {
   const areaName = (await allAreas(ctx)).find((a) => a.id === task.areaId)?.name ?? null
   return await shrinkSteps(ctx, toTask(task, await taskView(ctx)), areaName)
 }
 
+const draftSteps = (ctx: PluginContext, id: string): Promise<SplitStep[]> =>
+  oneAtATime(id, async () => await askSteps(ctx, await shrinkable(ctx, id)))
+
 /**
- * "Shrink it", on any open task: the owner's steps from the review, or Claude's (asked first, so
- * a refusal writes nothing), added in the task's area and on its day (or in the Backlog) in its
- * place, and the original deleted, in one batch.
+ * "Shrink it", on an open one-off task: the owner's steps from the review, or Claude's (asked
+ * first, so a refusal writes nothing), added in the task's area and on its day (or in the
+ * Backlog) in its place, and the original deleted, in one batch. A task done or dropped while
+ * Claude was asked is left as it is.
  */
-async function shrinkTask(ctx: PluginContext, id: string, given?: readonly SplitStep[]) {
-  const task = await mustTask(ctx, id)
-  if (task.status !== 'open') throw notOpen()
+const shrinkTask = (ctx: PluginContext, id: string, given?: readonly SplitStep[]) =>
+  oneAtATime(id, async () => await splitTask(ctx, id, given))
+
+async function splitTask(ctx: PluginContext, id: string, given?: readonly SplitStep[]) {
+  let task = await shrinkable(ctx, id)
   const view = await taskView(ctx)
-  const steps = given ?? (await draftSteps(ctx, id))
+  const steps = given ?? (await askSteps(ctx, task))
   if (steps.length === 0) throw new ActionError('no_steps', 'No smaller steps came back.', 503)
+  if (given === undefined) task = await shrinkable(ctx, id)
   const now = ctx.now().getTime()
   const rows: TaskRow[] = steps.slice(0, MAX_SPLIT_STEPS).map((s, i) => {
     const at = new Date(now + i).toISOString()
