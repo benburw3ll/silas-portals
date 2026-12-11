@@ -46,7 +46,7 @@ export {
 } from './components/glance/Glance.tsx'
 export { SlotCardContext, useSlotCard, type SlotCard } from './components/glance/slotCard.ts'
 export { GLANCE_STATE_WORD, glanceStateOf, type GlanceState } from './components/glance/state.ts'
-export { isFigure, LineText, shortenWords } from './components/glance/text.tsx'
+export { isFigure, LineText } from './components/glance/text.tsx'
 export { Num, type NumProps } from './components/Num.tsx'
 export { ProgressBar, type ProgressBarProps } from './components/ProgressBar.tsx'
 export { Slider, type SliderProps } from './components/Slider.tsx'

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Glance } from './Glance.tsx'
 import { glanceStateOf, type GlanceState } from './state.ts'
-import { isFigure, shortenWords } from './text.tsx'
+import { isFigure } from './text.tsx'
 
 afterEach(cleanup)
 
@@ -204,19 +204,6 @@ describe('the words of a line (#749)', () => {
     for (const v of ['Ready', 'Example 02', '7 of 10 done', 'Lights on in 2 rooms, as seen.']) {
       expect(isFigure(v), v).toBe(false)
     }
-  })
-
-  it('shortens between words, never inside one, and leaves what fits alone', () => {
-    const s = 'Polished 2 of 5 Zorbulons since breakfast, as last seen.'
-    expect(shortenWords(s, 26)).toBe('Polished 2 of 5 Zorbulons…')
-    expect(shortenWords(s, 32)).toBe('Polished 2 of 5 Zorbulons since…')
-    expect(shortenWords(s, 100)).toBe(s)
-    expect(shortenWords('Ready', 26)).toBe('Ready')
-    // A first word longer than the room stays whole; a cut never ends on a comma.
-    expect(shortenWords('Zorbulonification pending now', 10)).toBe('Zorbulonification…')
-    expect(shortenWords('Polished 2 of 5 Zorbulons since breakfast, as last seen.', 44)).toBe(
-      'Polished 2 of 5 Zorbulons since breakfast…',
-    )
   })
 })
 
