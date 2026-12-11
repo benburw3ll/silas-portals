@@ -210,6 +210,49 @@ describe('the memory store (#151)', () => {
     expect(await t.memory.count()).toBe(2)
   })
 
+  it('said again, a fact takes the higher confidence, the owner as source and the stricter class', async () => {
+    const t = await testApp()
+    const stats = await t.memory.add({
+      text: 'Quux hums louder after a long glow',
+      portal: 'general',
+      source: 'weekly-review',
+      confidence: 0.5,
+    })
+    expect(stats).toMatchObject({
+      source: 'weekly-review',
+      confidence: 0.5,
+      sensitivity: 'general',
+    })
+    // The owner says the same words with a stricter class: the owner's trust and the class win.
+    const owned = await t.memory.add({
+      text: 'Quux hums louder after a long glow',
+      portal: 'general',
+      source: 'owner',
+      sensitivity: 'health',
+    })
+    expect(owned).toMatchObject({
+      id: stats.id,
+      source: 'owner',
+      confidence: 1,
+      sensitivity: 'health',
+    })
+    // Said again with a looser class, or by a weaker source, nothing is loosened or lowered.
+    const loose = await t.memory.add({
+      text: 'Quux hums louder after a long glow',
+      portal: 'general',
+      source: 'nudge-stats',
+      confidence: 0.6,
+      sensitivity: 'general',
+    })
+    expect(loose).toMatchObject({
+      id: stats.id,
+      source: 'owner',
+      confidence: 1,
+      sensitivity: 'health',
+    })
+    expect(await t.memory.list({ portal: 'general' })).toHaveLength(1)
+  })
+
   it('ages a fact on read: halved at its half-life, stale below the floor unless pinned', () => {
     const now = new Date('2026-06-01T00:00:00Z')
     const daysAgo = (d: number) => new Date(now.getTime() - d * 86_400_000).toISOString()

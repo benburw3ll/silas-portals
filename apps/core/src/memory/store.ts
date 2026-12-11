@@ -99,6 +99,13 @@ function cardNumberIn(text: string): boolean {
 
 const isClass = (v: string): v is MemoryClass => (MEMORY_CLASSES as readonly string[]).includes(v)
 
+/** The owner's own words: from the hub or a chat, not a stats run. */
+const isOwners = (source: MemorySource): boolean => source === 'owner' || source === 'chat'
+
+/** The more sensitive of two classes: MEMORY_CLASSES runs least to most, as DATA_CLASSES does. */
+const stricter = (a: MemoryClass, b: MemoryClass): MemoryClass =>
+  MEMORY_CLASSES.indexOf(b) > MEMORY_CLASSES.indexOf(a) ? b : a
+
 export class MemoryStore {
   readonly #db: Db
   readonly #log: Logger
@@ -142,7 +149,9 @@ export class MemoryStore {
    * Saves a new fact after every rule; a MemoryError says which one refused it. A fact its portal
    * already holds (the same words, whatever their case or spacing) is never stored twice, as a
    * double submit or a second "remember …" would: the one kept counts as confirmed now, is pinned
-   * when this asks for a pin, and is the answer. Its source, confidence and class stay its own.
+   * when this asks for a pin, and is the answer. It takes the higher of the two confidences, the
+   * owner's or a chat's source over a stats one, and the stricter of the two classes, so saying a
+   * fact again never lowers its trust or loosens where it may go.
    */
   add(input: NewFact): Promise<MemoryFact> {
     return this.#inTurn(async () => {
@@ -160,6 +169,9 @@ export class MemoryStore {
         const row = await this.#update(kept.id, {
           lastConfirmedAt: at,
           updatedAt: at,
+          confidence: Math.max(kept.confidence, confidence),
+          ...(isOwners(input.source) && !isOwners(kept.source) ? { source: input.source } : {}),
+          sensitivity: stricter(kept.sensitivity, sensitivity),
           ...(pin ? { pinned: true } : {}),
         })
         this.#log.info(
