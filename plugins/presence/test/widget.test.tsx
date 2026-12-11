@@ -3,8 +3,8 @@
 // Home and Away with the away time changed in place, the pause, what is kept behind its fold, the
 // compact line, and no Places, Items, minutes or device pick in any state. Invented values only.
 import { MockActionError } from '@silas/sdk/testing'
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   appleDevices,
   forget,
@@ -29,6 +29,7 @@ import {
   deviceOf,
   HOUR,
   KEPT,
+  MIN,
   NOT_SET_UP,
   show,
   SIGNED_IN,
@@ -231,6 +232,26 @@ describe("Presence's body", () => {
     )
     expect(screen.queryAllByText('Loading…')).toEqual([])
     expect(screen.queryByTestId('presence-now')).toBeNull()
+  })
+
+  it('gives "since" its weekday once the owner’s midnight passes, with no event', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      // The owner's zone is UTC in MockCore: two minutes to midnight on a Tuesday.
+      vi.setSystemTime(new Date('2026-03-03T23:58:00.000Z'))
+      const since = '2026-03-03T18:12:00.000Z'
+      show(coreOf(() => statusOf({ home: false, since })))
+      await within(await screen.findByTestId('presence-now')).findByText('Away')
+      await waitFor(() => {
+        expect(nowCard().textContent).toMatch(/Awaysince 6:12 PM/)
+      })
+      await act(() => vi.advanceTimersByTimeAsync(3 * MIN))
+      await waitFor(() => {
+        expect(nowCard().textContent).toMatch(/Awaysince Tue 6:12 PM/)
+      })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('says Home or Away and since when on the compact line, Paused, or Find my phone', () => {
