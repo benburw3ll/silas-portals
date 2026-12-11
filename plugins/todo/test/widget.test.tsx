@@ -35,6 +35,7 @@ import {
   type Session,
   type Task,
 } from '../contract.ts'
+import { addInput } from '../ui/add.tsx'
 import Widget from '../ui/index.tsx'
 
 const DAY = '2026-03-02'
@@ -797,6 +798,25 @@ describe('the add line', () => {
     })
     expect(container.querySelectorAll('[data-task]')).toHaveLength(rows)
     expect(callsOf(core, 'todo.add')).toEqual([{ title: 'Example task' }])
+  })
+
+  it("reads a category whose name the one-word tag can't hold (WG-9)", () => {
+    const areas = ['Area & More', "Kid's Room", '3D Prints'].map((name) => ({ name }))
+    const b = { day: DAY, areas: areas as Board['areas'] }
+    expect(addInput('Example task #Area & More', b, DAY)).toEqual({
+      title: 'Example task',
+      area: 'Area & More',
+    })
+    expect(addInput("Example task #kid's room 25m", b, DAY)).toEqual({
+      title: 'Example task',
+      minutes: 25,
+      area: "Kid's Room",
+    })
+    expect(addInput('Example task #3D Prints tomorrow', b, DAY)).toEqual({
+      title: 'Example task',
+      area: '3D Prints',
+      day: TOMORROW,
+    })
   })
 
   it('puts a task on the day its last word names, else on the day in view', async () => {
