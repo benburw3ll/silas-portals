@@ -344,9 +344,9 @@ describe('the meal widget', () => {
       'Tick all of Pins on Wed',
       'Vitamin Q (1 cap) on Wed',
     ])
-    // The frame is a region of its own ("Meals"); under it, the folders in order, then the
-    // Extra food box.
-    expect(named(screen.getAllByRole('region')).filter((n) => n !== 'Meals')).toEqual([
+    // The frame is a region of its own, named as the portal is ("Meal"); under it, the folders in
+    // order, then the Extra food box.
+    expect(named(screen.getAllByRole('region')).filter((n) => n !== 'Meal')).toEqual([
       'Lunch box',
       'Pins',
       'Extra food',
@@ -1014,7 +1014,7 @@ describe('the meal widget', () => {
     )
     expect(await screen.findByText('fail days in 7 days')).toBeTruthy()
     expect(screen.getByText('Today is a fail day')).toBeTruthy()
-    const tile = screen.getByRole('button', { name: /Open Meals|fail days/ })
+    const tile = screen.getByRole('button', { name: /Open Meal|fail days/ })
     expect(nums(tile)).toEqual(['2'])
     expect(inputs(mock, 'meal.fail_days')).toEqual([{ days: 7 }])
     fireEvent.click(tile)
