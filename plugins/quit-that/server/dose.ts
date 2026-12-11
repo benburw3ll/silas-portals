@@ -938,6 +938,17 @@ const WHY: Readonly<Record<Reason, string>> = {
 /** A link on its own line, kept plain under core's Markdown. */
 const plainLink = (url: string): string => url.replace(/\*/g, '%2A').replace(/`/g, '%60')
 
+/**
+ * Whether a waiting dose can't be logged until the owner says its size: a new product had at a
+ * size name no product of the habit uses. Its alert asks for the size and offers no Log it.
+ */
+const sizeNeeded = (l: Pick<LookupRow, 'size' | 'productId'>): boolean =>
+  l.size === null && l.productId === null
+
+/** "Reply with the size you had, in ml, to log it." */
+const askSize = (l: Pick<LookupRow, 'sizeUnit'>): string =>
+  `Reply with the size you had${l.sizeUnit === null ? '' : `, in ${l.sizeUnit}`}, to log it.`
+
 /** The alert for a figure found: the figure, the source's host and year, the link on its own line. */
 export function foundText(l: LookupRow, unit: string | null): string {
   const host = l.sourceUrl === null ? null : new URL(l.sourceUrl).hostname
@@ -948,11 +959,12 @@ export function foundText(l: LookupRow, unit: string | null): string {
     const dose = lookupDose(l, unit)
     const serving =
       l.size === null || dose === null
-        ? `. Reply with the size you had${l.sizeUnit === null ? '' : `, in ${l.sizeUnit}`}, to log it.`
+        ? `. ${askSize(l)}`
         : `; ${l.sizeName === null ? '' : `a ${l.sizeName} of `}${sizeWords(l.size, l.sizeUnit, null)} is ${doseWords(dose, unit)}. Log it?`
     return [`**${l.name}**: ${perDay(l.potencyPercent)} % (${from})${serving}`, ...link].join('\n')
   }
-  return [`**${named(l)}**: ${doseWords(l.dose ?? 0, unit)} (${from}). Log it?`, ...link].join('\n')
+  const ask = sizeNeeded(l) ? askSize(l) : 'Log it?'
+  return [`**${named(l)}**: ${doseWords(l.dose ?? 0, unit)} (${from}). ${ask}`, ...link].join('\n')
 }
 
 /** The alert for a lookup that failed: why, and the owner's own figure offered. */
@@ -980,7 +992,7 @@ function buttonsOf(l: LookupRow, unit: string | null): AlertButton[][] {
       ],
     ]
   }
-  return confirmButtons(l.id, lookupDose(l, unit) !== null)
+  return confirmButtons(l.id, lookupDose(l, unit) !== null && !sizeNeeded(l))
 }
 
 /**

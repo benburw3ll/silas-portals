@@ -378,6 +378,17 @@ describe('what waits on the card', () => {
     })
   })
 
+  it('asks for the size, and offers no ✅ Log it, for a figure found with no size known', async () => {
+    show(PRODUCTS, [
+      waiting(5, 'Product D', { size: null, sizeUnit: null, sizeName: 'session', dose: 80 }),
+    ])
+    await openRow('Habit A')
+    const d = screen.getByRole('group', { name: 'Waiting: Product D' })
+    expect(within(d).queryByRole('button', { name: '✅ Log it' })).toBeNull()
+    await userEvent.click(within(d).getByRole('button', { name: '✏ Change' }))
+    expect(within(d).getByLabelText('Size of Product D')).toBeTruthy()
+  })
+
   it('looks a failed one up again, and offers that for no other', async () => {
     const mock = show(PRODUCTS, [
       waiting(2, 'Product G', { dose: 90 }),

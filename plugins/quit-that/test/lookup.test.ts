@@ -125,6 +125,29 @@ describe('looking a new product up', () => {
     })
   })
 
+  it('asks for the size instead of offering Log it for a new product with no size known', async () => {
+    const { make, call, ai } = setup()
+    await call(addHabit, { name: 'Habit A', amountUnit: 'mg' })
+    const out = await call(logDose, {
+      product: 'Product D',
+      habit: 'Habit A',
+      size: 'session',
+      at: HAD_AT,
+    })
+    const id = out.status === 'looking' ? out.lookupId : 0
+    const f = make(ai({ dose: 80, sourceUrl: 'https://example.com/b', sourceYear: 2025 }))
+    expect(await runNextLookup(f.ctx)).toBe(id)
+    const message = f.raised.at(-1)?.message
+    expect(message?.text).toBe(
+      '**Product D session**: 80 mg (source: example.com, 2025). Reply with the size you had, to log it.\nhttps://example.com/b',
+    )
+    const ids = (message?.buttons ?? []).flat().map((b) => b.id)
+    expect(ids).not.toContain(`log-${String(id)}`)
+    // The size it asks for logs it.
+    const settled = await call(settleDose, { lookup: id, answer: 'log', size: '5 g' })
+    expect(settled).toMatchObject({ outcome: 'logged', dose: 80 })
+  })
+
   it('finds a potency and its effects, and figures the dose of the size had', async () => {
     const { make, call, queue, ai } = setup()
     await call(addHabit, { name: 'Habit C', amountUnit: 'mg', byPotency: true })
