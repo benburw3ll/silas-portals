@@ -87,6 +87,8 @@ irm "http://127.0.0.1:$port/v1/ai/usage" -Headers $auth
 
 Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a second subprotocol: `new WebSocket(url, ['silas.v1', 'bearer.' + token])`. Core answers with `silas.v1` only.
 
+A request's body is at most 1 MB, past the token check: `413 too_large`, from its Content-Length before any of it is read, or once a streamed one passes the limit (`src/http/app.ts`). An action's body may be 512 MB, since a portal's files ride in its input as base64 (12 whole photos in a physique check-in), and `POST /v1/findings` keeps its own 8 MB.
+
 **The UI** (#204, ADR-0027, `src/http/ui.ts`): every other `GET` is a file of the built UI (`apps/ui/dist`, or its copy in the bundle's `assets/`), with no token: `/hub.html`, `/scene.html`, `/widget.html`, `/bar.html`, `/finding.html` and `/assets/…`. The desktop shell's windows load these through its own protocol, so a UI change installs with `core\`.
 
 - Only files of known types under that folder; a folder, a dotfile, a backslash, a colon or a path that leaves the folder is a 404.
