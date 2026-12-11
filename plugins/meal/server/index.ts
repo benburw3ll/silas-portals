@@ -138,6 +138,7 @@ import {
   mealDayAt,
   mondayOf,
   nextDay,
+  optionalForPerfect,
   optionalItem,
   pinDue,
   recordWithFail,
@@ -668,7 +669,7 @@ export function mealPlugin() {
       id,
       text,
       folder,
-      optional: optionalItem(text),
+      optional: optionalItem(folder, text),
       cells: DAYS.map((day) => ({ day, due: due(day), done: done.has(`${day}|${id}`) })),
     })
     return {
@@ -707,7 +708,7 @@ export function mealPlugin() {
           id: e.id,
           item: e.text,
           folder: e.group === '' ? null : e.group,
-          optional: optionalItem(e.text),
+          optional: optionalForPerfect(e),
           done: isDone(e.id),
         })),
       pins: due.filter((e) => e.pin).map((e) => ({ id: e.id, item: e.text, done: isDone(e.id) })),
@@ -941,7 +942,9 @@ export function mealPlugin() {
     const from = recentFrom(today)
     if (date === today) {
       const m = await mealDay(ctx)
-      const counted = [...m.foods, ...m.pins].filter((i) => !optionalItem(i.item))
+      const counted = [...m.foods.filter((f) => !f.optional), ...m.pins].filter(
+        (i) => !optionalItem(null, i.item),
+      )
       return {
         today,
         from,
@@ -1610,7 +1613,7 @@ export function mealPlugin() {
             foods: plan.foods.map((f) => ({
               text: f.text,
               folder: f.folder ?? null,
-              optional: optionalItem(f.text),
+              optional: optionalItem(f.folder ?? null, f.text),
             })),
             folders: [...plan.folders],
             pins: toLegacy(plan).pins,

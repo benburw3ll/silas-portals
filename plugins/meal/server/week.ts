@@ -77,11 +77,16 @@ export function dueOn(plan: Plan, week: string, day: Day): Entry[] {
   })
 }
 
-/** v0.1 counts "Group|item" with "optional" anywhere in it out of a perfect day. */
-export const optionalForPerfect = (e: Entry): boolean => /optional/i.test(`${e.group}|${e.text}`)
+/**
+ * Whether a food is optional: the word "optional" in its text, or in its folder's name, which
+ * makes every food in it optional (v0.1's perfect day, and set_optional, read it so). One rule
+ * for the perfect day, the counts, the lists and the record.
+ */
+export const optionalItem = (folder: string | null, text: string): boolean =>
+  /optional/i.test(`${folder ?? ''}|${text}`)
 
-/** v0.1's history marks an item optional by its own text. */
-export const optionalItem = (text: string): boolean => /optional/i.test(text)
+/** An entry due that a perfect day leaves out: an optional one. */
+export const optionalForPerfect = (e: Entry): boolean => optionalItem(e.group, e.text)
 
 /**
  * The streak: perfect days in a row, back from the day before the one in progress. A day a cheat
@@ -238,7 +243,7 @@ export function endOfDay(input: {
     due: dueIds.has(e.id),
     checked: done(e.id),
     checkedAt: ticks.get(e.id)?.checkedAt ?? null,
-    optional: optionalItem(e.text),
+    optional: optionalForPerfect(e),
   }))
   const counted = items.filter((i) => i.due && !i.optional)
   return {
@@ -308,13 +313,14 @@ export function itemsIn(record: unknown): RecordItem[] {
   return raw.map((x) => {
     const i = (typeof x === 'object' && x !== null ? x : {}) as Record<string, unknown>
     const item = typeof i.item === 'string' ? i.item : ''
+    const group = typeof i.group === 'string' ? i.group : ''
     return {
-      group: typeof i.group === 'string' ? i.group : '',
+      group,
       item,
       due: i.due === true,
       checked: i.checked === true,
       checkedAt: typeof i.checkedAt === 'string' ? i.checkedAt : null,
-      optional: typeof i.optional === 'boolean' ? i.optional : optionalItem(item),
+      optional: typeof i.optional === 'boolean' ? i.optional : optionalItem(group, item),
     }
   })
 }

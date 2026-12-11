@@ -115,7 +115,10 @@ function scheduleOf(change: Change, today: string): Omit<PlanPin, 'id' | 'name'>
   throw new ActionError('invalid_change', `${change.op} needs days or everyDays.`, 400)
 }
 
-/** What makes a food optional (week.ts `optionalItem`): the word anywhere in its text. */
+/**
+ * What makes a food optional (week.ts `optionalItem`): the word anywhere in its text, or in its
+ * folder's name.
+ */
 const OPTIONAL = /optional/i
 
 /** A food's text made optional (#1121): "Rice (1 cup)" as "Rice (1 cup, optional)". */

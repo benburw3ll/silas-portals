@@ -13,7 +13,7 @@ import { kcalOf } from './estimate.ts'
 import { counting } from './extras.ts'
 import { readPlan } from './plan.ts'
 import { checks, extras, failDays, history, state } from './schema.ts'
-import { dayDate, dueOn, mealDayAt, optionalItem } from './week.ts'
+import { dayDate, dueOn, mealDayAt, optionalForPerfect } from './week.ts'
 
 const line = (done: number, due: number): string | null =>
   due > 0 ? `${String(done)} of ${String(due)} meal items checked off.` : null
@@ -76,7 +76,7 @@ async function countLine(day: string, ctx: PluginContext): Promise<string | null
   const inProgress = s === undefined ? null : dayDate(s.week, s.cur as Day)
   const mealDay = mealDayAt(ctx.now(), ctx.owner().timeZone)
   if (s === undefined || (inProgress !== day && inProgress !== mealDay)) return null
-  const due = dueOn(await readPlan(ctx), s.week, s.cur as Day).filter((e) => !optionalItem(e.text))
+  const due = dueOn(await readPlan(ctx), s.week, s.cur as Day).filter((e) => !optionalForPerfect(e))
   const ticked = new Set(
     (await ctx.db.select().from(checks).where(eq(checks.day, s.cur)))
       .filter((t) => t.done)
