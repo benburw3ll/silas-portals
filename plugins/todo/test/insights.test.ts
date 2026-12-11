@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { Insights, type Task } from '../contract.ts'
 import { askForInsights, latestInsights, shrinkSteps } from '../server/insights.ts'
 import { addNote } from '../server/notes.ts'
-import { areas, tasks } from '../server/schema.ts'
+import { areas, insights, tasks } from '../server/schema.ts'
 
 const MIGRATIONS = new URL('../migrations/', import.meta.url)
 const NOW = new Date('2026-03-31T18:00:00.000Z')
@@ -89,6 +89,25 @@ describe('todo insights', () => {
       expect(text).toContain(want)
     }
     expect(await latestInsights(ctx)).toEqual(got)
+  })
+
+  it('keeps only the newest read-out: a second ask replaces the first', async () => {
+    const db = testDb(MIGRATIONS)
+    let n = 0
+    const { ctx } = fakeContext({
+      now: NOW,
+      db,
+      json: () => {
+        n += 1
+        return { missing: [`Ask ${String(n)}.`], timeSavers: [], tryNext: [] }
+      },
+    })
+    await askForInsights(ctx)
+    const second = await askForInsights(ctx)
+    const rows = await db.select().from(insights)
+    expect(rows).toHaveLength(1)
+    expect(second.missing).toEqual(['Ask 2.'])
+    expect(await latestInsights(ctx)).toEqual(second)
   })
 
   it('shrinks an open task into three short steps, and refuses when there are none', async () => {

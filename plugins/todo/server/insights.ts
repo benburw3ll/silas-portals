@@ -140,7 +140,7 @@ export function insightsRequest(lines: readonly string[]): AiRequest {
   }
 }
 
-/** Asks Claude, stores the answer in todo_insights and returns it. */
+/** Asks Claude, stores the answer in todo_insights in place of the last one, and returns it. */
 export async function askForInsights(ctx: PluginContext): Promise<Insights> {
   const p = await findPatterns(ctx, INSIGHT_DAYS)
   const doneSince = `${addDays(p.from, -1)}T00:00:00.000Z`
@@ -168,9 +168,13 @@ export async function askForInsights(ctx: PluginContext): Promise<Insights> {
   const body = cleanInsights(reply.output)
   const id = uuidv7()
   const at = ctx.now().toISOString()
-  await ctx.db
-    .insert(insights)
-    .values({ id, body: JSON.stringify(body), model: reply.model, createdAt: at, updatedAt: at })
+  // Only the newest is ever read, so it replaces the last in one write: the table keeps one row.
+  await ctx.db.batch([
+    ctx.db.delete(insights),
+    ctx.db
+      .insert(insights)
+      .values({ id, body: JSON.stringify(body), model: reply.model, createdAt: at, updatedAt: at }),
+  ])
   ctx.log.info(
     {
       insight: id,
