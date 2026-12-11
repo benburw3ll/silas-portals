@@ -176,9 +176,9 @@ describe("a reply to one of Silas's own answers (#306)", () => {
       { content: [use('lights_set', { room: 'den', on: false })] },
       { text: 'Done.' },
     )
-    const d = await door((p) => {
+    const d = await door((p, s) => {
       if (down) throw new Anthropic.APIConnectionError({ message: 'offline' })
-      return replies(p)
+      return replies(p, s)
     })
     await d.type('are the lights on?')
     down = true
