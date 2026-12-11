@@ -6,7 +6,7 @@
 //   node claude-statusline.mjs --save [json]  For the desktop app's scheduled task: saves its
 //                                             get_usage result (the argument, or stdin).
 // It finds the data home as core does (config.ts): SILAS_HOME, else %LOCALAPPDATA%\SilasPortals.
-import { readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 
 export const LIMITS_FILE = 'claude-limits.json'
@@ -60,12 +60,24 @@ function parseObject(raw: string): Record<string, unknown> {
   }
 }
 
-/** Through a temporary file and a rename, so the plugin never reads half a file. */
+/**
+ * Through a temporary file and a rename, so a reader never sees half a file. The temporary file
+ * is named for this process, so no later run would remove it: a failed rename removes it now.
+ */
 function writeLimits(home: string, limits: ClaudeLimits): void {
   const file = join(home, LIMITS_FILE)
   const tmp = `${file}.${String(process.pid)}.tmp`
   writeFileSync(tmp, JSON.stringify(limits))
-  renameSync(tmp, file)
+  try {
+    renameSync(tmp, file)
+  } catch (err) {
+    try {
+      rmSync(tmp, { force: true })
+    } catch {
+      // The rename's error is the one to report.
+    }
+    throw err
+  }
 }
 
 /**

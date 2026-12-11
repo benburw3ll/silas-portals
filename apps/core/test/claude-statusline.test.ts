@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -48,6 +48,16 @@ describe('the Claude statusline', () => {
     await expect(readFile(join(home, LIMITS_FILE))).rejects.toThrow()
     const limits = '{"rate_limits":{"five_hour":{"used_percentage":1}}}'
     expect(statusline(limits, join(home, 'missing'))).toBe('Claude · 5h 1% · wk -')
+  })
+
+  it('leaves no temporary file in the data home when the save fails', async () => {
+    // A folder where the file goes: the rename over it fails on every platform.
+    await mkdir(join(home, LIMITS_FILE))
+    const limits = '{"rate_limits":{"five_hour":{"used_percentage":1}}}'
+    expect(statusline(limits, home)).toBe('Claude · 5h 1% · wk -')
+    const usage = { status: 'ok', windows: [{ label: '5-hour limit', percentUsed: 20 }] }
+    expect(() => saveDesktopUsage(JSON.stringify(usage), home)).toThrow()
+    expect(await readdir(home)).toEqual([LIMITS_FILE])
   })
 
   it("saves the desktop app's plan limits, and refuses a result without them", async () => {
