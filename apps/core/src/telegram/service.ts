@@ -68,29 +68,27 @@ import type { TelegramMode, TelegramStore } from './store.ts'
 import type { Late } from './dispatch.ts'
 import { OLD_MESSAGE_MS } from '../time.ts'
 
-export { MAX_RETRY_AFTER_MS }
-
 /** Long-poll length in seconds. */
-export const POLL_TIMEOUT_SEC = 50
+const POLL_TIMEOUT_SEC = 50
 /** The most updates one poll returns (Telegram's default limit): a full one may have more behind. */
-export const POLL_PAGE = 100
+const POLL_PAGE = 100
 /** Waits after failed polls in a row: 5, 10, 20 and 40 seconds, then RETRY_CEILING_MS each time. */
 export const RETRY_BACKOFF_MS = [5_000, 10_000, 20_000, 40_000] as const
 /** The longest wait core picks by itself: about once a minute, for as long as it takes. */
 export const RETRY_CEILING_MS = 60_000
 /** A refused or missing token doesn't mend itself: core looks again once a minute. */
-export const TOKEN_RETRY_MS = 60_000
+const TOKEN_RETRY_MS = 60_000
 /**
  * How long past its deadline a task may take before its lane moves on without it: time for the
  * deadline's reply to go out, with its retries.
  */
-export const TURN_GRACE_MS = SEND_BUDGET_MS
+const TURN_GRACE_MS = SEND_BUDGET_MS
 /**
  * At a stop, how long a running task may take to finish, then how long it has to tell the owner
  * it was cut short. Together well below the 5 seconds the shell gives core to stop.
  */
-export const STOP_FINISH_MS = 2_000
-export const STOP_TELL_MS = 1_000
+const STOP_FINISH_MS = 2_000
+const STOP_TELL_MS = 1_000
 /** How many albums core remembers (#211, #678), and how many it remembers it forgot. */
 const ALBUMS_KEPT = 50
 
@@ -115,8 +113,8 @@ const PRUNE_EVERY_MS = 60 * 60_000
  * 2^30 codes against 5 tries; it lasts 5 minutes and captures one chat.
  */
 export const PAIR_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
-export const PAIR_LENGTH = 6
-export const PAIR_MS = 5 * 60_000
+const PAIR_LENGTH = 6
+const PAIR_MS = 5 * 60_000
 export const PAIR_TRIES = 5
 /** The one answer to a /start without the live code, whatever was wrong with it. */
 export const PRIVATE_LINE = 'This bot is private.'
@@ -151,7 +149,7 @@ export const TELEGRAM_STATES = [
   'error',
   'stopped',
 ] as const
-export type TelegramRunState = (typeof TELEGRAM_STATES)[number]
+type TelegramRunState = (typeof TELEGRAM_STATES)[number]
 
 export interface TelegramStatus {
   /**
@@ -188,7 +186,7 @@ export interface TelegramBot {
   client: 'telegram' | 'fake'
 }
 
-export interface TelegramServiceDeps {
+interface TelegramServiceDeps {
   bot: TelegramBot
   client: TelegramClient
   store: TelegramStore
