@@ -325,6 +325,8 @@ export function Bar({ shell }: { shell: BarShell }) {
   const log = useRef<HTMLDivElement>(null)
   const pinned = useRef<HTMLDivElement>(null)
   const asked = useRef<string | undefined>(undefined)
+  /** The plan whose Cancel is on its way to core, so a second press sends nothing. */
+  const cancelling = useRef<number | null>(null)
   /**
    * Where the pointer was on the screen at the page's last mouse event, null before the first
    * (#988). A row is picked only by a pointer that moved on the screen: when the window grows
@@ -609,11 +611,29 @@ export function Bar({ shell }: { shell: BarShell }) {
       }))
     }
   }
-  /** The owner's Cancel: the plan ends in core, and nothing of it can be saved after this. */
-  const cancel = (p: PlanState) => {
-    client
-      .request('POST', `/v1/commands/plan/${String(p.id)}/cancel`, Cancelled, { body: {} })
-      .catch(() => undefined)
+  /**
+   * The owner's Cancel: the plan ends in core, and nothing of it can be saved after this. The
+   * thread says so only once core has (or has no such plan any more). A cancel that failed keeps
+   * the plan, saying it was not cancelled: core still holds it, and the next turn adds to it.
+   */
+  const cancel = async (p: PlanState) => {
+    if (cancelling.current === p.id) return
+    cancelling.current = p.id
+    patchPlan(p.id, (now) => ({ ...now, error: null }))
+    try {
+      const path = `/v1/commands/plan/${String(p.id)}/cancel`
+      await client.request('POST', path, Cancelled, { body: {} })
+    } catch (err) {
+      // Used, cancelled, changed or past its time: core has no such plan to cancel any more.
+      const gone = err instanceof CoreError && (err.status === 409 || err.status === 404)
+      if (!gone) {
+        const why = err instanceof CoreError ? err.message : String(err)
+        patchPlan(p.id, (now) => ({ ...now, error: `Not cancelled: ${why}` }))
+        return
+      }
+    } finally {
+      cancelling.current = null
+    }
     setPlan((now) => (now?.id === p.id ? null : now))
     setEntries((now) => [
       ...now,
@@ -849,7 +869,7 @@ export function Bar({ shell }: { shell: BarShell }) {
               }}
               onSave={() => void save(plan)}
               onCancel={() => {
-                cancel(plan)
+                void cancel(plan)
                 field.current?.focus()
               }}
               onDismiss={() => {
