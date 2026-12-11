@@ -1,12 +1,13 @@
 // Add a person: one row, the name first, and Enter saves with the name alone. "More" opens the
 // rest (the card's own form, ui/fields.tsx) and a first note, in a box of its own under the row;
-// whatever is left empty stays unset. The name field clears at once so the next one can be typed
-// while this one saves; a name that fails comes back. Once saved, one muted line says who was
-// added, with a way to their card, so a name added alone is a press away from its birthday. No
-// autoFocus: the body never grabs the keyboard.
+// whatever is left empty stays unset. The name field, and More with what it held, clear at once
+// so the next one can be typed while this one saves; one that fails comes back, unless the next
+// one was started. Once saved, one muted line says who was added, with a way to their card, so a
+// name added alone is a press away from its birthday. No autoFocus: the body never grabs the
+// keyboard.
 import { squash } from '@silas/sdk'
 import { Button } from '@silas/ui'
-import { useState, type CSSProperties, type SyntheticEvent } from 'react'
+import { useLayoutEffect, useRef, useState, type CSSProperties, type SyntheticEvent } from 'react'
 import { add, MAX_NAME_CHARS, MAX_NOTE_CHARS, type Circle } from '../contract.ts'
 import { draftInput, EMPTY_DRAFT, PersonFields, type PersonDraft } from './fields.tsx'
 import { alertLine, field, heading, muted, quiet, stack, useChange } from './pieces.tsx'
@@ -42,29 +43,48 @@ export function AddPerson(props: {
   const [added, setAdded] = useState<{ id: string; name: string } | null>(null)
   const adding = useChange(add)
   const clean = squash(name)
+  // The form as it stands now (kept as each render commits), for an add that fails after the
+  // next one was started.
+  const form = useRef({ name, draft, note })
+  useLayoutEffect(() => {
+    form.current = { name, draft, note }
+  })
 
   const submit = (e: SyntheticEvent) => {
     e.preventDefault()
     if (clean === '') return
-    const typed = name
+    const kept = { name, more, draft, note }
     const first = note.trim()
     const input = {
       name: clean,
       ...(more ? draftInput(draft) : {}),
       ...(more && first !== '' ? { note: first } : {}),
     }
+    // What More held is this person's, so it leaves with the name: the next one starts blank.
     setName('')
+    if (more) {
+      setDraft(EMPTY_DRAFT)
+      setNote('')
+      setMore(false)
+    }
     adding
       .mutateAsync(input)
       .then((p) => {
         setAdded({ id: p.id, name: p.name })
-        if (!more) return
-        setDraft(EMPTY_DRAFT)
-        setNote('')
-        setMore(false)
       })
       .catch(() => {
-        setName((now) => (now === '' ? typed : now))
+        // It comes back as typed, but never over the next one.
+        const now = form.current
+        if (now.name !== '') return
+        if (!kept.more) {
+          setName(kept.name)
+          return
+        }
+        if (now.draft !== EMPTY_DRAFT || now.note !== '') return
+        setName(kept.name)
+        setDraft(kept.draft)
+        setNote(kept.note)
+        setMore(true)
       })
   }
 
