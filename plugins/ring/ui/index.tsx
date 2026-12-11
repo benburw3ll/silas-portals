@@ -517,13 +517,21 @@ function useLive(): { state: LiveState; start: (cameraId: string) => void; stop:
   const client = useCore()
   const current = useRef<Live | null>(null)
   const [state, setState] = useState<LiveState>({ status: 'off' })
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    // A hidden console ends live view, so no camera streams unseen; the owner presses it again.
+    const hidden = () => {
+      if (document.visibilityState !== 'hidden' || current.current === null) return
+      current.current.stop()
+      current.current = null
+      setState({ status: 'off' })
+    }
+    document.addEventListener('visibilitychange', hidden)
+    return () => {
+      document.removeEventListener('visibilitychange', hidden)
       current.current?.stop()
       current.current = null
-    },
-    [],
-  )
+    }
+  }, [])
   const stop = () => {
     current.current?.stop()
     current.current = null

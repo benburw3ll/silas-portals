@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The Ring widget against a mock core, with synthetic cameras, events and a few made-up bytes
 // for the snapshot. The owner is in Tokyo (UTC+9), so times shown in UTC would stand out.
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { act, cleanup, render, screen, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
@@ -309,6 +309,42 @@ describe('the Ring widget', () => {
       expect(screen.queryByRole('button', { name })).toBeNull()
     }
     expect(widest(container)).toBeLessThanOrEqual(340)
+  })
+
+  it('ends live view when the console is hidden, and leaves it off when it shows again (SQ-6)', async () => {
+    vi.stubGlobal('RTCPeerConnection', FakePeer)
+    const mock = new MockCore()
+      .handle(dashboard, () => data())
+      .handle(liveStart, () => ({ session: 'session-8', answer: 'v=0 synthetic answer' }))
+      .handle(liveEnd, () => ({ ok: true as const }))
+    show(mock)
+    await userEvent.click(await screen.findByRole('button', { name: 'Live view' }))
+    await screen.findByText('● LIVE')
+
+    const seen = (state: DocumentVisibilityState) => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state })
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+    try {
+      act(() => {
+        seen('hidden')
+      })
+      act(() => {
+        seen('visible')
+      })
+    } finally {
+      // The document's own getter again, on its prototype.
+      Reflect.deleteProperty(document, 'visibilityState')
+    }
+    expect(FakePeer.last?.closed).toBe(true)
+    await screen.findByRole('button', { name: 'Live view' })
+    expect(screen.queryByText('● LIVE')).toBeNull()
+    await vi.waitFor(() => {
+      expect(mock.calls.filter((c) => c.action === 'ring.liveEnd')).toEqual([
+        { action: 'ring.liveEnd', input: { session: 'session-8' } },
+      ])
+    })
+    expect(mock.calls.filter((c) => c.action === 'ring.liveStart')).toHaveLength(1)
   })
 
   it('runs live view with the Live chip and Stop as the one primary, then ends it', async () => {
