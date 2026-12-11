@@ -743,6 +743,39 @@ describe('the Ring plugin', () => {
     }
   })
 
+  it('lets a dropped client go only once the sign-in step out is done (SQ-10)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      let answer: (auth: { refresh_token: string }) => void = () => undefined
+      const s = setup({
+        restClientFactory: () =>
+          Promise.resolve({
+            getCurrentAuth: () =>
+              new Promise<{ refresh_token: string }>((resolve) => {
+                answer = resolve
+              }),
+            getAuth: () => Promise.reject(new Error('not used here')),
+            clearTimeouts: () => undefined,
+          }),
+      })
+      s.ring.mode = 'hang'
+      const ctx = s.make()
+      const signingIn = s.action('ring.signIn').run({ email: EMAIL, password: PASSWORD }, ctx.ctx)
+      // The read times out and its client is dropped while the sign-in waits on Ring: its
+      // disconnect() would clear the sign-in's own retry wait too, which then never ends.
+      const poll = s.job('ring.poll').run(ctx.job)
+      await vi.advanceTimersByTimeAsync(30_000)
+      await poll
+      expect(s.ring.apis[0]?.disconnected).toBe(false)
+      s.ring.mode = 'ok'
+      answer({ refresh_token: TOKEN_2 })
+      expect(await signingIn).toEqual({ status: 'signed_in' })
+      expect(s.ring.apis[0]?.disconnected).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('waits longer before each new client while Ring keeps failing, and starts over on a good read (#1207)', async () => {
     const s = setup()
     s.ring.mode = 'unavailable'
