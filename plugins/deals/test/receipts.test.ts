@@ -4,7 +4,7 @@ import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
 import { readAndNote, readReceiptFile } from '../server/receipts.ts'
-import { purchases, receipts } from '../server/schema.ts'
+import { items, purchases, receipts } from '../server/schema.ts'
 
 const pdf = { mediaType: 'application/pdf' as const, data: new Uint8Array([0x25, 0x50, 0x44]) }
 
@@ -66,16 +66,19 @@ describe('readAndNote', () => {
         return writes === 3 ? Promise.reject(new Error('the write failed')) : real.batch(statements)
       },
     })
+    const products = ['Oat Milk', 'Bananas', 'Rye Bread', 'Apples', 'Rice']
+    let reads = 0
     const fake = fakeContext({
       now: new Date('2026-11-20T15:00:00.000Z'),
       db,
+      // The model's second read lists the same lines in another order.
       json: () => ({
         isReceipt: true,
         store: 'Example Grocer',
         day: '2026-11-18',
         currency: 'USD',
         totalMinor: 1000,
-        lines: ['Oat Milk', 'Bananas', 'Rye Bread', 'Apples', 'Rice'].map((name) => ({
+        lines: (reads++ === 0 ? products : [...products].reverse()).map((name) => ({
           name,
           brand: null,
           size: null,
@@ -95,5 +98,8 @@ describe('readAndNote', () => {
     const noted = await real.select().from(purchases)
     expect(noted.map((p) => p.ref?.split(':')[2]).sort()).toEqual(['0', '1', '2', '3', '4'])
     expect(noted.every((p) => p.receiptId === row?.id)).toBe(true)
+    // Each product once, whatever order each read listed it in.
+    const names = new Map((await real.select().from(items)).map((i) => [i.id, i.name]))
+    expect(noted.map((p) => names.get(p.itemId)).sort()).toEqual([...products].sort())
   })
 })

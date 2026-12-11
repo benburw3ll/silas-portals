@@ -130,6 +130,10 @@ export async function readReceiptFile(file: ReceiptFile, ctx: PluginContext): Pr
   }
 }
 
+/** What orders a receipt's lines the same way on every read of it, whatever order the model gave. */
+const lineKey = (l: ReceiptLine): string =>
+  `${l.name.toLowerCase()}|${String(l.price?.minor ?? '')}|${String(l.quantity)}`
+
 /**
  * Reads a receipt and notes every line as a purchase (staples.notePurchase), keeping a
  * deals_receipts row with the store, day, total and line count only. Used by the widget's
@@ -157,8 +161,11 @@ export async function readAndNote(
       "I couldn't read any products off that receipt; a sharper, flatter photo may help.",
     )
   }
+  // Each line's ref is its place after a stable sort, not in the model's order: a second read of
+  // the same receipt may list its lines in another order.
+  const lines = [...read.lines].sort((a, b) => lineKey(a).localeCompare(lineKey(b)))
   // A read cut off part way left its lines under a receipt id with no row yet: finish under it.
-  const refs = read.lines.map((_, i) => ref(i))
+  const refs = lines.map((_, i) => ref(i))
   const [prior] = await ctx.db
     .select({ receiptId: purchases.receiptId })
     .from(purchases)
@@ -170,8 +177,8 @@ export async function readAndNote(
   const boughtAt = read.day === null ? at : `${read.day}T12:00:00.000Z`
   // One at a time: two lines of the same product must land on one item, not race to add two.
   // Line 0 last: it marks the receipt read, so it lands only once every other line has.
-  const order = [...read.lines.entries()].slice(1)
-  const first = read.lines[0]
+  const order = [...lines.entries()].slice(1)
+  const first = lines[0]
   if (first !== undefined) order.push([0, first])
   const items = new Map<string, Item>()
   for (const [i, l] of order) {
@@ -196,16 +203,15 @@ export async function readAndNote(
     id,
     store: read.store,
     totalMinor: read.total?.minor ?? null,
-    currency:
-      read.total?.currency ?? read.lines.find((l) => l.price !== null)?.price?.currency ?? null,
+    currency: read.total?.currency ?? lines.find((l) => l.price !== null)?.price?.currency ?? null,
     boughtAt,
     day: read.day,
-    lines: read.lines.length,
+    lines: lines.length,
     costUsd: read.costUsd,
     createdAt: at,
     updatedAt: at,
   })
   for (const itemId of items.keys()) ctx.emit(purchaseNoted, { itemId, at })
-  ctx.log.info({ lines: read.lines.length, items: items.size }, 'receipt noted')
-  return { store: read.store, day: read.day, lines: read.lines.length, items: [...items.values()] }
+  ctx.log.info({ lines: lines.length, items: items.size }, 'receipt noted')
+  return { store: read.store, day: read.day, lines: lines.length, items: [...items.values()] }
 }
