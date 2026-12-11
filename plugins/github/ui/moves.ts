@@ -91,7 +91,8 @@ export function placeCard(
   }
   rest.splice(index, 0, next)
   const input: CardInput = { repo, card, after: place }
-  if (!sameLane && to.lane !== null) input.lane = to.lane.name
+  // The lane's id, never its name: two options that differ only by case would match the first.
+  if (!sameLane && to.lane !== null) input.lane = to.lane.id
   return { input, cards: rest, to: to.key }
 }
 
