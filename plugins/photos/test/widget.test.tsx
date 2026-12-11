@@ -112,6 +112,30 @@ describe('the Files widget', () => {
     expect(asked).toEqual(expect.arrayContaining(['photo', 'video', 'file']))
   })
 
+  it('pages with Show more up to the newest 500, then says so instead of a button that does nothing', async () => {
+    const limits: number[] = []
+    const mock = new MockCore()
+      .handle(list, ({ limit }) => {
+        limits.push(limit)
+        return { items: [item(1)], total: 600, counts: { photo: 600, video: 0, file: 0 } }
+      })
+      .handle(image, () => ({ type: 'image/jpeg', data: 'AAAA' }))
+    client = mock.client({ plugin: 'photos' })
+    render(
+      <CoreProvider client={client}>
+        <Widget />
+      </CoreProvider>,
+    )
+    await screen.findByText('600 photos')
+    // 24 at first, 24 more a press, at most 500: the 20th press reaches it.
+    for (let i = 0; i < 20; i++) {
+      fireEvent.click(await screen.findByRole('button', { name: 'Show more' }))
+    }
+    await screen.findByText('The newest 500 photos are shown.')
+    expect(limits.at(-1)).toBe(500)
+    expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull()
+  })
+
   it('adds a chosen photo only on a press: Send to Telegram keeps it then sends it, Just keep it only keeps it (ADR-0081)', async () => {
     const items = [item(1)]
     const calls: string[] = []
