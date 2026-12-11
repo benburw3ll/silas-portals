@@ -257,6 +257,40 @@ describe('the tool loop', () => {
     expect(second?.tools).toEqual(first?.tools)
   })
 
+  it('never runs or holds a tool call that max_tokens cut off, and tells Claude so', async () => {
+    // The reply ends inside its last block: that call's input is only the part that arrived.
+    const calls = [
+      use('lights_set', { room: 'kitchen', on: false }),
+      use('lights_set', { room: 'den', on: false }),
+    ]
+    const t = await appWith(
+      script({ content: calls, stop: 'max_tokens' }, { text: 'Kitchen off.' }),
+    )
+    const result = await ask(t, 'kitchen and den off')
+    // The complete call before it ran; the cut one did not.
+    expect(result.ran).toEqual([expect.objectContaining({ tool: 'lights_set', outcome: 'done' })])
+    expect(result.tools).toEqual(['lights_set', 'lights_set'])
+    const [done, cut] = resultsOf(t.fakeAi.requests[1])
+    expect(done).toEqual({
+      type: 'tool_result',
+      tool_use_id: calls[0]?.id,
+      content: '{"room":"kitchen","on":false}',
+    })
+    expect(cut).toMatchObject({ tool_use_id: calls[1]?.id, is_error: true })
+    expect(JSON.parse(cut?.content as string)).toMatchObject({ error: 'failed', code: 'cut_off' })
+
+    // An old message holds every change for the owner's yes (#86): a cut one is not held either.
+    const late = await appWith(
+      script({ content: [use('lights_set', { room: 'den', on: false })], stop: 'max_tokens' }),
+    )
+    const held = await late.assistant.ask('hub', 'hub', 'den off', new AbortController().signal, {
+      late: { sentAt: new Date(Date.now() - 3_600_000) },
+    })
+    expect(held.held).toBeUndefined()
+    expect(held.ran).toEqual([])
+    expect(resultsOf(late.fakeAi.requests[1])[0]).toMatchObject({ is_error: true })
+  })
+
   it('sends an answer that promises a later check back once, to check now', async () => {
     const t = await appWith(
       script(
