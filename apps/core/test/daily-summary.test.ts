@@ -264,6 +264,51 @@ describe('reading the summary', () => {
     )
   })
 
+  it('has the day that just ended for a reader who comes before the nightly job, built once', async () => {
+    // 00:05: the job's first run is at 00:15.
+    let clock = new Date('2030-03-05T00:05:00Z')
+    const asked: string[] = []
+    const lights = portal('lights', (day: string) => {
+      asked.push(day)
+      return `Line for ${day}.`
+    })
+    const { daily, rows } = await store([lights], { now: () => clock })
+    // Two readers at once share the one build.
+    const [turn, other] = await Promise.all([
+      daily.forTurn(['lights'], '2030-03-05'),
+      daily.forTurn(['lights'], '2030-03-05'),
+    ])
+    expect(turn.past.get('lights')).toEqual([{ day: '2030-03-04', line: 'Line for 2030-03-04.' }])
+    expect(other.past).toEqual(turn.past)
+    expect(asked.filter((d) => d === '2030-03-04')).toHaveLength(1)
+    expect((await daily.day('2030-03-04'))?.lines.lights?.line).toBe('Line for 2030-03-04.')
+    expect((await daily.range('2030-03-03', '2030-03-05')).map((r) => r.builtAt !== null)).toEqual([
+      false,
+      true,
+      false,
+    ])
+    // Looked for once a day: later readers ask no portal again, and only yesterday is ever built.
+    clock = new Date('2030-03-05T00:10:00Z')
+    await daily.forTurn(['lights'], '2030-03-05')
+    expect(asked.filter((d) => d === '2030-03-04')).toHaveLength(1)
+    expect((await rows()).map((r) => r.day)).toEqual(['2030-03-04'])
+  })
+
+  it('leaves a row the nightly job built as it is, and a turn that touches no portal asks nothing', async () => {
+    const clock = new Date('2030-03-05T09:00:00Z')
+    const asked: string[] = []
+    const lights = portal('lights', (day: string) => {
+      asked.push(day)
+      return 'On.'
+    })
+    const { daily } = await store([lights], { now: () => clock })
+    await daily.forTurn([], '2030-03-05')
+    expect(asked).toEqual([])
+    await daily.build('2030-03-04')
+    await daily.forTurn(['lights'], '2030-03-05')
+    expect(asked).toEqual(['2030-03-04', '2030-03-05'])
+  })
+
   it('reads a weekday as the last one before today, never today itself', () => {
     // 2030-03-06 is a Wednesday.
     expect(dayAsked('wed', '2030-03-06')).toBe('2030-02-27')

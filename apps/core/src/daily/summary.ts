@@ -112,6 +112,8 @@ export class DailySummary {
   readonly #consent: LineConsent | undefined
   /** Today's lines, per portal: the day and time each was asked, and its answer. */
   readonly #live = new Map<string, { day: string; at: number; line: Promise<string> }>()
+  /** The day a reader last made sure of, and that check: readers at the same time share it. */
+  #early: { day: string; done: Promise<void> } | null = null
 
   constructor(deps: DailySummaryDeps) {
     this.#db = deps.db
@@ -275,6 +277,31 @@ export class DailySummary {
     return built
   }
 
+  /**
+   * Yesterday's row for a reader who comes before the nightly job built it: in the first 15
+   * minutes of a day, or after the PC was off through the job's time. It is looked for once a day
+   * and built when it isn't there, readers at the same time sharing the one build; the job's own
+   * runs replace it as before. A build that fails is logged (the day and the error's name) and
+   * left to the job.
+   */
+  ensureYesterday(): Promise<void> {
+    const day = addDays(this.todayKey(), -1)
+    if (this.#early?.day !== day) this.#early = { day, done: this.#buildIfMissing(day) }
+    return this.#early.done
+  }
+
+  async #buildIfMissing(day: string): Promise<void> {
+    try {
+      const [row] = await this.rows(day, day)
+      if (row === undefined) await this.build(day)
+    } catch (err) {
+      this.#log.warn(
+        { day, err: err instanceof Error ? err.name : 'unknown' },
+        "yesterday's daily summary was not built early",
+      )
+    }
+  }
+
   /** `cli daily backfill`: the `days` days before today, oldest first, each one replaced. */
   async backfill(days: number, signal?: AbortSignal): Promise<string[]> {
     const today = this.todayKey()
@@ -323,20 +350,28 @@ export class DailySummary {
     return rows.map((r) => ({ ...r, lines: cleanLines(r.lines) }))
   }
 
-  /** One day's row: today's live, a past day's stored one, or null when it was never built. */
+  /**
+   * One day's row: today's live, a past day's stored one (yesterday's built now when the nightly
+   * job hasn't yet), or null when it was never built.
+   */
   async day(day: string): Promise<DailyRow | null> {
-    if (day === this.todayKey()) return await this.today()
+    const today = this.todayKey()
+    if (day === today) return await this.today()
+    if (day === addDays(today, -1)) await this.ensureYesterday()
     const [row] = await this.rows(day, day)
     return row ?? null
   }
 
   /**
    * Every day from `from` to `to` (no later than today), newest first: today live, the others
-   * stored, and a day never built with no lines and `builtAt` null.
+   * stored (yesterday's built now when the nightly job hasn't yet), and a day never built with no
+   * lines and `builtAt` null.
    */
   async range(from: string, to: string): Promise<DailyRow[]> {
     const today = this.todayKey()
     const end = to > today ? today : to
+    const yesterday = addDays(today, -1)
+    if (from <= yesterday && yesterday <= end) await this.ensureYesterday()
     const stored = new Map((await this.rows(from, end)).map((r) => [r.day, r]))
     const days: DailyRow[] = []
     for (let d = end; d >= from && days.length < MAX_DAYS; d = addDays(d, -1)) {
@@ -355,7 +390,9 @@ export class DailySummary {
     if (ids.length === 0) return { today: new Map(), past: new Map() }
     const touched = new Set(ids)
     const fits = ([id, l]: [string, DailyLine]) => touched.has(id) && this.mayGoToAi(id, l)
-    const today = Object.entries(await this.#today(day, touched)).filter(fits)
+    // Asked together: just after midnight the day that ended has no row until the nightly job.
+    const [live] = await Promise.all([this.#today(day, touched), this.ensureYesterday()])
+    const today = Object.entries(live).filter(fits)
     const past = new Map<string, { day: string; line: string }[]>()
     const rows = await this.rows(addDays(day, -TURN_DAYS), addDays(day, -1))
     for (const row of rows.reverse()) {
