@@ -569,7 +569,8 @@ export function HourPattern({ name, hours, w = W }: ChartProps & { hours: Series
                     y={plot - bar(v)}
                     width={barW}
                     height={bar(v)}
-                    fill={k === 0 ? 'var(--wb-tone-info)' : 'var(--wb-tone-good)'}
+                    // Series colours, not tones: the day chart's green is a day under the limit.
+                    fill={k === 0 ? 'var(--wb-chart-series-1)' : 'var(--wb-chart-series-2)'}
                   />
                 ))}
               </g>
@@ -584,8 +585,8 @@ export function HourPattern({ name, hours, w = W }: ChartProps & { hours: Series
         ))}
       </Frame>
       <p style={{ ...muted, ...row }} aria-hidden>
-        <Key colour="var(--wb-tone-info)">uses</Key>
-        <Key colour="var(--wb-tone-good)">waited out</Key>
+        <Key colour="var(--wb-chart-series-1)">uses</Key>
+        <Key colour="var(--wb-chart-series-2)">waited out</Key>
       </p>
       <p data-testid="graph-hours-words" style={muted}>
         {words}
