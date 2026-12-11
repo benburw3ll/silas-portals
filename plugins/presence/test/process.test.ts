@@ -288,4 +288,24 @@ describe('processHelper', () => {
     await helper.stop()
     expect(started[1]?.child.killed).toBe(true)
   })
+
+  it('drops a request queued before stop(): no helper starts again with its session', async () => {
+    // Silent on touch: the first one hangs until the stop.
+    const { helper, started } = setup(answers, { timeouts: { touch: 60_000 } })
+    const running = kindOf(helper.touch({ session: 'session-1' }))
+    const queued = kindOf(helper.touch({ session: 'session-2' }))
+    await flush()
+    expect(started).toHaveLength(1)
+
+    await helper.stop()
+    expect(await running).toBe('exit')
+    expect(await queued).toBe('exit')
+    await flush()
+    expect(started).toHaveLength(1)
+    expect(started[0]?.child.requests.map((r) => r.session)).toEqual(['session-1'])
+
+    // A request made after the stop starts it again.
+    expect(await helper.version()).toEqual(VERSION)
+    expect(started).toHaveLength(2)
+  })
 })
