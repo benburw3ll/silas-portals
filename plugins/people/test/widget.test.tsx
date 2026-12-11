@@ -299,6 +299,43 @@ describe("People's body", () => {
     })
   })
 
+  it('gives the next name none of the details More held while the last one saves', async () => {
+    let saved: () => void = () => undefined
+    const first = new Promise<void>((done) => {
+      saved = done
+    })
+    const core = coreWith().handle(add, async ({ name }) => {
+      if (name === 'Person A') await first
+      return person(`p-${name}`, name)
+    })
+    show(core)
+    const form = await screen.findByRole('form', { name: 'Add a person' })
+    const name = within(form).getByRole('textbox', { name: 'Name' })
+    fireEvent.click(within(form).getByRole('button', { name: 'More' }))
+    fireEvent.change(within(form).getByRole('combobox', { name: 'Birthday month' }), {
+      target: { value: '3' },
+    })
+    fireEvent.change(within(form).getByRole('textbox', { name: 'Birthday day' }), {
+      target: { value: '14' },
+    })
+    fireEvent.change(within(form).getByRole('textbox', { name: 'First note' }), {
+      target: { value: 'Likes tea' },
+    })
+    fireEvent.change(name, { target: { value: 'Person A' } })
+    fireEvent.submit(form)
+    // While Person A saves, the next name goes in on its own.
+    fireEvent.change(name, { target: { value: 'Person B' } })
+    fireEvent.submit(form)
+    await waitFor(() => {
+      expect(callsOf(core, 'people.add')).toHaveLength(2)
+    })
+    saved()
+    expect(callsOf(core, 'people.add')).toEqual([
+      { name: 'Person A', birthday: { month: 3, day: 14 }, note: 'Likes tea' },
+      { name: 'Person B' },
+    ])
+  })
+
   it('says who was added, a press from their card, and keeps the view picked when it closes', async () => {
     const core = coreWith().handle(add, ({ name }) => person('p-new', name))
     show(core)

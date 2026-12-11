@@ -202,12 +202,15 @@ const SAVE_AFTER_MS = 400
 /**
  * A task's length as the wheel turns it: the pick at once, saved by `save` once the wheel has
  * rested SAVE_AFTER_MS (one call, not one a row), or at once by `flush` (Start, and the panel
- * closing). A pick back on the saved length saves nothing. Until the owner turns it, the pick is
- * the task's length as the board has it.
+ * closing). A pick back on the saved length saves nothing. Until the owner turns it, and again
+ * once the board's length changes with no turn waiting, the pick is the task's length as the
+ * board has it.
  */
 export function useSettledLength(own: number, save: (minutes: number) => void) {
   const [turned, setTurned] = useState<number | null>(null)
   const waiting = useRef<{ minutes: number; timer: ReturnType<typeof setTimeout> } | null>(null)
+  /** The length last sent to `save`, until the board's length next changes. */
+  const sent = useRef<number | null>(null)
   const latest = useRef({ own, save })
   useEffect(() => {
     latest.current = { own, save }
@@ -217,7 +220,9 @@ export function useSettledLength(own: number, save: (minutes: number) => void) {
     if (w === null) return
     clearTimeout(w.timer)
     waiting.current = null
-    if (w.minutes !== latest.current.own) latest.current.save(w.minutes)
+    if (w.minutes === latest.current.own) return
+    sent.current = w.minutes
+    latest.current.save(w.minutes)
   }, [])
   const turn = useCallback(
     (minutes: number) => {
@@ -229,5 +234,13 @@ export function useSettledLength(own: number, save: (minutes: number) => void) {
   )
   // A turn not saved yet when the panel closes is saved then.
   useEffect(() => flush, [flush])
+  // The board's length changed (the save came back, or Silas set it elsewhere): the pick follows
+  // it, unless a turn still waits to be saved, or a late read from an earlier save brought a length
+  // other than the one just sent.
+  useEffect(() => {
+    const settled = sent.current === null || own === sent.current
+    if (waiting.current === null && settled) setTurned(null)
+    sent.current = null
+  }, [own])
   return { pick: turned ?? own, turn, flush }
 }

@@ -287,6 +287,35 @@ describe('install', () => {
     expect(stillDown.said.at(-1)).toContain('install.cmd" --rollback')
   })
 
+  it('installs a build whose stamp is cut off over one cut off the same way, never "already installed"', async () => {
+    await shareShell()
+    for (const dir of [opts.stage, opts.install]) {
+      await writeFile(join(dir, 'core', BUILD_FILE), '{')
+    }
+    const { sys, said, calls } = fakeSystem()
+    expect(await install(opts, sys)).toBe(0)
+    expect(said.join('\n')).not.toContain('already installed')
+    expect(calls).toEqual(['quit', 'start'])
+    expect(await readFile(join(opts.install, STAGE_FILES[0] ?? ''), 'utf8')).toContain(NEW)
+  })
+
+  it('has nothing to do for the same build made without git, proven by its build time', async () => {
+    await shareShell()
+    const noGit = JSON.stringify({
+      ...stamp('unknown'),
+      commit: null,
+      commitTime: null,
+      dirty: null,
+    })
+    for (const dir of [opts.stage, opts.install]) {
+      await writeFile(join(dir, 'core', BUILD_FILE), noGit)
+    }
+    const { sys, said, calls } = fakeSystem()
+    expect(await install(opts, sys)).toBe(0)
+    expect(said.at(-1)).toBe('Build unknown is already installed and healthy: nothing to do.')
+    expect(calls).toEqual([])
+  })
+
   it('backs the database up after the app has quit', async () => {
     // The app writes while it is being asked to quit: the backup must hold that write.
     const { sys } = fakeSystem({

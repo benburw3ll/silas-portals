@@ -62,7 +62,10 @@ export const daysAction = defineAction({
     lines: z.array(z.object({ day: z.string(), lines: z.record(z.string(), z.string()) })),
     /** Per portal: how many days of the whole stretch have a line. */
     counts: Counts,
-    /** Portals with a line in the stretch that is not in the answer, each with why. */
+    /**
+     * Portals with a line in the stretch, or in `before`'s, that are not in the answer, each with
+     * why.
+     */
     leftOut: z.array(z.string()),
     /** Set when the oldest days did not fit: which ones, and what to do. */
     cut: z.string().optional(),
