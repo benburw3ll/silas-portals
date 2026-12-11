@@ -62,13 +62,14 @@ function parseObject(raw: string): Record<string, unknown> {
 
 /**
  * Through a temporary file and a rename, so a reader never sees half a file. The temporary file
- * is named for this process, so no later run would remove it: a failed rename removes it now.
+ * is named for this process, so no later run would remove it: a failed write or rename removes it
+ * now.
  */
 function writeLimits(home: string, limits: ClaudeLimits): void {
   const file = join(home, LIMITS_FILE)
   const tmp = `${file}.${String(process.pid)}.tmp`
-  writeFileSync(tmp, JSON.stringify(limits))
   try {
+    writeFileSync(tmp, JSON.stringify(limits))
     renameSync(tmp, file)
   } catch (err) {
     try {
