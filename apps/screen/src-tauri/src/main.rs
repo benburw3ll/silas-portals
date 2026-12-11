@@ -468,6 +468,15 @@ fn forget_hub(app: &AppHandle, old: Hub) {
     // Any open hub window is the old hub's: its page and its window token are that hub's.
     lock(&screen(app).child).take();
     if let Some(w) = app.get_webview_window(HUB) {
+        // destroy() is only queued here, so the `open_hub` after a pairing may still find this
+        // window. Once it is gone, the new hub's opens: Tauri drops the label before a window's
+        // own listeners hear Destroyed. Only this window carries the handler, so it runs once.
+        let reopen = app.clone();
+        w.on_window_event(move |e| {
+            if let WindowEvent::Destroyed = e {
+                open_hub(&reopen, true);
+            }
+        });
         let _ = w.destroy();
     }
     let store = store_for(app, &old);
