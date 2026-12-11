@@ -864,7 +864,7 @@ describe('chat memory and limits', () => {
 
     // Set up, the tools come back; failing keeps them, and the cause goes in the user turn.
     state = failing("The sensor didn't answer.")
-    t.assistant.portals.forget()
+    t.bus.publish('sensor.updated', {}, { retain: false })
     await ask(t, 'and now')
     const third = t.fakeAi.requests.at(-1)
     expect(third?.tools?.map((x) => (x as Anthropic.Tool).name)).toContain('sensor_read')

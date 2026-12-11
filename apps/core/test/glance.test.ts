@@ -104,7 +104,6 @@ describe('the free line view', () => {
     const tok = await token(['plugin:zorbulon'])
     const payload = async () => {
       t.bus.publish('zorbulon.updated', {}, { retain: false })
-      t.assistant.portals.forget()
       return (
         (await (await get('/v1/portals/zorbulon/glance/line', tok)).json()) as {
           payload: unknown

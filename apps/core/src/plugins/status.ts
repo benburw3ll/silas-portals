@@ -119,11 +119,6 @@ export class PortalStatuses {
     return new Map(plugins.map((p, i) => [p.manifest.id, states[i] ?? READY]))
   }
 
-  /** Drops what is known, so the next look asks every portal again. */
-  forget(): void {
-    this.#known.clear()
-  }
-
   /** The same, with each portal's name, for the hub. */
   async list(): Promise<PortalStatusView[]> {
     const all = await this.all()
