@@ -305,8 +305,6 @@ export interface AiServiceOptions {
   consent?: Pick<Consent, 'forPortal'>
 }
 
-/** The caller voice notes are charged to (ADR-0028). */
-export const VOICE_SOURCE = coreSource('voice')
 /** How long one transcription may take; it is never tried again. */
 export const TRANSCRIBE_TIMEOUT_MS = 60_000
 
