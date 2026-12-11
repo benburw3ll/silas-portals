@@ -55,6 +55,17 @@ const zorbulon = definePlugin({
   }),
   actions: [implement(signIn, () => ({ ok: true })), implement(glow, () => ({ ok: true }))],
 })
+/** A portal that keeps the nudges' score, as Red Light does: its page reads GET /v1/nudges. */
+const scorer = definePlugin({
+  manifest: defineManifest({
+    id: 'zorbscore',
+    name: 'Zorbscore',
+    version: '0.0.0',
+    description: 'A synthetic portal that keeps a score.',
+    apiVersion: SDK_API_VERSION,
+    listens: ['core.nudgeStarted'],
+  }),
+})
 
 let clock: Date
 let t: TestApp
@@ -62,10 +73,14 @@ let screens: NonNullable<TestApp['screens']>
 
 beforeEach(async () => {
   clock = new Date('2026-05-01T12:00:00.000Z')
+  // Every router core mounts, so the walks below see them all: the nudges', the automations' and
+  // the catalog's are mounted only with their engines.
   t = await testApp({
-    plugins: [examplePlugin, zorbulon],
+    plugins: [examplePlugin, zorbulon, scorer],
     widgets: new Set(['example']),
     now: () => clock,
+    nudges: true,
+    automations: true,
     screens: { host: HOST },
   })
   if (t.screens === undefined) throw new Error('no screens app')
@@ -128,6 +143,7 @@ describe('the screens listener (#75)', () => {
       [/^(GET|PATCH|PUT|DELETE) \/v1\/layout(?!\/(hotkeys|monitors))/, 'the layout scope'],
       [/^GET \/v1\/portals\/:id\/glance/, "a portal's glance views, for its own scope"],
       [/^GET \/v1\/profile$/, 'name, time zone and units the pages format with; no about-me'],
+      [/^GET \/v1\/nudges$/, "Red Light's lock glance, for scopes covering a portal that listens"],
     ]
     const walked: string[] = []
     const wrong: string[] = []
@@ -149,7 +165,23 @@ describe('the screens listener (#75)', () => {
       }
     }
     expect(walked.length).toBeGreaterThanOrEqual(50)
+    expect(walked).toEqual(
+      expect.arrayContaining(['GET /v1/nudges', 'GET /v1/automations', 'GET /v1/catalog']),
+    )
     expect(wrong).toEqual([])
+    // The nudges' glance only, and only to scopes that cover a portal listening to them.
+    const glance = await screens.call('GET', '/v1/nudges', { token: device })
+    expect(glance.status).toBe(200)
+    expect(Object.keys((await glance.json()) as object).sort()).toEqual([
+      'lock',
+      'lockAction',
+      'nudges',
+    ])
+    const { code } = await t.pairing.create('Zorbulon watch', ['plugin:zorbulon', 'layout'])
+    const narrow = (await (
+      await screens.call('POST', '/v1/pair', { body: { code, client: 'shell' } })
+    ).json()) as { token: string }
+    expect((await screens.call('GET', '/v1/nudges', { token: narrow.token })).status).toBe(403)
   })
 
   it('answers only its private name, and only its own Origin', async () => {
