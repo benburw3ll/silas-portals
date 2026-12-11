@@ -153,7 +153,8 @@ describe("People's body", () => {
       'Sun 29 NovPerson B turns 406d',
     ])
     expect(coming.querySelector('[data-texts]')?.textContent).toBe(
-      'Texts at 09:00, and 7 days before',
+      // A time set says nothing of the nudge's switch, which ships off and the portal can't read.
+      'Texts at 09:00, and 7 days before, while the Birthdays nudge is on',
     )
     // Nothing in Coming up is red or amber: no tone at all.
     expect(coming.innerHTML).not.toMatch(/tone-(bad|warn)/)
