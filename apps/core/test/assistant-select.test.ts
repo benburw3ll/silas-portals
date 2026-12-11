@@ -361,7 +361,11 @@ describe('the owner’s terms on core’s first messages', () => {
     const slow = portal('zorb', 'Zorb', {
       terms: () => {
         asked++
-        return new Promise((resolve) => setTimeout(() => resolve(['Blue room']), 50))
+        return new Promise((resolve) => {
+          setTimeout(() => {
+            resolve(['Blue room'])
+          }, 50)
+        })
       },
     })
     const app = await testApp({ plugins: [slow] })
