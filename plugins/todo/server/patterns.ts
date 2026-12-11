@@ -22,7 +22,7 @@ import { daysBetween, median } from './smarts-util.ts'
 import { addDays } from './time.ts'
 
 /** The furthest back any finding looks: a repeat needs a few gaps of up to a month. */
-export const LOOKBACK_DAYS = 120
+const LOOKBACK_DAYS = 120
 /** Drift and best hours read the last 30 days; a quiet area's usual gap the last 90. */
 const DRIFT_DAYS = 30
 const BEST_DAYS = 30

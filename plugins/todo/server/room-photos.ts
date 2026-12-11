@@ -12,7 +12,7 @@ import { allRooms, changed, roomIdIn, type RoomRow } from './store.ts'
 
 export type RoomPhotoRow = typeof roomPhotos.$inferSelect
 
-export interface KeepPhoto {
+interface KeepPhoto {
   data: Uint8Array
   /** When the door knows them (Telegram); otherwise read from the photo's header. */
   width?: number | undefined
@@ -104,7 +104,7 @@ export async function keepPhoto(
   return { row, again: added === undefined }
 }
 
-export async function photoById(ctx: PluginContext, id: string): Promise<RoomPhotoRow | undefined> {
+async function photoById(ctx: PluginContext, id: string): Promise<RoomPhotoRow | undefined> {
   const [row] = await ctx.db.select().from(roomPhotos).where(eq(roomPhotos.id, id))
   return row
 }
@@ -169,7 +169,7 @@ export async function removePhoto(ctx: PluginContext, id: string): Promise<boole
   return true
 }
 
-export const toRoomPhoto = (row: RoomPhotoRow, summary: string): RoomPhoto => ({
+const toRoomPhoto = (row: RoomPhotoRow, summary: string): RoomPhoto => ({
   id: row.id,
   roomId: row.roomId,
   at: row.createdAt,

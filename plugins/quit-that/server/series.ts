@@ -89,7 +89,7 @@ export function seriesDays(
  * first, then most uses: only uses logged with a product. `names` holds every product's name,
  * archived ones too.
  */
-export function productTotals(
+function productTotals(
   entries: readonly EntryRow[],
   names: ReadonlyMap<number, string>,
   from: string,

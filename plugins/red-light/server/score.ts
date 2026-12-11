@@ -33,7 +33,7 @@ export const mondayOf = (day: string): string =>
  * older, its end was lost, and a goal never recorded done failed. `unlit`: no light was held, so
  * it is none of the three.
  */
-export function wentOf(r: Run, openFrom: string): Outcome | 'open' | 'unlit' {
+function wentOf(r: Run, openFrom: string): Outcome | 'open' | 'unlit' {
   switch (r.outcome) {
     case 'dodged':
       return 'dodged'
@@ -81,7 +81,7 @@ export function median(ns: readonly number[]): number | null {
 }
 
 /** How long the late runs' lights were red: the middle one, the quickest, the longest; or null. */
-export function lateSecondsOf(rows: readonly Run[]): Score['last7']['lateSeconds'] {
+function lateSecondsOf(rows: readonly Run[]): Score['last7']['lateSeconds'] {
   const seconds = lateSeconds(rows)
   const typical = median(seconds)
   if (typical === null) return null
@@ -166,7 +166,7 @@ function bulbsOf(
 export const RECORD_MEASURE: RecordMeasure = 'dodged'
 
 /** A light red longer than this counts in `longRed`. */
-export const LONG_RED_SECONDS = 4 * 3600
+const LONG_RED_SECONDS = 4 * 3600
 
 const smallest = (ns: readonly number[]): number | null =>
   ns.length === 0 ? null : Math.min(...ns)
@@ -192,7 +192,7 @@ export function recordWeekOf(
  * Rows are only added and closed, and an open run already counts red, so a finished week keeps
  * its count.
  */
-export function cleanWeeksOf(rows: readonly Run[], today: string): number {
+function cleanWeeksOf(rows: readonly Run[], today: string): number {
   const current = mondayOf(today)
   const mondays = new Set(rows.map((r) => mondayOf(r.day)).filter((m) => m < current))
   let clean = 0
@@ -207,7 +207,7 @@ export function cleanWeeksOf(rows: readonly Run[], today: string): number {
  * The all-time numbers (#588). `longRed` counts ended runs (late or failed) red over 4 hours: an
  * open run counts once it ends, so the number only ever grows.
  */
-export function allTimeOf(rows: readonly Run[], today: string, openFrom: string): Score['allTime'] {
+function allTimeOf(rows: readonly Run[], today: string, openFrom: string): Score['allTime'] {
   const { dodged, late, failed } = countsOf(rows, openFrom)
   return {
     dodged,

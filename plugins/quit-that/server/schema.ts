@@ -28,7 +28,7 @@ export interface SizeRow {
 }
 
 /** Who a product's figure or effects text came from: the owner, or a source looked up (#1363). */
-export const BASES = ['owner', 'sourced'] as const
+const BASES = ['owner', 'sourced'] as const
 
 /** One habit the owner is quitting or cutting down on, with its step-down plan. */
 export const habits = sqliteTable('quit_that_habits', {
@@ -205,7 +205,7 @@ export const evidence = sqliteTable(
  * new product's web lookup, `found` with a figure (a lookup's, or a known product's new size
  * scaled), `failed` with a reason code, then `logged`, `cancelled` or `expired` (24 hours on).
  */
-export const LOOKUP_STATUSES = [
+const LOOKUP_STATUSES = [
   'queued',
   'running',
   'found',
