@@ -64,6 +64,13 @@ export const isPaused = (err: unknown): boolean =>
   typeof err === 'object' && err !== null && 'code' in err && err.code === 'paused'
 
 /**
+ * Core's own words when a paired screen asks for a step only the hub takes (a sign-in or a sign
+ * out): no retry passes it, so the row says where to go instead. Null for any other failure.
+ */
+export const hubOnlyLine = (err: unknown): string | null =>
+  err instanceof Error && 'code' in err && err.code === 'hub_only' ? err.message : null
+
+/**
  * A failure (docs/design/v1-screens.md section 10): one plain line in the row it belongs to, in
  * the body's normal text, with no box, tone or icon. A screen reader hears it, politely.
  */

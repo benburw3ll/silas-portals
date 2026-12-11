@@ -460,6 +460,23 @@ describe('the screens listener (#75)', () => {
       body: {},
     })
     expect(signedIn.status).toBe(403)
+    // Said in words the portal shows as they are, so the owner knows to go to the hub.
+    expect(await signedIn.json()).toEqual({
+      error: 'hub_only',
+      message: "Do this on the hub: a paired screen can't sign in, connect or pair.",
+    })
+    // A screen without the portal hears only no: a refusal never says what the portal has.
+    const other = await t.pairing.create('Zorbulon spare', ['plugin:example', 'layout'])
+    const paired = await screens.call('POST', '/v1/pair', {
+      body: { code: other.code, client: 'shell' },
+    })
+    const stranger = ((await paired.json()) as { token: string }).token
+    const probed = await screens.call('POST', '/v1/actions/zorbulon.signIn', {
+      token: stranger,
+      body: {},
+    })
+    expect(probed.status).toBe(403)
+    expect(await probed.json()).toMatchObject({ error: 'forbidden' })
     // The hub's own token still reaches it.
     expect(
       (await t.call('POST', '/v1/actions/zorbulon.signIn', { token: t.admin, body: {} })).status,
