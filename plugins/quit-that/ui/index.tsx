@@ -1506,6 +1506,19 @@ function usualHoursLine(hours: readonly number[]): string {
   return `Usual hours: ${said.join(' and ')}.`
 }
 
+/** A half-life in hours, as the field shows it: 300 minutes is "5"; none is empty. */
+const halfLifeHours = (minutes: number | null): string =>
+  minutes === null ? '' : String(Math.round((minutes / 60) * 100) / 100)
+
+/**
+ * Changed in the form since it opened (`was`), and not to what the hub holds now: only that goes
+ * back with Save.
+ */
+function edited(mine: unknown, was: unknown, now: unknown): boolean {
+  const m = JSON.stringify(mine)
+  return m !== JSON.stringify(was) && m !== JSON.stringify(now)
+}
+
 function Settings({
   habit,
   usualHours,
@@ -1526,18 +1539,17 @@ function Settings({
   const [wakeEnd, setWakeEnd] = useState(habit.wakeEnd)
   const [unit, setUnit] = useState(habit.amountUnit ?? '')
   const [limitBy, setLimitBy] = useState<LimitByData>(habit.limitBy)
-  // In hours, as the field shows it: 300 minutes is "5".
-  const savedHalfLife =
-    habit.halfLifeMinutes === null
-      ? ''
-      : String(Math.round((habit.halfLifeMinutes / 60) * 100) / 100)
-  const [halfLife, setHalfLife] = useState(savedHalfLife)
+  const [halfLife, setHalfLife] = useState(halfLifeHours(habit.halfLifeMinutes))
   const [benefits, setList] = useState<BenefitData[]>(habit.benefits)
+  // The habit as the form opened on it. A field goes back with Save only when the owner changed
+  // it here, so what changed elsewhere meanwhile (Silas, the new habit's benefits draft) stays.
+  const [opened] = useState(habit)
   const [confirmArchive, setConfirmArchive] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // While a product is open, its Save is the view's one blue button.
   const [editingProduct, setEditingProduct] = useState(false)
-  const planChanged = JSON.stringify(plan) !== JSON.stringify(habit.plan)
+  const planChanged = edited(plan, opened.plan, habit.plan)
+  const limitByChanged = edited(limitBy, opened.limitBy, habit.limitBy)
   const windowOk = wakeStart < wakeEnd
   const newUnit = unit.trim() === '' ? null : unit.trim()
   const newHalfLife = halfLifeOf(halfLife)
@@ -1557,16 +1569,22 @@ function Settings({
         aliases: splitAliases(aliases),
         ...(planChanged ? { plan: planInput(plan) } : {}),
         // The waking window paces the day; changing it keeps the plan's start.
-        ...(wakeStart === habit.wakeStart ? {} : { wakeStart }),
-        ...(wakeEnd === habit.wakeEnd ? {} : { wakeEnd }),
+        ...(edited(wakeStart, opened.wakeStart, habit.wakeStart) ? { wakeStart } : {}),
+        ...(edited(wakeEnd, opened.wakeEnd, habit.wakeEnd) ? { wakeEnd } : {}),
         // The unit keeps the plan; what the limit counts restarts it. Products save on their own.
-        ...(newUnit === habit.amountUnit ? {} : { amountUnit: newUnit }),
-        ...(limitBy === habit.limitBy ? {} : { limitBy }),
+        ...(edited(newUnit, opened.amountUnit, habit.amountUnit) ? { amountUnit: newUnit } : {}),
+        ...(limitByChanged ? { limitBy } : {}),
         // The half-life keeps the plan; empty clears it. Saved only when the owner changed it.
-        ...(halfLife === savedHalfLife ? {} : { halfLifeMinutes: newHalfLife }),
+        ...(edited(
+          halfLife,
+          halfLifeHours(opened.halfLifeMinutes),
+          halfLifeHours(habit.halfLifeMinutes),
+        )
+          ? { halfLifeMinutes: newHalfLife }
+          : {}),
       })
       const kept = benefits.filter((b) => b.text.trim() !== '')
-      if (JSON.stringify(kept) !== JSON.stringify(habit.benefits)) {
+      if (edited(kept, opened.benefits, habit.benefits)) {
         await saveBenefits.mutateAsync({ habit: habit.id, benefits: kept })
       }
       onClose()
@@ -1617,7 +1635,7 @@ function Settings({
         onLimitBy={setLimitBy}
         onHalfLife={setHalfLife}
       />
-      {limitBy !== habit.limitBy && (
+      {limitByChanged && (
         <p style={muted}>Changing what the limit counts restarts the plan from today.</p>
       )}
       <Products habit={habit} onEditing={setEditingProduct} />
