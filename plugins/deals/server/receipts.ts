@@ -8,11 +8,12 @@ import {
   type PluginContext,
   uuidv7,
 } from '@silas/sdk'
+import { inArray } from 'drizzle-orm'
 import { z } from 'zod'
 import { purchaseNoted, type Item, type Money, type RECEIPT_TYPES } from '../contract.ts'
 import { fits, RECEIPT_CEILING_USD } from './budget.ts'
 import { MAX_PHOTO_BYTES } from './identify.ts'
-import { receipts } from './schema.ts'
+import { purchases, receipts } from './schema.ts'
 import { knownRefs, notePurchase } from './staples.ts'
 import type { ReceiptLine, ReceiptRead } from './types.ts'
 
@@ -134,7 +135,9 @@ export async function readReceiptFile(file: ReceiptFile, ctx: PluginContext): Pr
  * deals_receipts row with the store, day, total and line count only. Used by the widget's
  * deals.readReceipt and by a photo captioned "receipt". Each line's purchase carries the file's
  * hash as its ref, so the same file sent twice (a retry, a second send) is refused before it is
- * read again, and never noted twice.
+ * read again, and never noted twice. Line 0, the mark of a receipt read already, and the receipt
+ * row are written last: a read cut off part way is finished by sending the file again, the lines
+ * already noted answering their items and adding nothing.
  */
 export async function readAndNote(
   file: ReceiptFile,
@@ -154,26 +157,24 @@ export async function readAndNote(
       "I couldn't read any products off that receipt; a sharper, flatter photo may help.",
     )
   }
-  const id = uuidv7()
+  // A read cut off part way left its lines under a receipt id with no row yet: finish under it.
+  const refs = read.lines.map((_, i) => ref(i))
+  const [prior] = await ctx.db
+    .select({ receiptId: purchases.receiptId })
+    .from(purchases)
+    .where(inArray(purchases.ref, refs))
+    .limit(1)
+  const id = prior?.receiptId ?? uuidv7()
   const at = ctx.now().toISOString()
   // Noon UTC keeps the printed day the same day in every time zone the owner may be in.
   const boughtAt = read.day === null ? at : `${read.day}T12:00:00.000Z`
-  await ctx.db.insert(receipts).values({
-    id,
-    store: read.store,
-    totalMinor: read.total?.minor ?? null,
-    currency:
-      read.total?.currency ?? read.lines.find((l) => l.price !== null)?.price?.currency ?? null,
-    boughtAt,
-    day: read.day,
-    lines: read.lines.length,
-    costUsd: read.costUsd,
-    createdAt: at,
-    updatedAt: at,
-  })
   // One at a time: two lines of the same product must land on one item, not race to add two.
+  // Line 0 last: it marks the receipt read, so it lands only once every other line has.
+  const order = [...read.lines.entries()].slice(1)
+  const first = read.lines[0]
+  if (first !== undefined) order.push([0, first])
   const items = new Map<string, Item>()
-  for (const [i, l] of read.lines.entries()) {
+  for (const [i, l] of order) {
     const item = await notePurchase(
       {
         name: l.name,
@@ -191,6 +192,19 @@ export async function readAndNote(
     )
     items.set(item.id, item)
   }
+  await ctx.db.insert(receipts).values({
+    id,
+    store: read.store,
+    totalMinor: read.total?.minor ?? null,
+    currency:
+      read.total?.currency ?? read.lines.find((l) => l.price !== null)?.price?.currency ?? null,
+    boughtAt,
+    day: read.day,
+    lines: read.lines.length,
+    costUsd: read.costUsd,
+    createdAt: at,
+    updatedAt: at,
+  })
   for (const itemId of items.keys()) ctx.emit(purchaseNoted, { itemId, at })
   ctx.log.info({ lines: read.lines.length, items: items.size }, 'receipt noted')
   return { store: read.store, day: read.day, lines: read.lines.length, items: [...items.values()] }
