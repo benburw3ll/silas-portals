@@ -505,6 +505,19 @@ export class Assistant {
   }
 
   /**
+   * The portals that read an outside service and so know about things (a store's products,
+   * imported contacts): their terms hint at them, never name them alone (#1184), in what the
+   * owner typed, in the message they replied to and in a desktop prompt.
+   */
+  #weak(): ReadonlySet<string> {
+    return new Set(
+      this.#host.registry.plugins
+        .filter((p) => p.actions.some((a) => a.contract.outside === true))
+        .map((p) => p.manifest.id),
+    )
+  }
+
+  /**
    * A plan turn's portal the message doesn't name (#995): its write tools only, among them a
    * write whose contract also lists (`reads`, #989); its reads are marked off for the prompt.
    */
@@ -797,13 +810,7 @@ export class Assistant {
       quotedFrom,
       portals,
       terms: await this.#terms.get(),
-      // A portal that reads an outside service knows about things (a store's products, imported
-      // contacts): its terms hint at it, never name it alone (#1184).
-      weak: new Set(
-        this.#host.registry.plugins
-          .filter((p) => p.actions.some((a) => a.contract.outside === true))
-          .map((p) => p.manifest.id),
-      ),
+      weak: this.#weak(),
       recent: await this.#memory.followUp(channel, chat, at, RECENT_MS),
       think: opts.think === true,
       // #141 (low-budget mode) isn't built yet: off.
@@ -839,6 +846,7 @@ export class Assistant {
       recent,
       portals,
       terms: await this.#terms.get(),
+      weak: this.#weak(),
       ownTools: offered.get(ASSISTANT_PLUGIN)?.length ?? 0,
       strictTools: MAX_STRICT_TOOLS,
     })

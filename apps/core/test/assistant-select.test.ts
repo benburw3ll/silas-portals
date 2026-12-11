@@ -11,6 +11,7 @@ import {
   aiRouter,
   hintedPortals,
   namedPortals,
+  planPortals,
   ROUTER_MAX_TOKENS,
   touchedPortals,
   wordMatches,
@@ -465,6 +466,48 @@ describe('a hint beside a named portal loads nothing (#1388)', () => {
       reason: 'hint',
       kept: ['deals', 'weight'],
     })
+  })
+
+  it('reads a quoted message’s and a desktop prompt’s terms as hints too', async () => {
+    const reply = (text: string, quoted: string, recent: readonly string[] | null = null) =>
+      touchedPortals({
+        text,
+        quoted,
+        portals: real,
+        terms,
+        weak,
+        recent,
+        router: () => {
+          throw new Error('a message these words place never reaches the router')
+        },
+      })
+    // The quote names Weight; its food someone once bought loads nothing beside it.
+    expect(await reply('make that two', 'Weighed 81.2 kg after the zibble crisps.')).toMatchObject({
+      ids: ['weight'],
+      reason: 'named',
+      named: ['weight'],
+    })
+    // A quote whose only match is a term is a hint, with the chat's recent portals, and what the
+    // owner typed named nothing, so nothing escalates.
+    expect(await reply('add two more', 'You have zibble crisps at home.')).toMatchObject({
+      ids: ['deals'],
+      reason: 'hint',
+      typed: 0,
+    })
+    expect(
+      await reply('add two more', 'You have zibble crisps at home.', ['weight']),
+    ).toMatchObject({ ids: ['weight', 'deals'], reason: 'hint', kept: ['deals', 'weight'] })
+    // A desktop prompt: the term names nothing, so the plan turn focuses no portal.
+    const { picked } = planPortals({
+      text: 'put zibble crisps on the plan',
+      portals: real.map((p) => ({ ...p, tools: 2 })),
+      terms,
+      weak,
+      ownTools: 1,
+      strictTools: 0,
+    })
+    expect(picked.named).toEqual([])
+    expect(picked.ids).toEqual(['weight', 'todo', 'deals'])
   })
 })
 

@@ -328,13 +328,23 @@ export async function touchedPortals(input: SelectInput): Promise<Selection> {
   const { portals } = input
   const weak = input.weak ?? new Set<string>()
   const typed = namedPortals(input.text, portals, input.terms, weak)
-  const hinted = hintedPortals(input.text, portals, input.terms, weak)
+  const typedHints = hintedPortals(input.text, portals, input.terms, weak)
   // A reply that names nothing ("turn it off") takes the names of the message it quotes, unless
-  // that names more than a few: then it's no guide, and the router gets both texts.
+  // that names more than a few: then it's no guide, and the router gets both texts. A weak
+  // portal's term in the quote is a hint there too, as in what the owner typed.
   const quoted =
     typed.length === 0 && input.quoted !== undefined
-      ? namedPortals(input.quoted, portals, input.terms)
+      ? namedPortals(input.quoted, portals, input.terms, weak)
       : []
+  // A quote that names none hints as typed words do: "add two more" under "You have oat milk at
+  // home" points at the store, with the chat's recent portals, never at the store alone.
+  const quoteHints =
+    typed.length === 0 && quoted.length === 0 && input.quoted !== undefined
+      ? hintedPortals(input.quoted, portals, input.terms, weak)
+      : []
+  const hinted = portals
+    .map((p) => p.id)
+    .filter((id) => typedHints.includes(id) || quoteHints.includes(id))
   const fromWords = typed.length > 0 ? typed : quoted.length <= MAX_PORTALS ? quoted : []
   // A reply to a portal's own message keeps that portal, first, beside what the words name: "why
   // are my clothes fitting bad, I just buy XL" under the appearance check is Physique's, not
@@ -352,7 +362,8 @@ export async function touchedPortals(input: SelectInput): Promise<Selection> {
     all: false,
     reason,
     named: [...new Set([...named, ...hints])],
-    typed: typed.length + hints.length,
+    // Only what the owner typed may escalate: a quote's hints count no more than its names.
+    typed: typed.length + (named.length > 0 ? 0 : typedHints.length),
     usd,
     kept: keptOf(best),
   })
@@ -544,13 +555,15 @@ export function planPortals(input: {
    */
   portals: readonly (PortalInfo & { tools: number; writes?: number })[]
   terms: ReadonlyMap<string, readonly string[]>
+  /** The portals whose terms only hint at them (#1184): named by their own words alone. */
+  weak?: ReadonlySet<string>
   /** Core's own tools, which every message carries. */
   ownTools: number
   strictTools: number
   maxTools?: number
 }): { picked: Selection; left: string[] } {
   const { portals } = input
-  const named = namedPortals(input.text, portals, input.terms)
+  const named = namedPortals(input.text, portals, input.terms, input.weak)
   const first = new Set(named)
   const carried = (p: (typeof portals)[number]): number =>
     named.length === 0 || first.has(p.id) ? p.tools : (p.writes ?? p.tools)
