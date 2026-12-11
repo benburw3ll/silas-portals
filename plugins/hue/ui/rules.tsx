@@ -358,34 +358,41 @@ function RedLightChip() {
   )
 }
 
-/** A signal on the light or room: its colour, and Clear. */
+/** A signal on the light or room: its colour, and Clear, with why a Clear failed beside it. */
 function SignalChip({ signal }: { signal: Signal }) {
   const clear = useAction(clearSignal, { invalidates: [dashboard] })
   return (
-    <span style={{ ...chip, cursor: 'default', paddingRight: 2 }}>
-      <span
-        aria-hidden
-        style={{
-          width: 10,
-          height: 10,
-          borderRadius: 5,
-          flex: 'none',
-          background: signalPaint(signal),
-        }}
-      />
-      Signal
-      <button
-        type="button"
-        disabled={clear.isPending}
-        aria-label="Clear the signal"
-        onClick={() => {
-          clear.mutate({ key: signal.key })
-        }}
-        style={{ ...plain, padding: '0 6px', fontWeight: 600, color: 'var(--wb-text)' }}
-      >
-        Clear
-      </button>
-    </span>
+    <>
+      <span style={{ ...chip, cursor: 'default', paddingRight: 2 }}>
+        <span
+          aria-hidden
+          style={{
+            width: 10,
+            height: 10,
+            borderRadius: 5,
+            flex: 'none',
+            background: signalPaint(signal),
+          }}
+        />
+        Signal
+        <button
+          type="button"
+          disabled={clear.isPending}
+          aria-label="Clear the signal"
+          onClick={() => {
+            clear.mutate({ key: signal.key })
+          }}
+          style={{ ...plain, padding: '0 6px', fontWeight: 600, color: 'var(--wb-text)' }}
+        >
+          Clear
+        </button>
+      </span>
+      {clear.error !== null && (
+        <span role="alert" style={{ ...warn, alignSelf: 'center' }}>
+          {clear.error.message}
+        </span>
+      )}
+    </>
   )
 }
 

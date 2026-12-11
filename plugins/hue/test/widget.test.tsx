@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
-import { MockCore } from '@silas/sdk/testing'
+import { MockActionError, MockCore } from '@silas/sdk/testing'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -425,6 +425,38 @@ describe('the Lights widget', () => {
     expect(
       screen.getByRole('button', { name: 'Timer ends → blue until cleared (off)' }).style.opacity,
     ).toBe('0.55')
+  })
+
+  it("says why a signal's Clear failed", async () => {
+    const d = data()
+    d.signals = [
+      {
+        key: 'example-signal',
+        target: { kind: 'light', id: '1' },
+        colour: { hue: 43690, sat: 254 },
+        show: 'steady',
+        until: null,
+        showing: ['1'],
+        waiting: [],
+      },
+    ]
+    const mock = new MockCore()
+      .handle(dashboard, () => d)
+      .handle(clearSignal, () => {
+        throw new MockActionError('bridge_down', 'The bridge did not answer.', 503)
+      })
+      .route('POST', '/v1/actions/automations.ownFor', () => ({ output: { rules: [] } }))
+    client = mock.client({ plugin: 'hue' })
+    render(
+      <CoreProvider client={client}>
+        <Widget />
+      </CoreProvider>,
+    )
+    const row = await screen.findByRole('region', { name: 'Den' })
+    fireEvent.click(within(row).getByRole('button', { name: 'Den' }))
+    const lamp = within(row).getByRole('group', { name: 'Desk lamp rules' })
+    fireEvent.click(within(lamp).getByRole('button', { name: 'Clear the signal' }))
+    expect((await within(lamp).findByRole('alert')).textContent).toBe('The bridge did not answer.')
   })
 
   it("sets and clears a room's own timer from its opened panel, and its row counts down or says kept on (#1240)", async () => {
