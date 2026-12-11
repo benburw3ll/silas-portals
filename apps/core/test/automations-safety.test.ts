@@ -254,6 +254,42 @@ describe('the rate limits (#158)', () => {
     )
     expect(edited.spec).toMatchObject({ cooldownSeconds: 0, maxRunsPerHour: 120 })
   })
+
+  it('start over for an automation made again under a removed one’s id', async () => {
+    const t = await app()
+    const body = {
+      slug: 'bellGlow',
+      title: 'Bell glow',
+      on: true,
+      spec: {
+        trigger: { event: 'zorbulon.rang' },
+        actions: [{ call: 'zorbulon.glow', input: { lamp: 'hall' } }],
+        cooldownSeconds: 300,
+      },
+    }
+    const ring = async () => {
+      t.bus.publish('zorbulon.rang', { bell: 'b1' }, { retain: false })
+      await settle(t)
+    }
+    expect((await create(t, body)).status).toBe(201)
+    await ring()
+    later(10_000)
+    await ring() // inside the cooldown: a skip
+    expect(called).toHaveLength(1)
+    const gone = await t.call('DELETE', '/v1/automations/core.bellGlow', { token: t.admin })
+    expect(gone.status).toBe(200)
+
+    later(20_000)
+    expect((await create(t, body)).status).toBe(201)
+    await ring()
+    expect(called).toHaveLength(2)
+    await t.automations?.flushSkips()
+    const view = await json<{ skips: Record<string, number>; lastSkipReason: string | null }>(
+      t.call('GET', '/v1/automations/core.bellGlow', { token: t.admin }),
+    )
+    expect(Object.values(view.skips).every((n) => n === 0)).toBe(true)
+    expect(view.lastSkipReason).toBeNull()
+  })
 })
 
 describe('the dry run (#158)', () => {
