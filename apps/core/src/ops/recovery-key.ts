@@ -3,12 +3,13 @@
 // terminal; check and import read a key from a prompt that doesn't echo, or from stdin, never
 // from an argument. Nothing here logs. A passed check records its date and the key id, never the
 // key: that, not the export, turns doctor's line to ✓, since only a check proves a copy was kept.
+// For the same reason only a check records the key id as the home's (key.id), for import's proof.
 // None of these needs the live database to open: they are how a damaged home is repaired.
 import { count } from 'drizzle-orm'
 import { keyIdOf } from '../backup/format.ts'
 import { keyStoreFor, type KeyStore } from '../backup/keys.ts'
 import { decodeRecoveryKey, encodeRecoveryKey, RecoveryKeyError } from '../backup/recovery-key.ts'
-import { readKeyId, writeExported } from '../backup/settings.ts'
+import { readKeyId, recordKeyId, writeExported } from '../backup/settings.ts'
 import type { Config } from '../config.ts'
 import { hasTable } from '../db/client.ts'
 import { secrets } from '../db/schema/core.ts'
@@ -73,6 +74,9 @@ export async function checkRecoveryKey(
     const check = db.sqlite.prepare('PRAGMA quick_check').all()
     if (check.length !== 1 || Object.values(check[0] ?? {})[0] !== 'ok') return false
     await writeExported(db, { at: new Date().toISOString(), keyId })
+    // The owner holds the home's current key: it is the home's now, so a later import of it
+    // works even in a home with no secrets whose key.id still named a key that was lost.
+    await recordKeyId(db, keyId)
     return true
   }).catch(() => false)
   return { keyId, home, recorded }

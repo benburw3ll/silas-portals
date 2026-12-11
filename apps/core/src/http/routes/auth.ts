@@ -111,9 +111,9 @@ export function authRoutes(registry: TokenRegistry): Hono<{ Variables: AuthVaria
     return c.json(created, 201)
   })
 
-  // A screen ends its own token (#75): the Mac app's Unpair, a browser's "forget this hub". A
-  // device's takes its children and their sockets with it, as the hub's revoke does; a browser's
-  // answer also clears its cookie. Other kinds end theirs on the hub, by id.
+  // A screen ends its own token (#75): the Mac app's Unpair (no page offers it to a browser yet). A
+  // device's takes its children and their sockets with it, as the hub's revoke does; an answer to
+  // the cookie also clears it. Other kinds end theirs on the hub, by id.
   r.delete('/tokens/self', async (c) => {
     const auth = c.get('auth')
     if (auth.kind !== 'device' && auth.kind !== 'child') return refuse(c)

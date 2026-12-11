@@ -17,6 +17,7 @@ import {
   randomToken,
   silentLogger,
   tempHome,
+  testApp,
   testConfig,
   testProfile,
 } from './helpers.ts'
@@ -242,6 +243,22 @@ describe('PluginHost.call() and an internal action', () => {
     expect(action).toBeDefined()
     expect(refusedAction(action, 'zorb.feed')).toBe(refusedAction(undefined, 'zorb.feed'))
   })
+
+  it('gets the dry run a name nothing declares gets', async () => {
+    const t = await testApp({ plugins: [zorb, blip], automations: true })
+    const engine = t.automations
+    if (engine === undefined) throw new Error('no engine')
+    // An automation's dry run (the admin's, which asks) tells an internal name what it tells a
+    // name nothing declares.
+    const dry = async (call: string) => {
+      const spec = { trigger: { at: '07:00' }, actions: [{ call, input: { n: 1 } }] }
+      const run = JSON.stringify(await engine.dryRun({ ask: true, spec }))
+      expect(run).toContain('runs here')
+      return run.replaceAll(call, '<name>')
+    }
+    expect(await dry('zorb.feed')).toBe(await dry('zorb.nothing'))
+    expect(fed).toEqual([])
+  })
 })
 
 describe('/v1/actions and an internal action', () => {
@@ -275,15 +292,6 @@ describe('/v1/actions and an internal action', () => {
       const names = catalog.portals.flatMap((p) => p.actions.map((a) => a.name))
       expect(names).toContain('zorb.plain')
       expect(names).not.toContain('zorb.feed')
-      // An automation's dry run tells an internal name what it tells a name nothing declares.
-      const dry = async (call: string) => {
-        const spec = { trigger: { at: '07:00' }, actions: [{ call, input: { n: 1 } }] }
-        const run = await api('/automations/dry-run', admin, { spec })
-        expect(run.status).toBe(200)
-        expect(JSON.stringify(run.body)).toContain('runs here')
-        return JSON.stringify(run).replaceAll(call, '<name>')
-      }
-      expect(await dry('zorb.feed')).toBe(await dry('zorb.nothing'))
       expect(fed).toEqual([])
     } finally {
       await core.stop('test done')

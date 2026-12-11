@@ -180,9 +180,10 @@ export async function nudgeViews(deps: NudgesDeps): Promise<NudgeView[]> {
 
 /**
  * /v1/nudges (#145, ADR-0033). An admin gets each nudge with its switch, share, lock, room and
- * next start, and the nudge settings; PATCH /settings (admins) changes the settings. A portal's
- * token whose manifest listens to `core.nudgeStarted` gets the glance only (NudgeGlance), so its
- * widget can name which portals hold a lock, and whether a lock may run now (LockGlance); any
+ * next start, and the nudge settings; PATCH /settings (admins) changes the settings. A token whose
+ * scopes cover a portal whose manifest listens to `core.nudgeStarted` (Red Light's window, or a
+ * paired screen showing it, `plugin:*` included, #75) gets the glance only (NudgeGlance), so that
+ * page can name which portals hold a lock, and whether a lock may run now (LockGlance); any
  * other token is refused. Each nudge's own
  * switch, share, lock and room are its portal master's values (PATCH /v1/masters/<id>).
  * GET /stats?from&to (admins only, #146) answers the tracked runs' counts and medians, by default

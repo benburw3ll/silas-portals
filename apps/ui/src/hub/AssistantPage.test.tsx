@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { CoreClient } from '@silas/sdk/client'
-import { CoreProvider } from '@silas/sdk/react'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { CoreProvider, createQueryClient } from '@silas/sdk/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AssistantSettings, AssistantView } from './api.ts'
 import { SilasPage } from './AssistantPage.tsx'
 
@@ -81,6 +81,7 @@ function fakeCore(initial: AssistantSettings = SETTINGS, callerDailyUsd = 0.5) {
   const asks: unknown[] = []
   const presses: unknown[] = []
   const masterPatches: unknown[] = []
+  let telegramReads = 0
   const master = {
     id: 'lights',
     name: 'Lights',
@@ -155,6 +156,7 @@ function fakeCore(initial: AssistantSettings = SETTINGS, callerDailyUsd = 0.5) {
       return Promise.resolve(json({ ...caps, callerDailyUsd }))
     }
     if (url.pathname === '/v1/telegram') {
+      telegramReads++
       return Promise.resolve(
         json({
           mode: 'off',
@@ -228,7 +230,14 @@ function fakeCore(initial: AssistantSettings = SETTINGS, callerDailyUsd = 0.5) {
     return Promise.resolve(json({ error: 'not_found' }, 404))
   }
   const client = new CoreClient({ baseUrl: 'http://core.test', token: 't', fetch })
-  return { client, patches, asks, presses, masterPatches }
+  /** A change made elsewhere, as a chat over Telegram makes it. */
+  const elsewhere = (change: (s: AssistantSettings) => AssistantSettings) => {
+    settings = change(settings)
+  }
+  return {
+    ...{ client, patches, asks, presses, masterPatches, elsewhere },
+    telegramReads: () => telegramReads,
+  }
 }
 
 afterEach(() => {
@@ -237,12 +246,13 @@ afterEach(() => {
 
 function show(initial?: AssistantSettings, callerDailyUsd?: number) {
   const core = fakeCore(initial, callerDailyUsd)
+  const queryClient = createQueryClient()
   render(
-    <CoreProvider client={core.client}>
+    <CoreProvider client={core.client} queryClient={queryClient}>
       <SilasPage />
     </CoreProvider>,
   )
-  return core
+  return { ...core, queryClient }
 }
 
 const prompt = () => screen.getByLabelText('System prompt')
@@ -572,6 +582,72 @@ describe('the Assistant tab', () => {
     ])
   })
 
+  it('keeps the rules a chat changed while a draft was open: Save sends them as core has them', async () => {
+    const rule = (id: string, text: string) =>
+      ({ id, text, on: true, from: 'chat', added: '2026-11-01' }) as const
+    const core = show({
+      ...SETTINGS,
+      rules: [rule('r1', 'Keep it short.'), rule('r2', 'Say the time.'), rule('r3', 'Use metric.')],
+    })
+    await open('Your rules')
+    // An edit waits unsaved: rule 1 switched off.
+    fireEvent.click(screen.getByRole('switch', { name: 'Rule 1 on' }))
+    expect(await screen.findByRole('region', { name: 'Unsaved changes' })).toBeTruthy()
+    // Meanwhile, over Telegram: a rule taught, one removed, one switched off.
+    core.elsewhere((s) => ({
+      ...s,
+      rules: [
+        s.rules[0] ?? rule('r1', ''),
+        { ...rule('r3', 'Use metric.'), on: false },
+        rule('r4', 'Answer in haiku.'),
+      ],
+    }))
+    // The window is shown again, as Booted does on `wb:shown`.
+    await core.queryClient.invalidateQueries()
+    await waitFor(() => {
+      expect(screen.getByLabelText<HTMLTextAreaElement>('Rule 3').value).toBe('Answer in haiku.')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => {
+      expect(core.patches).toHaveLength(1)
+    })
+    const sent = core.patches[0] as AssistantSettings
+    expect(sent.rules.map((r) => [r.id, r.on])).toEqual([
+      ['r1', false],
+      ['r3', false],
+      ['r4', true],
+    ])
+  })
+
+  it('keeps a rule being edited when a chat deletes it, as a new rule that Save adds again', async () => {
+    const rule = (id: string, text: string) =>
+      ({ id, text, on: true, from: 'chat', added: '2026-11-01' }) as const
+    const core = show({
+      ...SETTINGS,
+      rules: [rule('r1', 'Keep it short.'), rule('r2', 'Say the time.')],
+    })
+    await open('Your rules')
+    fireEvent.change(screen.getByLabelText('Rule 2'), { target: { value: 'Say the time aloud.' } })
+    // Meanwhile, over Telegram: "delete rule 2".
+    core.elsewhere((s) => ({ ...s, rules: s.rules.filter((r) => r.id !== 'r2') }))
+    await core.queryClient.invalidateQueries()
+    // The saved prompt has lost the rule: the page has read core's rules again.
+    await open('Exact prompt')
+    await waitFor(() => {
+      expect(prompt().textContent).not.toContain('- Say the time.')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => {
+      expect(core.patches).toHaveLength(1)
+    })
+    const sent = core.patches[0] as AssistantSettings
+    expect(sent.rules).toEqual([
+      rule('r1', 'Keep it short.'),
+      // No id or date: core gives it fresh ones, as for a rule added here.
+      { text: 'Say the time aloud.', on: true, from: 'chat' },
+    ])
+  })
+
   it('shows a rule change the answer left, with Confirm and Cancel, and presses it (#290)', async () => {
     const core = show()
     fireEvent.change(await screen.findByLabelText('Message to the assistant'), {
@@ -595,5 +671,22 @@ describe('the Assistant tab', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Pair a chat' }))
     expect(await screen.findByText('ZORBUL')).toBeTruthy()
     expect(screen.getByText(/expires in 5 minutes/)).toBeTruthy()
+  })
+
+  it('stops looking for a captured chat once the pairing code has expired', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const core = show()
+      await open('Telegram')
+      fireEvent.click(await screen.findByRole('button', { name: 'Pair a chat' }))
+      expect(await screen.findByText('ZORBUL')).toBeTruthy()
+      await act(() => vi.advanceTimersByTimeAsync(6 * 60_000))
+      expect(screen.getByText(/expired: make a new one/)).toBeTruthy()
+      const reads = core.telegramReads()
+      await act(() => vi.advanceTimersByTimeAsync(5 * 60_000))
+      expect(core.telegramReads()).toBe(reads)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

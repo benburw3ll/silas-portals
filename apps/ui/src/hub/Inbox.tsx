@@ -10,6 +10,7 @@ import { useState, type SyntheticEvent } from 'react'
 import { z } from 'zod'
 import { coreKey, ProposalAnswer, ProposalsView, useCoreGet, type ProposalView } from './api.ts'
 import styles from './Hub.module.css'
+import { MEMORY_KEY } from './memoryApi.ts'
 
 export const INBOX = '/v1/proposals'
 
@@ -103,7 +104,8 @@ export function InboxCard({ name, now: fixedNow }: { name: string; now?: number 
   const queryClient = useQueryClient()
   const inbox = useCoreGet(INBOX, ProposalsView, { refetchMs: 30_000 })
   const [selectedId, setSelectedId] = useState<number | null>(null)
-  const [editing, setEditing] = useState(false)
+  // The proposal the Edit form is open on: tied to its id, so the form never moves to another.
+  const [editingId, setEditingId] = useState<number | null>(null)
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null)
   const refresh = () => queryClient.invalidateQueries({ queryKey: coreKey(INBOX) })
 
@@ -136,6 +138,8 @@ export function InboxCard({ name, now: fixedNow }: { name: string; now?: number 
         for (const path of APPLIED_TO[p.kind] ?? []) {
           void queryClient.invalidateQueries({ queryKey: coreKey(path) })
         }
+        // A fact: the Memory page reads its facts under its own key.
+        if (p.kind === 'memory') void queryClient.invalidateQueries({ queryKey: MEMORY_KEY })
       } else {
         setNote({ ok: true, text: `${it} declined.` })
       }
@@ -159,13 +163,12 @@ export function InboxCard({ name, now: fixedNow }: { name: string; now?: number 
     onSuccess: ({ proposal: p }) => {
       // The edit is a new proposal that supersedes this one: select it once the list is back.
       setSelectedId(p.id)
-      setEditing(false)
+      setEditingId(null)
       setNote({ ok: true, text: 'Saved as a new proposal; the old one is replaced.' })
     },
     onError: (e) => {
       setNote({ ok: false, text: `Not saved: ${refused(e)}` })
-      // Gone or decided elsewhere: the form would otherwise open on whichever one is first now.
-      if (e.status === 404 || e.code === 'expired' || e.code === 'not_pending') setEditing(false)
+      if (e.status === 404 || e.code === 'expired' || e.code === 'not_pending') setEditingId(null)
     },
     onSettled: refresh,
   })
@@ -177,10 +180,21 @@ export function InboxCard({ name, now: fixedNow }: { name: string; now?: number 
   const now = fixedNow ?? inbox.dataUpdatedAt
   const busy = decide.isPending || edit.isPending
   const who = name.trim() === '' ? 'the assistant' : name
+  const editing = editingId !== null && editingId === selected?.id
+  // The one being edited left Waiting elsewhere (decided over Telegram, or expired): the form
+  // closes, rather than open on whichever one is first now, and says why the change went unsaved.
+  if (editingId !== null && data !== undefined && !pending.some((p) => p.id === editingId)) {
+    const gone = data.history.find((p) => p.id === editingId)
+    setEditingId(null)
+    setNote({
+      ok: false,
+      text: `Not saved: ${gone?.state === 'expired' ? REFUSED.expired : REFUSED.not_pending}`,
+    })
+  }
 
   const select = (id: number) => {
     setSelectedId(id)
-    setEditing(false)
+    setEditingId(null)
     setNote(null)
   }
 
@@ -256,7 +270,7 @@ export function InboxCard({ name, now: fixedNow }: { name: string; now?: number 
                       edit.mutate({ id: selected.id, payload })
                     }}
                     onCancel={() => {
-                      setEditing(false)
+                      setEditingId(null)
                       setNote(null)
                     }}
                   />
@@ -301,7 +315,7 @@ export function InboxCard({ name, now: fixedNow }: { name: string; now?: number 
                           disabled={busy}
                           onClick={() => {
                             setNote(null)
-                            setEditing(true)
+                            setEditingId(selected.id)
                           }}
                         >
                           Edit

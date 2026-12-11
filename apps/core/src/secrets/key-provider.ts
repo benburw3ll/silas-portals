@@ -3,6 +3,8 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { AsyncEntry } from '@napi-rs/keyring'
+import type { Config } from '../config.ts'
+import { resolvePaths } from '../paths.ts'
 
 export const KEY_BYTES = 32
 /** Before ADR-0018 it was the old product name; ops/legacy-home.ts copies the key over once. */
@@ -80,3 +82,12 @@ export function fileProvider(file: string): KeyProvider {
     },
   }
 }
+
+/**
+ * The home's key provider, as its config names it: the dev key file in the data home for
+ * SILAS_KEY_PROVIDER=file (dev and tests), Credential Manager otherwise. Making one reads nothing.
+ */
+export const keyProviderFor = (config: Pick<Config, 'home' | 'keyProvider'>): KeyProvider =>
+  config.keyProvider === 'file'
+    ? fileProvider(resolvePaths(config.home).devMasterKey)
+    : keyringProvider(config.home)

@@ -6,15 +6,14 @@
 // missing key costs the list, never the photo: the error comes back beside the kept photo, so
 // each door says it its own way. Logs carry ids, counts, sizes and the cost: never the reply's
 // text, a caption, a room's name or the bytes.
-import { randomUUIDv7 } from 'node:crypto'
-import { clamp, type AiImageType, type AiRequest, type PluginContext } from '@silas/sdk'
+import { clamp, type AiImageType, type AiRequest, type PluginContext, uuidv7 } from '@silas/sdk'
 import { asc } from 'drizzle-orm'
 import { z } from 'zod'
 import { MAX_BLOCK_MINUTES, MAX_TITLE_CHARS, type PhotoAdvice } from '../contract.ts'
 import { keepPhoto, type RoomPhotoRow } from './room-photos.ts'
 import { areas } from './schema.ts'
 import { cleanLines, cutLine, SMARTS_MODEL } from './smarts-util.ts'
-import { saveSuggestion, toAdvice, type StoredSuggestion } from './suggestions.ts'
+import { openSuggestion, saveSuggestion, toAdvice, type StoredSuggestion } from './suggestions.ts'
 
 export interface PhotoInput {
   /** The photo's bytes. */
@@ -122,7 +121,8 @@ export function cleanAdvice(
 /**
  * The one path: keep the photo (a refusal here, such as bytes that are no image, throws and
  * keeps nothing), ask Claude once, store the list. An AI refusal comes back as `error` beside the
- * kept photo.
+ * kept photo. The same photo sent again with no question, while the list made of it is the open
+ * one, answers that list: no second call, no second list.
  */
 export async function photoToList(ctx: PluginContext, input: PhotoInput): Promise<PhotoOutcome> {
   const { row: photo, again } = await keepPhoto(ctx, {
@@ -132,6 +132,13 @@ export async function photoToList(ctx: PluginContext, input: PhotoInput): Promis
     roomId: input.roomId,
     source: input.source,
   })
+  if (again && input.question.trim() === '') {
+    const open = await openSuggestion(ctx)
+    if (open?.photoId === photo.id) {
+      ctx.log.info({ photo: photo.id, suggestion: open.id }, 'photo sent again, its list kept')
+      return { photo, again, advice: toAdvice(open), error: null }
+    }
+  }
   let stored: StoredSuggestion
   try {
     stored = await adviseOn(ctx, photo, input)
@@ -169,7 +176,7 @@ async function adviseOn(
   )
   const advice = cleanAdvice(reply.output, areaIds)
   const stored = await saveSuggestion(ctx, {
-    id: randomUUIDv7(),
+    id: uuidv7(),
     source: input.source,
     ...advice,
     photoId: photo.id,

@@ -3,9 +3,10 @@
 import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
-import { shopping } from '../contract.ts'
+import { MAX_SHOP_LIST, shopping } from '../contract.ts'
 import { dealsPlugin } from '../server/index.ts'
 import { searchPrompt, structurePrompt } from '../server/prompts.ts'
+import { shopping as profileTable } from '../server/schema.ts'
 import { notePurchase } from '../server/staples.ts'
 import type { HuntRequest } from '../server/types.ts'
 
@@ -123,5 +124,37 @@ describe('the shopping profile', () => {
       ctx,
     )
     expect((await add('Chewy'))?.freeDeliveryMin).toEqual({ minor: 4900, currency: 'USD' })
+  })
+
+  it('makes room for a new sale by taking out the ones that ended', async () => {
+    const { run, ctx } = setup()
+    // The most sales a profile keeps, all ended before today (2026-03-04) but the last one.
+    const sales = Array.from({ length: MAX_SHOP_LIST }, (_, i) => ({
+      name: `Example sale ${String(i + 1)}`,
+      from: '2026-01-10',
+      to: i === MAX_SHOP_LIST - 1 ? '2026-03-04' : '2026-01-20',
+    }))
+    await ctx.db.insert(profileTable).values({
+      id: 'profile',
+      memberships: [],
+      wishes: [],
+      cashback: [],
+      cards: [],
+      saleWeeks: sales,
+      createdAt: NOW.toISOString(),
+      updatedAt: NOW.toISOString(),
+    })
+    const out = shopping.output.parse(
+      await run('deals.shopping', {
+        saleWeek: { name: 'Example spring sale', from: '2026-03-20', to: '2026-03-27' },
+      }),
+    )
+    expect(out.shopping.saleWeeks.map((s) => s.name)).toEqual([
+      `Example sale ${String(MAX_SHOP_LIST)}`,
+      'Example spring sale',
+    ])
+    expect(out.note).toBe(
+      'Took out 19 sales that ended; the sale "Example spring sale" from 2026-03-20 to 2026-03-27.',
+    )
   })
 })

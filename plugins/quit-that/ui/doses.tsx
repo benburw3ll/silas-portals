@@ -523,8 +523,9 @@ function WaitingBlock({ item, unit }: { item: WaitingItem; unit: string | null }
       <Answers
         label={label}
         unit={unit}
-        found={item.status === 'found' && figure !== null}
-        needsSize={item.size === null && item.sizeName === null}
+        // A new product with no size known (a size name it doesn't use yet) logs only with one.
+        found={item.status === 'found' && figure !== null && item.size !== null}
+        needsSize={item.size === null}
         busy={settle.isPending}
         {...(item.status === 'failed'
           ? {

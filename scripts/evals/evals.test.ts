@@ -4,8 +4,19 @@ import { appendFileSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { ActionError } from '../../packages/sdk/src/index.ts'
 import { refusalByRule } from './judge.ts'
-import { answeredSince, finalReply, shown, toolCheck, type ScenarioResult } from './pass.ts'
+import {
+  answeredSince,
+  budgetCut,
+  finalReply,
+  MIN_PASS_USD,
+  nextPassCap,
+  shown,
+  toolCheck,
+  turnLogged,
+  type ScenarioResult,
+} from './pass.ts'
 import { flaky, passRates, renderReport } from './report.ts'
 import { FEATURES, pick, SCENARIOS, type Scenario } from './scenarios.ts'
 
@@ -126,6 +137,69 @@ describe("core's log since the mark", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  it('stops a turn on the cap when the door refused it by one before Silas answered', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'silas-evals-'))
+    try {
+      const file = join(dir, 'core.log')
+      writeFileSync(file, '{"msg":"telegram message","ok":false,"code":"ai_cap_reached"}\n')
+      expect(turnLogged(file, 0)).toEqual({ stop: 'cap' })
+      const from = statSync(file).size
+      appendFileSync(file, '{"msg":"assistant answered","stop":"answered","tools":[]}\n')
+      expect(turnLogged(file, from)).toMatchObject({ stop: 'answered' })
+      // A job's or an action's refusal in the same window is not the turn's: the door failed
+      // for its own reason.
+      const later = statSync(file).size
+      appendFileSync(
+        file,
+        [
+          '{"msg":"job refused","job":"deals.runHunts","code":"ai_cap_reached"}',
+          '{"msg":"action refused","action":"meal.estimate","code":"ai_cap_reached"}',
+          '{"msg":"telegram message","ok":false,"code":"ai_unavailable"}',
+          '',
+        ].join('\n'),
+      )
+      expect(turnLogged(file, later)).toEqual({})
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("the run's budget, pass by pass", () => {
+  it('gives each pass what the run has left, never the whole budget again', () => {
+    expect(nextPassCap(10, 0, false)).toBe(10)
+    expect(nextPassCap(10, 9, false)).toBeCloseTo(1)
+  })
+
+  it('starts no pass under MIN_PASS_USD, and gives the fake AI client $1', () => {
+    expect(MIN_PASS_USD).toBe(0.75)
+    expect(nextPassCap(10, 9.3, false)).toBeNull()
+    expect(nextPassCap(10, 9.3, true)).toBe(1)
+  })
+})
+
+describe("a scenario the run's own caps cut short", () => {
+  const cap = new ActionError('ai_cap_reached', 'This would pass the total AI cap of $1.00.', 429)
+  const s = { tools: { want: ['todo.board'], never: ['todo.remove'] } }
+  const turn = (stop: string | null, tools: string[] = []) => ({ stop, tools })
+
+  it('is the budget, not Silas: a turn ended on the cap, or the judge was refused by one', () => {
+    expect(budgetCut(s, [turn('answered'), turn('cap')])).toBe(true)
+    expect(budgetCut(s, [turn('answered', ['todo_board'])], cap)).toBe(true)
+  })
+
+  it('is not when every turn answered and the judge failed for another reason', () => {
+    expect(budgetCut(s, [turn('answered'), turn(null)])).toBe(false)
+    expect(budgetCut(s, [turn('error')], new ActionError('ai_unavailable', 'down', 503))).toBe(
+      false,
+    )
+  })
+
+  it('never hides a forbidden tool that ran before the cap: that is a failure', () => {
+    expect(budgetCut(s, [turn('cap', ['todo_remove'])])).toBe(false)
+    expect(budgetCut(s, [turn('answered', ['todo_board', 'todo_remove'])], cap)).toBe(false)
   })
 })
 

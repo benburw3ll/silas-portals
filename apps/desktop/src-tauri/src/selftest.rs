@@ -24,8 +24,9 @@
 // two seconds later; a tray click while it is open keeps it, an activation taken right after it
 // came forward is taken back, a click away leaves), sceneFallback, reported as coreSwap too (the
 // fallback page while core is
-// held, no hub then, the page back after and the scene's hub following with core's page), and
-// fallBack last (ADR-0039, decision 5: the renderer failing twice falls back, and the plain hub
+// held, no hub then, the page back after and the scene's hub following with core's page; then
+// afterHeldOk: every scene window a tool window, out of Alt+Tab, at the bottom, the region set),
+// and fallBack last (ADR-0039, decision 5: the renderer failing twice falls back, and the plain hub
 // opens with `desktop=renderer` in its address and no widget window). slotOpen (#472): a tile
 // opens only its own portal's body, in the pane (slot_open_check). grow (#1268, ADR-0069): a body
 // grows the console around it and sinks it back, the same window never reloaded, the console and
@@ -593,7 +594,15 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         hub_screen["ok"] == true && hub_leaves["ok"] == true && hub_outside["ok"] == true;
     let fallback = scene_fallback(app);
     let fallback_ok = fallback["ok"] == true;
-    let mut s = scene_snapshot("after the fallback page", app);
+    // scene_fallback ends with core back and the hub left: the scene after a held core's restart
+    // (an install's swap) keeps the window rules a crash's restart keeps (scene_kept), once a
+    // move started by the hub's leaving is over.
+    sleep(Duration::from_secs(1));
+    let mut s = scene_snapshot("after core was held and came back", app);
+    let after_held_ok = s["allToolWindows"] == true
+        && s["noneInAltTab"] == true
+        && s["allAtBottom"] == true
+        && s["regionSet"] == true;
     s["fallback"] = fallback;
     snaps.push(s);
     let fall_back = fall_back_check(app, user_app);
@@ -603,7 +612,7 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         "mode": "scene",
         "style": style,
         "pass": busy_open["ok"] == true && scene_ok && scene_kept && recovered && entry_ok
-            && fallback_ok && fall_back_ok && finding_ok,
+            && fallback_ok && after_held_ok && fall_back_ok && finding_ok,
         "busyOpen": busy_open,
         "finding": finding,
         "fallBack": fall_back,
@@ -618,6 +627,7 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         "hubFromOutside": hub_outside,
         "sceneFallback": fallback_ok,
         "coreSwap": fallback_ok,
+        "afterHeldOk": after_held_ok,
         "windowsOk": windows_ok,
         "userAppKeptFocus": focus_kept,
         "servedFromCore": served_from_core,
@@ -650,7 +660,8 @@ const BUSY_OPEN_WITHIN: Duration = Duration::from_secs(30);
 /// busyOpen (#1425): the desktop, with a card on its rail and the prompt, opens while the main
 /// thread takes the scene's and the windows' locks over and over, as `scene_ready`, a fit and the
 /// windows' events do. A worker that waited on the main thread with one of them held would never
-/// end: `hung` then, and no later stage runs.
+/// end: `hung` then, and no later stage runs. A load that stopped before the last open (the main
+/// thread did not answer within 10 s) fails it too: `loadRan`, with `loadRuns` its count.
 fn busy_open_check(app: &AppHandle, widgets: &[String]) -> Value {
     // Two cards on the tiles, from portals that were off: they go back off after.
     let set =
@@ -675,7 +686,10 @@ fn busy_open_check(app: &AppHandle, widgets: &[String]) -> Value {
     let with_cards = cards();
     let busy = Arc::new(AtomicBool::new(true));
     let (a, b) = (app.clone(), busy.clone());
+    // Whether the load ran to the end, and how many times it took the locks on the main thread:
+    // one main-thread wait past on_main's 10 s ends it, and the opens after ran with no load.
     let load = std::thread::spawn(move || {
+        let mut runs: u64 = 0;
         while b.load(Ordering::SeqCst) {
             let a2 = a.clone();
             let took = on_main(&a, move || {
@@ -685,9 +699,11 @@ fn busy_open_check(app: &AppHandle, widgets: &[String]) -> Value {
                 }
             });
             if took.is_none() {
-                return;
+                return (false, runs);
             }
+            runs += 1;
         }
+        (true, runs)
     });
     let mut slowest = Duration::ZERO;
     for i in 0..BUSY_OPENS {
@@ -715,14 +731,19 @@ fn busy_open_check(app: &AppHandle, widgets: &[String]) -> Value {
         slowest = slowest.max(t.elapsed());
     }
     busy.store(false, Ordering::SeqCst);
-    let _ = load.join();
+    let (loaded, load_runs) = load.join().unwrap_or((false, 0));
+    if !loaded {
+        error!("self-test: the main thread's load stopped after {load_runs} runs");
+    }
     let prompt = app.get_webview_window(BAR).is_some();
     let back_off = glanced.iter().all(|w| set(w, "off"));
     scene::read_settings(app);
     scene::apply(app);
     sleep(Duration::from_secs(2));
     json!({
-        "ok": prompt && back_off && (with_cards > 0 || widgets.is_empty()),
+        "ok": loaded && prompt && back_off && (with_cards > 0 || widgets.is_empty()),
+        "loadRan": loaded,
+        "loadRuns": load_runs,
         "opened": BUSY_OPENS,
         "cards": with_cards,
         "promptOpen": prompt,
@@ -1800,8 +1821,10 @@ fn console_check(app: &AppHandle, portal: &str, widgets: &[String]) -> Value {
 /// What it opens never covers the strip, closed or open, and never the rail while open (#1004).
 /// Its hotkey's command gives it the keyboard, on top while it has it, and, pressed again, gives
 /// the keyboard back to the window that had it, at the bottom again; `Prompt (close)` does the
-/// same. The owner's app has the focus again after. Where the foreground went is read as `moved`
-/// reads it, so a desktop in use leaves those reads not run (#997).
+/// same. On an open console the chat takes the pane's whole height, with a line in its thread and
+/// after "New chat" emptied it (#1028, chat_place_check). The owner's app has the focus again
+/// after. Where the foreground went is read as `moved` reads it, so a desktop in use leaves those
+/// reads not run (#997).
 fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
     let Some(w) = app.get_webview_window(BAR) else {
         return json!({ "ok": false, "error": "no prompt window" });
@@ -2014,6 +2037,10 @@ fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
     let click_gives_back = clicked && click_back;
     let click_had = had != 0;
 
+    // The chat has a place (#1028): on an open console it takes the pane, however short its
+    // thread, an emptied one too.
+    let chat = chat_place_check(app, &w, h);
+
     // The owner's app has the focus again for the stages after this one.
     let t = Instant::now();
     let app_back = user_app == 0
@@ -2043,7 +2070,8 @@ fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
     json!({
         "ok": clear && served && at_row && token && tool && hides && grown && on_top
             && strip_clear && rail_clear && left_over_scene && left_size && back && let_down
-            && topmost_focused && bottom_again && still_row && focus_ok(&foreground_reads),
+            && topmost_focused && bottom_again && still_row && chat["ok"] == true
+            && focus_ok(&foreground_reads),
         "foregroundReads": foreground_reads,
         "foreground": if foreground_reads == true { Value::Null } else { foreground_named() },
         "sceneRegionLeavesItsRect": clear,
@@ -2071,7 +2099,118 @@ fn prompt_check(app: &AppHandle, user_app: Hwnd) -> Value {
         "closeGivesItBack": took_again && closed_back && still_row,
         "closeAfterAClickGivesItBack": click_gives_back,
         "aWindowHadItBeforeTheClick": click_had,
+        "chatTakesThePaneWhileOpen": chat,
         "userAppHasTheFocusAgain": app_back,
+    })
+}
+
+/// Types a line into the prompt's field and sends it as the owner does, with Enter: the field is
+/// React's, so its value is set the way an input sets it, and Enter waits for the page to have
+/// read it. The fake AI answers it.
+const CHAT_SEND: &str = "(() => {\
+    const f = document.querySelector('textarea[aria-label=\"Prompt\"]');\
+    if (f === null) return;\
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(f, 'Hello');\
+    f.dispatchEvent(new Event('input', { bubbles: true }));\
+    setTimeout(() => f.dispatchEvent(new KeyboardEvent('keydown',\
+        { key: 'Enter', bubbles: true, cancelable: true })), 300);\
+})()";
+
+/// "New chat" once Silas has answered (it waits while he works; "Yes, new chat" when a list
+/// waits), then the page's address marked with `{mark}` once the emptied thread says so: no line
+/// of the owner's or Silas's, and the quiet line (Bar.tsx, NEW_CHAT_LINE). Gives up after 15 s.
+const CHAT_NEW: &str = "(() => {\
+    let clicked = false;\
+    const started = Date.now();\
+    const tick = setInterval(() => {\
+        if (Date.now() - started > 15000) { clearInterval(tick); return; }\
+        const chat = document.querySelector('section[aria-label=\"Chat with Silas\"]');\
+        if (chat === null) return;\
+        const named = (t) => [...chat.querySelectorAll('button')]\
+            .find((b) => b.textContent.trim() === t && !b.disabled);\
+        const yes = named('Yes, new chat');\
+        if (yes !== undefined) { yes.click(); clicked = true; return; }\
+        if (!clicked) {\
+            const b = named('New chat');\
+            if (b !== undefined) { b.click(); clicked = true; }\
+            return;\
+        }\
+        const log = chat.querySelector('[role=\"log\"]');\
+        if (log === null) return;\
+        if (log.querySelector('[data-who=\"owner\"], [data-who=\"silas\"]') !== null) return;\
+        if (!log.textContent.includes('Nothing is remembered')) return;\
+        clearInterval(tick);\
+        history.replaceState(history.state, '', '?{mark}' + location.hash);\
+    }, 200);\
+})()";
+
+/// The chat's Close, and the page's address without the mark.
+const CHAT_CLOSE: &str = "(() => {\
+    const chat = document.querySelector('section[aria-label=\"Chat with Silas\"]');\
+    const b = chat === null ? null : chat.querySelector('button[aria-label=\"Close\"]');\
+    if (b !== null) b.click();\
+    history.replaceState(history.state, '', location.pathname + location.hash);\
+})()";
+
+/// The chat's place on an open console (#1028), driven through the prompt's page as the owner
+/// drives it: a line sent opens the chat, which asks for the room the shell told the page
+/// (`--prompt-room`), so the window's upper part is the pane's whole height, as a body has the
+/// pane; "New chat" empties the thread and the chat stays there; its Close brings the row back.
+/// The page marks its own address once the thread is emptied (without a load), so a "New chat"
+/// that never ran is not read as one. Ends with the console as it was.
+fn chat_place_check(app: &AppHandle, w: &tauri::WebviewWindow, h: Hwnd) -> Value {
+    let was_open = scene::console(app).is_some_and(|c| c.open);
+    let _ = scene::set_console(app, true);
+    sleep(Duration::from_millis(500));
+    // The window the chat should have: the row, and the pane's whole height above it.
+    let place = scene::prompt_place(app).filter(|(_, c)| c.open);
+    let want = place.as_ref().map(|(m, c)| {
+        let work = geo::scene_work(m);
+        let room = geo::console::prompt_grown(&work, c, 44.0, 0.0).room;
+        scene_physical(m, &geo::console::prompt_grown(&work, c, 44.0, room).window)
+    });
+    let row = place.as_ref().map(|(m, c)| scene_physical(m, &c.prompt));
+    let reaches = |target: Option<Rect>| {
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_secs(10) {
+            if target
+                .zip(rect_of(h))
+                .is_some_and(|(want, got)| near(got, want))
+            {
+                return true;
+            }
+            sleep(Duration::from_millis(100));
+        }
+        false
+    };
+    let _ = w.eval(CHAT_SEND);
+    let opened = reaches(want);
+    let opened_at = rect_of(h);
+    let mark = format!("wbchat{}", scene::instance(app));
+    let _ = w.eval(CHAT_NEW.replace("{mark}", &mark));
+    let t = Instant::now();
+    while !marked(app, BAR, &mark) && t.elapsed() < Duration::from_secs(16) {
+        sleep(Duration::from_millis(100));
+    }
+    let emptied = marked(app, BAR, &mark);
+    // A moment for an ask after the thread emptied, then where it is.
+    sleep(Duration::from_millis(500));
+    let stays = emptied && reaches(want);
+    let emptied_at = rect_of(h);
+    let _ = w.eval(CHAT_CLOSE);
+    let closed = reaches(row);
+    let _ = scene::set_console(app, was_open);
+    sleep(Duration::from_millis(500));
+    let at = |r: Option<Rect>| r.map(|r| [r.x, r.y, r.width, r.height]);
+    json!({
+        "ok": want.is_some() && opened && emptied && stays && closed,
+        "pane": at(want),
+        "atThePaneWithALine": opened,
+        "withALine": at(opened_at),
+        "threadEmptied": emptied,
+        "atThePaneEmptied": stays,
+        "emptied": at(emptied_at),
+        "closedToTheRow": closed,
     })
 }
 

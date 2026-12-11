@@ -7,8 +7,9 @@
 //   their sockets within seconds (TokenRegistry.sync).
 import type { PluginDef } from '@silas/sdk'
 import { PairingCodes, type NewCode } from '../auth/pairing.ts'
-import { DEVICE_SCOPES, LAYOUT, pluginScope } from '../auth/scopes.ts'
+import { DEVICE_SCOPES, LAYOUT, pluginScope, SCREEN_PAGE_READS } from '../auth/scopes.ts'
 import { PLUGINS } from '../plugins/plugins.gen.ts'
+import { mayNameCoreAction } from '../plugins/registry.ts'
 import { TokenRegistry, type DeviceInfo } from '../auth/tokens.ts'
 import {
   ConfigError,
@@ -102,6 +103,13 @@ export async function screensSet(
       `"${host}" isn't a private name: a host name with an optional port, like hub.example.ts.net, no https:// or path.`,
     )
   }
+  // Port 80 never matches: the listener reads plain http behind Tailscale, which drops :80, while
+  // the browser's Origin keeps it. (:443 is dropped as the name is saved: canonicalHost.)
+  if (/:0*80$/.test(host)) {
+    throw new CliError(
+      `"${host}": port 80 can't reach the screens listener. Leave the port out: Tailscale serves the hub on 443.`,
+    )
+  }
   const chosen = port ?? readScreensSettings(config.home).port ?? DEFAULT_SCREENS_PORT
   if (!ScreensPort.safeParse(chosen).success) throw new CliError('--port is 1 to 65535.')
   try {
@@ -174,10 +182,33 @@ export async function devicesPair(
   })
 }
 
+/**
+ * What a device with `scopes` reaches besides its portals and the layout (#75): for each portal it
+ * holds exactly, the other portals' reads that portal's page makes (SCREEN_PAGE_READS) and core's
+ * actions it names (PORTAL_CORE_ACTIONS: lock and light rules), as its manifest's `uses` lists
+ * them. None for the wildcard, which reaches every portal and none of core's.
+ */
+export function pageExtras(
+  scopes: readonly string[],
+  plugins: readonly PluginDef[] = PLUGINS,
+): string[] {
+  const extras = new Set<string>()
+  for (const { manifest } of plugins) {
+    if (!scopes.includes(pluginScope(manifest.id))) continue
+    const reads = SCREEN_PAGE_READS.get(manifest.id)
+    for (const name of manifest.uses ?? []) {
+      if (reads?.has(name) === true || mayNameCoreAction(name, manifest.id)) extras.add(name)
+    }
+  }
+  return [...extras].sort()
+}
+
 export function formatPairCode(made: NewCode & { link: string | null }): string[] {
+  const extras = pageExtras(made.scopes)
   return [
     `Code for "${made.name}": ${made.code}`,
     `It reaches: ${made.scopes.join(', ')}`,
+    ...(extras.length === 0 ? [] : [`And, for those portals' pages: ${extras.join(', ')}`]),
     made.link === null
       ? 'No link: the screens listener is off ("cli screens set").'
       : `Or open on the device: ${made.link}`,

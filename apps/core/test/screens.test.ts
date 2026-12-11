@@ -2,12 +2,27 @@
 // with a hub token, the device cookie's rules, pairing codes, child tokens, the end of a device and
 // the sign-in actions a screen never reaches. Synthetic names only. screens-live.test.ts runs the
 // two real listeners with sockets.
-import { defineAction, defineManifest, definePlugin, implement, SDK_API_VERSION } from '@silas/sdk'
+import { readdir, readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import {
+  defineAction,
+  defineEvent,
+  defineManifest,
+  definePlugin,
+  implement,
+  SDK_API_VERSION,
+} from '@silas/sdk'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { CODE_TTL_MS, formatCode, normalizeCode } from '../src/auth/pairing.ts'
+import { pluginScope, SCREEN_PAGE_READS } from '../src/auth/scopes.ts'
 import { DEVICE_IDLE_MS, DEVICE_LIFETIME_MS } from '../src/auth/tokens.ts'
 import { DEVICE_COOKIE } from '../src/http/middleware/screens.ts'
+import { screenReads } from '../src/http/routes/actions.ts'
+import { listenedTopics } from '../src/http/routes/events.ts'
+import { PLUGINS } from '../src/plugins/plugins.gen.ts'
+import { mayNameCoreAction, PluginRegistry } from '../src/plugins/registry.ts'
 import { examplePlugin, testApp, type TestApp } from './helpers.ts'
 
 const HOST = 'hub.example.test'
@@ -40,6 +55,17 @@ const zorbulon = definePlugin({
   }),
   actions: [implement(signIn, () => ({ ok: true })), implement(glow, () => ({ ok: true }))],
 })
+/** A portal that keeps the nudges' score, as Red Light does: its page reads GET /v1/nudges. */
+const scorer = definePlugin({
+  manifest: defineManifest({
+    id: 'zorbscore',
+    name: 'Zorbscore',
+    version: '0.0.0',
+    description: 'A synthetic portal that keeps a score.',
+    apiVersion: SDK_API_VERSION,
+    listens: ['core.nudgeStarted'],
+  }),
+})
 
 let clock: Date
 let t: TestApp
@@ -47,10 +73,14 @@ let screens: NonNullable<TestApp['screens']>
 
 beforeEach(async () => {
   clock = new Date('2026-05-01T12:00:00.000Z')
+  // Every router core mounts, so the walks below see them all: the nudges', the automations' and
+  // the catalog's are mounted only with their engines.
   t = await testApp({
-    plugins: [examplePlugin, zorbulon],
+    plugins: [examplePlugin, zorbulon, scorer],
     widgets: new Set(['example']),
     now: () => clock,
+    nudges: true,
+    automations: true,
     screens: { host: HOST },
   })
   if (t.screens === undefined) throw new Error('no screens app')
@@ -113,6 +143,7 @@ describe('the screens listener (#75)', () => {
       [/^(GET|PATCH|PUT|DELETE) \/v1\/layout(?!\/(hotkeys|monitors))/, 'the layout scope'],
       [/^GET \/v1\/portals\/:id\/glance/, "a portal's glance views, for its own scope"],
       [/^GET \/v1\/profile$/, 'name, time zone and units the pages format with; no about-me'],
+      [/^GET \/v1\/nudges$/, "Red Light's lock glance, for scopes covering a portal that listens"],
     ]
     const walked: string[] = []
     const wrong: string[] = []
@@ -134,7 +165,23 @@ describe('the screens listener (#75)', () => {
       }
     }
     expect(walked.length).toBeGreaterThanOrEqual(50)
+    expect(walked).toEqual(
+      expect.arrayContaining(['GET /v1/nudges', 'GET /v1/automations', 'GET /v1/catalog']),
+    )
     expect(wrong).toEqual([])
+    // The nudges' glance only, and only to scopes that cover a portal listening to them.
+    const glance = await screens.call('GET', '/v1/nudges', { token: device })
+    expect(glance.status).toBe(200)
+    expect(Object.keys((await glance.json()) as object).sort()).toEqual([
+      'lock',
+      'lockAction',
+      'nudges',
+    ])
+    const { code } = await t.pairing.create('Zorbulon watch', ['plugin:zorbulon', 'layout'])
+    const narrow = (await (
+      await screens.call('POST', '/v1/pair', { body: { code, client: 'shell' } })
+    ).json()) as { token: string }
+    expect((await screens.call('GET', '/v1/nudges', { token: narrow.token })).status).toBe(403)
   })
 
   it('answers only its private name, and only its own Origin', async () => {
@@ -429,6 +476,121 @@ describe('the screens listener (#75)', () => {
     const idle = (await pair('shell', 'Zorbulon spare')).body.token ?? ''
     clock = new Date(clock.getTime() + DEVICE_IDLE_MS)
     expect((await screens.call('GET', '/v1/auth/whoami', { token: idle })).status).toBe(401)
+  })
+
+  it('gives a device paired with --portals those portals, not what they use or listen to', async () => {
+    const zap = defineAction({
+      name: 'zorbulon.zap',
+      description: 'Zaps the glow.',
+      input: z.object({}),
+      output: z.object({ ok: z.boolean() }),
+      mutates: true,
+    })
+    const blinked = defineEvent({
+      topic: 'zorbulon.blinked',
+      description: 'The glow blinked.',
+      payload: z.object({ at: z.iso.datetime() }),
+    })
+    const lamp = definePlugin({
+      manifest: defineManifest({ ...zorbulon.manifest }),
+      events: [blinked],
+      actions: [implement(glow, () => ({ ok: true })), implement(zap, () => ({ ok: true }))],
+    })
+    const peek = defineAction({
+      name: 'quibble.peek',
+      description: 'Peeks.',
+      input: z.object({}),
+      output: z.object({ ok: z.boolean() }),
+    })
+    const quibble = definePlugin({
+      manifest: defineManifest({
+        id: 'quibble',
+        name: 'Quibble',
+        version: '0.0.0',
+        description: 'A synthetic portal that uses another.',
+        apiVersion: SDK_API_VERSION,
+        uses: ['zorbulon.glow', 'zorbulon.zap'],
+        listens: ['zorbulon.blinked'],
+      }),
+      actions: [implement(peek, () => ({ ok: true }))],
+    })
+    const app = await testApp({ plugins: [lamp, quibble], screens: { host: HOST } })
+    const { code } = await app.pairing.create('Quibble tablet', ['plugin:quibble', 'layout'])
+    const paired = await app.screens?.call('POST', '/v1/pair', { body: { code, client: 'shell' } })
+    const device = ((await paired?.json()) as { token: string }).token
+    const press = async (name: string) =>
+      (await app.screens?.call('POST', `/v1/actions/${name}`, { token: device, body: {} }))?.status
+    expect(await press('quibble.peek')).toBe(200)
+    // What its portal `uses` is its server code's and the hub window's, never the screen's.
+    expect(await press('zorbulon.zap')).toBe(403)
+    expect(await press('zorbulon.glow')).toBe(403)
+    const listed = (await (
+      await app.screens?.call('GET', '/v1/actions', { token: device })
+    )?.json()) as {
+      actions: { name: string }[]
+    }
+    expect(listed.actions.map((a) => a.name)).toEqual(['quibble.peek'])
+    // The hub's own window for the portal keeps its `uses` (ADR-0026).
+    const window = app.tokens.createEphemeral('window:quibble', ['plugin:quibble']).token
+    const hubList = (await (await app.call('GET', '/v1/actions', { token: window })).json()) as {
+      actions: { name: string }[]
+    }
+    expect(hubList.actions.map((a) => a.name).sort()).toEqual([
+      'quibble.peek',
+      'zorbulon.glow',
+      'zorbulon.zap',
+    ])
+    // Its `listens` likewise: the screen hears the layout's two topics and its portals' own.
+    const scopes = ['plugin:quibble', 'layout']
+    expect([...listenedTopics(scopes, app.host.registry, { screen: true })].sort()).toEqual([
+      'core.glanceChanged',
+      'core.sceneChanged',
+    ])
+    expect(listenedTopics(scopes, app.host.registry).has('zorbulon.blinked')).toBe(true)
+    // A page's named read passes, a write never, and the wildcard gets none of them.
+    const reads = new Map([['quibble', new Set(['zorbulon.glow', 'zorbulon.zap'])]])
+    expect([...screenReads(['plugin:quibble'], app.host.registry, reads)]).toEqual([
+      'zorbulon.glow',
+    ])
+    expect(screenReads(['plugin:*'], app.host.registry, reads).size).toBe(0)
+  })
+
+  it("names every other portal's action a shipped page calls, and nothing more (SCREEN_PAGE_READS)", async () => {
+    const registry = new PluginRegistry(PLUGINS)
+    const root = fileURLToPath(new URL('../../../plugins/', import.meta.url))
+    const pageOf = async (id: string): Promise<string> => {
+      const dir = join(root, id, 'ui')
+      const files = (await readdir(dir, { recursive: true })).filter(
+        (f) => /\.tsx?$/.test(f) && !f.includes('.test.'),
+      )
+      return (await Promise.all(files.map((f) => readFile(join(dir, f), 'utf8')))).join('\n')
+    }
+    const named = (source: string, name: string) =>
+      new RegExp(`(?<![\\w.-])${name.replace('.', '\\.')}(?![\\w])`).test(source)
+    const unreached: string[] = []
+    for (const { manifest } of PLUGINS) {
+      const page = await pageOf(manifest.id)
+      const reach = screenReads([pluginScope(manifest.id)], registry)
+      for (const name of manifest.uses ?? []) {
+        if (!named(page, name)) continue
+        if (!mayNameCoreAction(name, manifest.id) && !reach.has(name)) {
+          unreached.push(`${manifest.id}: ${name}`)
+        }
+      }
+      // A screen hears no portal's `listens`, so no page may subscribe to one.
+      for (const topic of manifest.listens ?? []) {
+        if (named(page, topic)) unreached.push(`${manifest.id}: ${topic}`)
+      }
+    }
+    expect(unreached).toEqual([])
+    for (const [id, names] of SCREEN_PAGE_READS) {
+      const page = await pageOf(id)
+      for (const name of names) {
+        expect(named(page, name), `${id}: ${name}`).toBe(true)
+        expect(registry.usesOf(id).has(name), `${id}: ${name}`).toBe(true)
+        expect(registry.action(name)?.contract.mutates, `${id}: ${name}`).toBe(false)
+      }
+    }
   })
 
   it('pairs, lists and revokes from the hub, admin only', async () => {

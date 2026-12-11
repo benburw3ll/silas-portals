@@ -254,6 +254,33 @@ describe('the Ring plugin', () => {
     expect(s.ring.made).toEqual([TOKEN_1])
   })
 
+  it('stores a rotated token whose first store failed before its next call to Ring', async () => {
+    const s = setup()
+    const warned: string[] = []
+    const say = () => undefined
+    const f = s.make({
+      log: { debug: say, info: say, error: say, warn: (_obj, msg) => warned.push(msg ?? '') },
+    })
+    // The secret store refuses once: the write of the token Ring hands out next.
+    let refuse = 1
+    const secrets: typeof f.ctx.secrets = {
+      ...f.ctx.secrets,
+      rotate: (name, next) =>
+        refuse-- > 0 ? Promise.reject(new Error('busy')) : f.ctx.secrets.rotate(name, next),
+    }
+    await s.job('ring.poll').run({ ...f.job, secrets })
+    s.ring.apis[0]?.rotate(TOKEN_2)
+    await vi.waitFor(() => {
+      expect(warned).toContain("couldn't store the rotated Ring token")
+    })
+    expect(JSON.parse(s.secrets.get('token') ?? '{}')).toMatchObject({ refreshToken: TOKEN_1 })
+
+    // The next poll stores it first, and keeps the client that has it.
+    await s.job('ring.poll').run(s.make().job)
+    expect(JSON.parse(s.secrets.get('token') ?? '{}')).toMatchObject({ refreshToken: TOKEN_2 })
+    expect(s.ring.made).toEqual([TOKEN_1])
+  })
+
   it('answers the stored dashboard at once, with no read of Ring and no snapshot (#1301)', async () => {
     const s = setup()
     // Never read: nothing stored, and asking for it reads nothing from Ring either.

@@ -5,14 +5,18 @@ import {
   defineManifest,
   failing,
   SDK_API_VERSION,
+  type PluginContext,
   type PortalStatus,
 } from '@silas/sdk'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EXAMPLE_PICTURE } from '../../../plugins/example/server/glance.ts'
 import { SCENE } from '../src/auth/scopes.ts'
+import { EventBus } from '../src/events/bus.ts'
 import { listenedTopics, topicScope } from '../src/http/routes/events.ts'
 import { hasScope } from '../src/auth/scopes.ts'
-import { examplePlugin, tempHome, testApp, type TestApp } from './helpers.ts'
+import { GlanceService } from '../src/plugins/glance.ts'
+import type { PluginHost } from '../src/plugins/host.ts'
+import { examplePlugin, silentLogger, tempHome, testApp, type TestApp } from './helpers.ts'
 
 /** A portal with a widget, a daily line and a state the test sets, but no glance hook. */
 let zorbulonState: PortalStatus = { state: 'ready' }
@@ -100,7 +104,6 @@ describe('the free line view', () => {
     const tok = await token(['plugin:zorbulon'])
     const payload = async () => {
       t.bus.publish('zorbulon.updated', {}, { retain: false })
-      t.assistant.portals.forget()
       return (
         (await (await get('/v1/portals/zorbulon/glance/line', tok)).json()) as {
           payload: unknown
@@ -264,5 +267,60 @@ describe('the cache', () => {
       ['at', 'portal', 'view'],
     ])
     expect(retained[0]?.payload).toMatchObject({ portal: 'example', view: 'tally' })
+  })
+
+  it('answers a read made after "<id>.updated" from the new data, never a build begun before it', async () => {
+    let value = 'before'
+    let runs = 0
+    let open: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => {
+      open = resolve
+    })
+    const orb = definePlugin({
+      manifest: defineManifest({
+        id: 'gated-orb',
+        name: 'Gated orb',
+        version: '0.1.0',
+        description: 'A synthetic portal whose glance hook waits.',
+        apiVersion: SDK_API_VERSION,
+        devOnly: true,
+        noNamedEvents: 'Nothing happens here.',
+        scene: { glyph: 'generic', glance: [{ id: 'now', label: 'Now', shape: 'line' }] },
+      }),
+      glance: async () => {
+        runs++
+        const seen = value
+        await gate
+        return { value: seen, state: '', tone: 'neutral' }
+      },
+    })
+    const bus = new EventBus(silentLogger())
+    const glance = new GlanceService({
+      host: {
+        context: () => ({}) as PluginContext,
+        registry: { plugins: [orb] },
+      } as unknown as Pick<PluginHost, 'context' | 'registry'>,
+      statuses: { all: () => Promise.resolve(new Map()) },
+      widgets: new Set(['gated-orb']),
+      bus,
+      log: silentLogger(),
+    })
+    const valueOf = (a: Awaited<ReturnType<GlanceService['view']>>) =>
+      (a?.payload as { value: string } | undefined)?.value
+    const first = glance.view('gated-orb', 'now')
+    await vi.waitFor(() => {
+      expect(runs).toBe(1)
+    })
+    // The portal writes while that build runs, and says so.
+    value = 'after'
+    bus.publish('gated-orb.updated', {}, { retain: false })
+    const second = glance.view('gated-orb', 'now')
+    open()
+    expect(valueOf(await first)).toBe('before')
+    expect(valueOf(await second)).toBe('after')
+    expect(runs).toBe(2)
+    // Only the new build is kept.
+    expect(valueOf(await glance.view('gated-orb', 'now'))).toBe('after')
+    expect(runs).toBe(2)
   })
 })

@@ -29,7 +29,7 @@ Every other device's address lives in core's memory for the search only, and the
 
 ## The check and the sweep
 
-`presence.check` runs every minute (quiet, no catch-up). It pings each kept device's stored address once, so Windows asks for its hardware address again, which a sleeping phone still answers, and reads Windows' table with `arp -a`. One sighting makes the owner **home**. No sighting for the away time (`awayAfterMinutes`, default 12, 1 to 180, set in the body) makes the owner **away**, which rides out a phone that sleeps its Wi-Fi. The away time counts only while it looks: a restart, a pause or a failed look starts it again. A departure is dated at the last sighting.
+`presence.check` runs every minute (quiet, no catch-up). It pings each kept device's stored address once, so Windows asks for its hardware address again, which a sleeping phone still answers, and reads Windows' table with `arp -a`. One sighting makes the owner **home**. No sighting for the away time (`awayAfterMinutes`, default 12, 1 to 180, set in the body) makes the owner **away**, which rides out a phone that sleeps its Wi-Fi. The away time counts only while it looks: a restart, a pause, a failed look or a gap of more than 3 minutes between looks (the hub slept) starts it again. A departure is dated at the last sighting.
 
 When the usual look sees no kept device, the check sweeps the hub's own network once (at most one sweep a minute, never while paused): one UDP socket sends an empty datagram to each address of the hub's /24 (port 9, discard), which makes Windows resolve each hardware address, then one `arp -a` reads the table. A kept device found at a new address counts as seen, and its new address is stored. Every other device is dropped where it is read. The hub's own network is one adapter's: virtual, VPN and tunnel adapters, the PC's own Mobile Hotspot ("Local Area Connection\* N"), adapters with no hardware address, public or shared addresses and one-address links are skipped, and when two home-like networks are left, the one holding a kept device's stored address is swept, by the check and the search alike.
 
@@ -66,7 +66,7 @@ The helper that talks to Apple is a Python program that ships with the app (`hel
 Every table is class `activity` (ADR-0036), with UUIDv7 ids and ISO times (ADR-0020):
 
 - `presence_sightings`: raw, when each kept device was last seen (`device_id`, `seen_at`); pruned after 24 hours.
-- `presence_changes`: derived, each arrival home and departure (`kind`, `at`, `day`); pruned after 400 days.
+- `presence_changes`: derived, each arrival home and departure (`kind`, `at`, `day`); pruned after 400 days. A home that lasts longer keeps one arrival dated at the 400-day edge, moved on by each prune, so the state holds and no arrival is made up.
 - `presence_settings`: one row: the away time, the pause, and the Apple sign-in's state (`apple_phone_reauth`, `apple_since`, `apple_ended_at`).
 
 The devices' addresses live only in the secret `presence.devices`, the Apple session only in `presence.apple-phone`. `presence.prune` runs every hour; one that fails puts the portal in `failing` until one works.

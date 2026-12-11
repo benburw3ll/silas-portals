@@ -1,14 +1,30 @@
 // Plugins' one-way exports (ADR-0012): atomic writes into every export folder with a .bak, no
 // rewrite when nothing changed, and a failing folder that doesn't stop the others. Synthetic content only.
 import { OWN_FOLDER } from '@silas/sdk'
+import type * as FsPromises from 'node:fs/promises'
 import { mkdir, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { startCore } from '../src/core.ts'
 import { pluginFolder } from '../src/ops/plugins.ts'
 import { ExportService } from '../src/plugins/exports.ts'
 import { examplePlugin, silentLogger, testApp, testConfig } from './helpers.ts'
+
+// A test can hold the next rename, as a reader holding the file for a moment does.
+const fsHooks = vi.hoisted(() => ({ hold: null as (() => Promise<void>) | null }))
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const real = await importOriginal<typeof FsPromises>()
+  return {
+    ...real,
+    rename: async (from: string, to: string) => {
+      const hold = fsHooks.hold
+      fsHooks.hold = null
+      if (hold !== null) await hold()
+      await real.rename(from, to)
+    },
+  }
+})
 
 let tmp: string
 let a: string
@@ -21,6 +37,7 @@ beforeEach(async () => {
   await mkdir(b)
 })
 afterEach(async () => {
+  fsHooks.hold = null
   await rm(tmp, { recursive: true, force: true })
 })
 
@@ -59,7 +76,7 @@ describe('ExportService', () => {
     await ex.write('log/notes.csv', 'two\n')
     expect(await text(join(a, 'Notes', 'log', 'notes.csv'))).toBe('two\n')
     expect(await text(join(a, 'Notes', 'log', 'notes.csv.bak'))).toBe('one\n')
-    await expect(stat(join(a, 'Notes', 'log', 'notes.csv.tmp'))).rejects.toThrow()
+    expect((await readdir(join(a, 'Notes', 'log'))).sort()).toEqual(['notes.csv', 'notes.csv.bak'])
   })
 
   it('makes a name Windows refuses into a safe folder, the same for write, read and remove', async () => {
@@ -117,6 +134,41 @@ describe('ExportService', () => {
 
   it('writes nothing anywhere with no folders', async () => {
     expect(await service([]).forPlugin('notes', 'Notes').write('x.txt', 'hi')).toEqual([])
+  })
+
+  it('lets the later of two writes of one file win, and reports neither as failed', async () => {
+    const ex = service([a]).forPlugin('notes', 'Notes')
+    let open: () => void = () => undefined
+    const held = new Promise<void>((resolve) => {
+      open = resolve
+    })
+    let entered: () => void = () => undefined
+    const renaming = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    fsHooks.hold = async () => {
+      entered()
+      await held
+    }
+    const first = ex.write('log.csv', 'one\n')
+    await renaming
+    // A second save while the first one's rename waits: it must not run beside it.
+    const second = ex.write('log.csv', 'one\ntwo\n')
+    await Promise.race([second, new Promise((resolve) => setTimeout(resolve, 200))])
+    open()
+    expect(await first).toEqual([{ folder: 0, status: 'written' }])
+    expect(await second).toEqual([{ folder: 0, status: 'written' }])
+    expect(await text(join(a, 'Notes', 'log.csv'))).toBe('one\ntwo\n')
+    expect((await readdir(join(a, 'Notes'))).sort()).toEqual(['log.csv', 'log.csv.bak'])
+  })
+
+  it('leaves no temporary file behind when the rename fails', async () => {
+    const ex = service([a]).forPlugin('notes', 'Notes')
+    fsHooks.hold = () => Promise.reject(Object.assign(new Error('disk full'), { code: 'ENOSPC' }))
+    expect(await ex.write('x.txt', 'hi')).toEqual([
+      { folder: 0, status: 'failed', error: 'ENOSPC' },
+    ])
+    expect(await readdir(join(a, 'Notes'))).toEqual([])
   })
 })
 

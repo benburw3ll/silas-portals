@@ -1623,7 +1623,6 @@ export class TelegramDispatch {
     return await forgetReply(this.#memory, this.#confirms, words)
   }
 
-  /** The question for a late command: "This came in 3 h ago: /x. Run it now?" (#86). */
   /**
    * Whether a late message was sent on the owner's day it is now (#1439). A quick log a portal
    * claims from it (a weight, a meal ticked) only sets today's value, so it runs with no question;
@@ -1636,6 +1635,7 @@ export class TelegramDispatch {
     return daily.dayOf(late.sentAt) === daily.todayKey()
   }
 
+  /** The question for a late command: "This came in 3 h ago: /x. Run it now?" (#86). */
   async #askFirst(command: string, arg: string, shown: string, late: Late): Promise<Reply> {
     const what = `${lateLead(late)}: <code>${esc(clip(shown))}</code>.`
     if (this.#confirms === null) return { text: `${what} Send it again to run it.` }

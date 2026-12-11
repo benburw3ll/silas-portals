@@ -6,7 +6,16 @@
 // by search (ADR-0058). Telegram and the hub's "Try it" box are channels; each chat in a
 // channel has its own memory, and the daily limit counts them all. The desktop prompt is a third
 // channel (ADR-0049): its turn plans, so every change is held for the owner's Save.
-import type { AiImageType, AiModel, May, OwnerProfile, PluginDef, PortalStatus } from '@silas/sdk'
+import {
+  ActionError,
+  type AiImageType,
+  type AiModel,
+  type May,
+  type OwnerProfile,
+  type PluginDef,
+  type PortalStatus,
+} from '@silas/sdk'
+import { z } from 'zod'
 import type { AiService } from '../ai/service.ts'
 import { BRIEF_ASK } from '../coach/brief.ts'
 import type { Plan, PlanChat, PlanEdit, Plans } from '../confirm/plan.ts'
@@ -290,10 +299,11 @@ export interface AssistantDeps {
   /**
    * The owner's consent by class (#112): a tool whose result carries a class kept from the AI,
    * or from a Telegram turn's door, isn't offered, and each turn runs on its door so recall and
-   * the per-row readers keep to it. A photo the owner sends goes to the model only while `media`
-   * may go to the AI. Without it every tool is offered, as before #112.
+   * the per-row readers keep to it. A portal with such a class sends neither its goals nor which
+   * of them are met. A photo the owner sends goes to the model only while `media` may go to the
+   * AI. Without it every tool is offered, as before #112.
    */
-  consent?: Pick<Consent, 'forTool' | 'onTurn' | 'inTurn' | 'allows'>
+  consent?: Pick<Consent, 'forTool' | 'forPortal' | 'onTurn' | 'inTurn' | 'allows'>
 }
 
 /** The chat door a channel's answers rest on outside the hub PC (#112): Telegram's only. */
@@ -306,6 +316,13 @@ export const consentDoor = (channel: Channel): ConsentDestination | null =>
  */
 export const PHOTO_KEPT_LINE =
   "[A photo came with this message. The owner's settings keep photos from the AI, so you can't see it: say so if the message needs it.]"
+
+/**
+ * What the owner reads when a turn's changes went through but core couldn't note them after
+ * (chat memory, the plan): with no Try again, which would run them a second time.
+ */
+export const NOT_NOTED_LINE =
+  'Your change went through, but I could not note it down. Check it before you ask again.'
 
 /** The portals Silas has tools for, as selection sees them, in the groups' order. */
 export const portalsOf = (
@@ -455,6 +472,16 @@ export class Assistant {
     })
   }
 
+  /**
+   * Whether a portal's own data stays out of a turn on `door` (#112): its goals and which of them
+   * are met, as its daily line does, while any of its classes is kept from the AI or that door.
+   */
+  #keptBack(id: string, door: ConsentDestination | null): boolean {
+    const consent = this.#consent
+    if (consent === undefined) return false
+    return consent.forPortal(id, door === null ? ['ai'] : ['ai', door]) !== null
+  }
+
   /** Core's AI service: a door turns a voice note into text with it (#212). */
   get ai(): AiService {
     return this.#ai
@@ -545,12 +572,14 @@ export class Assistant {
   /**
    * The masters of the attached portals (all when `attached` is null), rendered from their
    * charters and the owner's values in the plugins' order, and fitted to the per-turn limits;
-   * `whole` (the portals a plan turn names, #995) fits each to the whole turn's limit.
+   * `whole` (the portals a plan turn names, #995) fits each to the whole turn's limit. A portal
+   * the owner keeps from the AI or the turn's `door` names no goals (#112).
    */
   #masterTexts(
     groups: readonly ToolGroup[],
     attached: ReadonlySet<string> | null,
     whole = false,
+    door: ConsentDestination | null = null,
   ): string[] {
     // A portal that needs setup offers no tools, so its master names none to wait for (#206).
     const asks = new Map(
@@ -566,7 +595,8 @@ export class Assistant {
       if (master === undefined) return []
       const text = renderMaster({
         name: p.manifest.name,
-        master,
+        // Its goals are its data too: with no wants to read, none is named.
+        master: this.#keptBack(p.manifest.id, door) ? { ...master, wants: z.object({}) } : master,
         values: this.#masters.values(p.manifest.id),
         asks: asks.get(p.manifest.id) ?? [],
       })
@@ -669,7 +699,12 @@ export class Assistant {
         settings,
         this.#profile(),
         attached,
-        this.#masterTexts(all, focus ?? (reach ? new Set(picked?.ids) : attached), focus !== null),
+        this.#masterTexts(
+          all,
+          focus ?? (reach ? new Set(picked?.ids) : attached),
+          focus !== null,
+          door,
+        ),
       ),
       tools,
       counts: toolCounts(groups, tools),
@@ -821,7 +856,9 @@ export class Assistant {
    * deadline, or with any other reason (core stopping). A cancelled turn doesn't throw: it
    * answers with why it stopped and what its tools already did (`stop` is `deadline` or
    * `cancelled`). A cap or an AI error after a tool ran answers the same way; an AI error
-   * before any tool ran is thrown as it is (an ActionError has a message for the owner).
+   * before any tool ran is thrown as it is (an ActionError has a message for the owner). A
+   * turn whose changes went through and then couldn't be noted throws `not_noted`
+   * (NOT_NOTED_LINE), an ActionError, so no door offers to run it again.
    */
   async ask(
     channel: Channel,
@@ -1034,9 +1071,11 @@ export class Assistant {
       touched.map((p) => p.manifest.id),
       day,
     )
+    // A portal kept from the AI or this door (#112) brings only why it isn't working, if it isn't:
+    // the daily summary keeps its lines back, and with no hooks it says none of its goals met.
     const today = await todayPart(
       { host: this.#host, log: this.#log, masters: this.#masters },
-      touched,
+      touched.map((p) => (this.#keptBack(p.manifest.id, door) ? { ...p, knows: null } : p)),
       day,
       statuses,
       lines,
@@ -1198,39 +1237,51 @@ export class Assistant {
     // opens none (#306): what it held waits for its own Run, apart from the owner's list.
     let plan: Plan | null | undefined
     let full = 0
-    const opens = second && (result.held?.length ?? 0) > 0 && result.outside !== true
-    if (book !== undefined && (planning || opens)) {
-      const added = await book.add(
-        planChat,
-        result.held ?? [],
-        second ? { ran: result.wrote ?? [] } : {},
-      )
-      plan = added.plan
-      full = added.skipped
-      await this.#carryPlan(waiting, plan)
-    }
-    // A turn that stopped before any tool ran isn't counted or remembered. One that stopped
-    // later is, with what ran, so asking again doesn't repeat a write that went through. A
-    // retry is part of the same turn: counted and remembered once.
-    if (!endedEarly(result.stop) || result.ran.length > 0) {
-      await this.#memory.countAsk(day, at)
-      await this.#memory.remember(
-        channel,
-        chat,
-        text,
-        result.text,
-        turns,
-        at,
-        leftForFollowUp(picked, calledPortals(input.prompt.groups, result.tools)),
-        result.ran,
-        // The turn read text the owner didn't type (#306): the chat's next turns are told so.
-        firstOutside || result.outside === true,
-      )
-      // Only a real signal starts the sticky window: never a sticky turn (it would renew
-      // itself) or a model picked in "Try it".
-      if (startsSticky(answered, opts.model !== undefined)) {
-        await this.#memory.setLastRoute(channel, chat, answered.model, this.#now())
+    try {
+      const opens = second && (result.held?.length ?? 0) > 0 && result.outside !== true
+      if (book !== undefined && (planning || opens)) {
+        const added = await book.add(
+          planChat,
+          result.held ?? [],
+          second ? { ran: result.wrote ?? [] } : {},
+        )
+        plan = added.plan
+        full = added.skipped
+        await this.#carryPlan(waiting, plan)
       }
+      // A turn that stopped before any tool ran isn't counted or remembered. One that stopped
+      // later is, with what ran, so asking again doesn't repeat a write that went through. A
+      // retry is part of the same turn: counted and remembered once.
+      if (!endedEarly(result.stop) || result.ran.length > 0) {
+        await this.#memory.countAsk(day, at)
+        await this.#memory.remember(
+          channel,
+          chat,
+          text,
+          result.text,
+          turns,
+          at,
+          leftForFollowUp(picked, calledPortals(input.prompt.groups, result.tools)),
+          result.ran,
+          // The turn read text the owner didn't type (#306): the chat's next turns are told so.
+          firstOutside || result.outside === true,
+        )
+        // Only a real signal starts the sticky window: never a sticky turn (it would renew
+        // itself) or a model picked in "Try it".
+        if (startsSticky(answered, opts.model !== undefined)) {
+          await this.#memory.setLastRoute(channel, chat, answered.model, this.#now())
+        }
+      }
+    } catch (err) {
+      // A change already went through and chat memory has no record of it: a door's Try again
+      // would run the whole message, and the change, again. An ActionError says so with none.
+      if (result.ran.some((r) => r.writes && r.outcome !== 'failed')) {
+        // The error's name only: a database error can quote the row it was writing.
+        const error = err instanceof Error ? err.name : typeof err
+        this.#log.error({ channel, error }, 'a turn made changes, then could not note them')
+        throw new ActionError('not_noted', NOT_NOTED_LINE, 500)
+      }
+      throw err
     }
     // An answer that names a portal the message didn't carry (#1116): core says so in its words.
     const missing = planning ? [] : this.#notAttached(picked, result, settings, statuses)

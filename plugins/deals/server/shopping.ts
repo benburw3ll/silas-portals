@@ -2,8 +2,7 @@
 // delivery rules, memberships, whether pickup is fine, an area for local stores, cashback portals,
 // store cards, sales they name and standing wishes for hunts. Only what the owner gives is kept:
 // no store is in it until they name it. Logs keep counts, never a store, a wish or the area.
-import { randomUUIDv7 } from 'node:crypto'
-import { ActionError, type PluginContext } from '@silas/sdk'
+import { ActionError, type PluginContext, uuidv7 } from '@silas/sdk'
 import { asc, desc, eq } from 'drizzle-orm'
 import type { BatchItem } from 'drizzle-orm/batch'
 import { z } from 'zod'
@@ -232,7 +231,7 @@ export async function changeShopping(
     }
     const usual = last === null ? null : (USUAL_FREE_DELIVERY[key]?.[last] ?? null)
     const fresh: StoreRow = {
-      id: randomUUIDv7(),
+      id: uuidv7(),
       name: name.trim(),
       key,
       shops,
@@ -379,6 +378,13 @@ export async function changeShopping(
     const w = input.saleWeek
     if (w.to < w.from) {
       throw new ActionError('invalid_input', `The sale "${w.name}" ends before it starts.`, 400)
+    }
+    // A sale that ended says nothing any more (timing.ts looks only ahead): it makes room.
+    const today = ctx.dayOf()
+    const ended = sales.filter((s) => s.to < today && !same(s.name, w.name)).length
+    if (ended > 0) {
+      sales = sales.filter((s) => s.to >= today)
+      notes.push(`took out ${ended === 1 ? '1 sale' : `${String(ended)} sales`} that ended`)
     }
     sales = [...sales.filter((s) => !same(s.name, w.name)), w].sort((a, b) =>
       a.from.localeCompare(b.from),

@@ -439,7 +439,7 @@ async fn pair(app: AppHandle, hub: String, code: String) -> Result<String, Strin
 }
 
 /// After a pairing (the pair window or --pair-code): the hub and the device's name are saved,
-/// and another hub's token, if there was one, goes.
+/// and another hub's pairing, if there was one, ends.
 fn paired(app: &AppHandle, hub: &Hub, device_name: &str) {
     log::line(&format!("paired as {device_name}"));
     let previous = current_hub(app);
@@ -452,9 +452,40 @@ fn paired(app: &AppHandle, hub: &Hub, device_name: &str) {
     }
     save_settings(app);
     if let Some(old) = previous.filter(|old| old != hub) {
-        let _ = store_for(app, &old).clear();
+        forget_hub(app, old);
     }
     set_status(app, Status::Connected);
+}
+
+/// The hub this device was paired with before: its window closes, and that hub revokes the old
+/// device token (its window tokens with it) before it is forgotten here, as "Unpair this device"
+/// does, off the calling thread. A --memory-store run keeps one token for every hub, the new one
+/// now, so it has nothing to forget.
+fn forget_hub(app: &AppHandle, old: Hub) {
+    if screen(app).memory.is_some() {
+        return;
+    }
+    // Any open hub window is the old hub's: its page and its window token are that hub's.
+    lock(&screen(app).child).take();
+    if let Some(w) = app.get_webview_window(HUB) {
+        // destroy() is only queued here, so the `open_hub` after a pairing may still find this
+        // window. Once it is gone, the new hub's opens: Tauri drops the label before a window's
+        // own listeners hear Destroyed. Only this window carries the handler, so it runs once.
+        let reopen = app.clone();
+        w.on_window_event(move |e| {
+            if let WindowEvent::Destroyed = e {
+                open_hub(&reopen, true);
+            }
+        });
+        let _ = w.destroy();
+    }
+    let store = store_for(app, &old);
+    thread::spawn(
+        move || match session::unpair_device(&HubClient::new(old), &store) {
+            Ok(()) => log::line("the previous hub's pairing was ended"),
+            Err(e) => log::line(&format!("the previous hub: {e}")),
+        },
+    );
 }
 
 /// The value after `flag` on the command line.

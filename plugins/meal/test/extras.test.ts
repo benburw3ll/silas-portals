@@ -353,8 +353,9 @@ describe('the estimate', () => {
 
   it('splits the words into foods with calories, and the same words again need no AI', async () => {
     const s = await setup()
-    await s.add({ food: '2 zorbulon cookies' })
-    await s.add({ food: 'skipped the wibble class' })
+    // A minute apart: logged in the same millisecond, two extras sort by their random ids.
+    await s.add({ food: '2 zorbulon cookies' }, at('17:58'))
+    await s.add({ food: 'skipped the wibble class' }, at('17:59'))
     const asked: unknown[] = []
     const json = (request: { messages: readonly { content: unknown }[] }) => {
       asked.push(JSON.parse(String(request.messages[0]?.content)))

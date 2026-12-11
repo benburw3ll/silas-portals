@@ -5,9 +5,10 @@
 // been written and read back, so a failed run never removes an older good one. Logs carry kinds,
 // names and counts: never a path, a key or a blob's bytes.
 import { mkdir } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { Db } from '../db/client.ts'
 import type { Logger } from '../log.ts'
+import { leadsIntoHome } from '../ops/inside.ts'
 import type { Paths } from '../paths.ts'
 import { exists } from './format.ts'
 import { readFolder, readStatus, writeStatus, type Failure, type Place } from './settings.ts'
@@ -38,6 +39,12 @@ export interface RunDeps {
   signal?: AbortSignal | undefined
   /** Tests prune at once. */
   blobGraceMs?: number
+  /**
+   * The real data home and its old folder (`realHomes`), which the backup folder must not lead
+   * into either; `cli backup now` passes them. Without them the folder is checked against this
+   * home only.
+   */
+  otherHomes?: readonly string[]
 }
 
 export interface RunResult {
@@ -101,8 +108,18 @@ async function runNow(deps: RunDeps, mode: 'scheduled' | 'manual'): Promise<RunR
   ): Promise<Omit<RunResult, 'fellBack'>> => {
     if (place === 'folder') {
       // The owner's folder is never created here: a missing one is an unplugged disk or a share
-      // that is offline, and a new folder in its place would only hide that.
+      // that is offline, and a new folder in its place would only hide that. Asked first, and
+      // without blocking: the link check below is synchronous, and on an offline share it would
+      // hold core's event loop for the whole network timeout.
       if (!(await exists(dir))) throw new Error('the backup folder is missing or offline')
+      // Checked again at each run, links and junctions followed, as `cli backup folder` checks it
+      // when it is set: a folder swapped for a junction into the data home since then would be
+      // lost with the home. The home is the backups folder's parent (paths.ts).
+      if (leadsIntoHome(dir, dirname(deps.paths.backups), deps.otherHomes ?? [])) {
+        throw new Error(
+          'the backup folder leads into the data home (through a link or junction): a copy there is lost with it',
+        )
+      }
     } else await mkdir(dir, { recursive: true })
     const kind: SnapshotKind =
       mode === 'manual'

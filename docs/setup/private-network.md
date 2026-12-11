@@ -25,7 +25,7 @@ $app = "$env:LOCALAPPDATA\Programs\SilasPortals"
 & "$app\node.exe" "$app\core\cli.mjs" screens set
 ```
 
-It reads the private name from Tailscale and picks port 47100. To choose them yourself: `screens set --host hub.example-tail.ts.net --port 47100`. The name is a host name only, never `https://` or a path. Then restart the shell (the tray's Quit, then start it again): core opens the listener at its start. `cli screens status` shows the settings, `cli screens off` removes them, and `cli doctor` reports them.
+It reads the private name from Tailscale and picks port 47100. To choose them yourself: `screens set --host hub.example-tail.ts.net --port 47100`. The name is a host name only, never `https://` or a path, and a port only when Tailscale serves the hub on one other than 443: `:443` is dropped as the name is saved, and `:80` is refused. Then restart the shell (the tray's Quit, then start it again): core opens the listener at its start. `cli screens status` shows the settings, `cli screens off` removes them, and `cli doctor` reports them.
 
 ## 3. Point Tailscale at it
 
@@ -52,12 +52,12 @@ On the hub, make a code: **Settings → Devices**, type the device's name and pr
 
 A paired device reaches every portal and the desktop's layout. It never reaches a portal's sign-in or connect (Ring's sign-in, WHOOP's connect), nor Silas, its rules and memory, or the hub's settings: those stay on the hub.
 
-To leave portals out, name the ones the device may reach: `cli devices pair "Kitchen tablet" --portals lights,todo` gives it those two portals and the layout, nothing else. `cli plugins list` shows the ids; a name it doesn't know is refused.
+To leave portals out, name the ones the device may reach: `cli devices pair "Kitchen tablet" --portals hue,todo` gives it the lights portal (its id is `hue`), the To-do list and the layout. Beyond them it gets only what their own pages use: the lights portal's light rules, and Red Light's lock rules with the lights portal's rooms and bulbs to pick from. A press on a portal's own button still runs what that portal's server does with other portals, as on the hub (To-do's price look-up asks Deals to hunt, within its budget and the AI caps); the device itself reaches no other portal's actions or events. The command lists those extras under the code. `cli plugins list` shows the ids; a name it doesn't know is refused.
 
 ## Paired devices
 
 - **Settings → Devices** or `cli devices list` shows each device: when it was paired, when it was last used, and whether it still works.
 - A device's token ends 90 days after pairing, and after 30 days without use. Pair it again then.
 - **Revoke** (or `cli devices revoke <id>`) ends a device at once, its window tokens with it, and closes its open connections. From the command line, a running core catches up within seconds.
-- A device can also end its own token, its window tokens with it; the hub then no longer lists it.
+- The Mac app can also end its own token (**Unpair this device** in its menu), its window tokens with it; the hub then no longer lists it. A browser has no such button: revoke it on the hub.
 - A lost device: revoke it, then remove it from the tailnet in the Tailscale admin console.

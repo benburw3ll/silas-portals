@@ -1,5 +1,4 @@
-import { Hono, type Context } from 'hono'
-import { bodyLimit } from 'hono/body-limit'
+import { Hono } from 'hono'
 import type { AlertService } from '../alerts/service.ts'
 import type { Assistant } from '../assistant/assistant.ts'
 import type { Budget } from '../ai/budget.ts'
@@ -17,6 +16,7 @@ import type { PluginHost } from '../plugins/host.ts'
 import type { PortalSwitches } from '../plugins/switches.ts'
 import type { ProfileStore } from '../profile/store.ts'
 import { API_VERSION, APP_VERSION, BUILD, type BuildInfo } from '../version.ts'
+import { limitBody, MAX_ACTION_BODY_BYTES, MAX_BODY_BYTES } from './body-limit.ts'
 import { requireToken, type AuthVariables } from './middleware/auth.ts'
 import { hostOriginGuard } from './middleware/host-origin.ts'
 import { noStore, screensGuard, screensToken } from './middleware/screens.ts'
@@ -150,33 +150,10 @@ export function glanceService(deps: AppDeps): GlanceService {
   })
 }
 
-/**
- * The most a /v1 request's body may be: every route but the two below takes a little JSON (a
- * setting, a rule, an automation's spec), all far under this.
- */
-export const MAX_BODY_BYTES = 1024 * 1024
-
-/**
- * The most an action's body may be. A portal's files ride in its input as base64: `photos.add`
- * takes a photo of up to 20 MB, and `physique.addCheckin` up to 12 whole photos, each up to core's
- * 25 MB blob cap (about 430 MB as base64). A longer body than this could never be parsed anyway:
- * it is near the longest string V8 makes. /v1/findings keeps its own 8 MB limit (findings.ts).
- */
-export const MAX_ACTION_BODY_BYTES = 512 * 1024 * 1024
+export { MAX_ACTION_BODY_BYTES, MAX_BODY_BYTES }
 
 /** Whether `path` is `prefix` or a path under it. */
 const under = (path: string, prefix: string) => path === prefix || path.startsWith(`${prefix}/`)
-
-/** A body over `max` bytes: refused from its Content-Length, or once it streams past `max`. */
-const limitBody = (max: number) =>
-  bodyLimit({
-    maxSize: max,
-    onError: (c: Context) =>
-      c.json(
-        { error: 'too_large', message: `The request is over ${String(max / 1024 / 1024)} MB.` },
-        413,
-      ),
-  })
 
 export function createApp(deps: AppDeps): Hono {
   const app = new Hono()
@@ -252,8 +229,9 @@ export function createApp(deps: AppDeps): Hono {
           log: deps.log,
         }),
   )
-  // After the token, so a request without one is refused before any of its body is read; an
-  // action's body and a finding's have their own, larger limits.
+  // After the token, so a request without one is refused before any of its body is read. A
+  // finding's body has its own limit, and an action's its own too (body-limit.ts), inside the
+  // largest any action may have.
   const smallBody = limitBody(MAX_BODY_BYTES)
   const actionBody = limitBody(MAX_ACTION_BODY_BYTES)
   v1.use(async (c, next) => {

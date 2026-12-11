@@ -85,6 +85,17 @@ describe('scanAddedLines', () => {
     expect(scanAddedLines(diff)).toEqual([])
   })
 
+  it('scans an added line that starts with "++ " and never takes it for a file name', () => {
+    const findings = scanAddedLines(
+      diffAdding('notes.md', [`++ ${fake.anthropic}`, `plain ${fake.anthropic}`]),
+    )
+    expect(findings).toEqual([
+      { file: 'notes.md', line: 1, kind: 'Anthropic API key' },
+      { file: 'notes.md', line: 2, kind: 'Anthropic API key' },
+    ])
+    expect(JSON.stringify(findings)).not.toContain(fake.anthropic)
+  })
+
   it('does not flag a redaction regex', () => {
     expect(scanAddedLines(diffAdding('w.ps1', ["-replace 'sk-ant-[A-Za-z0-9_-]+','***'"]))).toEqual(
       [],

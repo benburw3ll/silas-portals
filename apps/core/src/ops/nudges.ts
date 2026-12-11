@@ -17,13 +17,12 @@ import {
   type NudgeStat,
   type NudgeStats,
 } from '../nudges/stats.ts'
-import { resolvePaths } from '../paths.ts'
 import { PluginHost, unavailable } from '../plugins/host.ts'
 import { PLUGINS } from '../plugins/plugins.gen.ts'
 import { PluginRegistry } from '../plugins/registry.ts'
 import { PortalSwitches } from '../plugins/switches.ts'
 import { ProfileStore } from '../profile/store.ts'
-import { fileProvider, keyringProvider } from '../secrets/key-provider.ts'
+import { keyProviderFor } from '../secrets/key-provider.ts'
 import { Scrubber } from '../secrets/scrubber.ts'
 import { SecretStore } from '../secrets/store.ts'
 import { addDays, isDayKey } from '../time.ts'
@@ -79,10 +78,7 @@ export function releaseLocks(
     const { unlockAllAction: action } = await new NudgeSettingsStore(db).get()
     const on = await new PortalSwitches(db, plugins, config.devPlugins).on()
     const profile = await ProfileStore.open(db, log)
-    const keys =
-      config.keyProvider === 'file'
-        ? fileProvider(resolvePaths(config.home).devMasterKey)
-        : keyringProvider(config.home)
+    const keys = keyProviderFor(config)
     // The kill switch must not depend on the key: a key that can't be read or can't open the
     // secrets leaves the lights portal without its bridge, never the locks without an end.
     const secrets = await keys

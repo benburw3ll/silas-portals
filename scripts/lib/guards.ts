@@ -54,10 +54,16 @@ export function scanAddedLines(diff: string): SecretFinding[] {
   const findings: SecretFinding[] = []
   let file = ''
   let line = 0
+  // A file's header comes before its first hunk: inside a hunk, "+++ " is an added line that
+  // starts with "++ ", scanned like any other.
+  let inHunk = false
   for (const text of diff.split('\n')) {
-    if (text.startsWith('+++ ')) {
+    if (text.startsWith('diff --git ')) {
+      inHunk = false
+    } else if (!inHunk && text.startsWith('+++ ')) {
       file = text.slice(4).replace(/^b\//, '')
     } else if (text.startsWith('@@')) {
+      inHunk = true
       line = Number(/\+(\d+)/.exec(text)?.[1] ?? 0)
     } else if (text.startsWith('+')) {
       if (!text.includes(ALLOW_MARKER)) {

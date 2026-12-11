@@ -273,6 +273,66 @@ describe('a photo the owner sends (#112)', () => {
   })
 })
 
+/** A made-up portal of health data with a goal, a daily line and a met hook, and no tools. */
+const tally = definePlugin({
+  manifest: defineManifest({
+    id: 'tally',
+    name: 'Example Tally',
+    version: '0.1.0',
+    description: 'An invented portal.',
+    apiVersion: SDK_API_VERSION,
+    master: defineMaster({
+      knows: {
+        data: [
+          {
+            name: 'tally_counts',
+            kind: 'table',
+            about: 'Invented counts, one a day',
+            granularity: 'day',
+            class: 'health',
+            readBy: [],
+          },
+        ],
+      },
+      wants: z.object({
+        goal: z.number().nullable().default(null).describe('Daily zorb goal'),
+      }),
+    }),
+  }),
+  knows: { dailyLine: () => 'Seven zorbs so far.', met: () => true },
+})
+
+describe('a portal’s goals (#112)', () => {
+  it('reach the model only while its class may go to the AI, and to a Telegram turn’s door', async () => {
+    const t = await testApp({ plugins: [tally], respond: script() })
+    await t.masters.update(tally, { wants: { goal: 77 } })
+    const told = async (channel: 'hub' | 'telegram') => {
+      t.fakeAi.requests.length = 0
+      await t.assistant.ask(channel, channel === 'hub' ? 'h' : '7', 'tally zorbs?', signal())
+      const turn = t.fakeAi.requests.find((r) => r.output_config?.format === undefined)
+      return JSON.stringify({ system: turn?.system, messages: turn?.messages })
+    }
+    const goals = 'Daily zorb goal: 77'
+    // The defaults let them go: the goal in the system prompt, whether it is met in the turn.
+    const open = await told('telegram')
+    expect(open).toContain(goals)
+    expect(open).toContain('Goals met: goal')
+
+    await t.consent.store.set('health', 'telegram', false)
+    const telegram = await told('telegram')
+    expect(telegram).not.toContain(goals)
+    expect(telegram).not.toContain('Goals met')
+    expect(telegram).not.toContain('Seven zorbs')
+    // The hub PC's screens: only the AI's cell counts there.
+    expect(await told('hub')).toContain(goals)
+
+    await t.consent.store.set('health', 'ai', false)
+    const hub = await told('hub')
+    expect(hub).not.toContain(goals)
+    expect(hub).not.toContain('Goals met')
+  })
+})
+
 describe('a portal’s own AI call (#112)', () => {
   it('is refused before anything is reserved when its class is kept from the AI', async () => {
     const t = await testApp({ plugins: [vault], respond: () => ({ text: 'An answer.' }) })

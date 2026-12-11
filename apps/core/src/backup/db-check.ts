@@ -43,7 +43,7 @@ const WORKER = `
 const { parentPort, workerData } = require('node:worker_threads')
 const { DatabaseSync } = require('node:sqlite')
 const { createHash } = require('node:crypto')
-const { file, prepare, fingerprint, local, bookTables, bookSettings } = workerData
+const { file, prepare, fingerprint, local, bookTables, bookSettings, keyId } = workerData
 const quote = (name) => '"' + String(name).replaceAll('"', '""') + '"'
 const db = new DatabaseSync(file)
 try {
@@ -58,6 +58,14 @@ try {
         "UPDATE settings SET value = json_set(value, '$.exportFolders', json('null')) " +
           "WHERE owner = 'core' AND key = 'profile' AND json_valid(value)",
       ).run()
+      // The id of the key that seals the snapshot, which a restore proves a home with no secrets
+      // by: the live row keeps an earlier key's id when a new key took a lost one's place. Only
+      // the value changes, so the fingerprint stays the same from one hour to the next.
+      if (typeof keyId === 'string') {
+        db.prepare(
+          "UPDATE settings SET value = json_quote(?) WHERE owner = 'core' AND key = 'key.id'",
+        ).run(keyId)
+      }
     }
     if (hasTable('jobs')) db.exec('UPDATE jobs SET last_error = NULL')
   }
@@ -108,9 +116,13 @@ try {
 
 /**
  * Checks the database copy at `file`: integrity_check and its schema, and with `prepare` first
- * strips what a snapshot never carries and computes the change fingerprint. Runs in a worker.
+ * strips what a snapshot never carries, records `keyId` (the sealing key's) as the copy's key id
+ * and computes the change fingerprint. Runs in a worker.
  */
-export function checkCopy(file: string, opts: { prepare: boolean }): Promise<CopyCheck> {
+export function checkCopy(
+  file: string,
+  opts: { prepare: boolean; keyId?: string },
+): Promise<CopyCheck> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(WORKER, {
       eval: true,
@@ -121,6 +133,7 @@ export function checkCopy(file: string, opts: { prepare: boolean }): Promise<Cop
         local: LOCAL_SETTINGS,
         bookTables: BOOKKEEPING_TABLES,
         bookSettings: BOOKKEEPING_SETTINGS,
+        keyId: opts.keyId ?? null,
       },
     })
     let settled = false

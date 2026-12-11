@@ -7,8 +7,8 @@
 //   {"type":"event","topic","payload","at","seq"}
 // Mistakes come back as {"type":"error","error":"invalid_message"|"forbidden"|"too_many_topics"}.
 // A token "plugin:<id>" may subscribe to <id>'s topics and to the exact topics in <id>'s
-// manifest `listens` (ADR-0026). An old alias of a topic works too; its events come under the
-// name the client asked for.
+// manifest `listens` (ADR-0026); a screen's (#75) to <id>'s own only. An old alias of a topic
+// works too; its events come under the name the client asked for.
 import { upgradeWebSocket } from '@hono/node-server'
 import { ownerOf } from '@silas/sdk'
 import { Hono, type Context } from 'hono'
@@ -37,15 +37,21 @@ export const topicScope = (pattern: string): string =>
 
 /**
  * The topics a token may subscribe to besides its plugins' own (ADR-0026): for each scope
- * `plugin:<id>` it holds exactly, `<id>`'s `listens`, aliases resolved. Exact topics only.
+ * `plugin:<id>` it holds exactly, `<id>`'s `listens`, aliases resolved. Exact topics only. A
+ * screen's (#75, `screen: true`) gets none of `listens`: no portal's page hears another's events,
+ * so a device paired with `--portals` hears those portals, and the layout's two topics.
  */
-export function listenedTopics(scopes: readonly string[], registry: PluginRegistry): Set<string> {
+export function listenedTopics(
+  scopes: readonly string[],
+  registry: PluginRegistry,
+  { screen = false }: { screen?: boolean } = {},
+): Set<string> {
   const prefix = pluginScope('')
   const topics = new Set<string>()
   // The scene page (ADR-0030) hears that a glance view changed, never "<id>.updated" itself (#388).
   const scene = scopes.includes(SCENE) || scopes.includes(LAYOUT)
   if (scene) topics.add(GLANCE_CHANGED.topic)
-  for (const scope of scopes) {
+  for (const scope of screen ? [] : scopes) {
     if (!scope.startsWith(prefix) || scope.endsWith('*')) continue
     for (const topic of registry.listensOf(scope.slice(prefix.length))) topics.add(topic)
   }
@@ -97,10 +103,11 @@ export function eventRoutes(
     upgradeWebSocket(
       (c: Context<{ Variables: AuthVariables }>) => {
         const { id, scopes, kind } = c.get('auth')
-        const listened = listenedTopics(scopes, registry)
-        // A screen (#75) hears portals' events through `plugin:*`, and of core's only what its
-        // `layout` lists: never core's or Silas's own topics through the wildcard.
+        // A screen (#75) hears its portals' own events, through `plugin:*` or exact scopes, and of
+        // core's only what its `layout` lists: never core's or Silas's own topics through the
+        // wildcard, nor another portal's through a portal's `listens`.
         const screen = kind === 'device' || kind === 'child'
+        const listened = listenedTopics(scopes, registry, { screen })
         const allowed = (t: string) =>
           listened.has(registry.resolveTopic(t)) ||
           (hasScope(scopes, topicScope(t)) && !(screen && RESERVED_IDS.has(ownerOf(t))))

@@ -32,16 +32,22 @@ const OwnerResponse = z.object({
   profile: z.object({ name: z.string(), timeZone: z.string(), units: Units }),
 })
 
+/** How often a shown window reads the owner again: no event says the profile changed. */
+const OWNER_EVERY_MS = 5 * 60_000
+
 /**
  * The owner's name, time zone and units, for showing times and amounts their way; undefined
- * until loaded. Any window's token may read them.
+ * until loaded. Any window's token may read them. Read again every few minutes while the window
+ * is shown: a body kept open beside the console is never hidden, so the refetch on being shown
+ * again never reaches it, and a time zone changed in the hub would otherwise stay old there.
  */
 export function useOwner(): OwnerInfo | undefined {
   const client = useCore()
   const q = useTanstackQuery({
     queryKey: ['wb-owner'],
     queryFn: ({ signal }) => client.request('GET', '/v1/profile', OwnerResponse, { signal }),
-    staleTime: 5 * 60_000,
+    staleTime: OWNER_EVERY_MS,
+    refetchInterval: OWNER_EVERY_MS,
   })
   return q.data?.profile
 }

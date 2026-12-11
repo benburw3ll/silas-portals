@@ -16,7 +16,6 @@
 // helper (./apple/helper.ts) does the Apple part: the owner's own devices, read only when the owner
 // looks, and Play sound on the owner's press (./apple/devices.ts). Home or away never depends on
 // Apple. Every Apple action is the owner's alone.
-import { randomUUIDv7 } from 'node:crypto'
 import {
   ActionError,
   defineJob,
@@ -27,6 +26,7 @@ import {
   READY,
   type PluginContext,
   type PortalStatus,
+  uuidv7,
 } from '@silas/sdk'
 import { and, count, desc, eq, gte, inArray, lt, max, min } from 'drizzle-orm'
 import {
@@ -89,6 +89,9 @@ const BAD_SECRET_STEP =
   "presence.devices doesn't read as a list of devices: store it again with `cli secrets set presence.devices`."
 
 export { DERIVED_KEEP_MS, RAW_KEEP_MS }
+
+/** The longest gap between two looks that still counts as looking without a break. */
+const LOOK_GAP_MS = 3 * MINUTE_MS
 
 /**
  * The secrets the removed items left (#1409, ADR-0087): their keys and their sign-in's session.
@@ -224,6 +227,8 @@ export function presencePlugin(options: PresenceOptions = {}) {
    * time counts from here at the earliest, so time it couldn't look is never "no sighting".
    */
   let lookingSince: number | null = null
+  /** When the check last looked: a longer gap than LOOK_GAP_MS (the hub slept) is a break. */
+  let lastLook: number | null = null
   /** The minute (of the epoch) the check last swept in: at most one sweep a minute. */
   let sweptMinute: number | null = null
   /** Whether this process has deleted the retired secrets yet. */
@@ -383,6 +388,10 @@ export function presencePlugin(options: PresenceOptions = {}) {
     if (seen.length === 0) seen = await sweepFor(ctx, devices)
     const now = ctx.now()
     const at = now.toISOString()
+    // The check runs each minute: a longer gap (the hub slept, or the job was held up) is time it
+    // couldn't look, never "no sighting".
+    if (lastLook !== null && now.getTime() - lastLook > LOOK_GAP_MS) lookingSince = null
+    lastLook = now.getTime()
     lookingSince ??= now.getTime()
     const s = await readSettings(ctx)
     const before = await currentState(ctx)
@@ -403,7 +412,7 @@ export function presencePlugin(options: PresenceOptions = {}) {
     const writes = seen.map((deviceId) =>
       ctx.db
         .insert(sightings)
-        .values({ id: randomUUIDv7(), deviceId, seenAt: at, createdAt: at, updatedAt: at })
+        .values({ id: uuidv7(), deviceId, seenAt: at, createdAt: at, updatedAt: at })
         .onConflictDoUpdate({ target: sightings.deviceId, set: { seenAt: at, updatedAt: at } }),
     )
     const recorded =
@@ -411,7 +420,7 @@ export function presencePlugin(options: PresenceOptions = {}) {
         ? []
         : [
             ctx.db.insert(changes).values({
-              id: randomUUIDv7(),
+              id: uuidv7(),
               kind: change.kind,
               at: change.at,
               day: ctx.dayOf(new Date(change.at)),
@@ -438,11 +447,32 @@ export function presencePlugin(options: PresenceOptions = {}) {
 
   const prune = async (ctx: PluginContext): Promise<void> => {
     const now = ctx.now().getTime()
+    const cutoff = iso(now - DERIVED_KEEP_MS)
     try {
+      // Home for longer than the limit: the arrival goes like any older row, and an arrival
+      // dated at the limit takes its place, so the state holds and the next check sees no new
+      // one (ADR-0036 decision 3: no row older than the limit is kept). Nothing is published.
+      const last = await currentState(ctx)
+      const carried = last.home && last.since !== null && last.since < cutoff
+      const at = iso(now)
       await ctx.db.batch([
         ctx.db.delete(sightings).where(lt(sightings.seenAt, iso(now - RAW_KEEP_MS))),
-        ctx.db.delete(changes).where(lt(changes.at, iso(now - DERIVED_KEEP_MS))),
+        ctx.db.delete(changes).where(lt(changes.at, cutoff)),
+        ...(carried
+          ? [
+              ctx.db.insert(changes).values({
+                id: uuidv7(),
+                kind: 'arrived',
+                at: cutoff,
+                day: ctx.dayOf(new Date(cutoff)),
+                createdAt: at,
+                updatedAt: at,
+              }),
+            ]
+          : []),
       ])
+      // The state on the bus already says home: the moved arrival isn't put there again.
+      if (carried && published === `true|${String(last.since)}`) published = `true|${cutoff}`
       pruneFailed = false
     } catch (err) {
       // The portal is failing until a prune works (ADR-0036 decision 3); reads still ignore

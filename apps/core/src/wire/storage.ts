@@ -6,7 +6,7 @@ import { ADMIN } from '../auth/scopes.ts'
 import { TokenRegistry } from '../auth/tokens.ts'
 import { keyIdOf } from '../backup/format.ts'
 import { premigrateSnapshot } from '../backup/run.ts'
-import { recordKeyId } from '../backup/settings.ts'
+import { readKeyId, recordKeyId } from '../backup/settings.ts'
 import { Consent } from '../consent/consent.ts'
 import { ConsentStore } from '../consent/store.ts'
 import type { CoreBase } from '../core.ts'
@@ -19,7 +19,7 @@ import { MasterStore } from '../masters/masters.ts'
 import { adoptLegacyKey, legacyLines } from '../ops/legacy-home.ts'
 import type { PluginRegistry } from '../plugins/registry.ts'
 import { ProfileStore } from '../profile/store.ts'
-import { fileProvider, keyringProvider } from '../secrets/key-provider.ts'
+import { keyProviderFor } from '../secrets/key-provider.ts'
 import { SecretStore } from '../secrets/store.ts'
 import { dayKey } from '../time.ts'
 
@@ -52,8 +52,7 @@ export interface Stores {
  */
 export async function wireStorage(base: CoreBase, registry: PluginRegistry): Promise<Stores> {
   const { config, opts, paths, db, log, scrubber } = base
-  const keys =
-    config.keyProvider === 'file' ? fileProvider(paths.devMasterKey) : keyringProvider(config.home)
+  const keys = keyProviderFor(config)
   const { applied } = await migrate(db.sqlite, [CORE_MIGRATIONS, ...registry.migrationSources()], {
     beforeApply: async () => {
       // An encrypted snapshot in the data home (ADR-0021). A home whose key isn't in place
@@ -92,10 +91,17 @@ export async function wireStorage(base: CoreBase, registry: PluginRegistry): Pro
   const legacyKey = await adoptLegacyKey({ ...config, db, keyring: opts.keyring })
   for (const line of legacyLines(null, legacyKey)) log.info(line.fields, line.msg)
   const masterKey = await keys.loadOrCreateKey()
-  // Which key this home's data is under, so "cli recovery-key import" can prove a key in a
-  // home with no secrets (ADR-0021).
-  await recordKeyId(db, keyIdOf(masterKey))
   const secrets = await SecretStore.open(db, masterKey, scrubber)
+  // Which key this home's data is under, so "cli recovery-key import" can prove a key in a
+  // home with no secrets (ADR-0021). Only once that key opened every stored secret: a key that
+  // doesn't throws above. With no secret to prove it, a recorded id stays: a lost keyring entry
+  // or a deleted dev key gives a new key here, and the id must still name the one to import.
+  const keyId = keyIdOf(masterKey)
+  const recorded = await readKeyId(db)
+  if (recorded === null || (await secrets.list()).length > 0) await recordKeyId(db, keyId)
+  else if (recorded !== keyId) {
+    log.warn({}, 'the master key is not the one this home recorded; its key id is kept')
+  }
   log.info({ keyProvider: keys.kind, secrets: scrubber.size }, 'secrets unlocked')
 
   const tokens = await TokenRegistry.open(db, scrubber, base.opts.now)

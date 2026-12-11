@@ -78,9 +78,27 @@ export function isPrivateHost(value: string): boolean {
   return m[2] === undefined || (Number(m[2]) >= 1 && Number(m[2]) <= 65535)
 }
 
-const PrivateHost = z.string().trim().toLowerCase().refine(isPrivateHost, {
-  message: 'must be a host name with an optional port, like hub.example.ts.net (no scheme or path)',
-})
+/**
+ * A private name as a browser sends it in Host, which the screens listener compares it with: no
+ * `:443` (https's own port, which a browser leaves out; a loopback name for dev is plain http, so
+ * it keeps it) and no leading zeros in a port. A name without either is returned as it is.
+ */
+export function canonicalHost(value: string): string {
+  const m = PRIVATE_HOST.exec(value)
+  if (m?.[1] === undefined || m[2] === undefined) return value
+  const port = Number(m[2])
+  return port === 443 && !LOOPBACK_HOSTS.has(m[1]) ? m[1] : `${m[1]}:${String(port)}`
+}
+
+const PrivateHost = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .refine(isPrivateHost, {
+    message:
+      'must be a host name with an optional port, like hub.example.ts.net (no scheme or path)',
+  })
+  .transform(canonicalHost)
 export const ScreensPort = z.number().int().min(1).max(65535)
 
 export class ConfigError extends Error {

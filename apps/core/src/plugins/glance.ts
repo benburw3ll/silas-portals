@@ -4,7 +4,8 @@
 // GLANCE_TIMEOUT_MS, its payload parsed (text cut, points capped) against its shape. Payloads are
 // kept in memory per view and dropped on the portal's "<id>.updated", which publishes
 // `core.glanceChanged` for each of its views; a view that failed is asked again after
-// GLANCE_RETRY_MS, and one view is built once at a time. Core writes nothing here; a hook reads its
+// GLANCE_RETRY_MS, and reads of one view share its build until the next "<id>.updated", whose
+// reads start one of the new data. Core writes nothing here; a hook reads its
 // own portal's data (meal's may roll its day over first, as its dashboard read does).
 import {
   BLOB_ID,
@@ -42,7 +43,7 @@ export interface GlanceAnswer {
   view: string
   /** The portal's state (#206). */
   state: PortalStateName
-  /** The view's sensitivity class from the catalog (#106, #112), passed on; null until one is set. */
+  /** Always null: no catalog class is kept per view yet (#106). Kept, as a field of the answer. */
   class: string | null
   updatedAt: string
   payload: unknown
@@ -68,8 +69,11 @@ export class GlanceService {
     string,
     { answer: GlanceAnswer; at: number; gen: number; ttl: number }
   >()
-  /** The view being built now, so concurrent reads share one hook run. */
-  readonly #building = new Map<string, Promise<GlanceAnswer>>()
+  /**
+   * The view being built now and the generation it began in, so concurrent reads share one hook
+   * run; a read after "<id>.updated" never joins a build of the data from before it.
+   */
+  readonly #building = new Map<string, { gen: number; promise: Promise<GlanceAnswer> }>()
   /** Goes up with each "<id>.updated": a payload built in an older generation is not kept. */
   readonly #gens = new Map<string, number>()
 
@@ -120,8 +124,8 @@ export class GlanceService {
     const cached = this.#cache.get(k)
     if (cached?.gen === gen && now.getTime() - cached.at < cached.ttl) return cached.answer
     const building = this.#building.get(k)
-    if (building !== undefined) return await building
-    const next = this.#build(plugin, view, now)
+    if (building?.gen === gen) return await building.promise
+    const next: Promise<GlanceAnswer> = this.#build(plugin, view, now)
       .then(({ answer, ok }) => {
         // An "<id>.updated" while it was built makes it old already: answer it, don't keep it.
         if ((this.#gens.get(id) ?? 0) === gen) {
@@ -130,8 +134,11 @@ export class GlanceService {
         }
         return answer
       })
-      .finally(() => this.#building.delete(k))
-    this.#building.set(k, next)
+      .finally(() => {
+        // A newer generation's build may have taken the place since: that one stays.
+        if (this.#building.get(k)?.promise === next) this.#building.delete(k)
+      })
+    this.#building.set(k, { gen, promise: next })
     return await next
   }
 

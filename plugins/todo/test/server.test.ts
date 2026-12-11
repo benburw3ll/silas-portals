@@ -366,6 +366,35 @@ describe('To-do on the server', () => {
     expect(b.today).toMatchObject({ done: 1, focusMinutes: 17 })
   })
 
+  it("sends a time's-up that failed on the next tick, and the event and the cue only once", async () => {
+    const first = at(0)
+    await action(add).run({ title: 'sort the mail', minutes: 15 }, first.ctx)
+    const block = Session.parse(await action(start).run({}, first.ctx))
+    // The first raise throws: the job still ends, with the event and the cue.
+    const down = at(15.5)
+    const raise = vi.fn(() => Promise.reject(new Error('down')))
+    await tick?.run({ ...down.job, alerts: { ...down.job.alerts, raise } })
+    expect(raise).toHaveBeenCalledTimes(1)
+    expect(down.emitted.map((e) => e.topic)).toContain('todo.timeUp')
+    expect(down.nudgesStarted).toMatchObject([{ nudge: 'todo.timeUpCue', key: block.id }])
+    // Telegram refuses the next: it is tried again after that.
+    const refused = at(16)
+    const refuse = vi.fn(() => Promise.resolve('failed' as const))
+    await tick?.run({ ...refused.job, alerts: { ...refused.job.alerts, raise: refuse } })
+    expect(refuse).toHaveBeenCalledTimes(1)
+    const back = at(16.5)
+    await tick?.run(back.job)
+    expect(back.raised.map((r) => [r.alert, r.key, r.status])).toEqual([
+      ['todo.timeUp', block.id, 'sent'],
+    ])
+    expect(back.emitted.map((e) => e.topic)).not.toContain('todo.timeUp')
+    expect(back.nudgesStarted).toEqual([])
+    // Sent: nothing more.
+    const again = at(17)
+    await tick?.run(again.job)
+    expect(again.raised).toEqual([])
+  })
+
   it('offers what is next after Stop here, as a second alert', async () => {
     const { ctx } = at(0)
     await action(add).run({ title: 'sort the mail', area: 'Home' }, ctx)
@@ -401,6 +430,34 @@ describe('To-do on the server', () => {
     expect(answer.text).toContain('Done: **sort the mail**')
     const b = Board.parse(await action(board).run({}, press.ctx))
     expect(b.tasks.find((t) => t.id === block.taskId)?.status).toBe('done')
+  })
+
+  it('ends a block left running while core was down at its cap, never counting the outage', async () => {
+    const before = at(0)
+    await action(add).run({ title: 'sort the mail' }, before.ctx)
+    const block = Session.parse(await action(start).run({ minutes: 10 }, before.ctx))
+    // Core comes back ten hours on: the block ends as it would have, twice its plan in.
+    const back = at(600)
+    await tick?.run(back.job)
+    const capped = new Date(T0 + 20 * 60_000).toISOString()
+    expect(back.emitted.find((e) => e.topic === 'todo.timerEnded')?.payload).toMatchObject({
+      sessionId: block.id,
+      outcome: 'ranLong',
+      minutes: 20,
+      at: capped,
+    })
+    const b = Board.parse(await action(board).run({}, back.ctx))
+    expect(b.today.focusMinutes).toBe(20)
+
+    // An untimed one ends at its cap the same way, its plan the cap.
+    const loose = Session.parse(await action(start).run({ untimed: true }, back.ctx))
+    const much = at(600 + 24 * 60)
+    await tick?.run(much.job)
+    const ended = much.emitted.find((e) => e.topic === 'todo.timerEnded')?.payload as {
+      minutes: number
+    }
+    expect(ended).toMatchObject({ sessionId: loose.id, outcome: 'ranLong' })
+    expect(ended.minutes).toBeLessThan(24 * 60)
   })
 
   it('closes the day, answers its line, and a new block opens it again', async () => {
@@ -472,6 +529,52 @@ describe('To-do on the server', () => {
     )
   })
 
+  it('shrinks a task once when asked twice at once, and keeps one finished while Claude was asked', async () => {
+    const { ctx } = at(0)
+    const big = Task.parse(await action(add).run({ title: 'tidy the garage', area: 'Home' }, ctx))
+    vi.mocked(shrinkSteps).mockClear()
+    const [first, second] = await Promise.allSettled([
+      action(shrink).run({ id: big.id }, ctx),
+      action(shrink).run({ id: big.id }, ctx),
+    ])
+    expect(first.status).toBe('fulfilled')
+    expect(second).toMatchObject({ status: 'rejected', reason: { code: 'busy' } })
+    expect(shrinkSteps).toHaveBeenCalledTimes(1)
+    expect(Board.parse(await action(board).run({}, ctx)).tasks.map((t) => t.title)).toEqual([
+      'clear one corner',
+      'sort the papers there',
+    ])
+
+    // Done while Claude was asked: the split is refused and the done task stays.
+    const mail = Task.parse(await action(add).run({ title: 'sort the mail' }, ctx))
+    vi.mocked(shrinkSteps).mockImplementationOnce(async () => {
+      await action(done).run({ id: mail.id }, ctx)
+      return [{ title: 'open the envelopes', minutes: 5 }]
+    })
+    await expect(action(shrink).run({ id: mail.id }, ctx)).rejects.toMatchObject({
+      code: 'task_not_open',
+    })
+    const after = Board.parse(await action(board).run({}, ctx))
+    expect(after.tasks.find((t) => t.id === mail.id)?.status).toBe('done')
+    expect(after.tasks.map((t) => t.title)).not.toContain('open the envelopes')
+  })
+
+  it('refuses to shrink a repeating chore, before Claude is asked, and keeps it', async () => {
+    const { ctx } = at(0)
+    const chore = Task.parse(
+      await action(add).run({ title: 'water the plants', repeatDays: 7 }, ctx),
+    )
+    vi.mocked(shrinkSteps).mockClear()
+    await expect(action(shrinkDraft).run({ id: chore.id }, ctx)).rejects.toMatchObject({
+      code: 'repeats',
+    })
+    await expect(
+      action(shrink).run({ id: chore.id, steps: [{ title: 'fill the can', minutes: 2 }] }, ctx),
+    ).rejects.toMatchObject({ code: 'repeats' })
+    expect(shrinkSteps).not.toHaveBeenCalled()
+    expect(Board.parse(await action(board).run({}, ctx)).tasks.map((t) => t.id)).toEqual([chore.id])
+  })
+
   it('keeps what was done and what was dropped in the history, and reopen puts one back', async () => {
     const { ctx } = at(0)
     const mail = Task.parse(await action(add).run({ title: 'sort the mail', area: 'Home' }, ctx))
@@ -479,6 +582,8 @@ describe('To-do on the server', () => {
     await action(add).run({ title: 'water the plants', area: 'Home' }, ctx)
     await action(done).run({ id: mail.id }, ctx)
     const later = at(5)
+    expect(await action(remove).run({ id: tax.id }, later.ctx)).toEqual({ removed: true })
+    // The same remove sent again at once (a retry, a second press) answers the same and keeps it.
     expect(await action(remove).run({ id: tax.id }, later.ctx)).toEqual({ removed: true })
 
     // Dropped is off the board, never gone.
@@ -514,6 +619,13 @@ describe('To-do on the server', () => {
 
     const back = Task.parse(await action(reopen).run({ id: tax.id }, later.ctx))
     expect(back).toMatchObject({ status: 'open', droppedAt: null })
+
+    // Removed again a while after it was dropped, it is deleted for good.
+    await action(remove).run({ id: tax.id }, later.ctx)
+    const gone = at(10)
+    expect(await action(remove).run({ id: tax.id }, gone.ctx)).toEqual({ removed: true })
+    const all = History.parse(await action(history).run({ limit: 50 }, gone.ctx))
+    expect(all.tasks.map((t) => t.title)).toEqual(['sort the mail'])
   })
 
   it("holds a paused timer: no time's-up, and the pause is never counted", async () => {

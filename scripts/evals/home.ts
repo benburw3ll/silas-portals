@@ -47,6 +47,20 @@ export const evalPortals = (plugins: readonly PluginDef[] = PLUGINS): PluginDef[
 /** The most one home's daily cap may be (CAP_LIMITS.dailyUsd). */
 const MAX_DAILY_CAP = 50
 
+/**
+ * A pass's caps for what the whole run may still spend: the total and the month at it, so no
+ * midnight or month end gives the pass more, and the daily ones too, within CAP_LIMITS.
+ */
+export function evalCaps(capUsd: number) {
+  const cap = Math.round(capUsd * 100) / 100
+  return {
+    totalUsd: cap,
+    monthlyUsd: cap,
+    dailyUsd: Math.min(cap, MAX_DAILY_CAP),
+    callerDailyUsd: Math.min(cap, MAX_DAILY_CAP),
+  }
+}
+
 export class EvalHomeError extends Error {
   override name = 'EvalHomeError'
 }
@@ -76,6 +90,25 @@ export async function readDevKey(keyHome: string): Promise<string> {
   }
 }
 
+/**
+ * Takes the dev key out of a finished pass's home. The home stays for reading (its log, its
+ * data), but a copy of the key beside the file key that opens it would outlive the run in every
+ * pass's folder. Core has stopped by then; a home with no key or no secrets is left as it is.
+ */
+export async function dropDevKey(home: string): Promise<void> {
+  assertDevHome(home, process.env.LOCALAPPDATA ?? null)
+  const paths = resolvePaths(home)
+  if (!existsSync(paths.db) || !existsSync(paths.devMasterKey)) return
+  const key = await fileProvider(paths.devMasterKey).loadKey()
+  if (key === null) return
+  const db = openDatabase(paths.db)
+  try {
+    await (await SecretStore.open(db, key, new Scrubber())).delete(AI_KEY_SECRETS.dev)
+  } finally {
+    db.close()
+  }
+}
+
 export interface EvalHome {
   config: Config
   /** The home's today, which the fixture's today became. */
@@ -93,6 +126,8 @@ export async function makeEvalHome(
 ): Promise<EvalHome> {
   if (existsSync(home)) throw new EvalHomeError(`${home} already exists: an eval home is new.`)
   if (!(opts.capUsd > 0)) throw new EvalHomeError('No budget left for another pass.')
+  // Before the folder is made: not even an empty one lands in the real data home.
+  assertDevHome(home, process.env.LOCALAPPDATA ?? null)
   await mkdir(home, { recursive: true })
   const env = { ...process.env, SILAS_HOME: home, SILAS_LOG_LEVEL: 'info' }
   const { config } = devChatEnv(env, join(home, 'unused'), { realAi: opts.devKey !== null })
@@ -114,13 +149,7 @@ export async function makeEvalHome(
     if (ruled === undefined) throw new EvalHomeError(`${LIGHT_RULE.portal} is off: no light rule.`)
     await (await MasterStore.open(db)).update(ruled, lightRulePatch())
     // The run's budget, as caps on this home only: core reserves every call against them.
-    const cap = Math.round(opts.capUsd * 100) / 100
-    await new CapsStore(db).update({
-      totalUsd: cap,
-      monthlyUsd: cap,
-      dailyUsd: Math.min(cap, MAX_DAILY_CAP),
-      callerDailyUsd: Math.min(cap, MAX_DAILY_CAP),
-    })
+    await new CapsStore(db).update(evalCaps(opts.capUsd))
     if (opts.devKey !== null) {
       const key = await fileProvider(paths.devMasterKey).loadKey()
       if (key === null) throw new EvalHomeError(`${home} has no dev master key.`)

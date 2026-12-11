@@ -13,6 +13,7 @@ import type { TrackerFile } from '../server/export.ts'
 import { mealPlugin } from '../server/index.ts'
 import type { Plan } from '../server/plan.ts'
 import { checks, history, perfect, planVersions, state, training } from '../server/schema.ts'
+import { mealNumber } from '../server/telegram.ts'
 import { HISTORY, PLAN, seed, TRACKER } from './fixtures.ts'
 
 // Wednesday 2026-03-04, 18:00 UTC; the owner is in UTC.
@@ -1335,6 +1336,15 @@ describe('Telegram commands, as v0.1’s', () => {
     expect(
       new TextEncoder().encode('wb:/meal undo 2026-03-04 12 0,1,2,3,4,5,6,7').length,
     ).toBeLessThanOrEqual(64)
+  })
+
+  it('reads a folder the PDF import names "Meal 4 - post workout" as meal 4', () => {
+    for (const folder of ['Meal 4', 'Meal 4 - post workout', 'meal 4: post', 'Meal 4 (post)']) {
+      expect(mealNumber(folder), folder).toBe(4)
+    }
+    for (const folder of ['Meal 41x', 'Meals 4', 'Meal four', 'Snacks', null]) {
+      expect(mealNumber(folder), String(folder)).toBeNull()
+    }
   })
 
   it('/meal lists the day; /check ticks; /endday ends it; /plan needs a change', async () => {

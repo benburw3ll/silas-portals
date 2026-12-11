@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { fromLegacy } from '../server/plan.ts'
 import { mealPlugin } from '../server/index.ts'
 import { checks, history, planVersions, state } from '../server/schema.ts'
+import { endOfDay } from '../server/week.ts'
 
 /** Thursday of the week of Monday 2026-03-02. */
 const TODAY = '2026-03-05'
@@ -51,6 +52,43 @@ describe('the meal master', () => {
     expect(await line(TODAY)).toBe('1 of 2 meal items checked off.')
     // A day that is neither ended nor in progress has no line.
     expect(await line('2026-03-04')).toBeNull()
+  })
+
+  it('leaves a folder named optional out of the count, as the perfect day does', async () => {
+    const { ctx, line } = setup()
+    const plan = fromLegacy(
+      {
+        split: [],
+        groups: [
+          { name: 'Meal 1', items: ['Oats'] },
+          { name: 'Optional snacks', items: ['Nuts'] },
+        ],
+        pins: [],
+      },
+      null,
+    )
+    const oats = plan.foods[0]?.id ?? ''
+    await ctx.db.insert(planVersions).values({ savedAt: '2026-03-01', source: 'pdf', plan })
+    await ctx.db.insert(state).values({
+      id: 1,
+      week: '2026-03-02',
+      cur: 'Thu',
+      split: {},
+      trained: [],
+      left: null,
+      top: null,
+    })
+    await ctx.db.insert(checks).values({ day: 'Thu', item: oats, done: true })
+    expect(await line(TODAY)).toBe('1 of 1 meal items checked off.')
+    const ended = endOfDay({
+      plan,
+      week: '2026-03-02',
+      cur: 'Thu',
+      ticks: new Map([[oats, { done: true, checkedAt: null }]]),
+      trained: [],
+      endedAt: '2026-03-05T21:00:00',
+    })
+    expect(ended).toMatchObject({ perfect: true, record: { dueCount: 1, doneCount: 1 } })
   })
 
   it("never stores a past day's half-ticked count: a meal day left open has no line", async () => {

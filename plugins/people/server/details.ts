@@ -2,9 +2,8 @@
 // owner's personal data: never in an event payload, a log, a daily line or a nudge. Logs hold ids,
 // kinds and counts only; every change sends people.updated, which carries a time and nothing else.
 // The reads (people.get's details, by kind and then their order) are store.ts's.
-import { ActionError, implement, type PluginContext } from '@silas/sdk'
+import { ActionError, implement, type PluginContext, uuidv7 } from '@silas/sdk'
 import { and, eq, sql } from 'drizzle-orm'
-import { randomUUIDv7 } from 'node:crypto'
 import { MAX_DETAILS, removeDetail, setDetail, type Detail, type DetailKind } from '../contract.ts'
 import { detailProblem, keptLabel, keptValue } from '../detail-values.ts'
 import { details, people } from './schema.ts'
@@ -49,7 +48,7 @@ async function addDetail(
   const { personId, kind } = input
   if ((await personRow(ctx, personId)) === undefined) throw personNotFound()
   if ((await detailCount(ctx, personId)) >= MAX_DETAILS) throw tooMany()
-  const id = randomUUIDv7()
+  const id = uuidv7()
   const label = keptLabel(input.label)
   const [row] = await ctx.db
     .insert(details)

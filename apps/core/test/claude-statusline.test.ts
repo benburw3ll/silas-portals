@@ -1,7 +1,8 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import type * as Fs from 'node:fs'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { loadConfig } from '../src/config.ts'
 import {
   dataHome,
@@ -9,6 +10,24 @@ import {
   saveDesktopUsage,
   statusline,
 } from '../src/tools/claude-statusline.ts'
+
+// A test can make the next write stop part-way, as a full disk does.
+const fsHooks = vi.hoisted(() => ({ failWrite: false }))
+vi.mock('node:fs', async (importOriginal) => {
+  const real = await importOriginal<typeof Fs>()
+  return {
+    ...real,
+    writeFileSync: (...args: Parameters<typeof real.writeFileSync>) => {
+      if (fsHooks.failWrite) {
+        fsHooks.failWrite = false
+        // The first bytes land, then the disk is full. The script writes a JSON string.
+        real.writeFileSync(args[0], (args[1] as string).slice(0, 5))
+        throw Object.assign(new Error('disk full'), { code: 'ENOSPC' })
+      }
+      real.writeFileSync(...args)
+    },
+  }
+})
 
 const NOW = new Date('2026-11-02T12:00:00Z')
 const RESET = Date.parse('2026-11-02T14:00:00Z') / 1000
@@ -18,6 +37,7 @@ beforeEach(async () => {
   home = await mkdtemp(join(tmpdir(), 'wb-statusline-'))
 })
 afterEach(async () => {
+  fsHooks.failWrite = false
   await rm(home, { recursive: true, force: true })
 })
 
@@ -48,6 +68,21 @@ describe('the Claude statusline', () => {
     await expect(readFile(join(home, LIMITS_FILE))).rejects.toThrow()
     const limits = '{"rate_limits":{"five_hour":{"used_percentage":1}}}'
     expect(statusline(limits, join(home, 'missing'))).toBe('Claude · 5h 1% · wk -')
+  })
+
+  it('leaves no temporary file in the data home when the save fails', async () => {
+    // A folder where the file goes: the rename over it fails on every platform.
+    await mkdir(join(home, LIMITS_FILE))
+    const limits = '{"rate_limits":{"five_hour":{"used_percentage":1}}}'
+    expect(statusline(limits, home)).toBe('Claude · 5h 1% · wk -')
+    const usage = { status: 'ok', windows: [{ label: '5-hour limit', percentUsed: 20 }] }
+    expect(() => saveDesktopUsage(JSON.stringify(usage), home)).toThrow()
+    expect(await readdir(home)).toEqual([LIMITS_FILE])
+    // A write that stops part-way leaves no half a temporary file either.
+    await rm(join(home, LIMITS_FILE), { recursive: true })
+    fsHooks.failWrite = true
+    expect(statusline(limits, home)).toBe('Claude · 5h 1% · wk -')
+    expect(await readdir(home)).toEqual([])
   })
 
   it("saves the desktop app's plan limits, and refuses a result without them", async () => {

@@ -3,9 +3,8 @@
 // Ids are UUIDv7 (ADR-0020); times come from ctx.now(), days from ctx.dayOf().
 // Every open task is on a day or in the Backlog (day null, ADR-0055); carried is read, never
 // written: nothing moves a task but the owner's press or words.
-import { ActionError, type PluginContext } from '@silas/sdk'
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm'
-import { randomUUIDv7 } from 'node:crypto'
+import { ActionError, type PluginContext, uuidv7 } from '@silas/sdk'
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm'
 import {
   added,
   AREA_COLORS,
@@ -205,7 +204,7 @@ export async function resolveArea(
   const [row] = await ctx.db
     .insert(areas)
     .values({
-      id: randomUUIDv7(),
+      id: uuidv7(),
       name,
       color: color ?? freeColor(list.map((a) => a.color)),
       sort: list.reduce((n, a) => Math.max(n, a.sort + 1), 0),
@@ -576,7 +575,7 @@ async function insertTasks(
   const rows: TaskRow[] = []
   for (const [i, t] of list.entries()) {
     const at = new Date(now + i).toISOString()
-    const id = randomUUIDv7()
+    const id = uuidv7()
     rows.push({
       id,
       title: cleanTitle(t.title),
@@ -685,7 +684,7 @@ export async function completeTask(
     ? null
     : {
         ...row,
-        id: randomUUIDv7(),
+        id: uuidv7(),
         choreId: choreOf(row),
         status: 'open',
         day: nextCopyDay(row, ctx.dayOf()),
@@ -801,18 +800,29 @@ export async function skipTask(ctx: PluginContext, id: string): Promise<TaskRow>
   return await save(ctx, id, { notNowOn: ctx.dayOf() })
 }
 
+/** How long a drop answers a second remove as the same one: a retry or a second press. */
+const DROP_AGAIN_MS = 60_000
+
 /**
  * Takes a task off the list. An open one is kept as dropped, so the history shows what was let
- * go and reopen can put it back; one already done or dropped is deleted from the history.
+ * go and reopen can put it back; one already done or dropped is deleted from the history. A
+ * remove sent again within a minute of the drop answers as the first did and keeps the task.
  */
 export async function dropTask(ctx: PluginContext, id: string): Promise<boolean> {
-  const at = ctx.now().toISOString()
+  const now = ctx.now()
+  const at = now.toISOString()
   const dropped = await ctx.db
     .update(tasks)
     .set({ status: 'dropped', droppedAt: at, updatedAt: at })
     .where(and(eq(tasks.id, id), eq(tasks.status, 'open')))
     .returning({ id: tasks.id })
   if (dropped.length === 0) {
+    const since = new Date(now.getTime() - DROP_AGAIN_MS).toISOString()
+    const [again] = await ctx.db
+      .select({ id: tasks.id })
+      .from(tasks)
+      .where(and(eq(tasks.id, id), eq(tasks.status, 'dropped'), gt(tasks.droppedAt, since)))
+    if (again !== undefined) return true
     const gone = await ctx.db.delete(tasks).where(eq(tasks.id, id)).returning({ id: tasks.id })
     if (gone.length === 0) return false
   }

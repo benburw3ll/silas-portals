@@ -1,7 +1,13 @@
 // Receipts (intake lane): one vision call reads the lines of a photo or a PDF. The file is never
 // kept; only what was bought, where and for how much.
-import { createHash, randomUUIDv7 } from 'node:crypto'
-import { ActionError, MAX_AI_DOCUMENT_BYTES, type AiContent, type PluginContext } from '@silas/sdk'
+import { createHash } from 'node:crypto'
+import {
+  ActionError,
+  MAX_AI_DOCUMENT_BYTES,
+  type AiContent,
+  type PluginContext,
+  uuidv7,
+} from '@silas/sdk'
 import { z } from 'zod'
 import { purchaseNoted, type Item, type Money, type RECEIPT_TYPES } from '../contract.ts'
 import { fits, RECEIPT_CEILING_USD } from './budget.ts'
@@ -148,7 +154,7 @@ export async function readAndNote(
       "I couldn't read any products off that receipt; a sharper, flatter photo may help.",
     )
   }
-  const id = randomUUIDv7()
+  const id = uuidv7()
   const at = ctx.now().toISOString()
   // Noon UTC keeps the printed day the same day in every time zone the owner may be in.
   const boughtAt = read.day === null ? at : `${read.day}T12:00:00.000Z`

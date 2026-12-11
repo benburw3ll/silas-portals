@@ -25,6 +25,11 @@ import { FakeProbe, home, IP, MAC, minutes, NAMED, T0 } from './home.ts'
 
 const topics = (e: { topic: string }[]) => e.map((x) => x.topic)
 
+/** The check each minute from minute `from` to minute `to`, as core runs it: a gap is a break. */
+const eachMinute = async (h: ReturnType<typeof home>, from: number, to: number) => {
+  for (let m = from; m <= to; m++) await h.run('presence.check', minutes(m))
+}
+
 describe('the Presence portal', () => {
   it('arrives on one sighting; 11 minutes without one change nothing; at 12 it leaves', async () => {
     const h = home()
@@ -65,7 +70,7 @@ describe('the Presence portal', () => {
     h.probe.here = true
     await h.run('presence.check', T0)
     h.probe.here = false
-    await h.run('presence.check', minutes(19))
+    await eachMinute(h, 1, 19)
     expect((await h.call(status, {})).home).toBe(true)
     await h.run('presence.check', minutes(20))
     expect(await h.call(status, {})).toMatchObject({ home: false, awayAfterMinutes: 20 })
@@ -167,7 +172,7 @@ describe('the Presence portal', () => {
     // time while looking makes it away, then, at the time it decided.
     await h.run('presence.check', T0)
     expect((await h.call(status, {})).home).toBe(true)
-    await h.run('presence.check', minutes(12))
+    await eachMinute(h, 1, 12)
     expect(await h.call(status, {})).toMatchObject({
       home: false,
       since: minutes(12).toISOString(),
@@ -184,6 +189,26 @@ describe('the Presence portal', () => {
     expect(after.recent.map((r) => r.kind)).toEqual(['left', 'arrived', 'arrived'])
   })
 
+  it('keeps a home that outlasts 400 days home, with no row older and no second arrival', async () => {
+    const h = home()
+    h.probe.here = true
+    await h.run('presence.check', T0)
+    const later = minutes(401 * 24 * 60)
+    const cutoff = new Date(later.getTime() - DERIVED_KEEP_MS).toISOString()
+    await h.run('presence.check', later)
+    h.emitted.length = 0
+    await h.run('presence.prune', later)
+    await h.run('presence.check', new Date(later.getTime() + 60_000))
+    // Nothing came or went: no event, and the state on the bus is the one it already had.
+    expect(h.emitted).toEqual([])
+    expect(await h.call(status, {}, later)).toMatchObject({ home: true, since: cutoff })
+    expect((await h.call(kept, {}, later)).changes).toEqual({
+      count: 1,
+      oldest: cutoff,
+      newest: cutoff,
+    })
+  })
+
   it('counts the away time from the end of a pause or of failed looks, never across them', async () => {
     const h = home()
     h.probe.here = true
@@ -191,19 +216,27 @@ describe('the Presence portal', () => {
     h.probe.here = false
     await h.call(setPaused, { paused: true }, minutes(1))
     await h.call(setPaused, { paused: false }, minutes(60))
-    await h.run('presence.check', minutes(60))
-    await h.run('presence.check', minutes(71))
+    await eachMinute(h, 60, 71)
     expect((await h.call(status, {})).home).toBe(true)
     // Failed looks are a break too.
     h.probe.fail = true
-    await h.run('presence.check', minutes(72))
+    await eachMinute(h, 72, 79)
     h.probe.fail = false
-    await h.run('presence.check', minutes(80))
-    await h.run('presence.check', minutes(91))
+    await eachMinute(h, 80, 91)
     expect((await h.call(status, {})).home).toBe(true)
     await h.run('presence.check', minutes(92))
     // Twelve minutes of looking with no sighting: it left at the last sighting.
     expect(await h.call(status, {})).toMatchObject({ home: false, since: T0.toISOString() })
+
+    // A gap in the checks (the hub slept overnight) is a break too: no departure on waking.
+    const slept = home()
+    slept.probe.here = true
+    await slept.run('presence.check', T0)
+    slept.probe.here = false
+    await eachMinute(slept, 8 * 60, 8 * 60 + 11)
+    expect(topics(slept.emitted)).not.toContain('presence.left')
+    await slept.run('presence.check', minutes(8 * 60 + 12))
+    expect(await slept.call(status, {})).toMatchObject({ home: false, since: T0.toISOString() })
   })
 
   it('is failing while its prune fails', async () => {
@@ -224,7 +257,7 @@ describe('the Presence portal', () => {
     h.probe.here = true
     await h.run('presence.check', T0)
     h.probe.here = false
-    await h.run('presence.check', minutes(12))
+    await eachMinute(h, 1, 12)
     h.probe.fail = true
     await h.run('presence.check', minutes(13))
     const answers: (Status | Kept)[] = [await h.call(status, {}), await h.call(kept, {})]
@@ -249,7 +282,7 @@ describe('the Presence portal', () => {
     await h.run('presence.check', T0)
     expect(await h.call(nowCheck, {})).toEqual({ known: true, home: true, paused: false })
     h.probe.here = false
-    await h.run('presence.check', minutes(12))
+    await eachMinute(h, 1, 12)
     expect(await h.call(nowCheck, {})).toEqual({ known: true, home: false, paused: false })
     // Paused, the stored state stands and says so.
     await h.call(setPaused, { paused: true })

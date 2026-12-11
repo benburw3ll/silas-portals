@@ -116,10 +116,10 @@ On the real data home, after installing the staged build:
 1. Two monitors: the console on the chosen one, sharp at 100% and at 150%.
 2. The tiles: each shows the view you chose, and keeps it after a restart.
 3. A body: a portal opens its body in the pane; a body kept open is back in its block of the grid after a restart. Unlocked with its padlock, dragged and locked, it is in the same place after a restart, and the tiles and other bodies pack around it; Put back returns it to the grid; a link in it opens in the browser (ADR-0046).
-4. The hub: it opens on the hub screen beside the console; Escape leaves to the same console.
+4. The hub: it opens on the hub screen beside the console; Escape leaves to the same console; a link to an outside page in it opens in the browser, and the hub stays on its page.
 5. Alt+Tab and the taskbar show none of the scene.
 6. Win+Shift+W hides and shows the whole scene.
-7. The prompt: at the console's foot after a restart; its keys give it the focus and back; a command typed there runs.
+7. The prompt: at the console's foot after a restart; its keys give it the focus and back; a command typed there runs. With a body in the pane, a line to Silas opens the chat over the pane's whole height, as the body had it, and "New chat" leaves it there, empty; with the console closed the chat is at least 320 px tall over the tiles (less only where the work area has less), and a short answer does not move its head.
 8. A doorbell press changes only the doorbell's tile; a proposal waits in the hub's inbox.
 9. Used the console for a few days.
 

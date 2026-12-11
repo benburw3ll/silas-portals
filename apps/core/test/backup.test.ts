@@ -4,7 +4,7 @@
 // and verify checks a snapshot as a restore would.
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -271,6 +271,32 @@ describe('a backup run', () => {
     expect(snapshot?.manifest?.kind).toBe('premigrate')
     expect(snapshot?.manifest?.blobs).toHaveLength(1)
     expect(snapshot?.manifest?.schema.example).toBeUndefined()
+  })
+
+  it('refuses a folder that leads into the data home at run time, and backs up in the home', async () => {
+    // Set while it was a plain folder, then swapped for a junction into the home.
+    const inner = join(home, 'inner')
+    await mkdir(inner)
+    const link = join(offsite, 'jx')
+    await symlink(inner, link, 'junction')
+    await writeFolder(db, link)
+    const run = await runBackup({ db, paths, key, log }, 'manual')
+    expect(run.place).toBe('home')
+    expect(run.fellBack?.message).toMatch(/leads into the data home/)
+    expect(await readdir(inner)).toEqual([])
+
+    // A plain folder outside the home is still used.
+    await writeFolder(db, offsite)
+    expect((await runBackup({ db, paths, key, log }, 'manual')).place).toBe('folder')
+  })
+
+  it('finds a missing folder before it follows any link on it, so an offline share fails fast', async () => {
+    // A path the link check would refuse: the offline check answers first, without the
+    // synchronous file-system calls that wait out a network timeout on an unreachable share.
+    await writeFolder(db, join(home, 'unplugged'))
+    const run = await runBackup({ db, paths, key, log }, 'manual')
+    expect(run.place).toBe('home')
+    expect(run.fellBack?.message).toMatch(/missing or offline/)
   })
 
   it('falls back to the data home when the folder is offline, and the doctor says so', async () => {

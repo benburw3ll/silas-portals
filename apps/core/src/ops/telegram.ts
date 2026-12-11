@@ -12,7 +12,7 @@ import { PLUGINS } from '../plugins/plugins.gen.ts'
 import { PluginRegistry } from '../plugins/registry.ts'
 import { PortalSwitches } from '../plugins/switches.ts'
 import { resolvePaths } from '../paths.ts'
-import { fileProvider, keyringProvider } from '../secrets/key-provider.ts'
+import { keyProviderFor } from '../secrets/key-provider.ts'
 import { Scrubber } from '../secrets/scrubber.ts'
 import { SecretStore } from '../secrets/store.ts'
 import { TELEGRAM_KEY_SECRETS, type TelegramClient } from '../telegram/client.ts'
@@ -44,18 +44,13 @@ async function report(config: Config, store: TelegramStore, secrets: SecretStore
   }
 }
 
-const keysOf = (config: Config) =>
-  config.keyProvider === 'file'
-    ? fileProvider(resolvePaths(config.home).devMasterKey)
-    : keyringProvider(config.home)
-
 /** For a command that changes something: makes the home's master key when there is none. */
 function withStores<T>(
   config: Config,
   use: (store: TelegramStore, secrets: SecretStore, db: Db) => Promise<T>,
 ): Promise<T> {
   return withDatabase(config, async (db) => {
-    const key = await keysOf(config).loadOrCreateKey()
+    const key = await keyProviderFor(config).loadOrCreateKey()
     const secrets = await SecretStore.open(db, key, new Scrubber())
     return await use(new TelegramStore(db), secrets, db)
   })
@@ -70,7 +65,7 @@ function withStoresForRead<T>(
   use: (store: TelegramStore, secrets: SecretStore | null, db: Db) => Promise<T>,
 ): Promise<T> {
   return withDatabase(config, async (db) => {
-    const key = await keysOf(config).loadKey()
+    const key = await keyProviderFor(config).loadKey()
     const secrets = key === null ? null : await SecretStore.open(db, key, new Scrubber())
     return await use(new TelegramStore(db), secrets, db)
   })

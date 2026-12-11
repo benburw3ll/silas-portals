@@ -1,8 +1,10 @@
 import {
   ActionError,
+  defineAction,
   defineCommand,
   defineManifest,
   definePlugin,
+  implement,
   MAX_BUTTON_DATA_BYTES,
   SDK_API_VERSION,
   type PluginDef,
@@ -10,7 +12,12 @@ import {
 import Anthropic from '@anthropic-ai/sdk'
 import { randomBytes } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
+import type { FakeReply } from '../src/ai/fake-client.ts'
+import { NOT_NOTED_LINE } from '../src/assistant/assistant.ts'
+import { ChatMemory } from '../src/assistant/memory.ts'
 import { ConfirmService } from '../src/confirm/service.ts'
+import { toolName } from '../src/plugins/tools.ts'
 import { Scrubber } from '../src/secrets/scrubber.ts'
 import { SecretStore } from '../src/secrets/store.ts'
 import type { TgUpdate } from '../src/telegram/client.ts'
@@ -459,6 +466,63 @@ describe('Telegram commands', () => {
     expect(edits.at(-1)).toBe('↻ Tried again. The answer is below.')
   })
 
+  it('offers no Try again when a turn’s change went through and noting it failed', async () => {
+    let runs = 0
+    const tally = definePlugin({
+      manifest: defineManifest({
+        id: 'tally',
+        name: 'Tally',
+        version: '0.1.0',
+        description: 'Invented counts.',
+        apiVersion: SDK_API_VERSION,
+      }),
+      actions: [
+        implement(
+          defineAction({
+            name: 'tally.add',
+            description: 'Adds one zorb.',
+            input: z.object({}),
+            output: z.object({ count: z.number() }),
+            mutates: true,
+          }),
+          () => ({ count: ++runs }),
+        ),
+      ],
+    })
+    const replies: FakeReply[] = [
+      {
+        content: [
+          {
+            type: 'tool_use',
+            id: 'toolu_1',
+            name: toolName('tally.add'),
+            input: {},
+            caller: { type: 'direct' },
+          },
+        ],
+      },
+      { text: 'Added.' },
+    ]
+    const app = await testApp({ plugins: [tally], respond: () => replies.shift() ?? { text: 'x' } })
+    const log = silentLogger()
+    const confirms = new ConfirmService({ db: app.db, client, log })
+    const d = new TelegramDispatch({ client, assistant: app.assistant, log, confirms })
+    const remember = vi
+      .spyOn(ChatMemory.prototype, 'remember')
+      .mockRejectedValueOnce(
+        Object.assign(new Error('database is locked'), { name: 'SqliteError' }),
+      )
+    try {
+      await d.message(CHAT, 'add a tally zorb', new AbortController().signal)
+    } finally {
+      remember.mockRestore()
+    }
+    expect(runs).toBe(1)
+    // A press would run the message, and its change, a second time.
+    expect(client.sent.at(-1)?.text).toBe(`⚠️ ${NOT_NOTED_LINE}`)
+    expect(client.sent.at(-1)?.reply_markup).toBeUndefined()
+  })
+
   it('names the AI budget and the question limit without a figure, and says what still works', async () => {
     const cap = (what: string, after = '') =>
       `This would pass the ${what} of $1.00: $0.99 is spent or in progress today, and this call could cost up to $0.05.${after}`
@@ -585,10 +649,13 @@ describe('Plugin commands (ADR-0014)', () => {
     expect((await say('/broken long'))?.text).toBe(
       '⚠️ /broken ran, but its reply could not be shown.',
     )
-    expect((await say('/broken'))?.text).toBe(FAULT_LINE)
+    // A fault may come after the command wrote: the line says so (BR-4), never the fault line.
+    expect((await say('/broken'))?.text).toBe(
+      '⚠️ /broken failed, and may have saved part of it. Check before sending it again.',
+    )
   })
 
-  it('never offers Try again for a command that ran but whose reply could not be shown', async () => {
+  it('never offers Try again for a command that ran: its reply could not be shown, or it failed', async () => {
     let runs = 0
     const counted = definePlugin({
       manifest: manifest('counted'),
@@ -596,8 +663,10 @@ describe('Plugin commands (ADR-0014)', () => {
         defineCommand({
           command: 'counted',
           description: 'x',
-          run: () => {
+          run: (arg) => {
             runs++
+            // A fault after the write: a later read that fails, a bug after the insert.
+            if (arg === 'fail') throw new TypeError('synthetic fault after the write')
             // A button built from data that came out too long.
             return { text: 'Saved.', buttons: [[{ text: 'Undo', command: `/${'x'.repeat(100)}` }]] }
           },
@@ -618,6 +687,13 @@ describe('Plugin commands (ADR-0014)', () => {
     expect(runs).toBe(1)
     // No button under it: a press would run the command, and its write, a second time.
     expect(client.sent.at(-1)?.text).toBe('⚠️ /counted ran, but its reply could not be shown.')
+    expect(client.sent.at(-1)?.reply_markup).toBeUndefined()
+
+    await dispatch.message(CHAT, '/counted fail', new AbortController().signal)
+    expect(runs).toBe(2)
+    expect(client.sent.at(-1)?.text).toBe(
+      '⚠️ /counted failed, and may have saved part of it. Check before sending it again.',
+    )
     expect(client.sent.at(-1)?.reply_markup).toBeUndefined()
   })
 })

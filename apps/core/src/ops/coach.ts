@@ -20,14 +20,13 @@ import { ConsentStore } from '../consent/store.ts'
 import { DailySummary } from '../daily/summary.ts'
 import { EventBus } from '../events/bus.ts'
 import { MasterStore } from '../masters/masters.ts'
-import { resolvePaths } from '../paths.ts'
 import { PluginHost, unavailable } from '../plugins/host.ts'
 import { PLUGINS } from '../plugins/plugins.gen.ts'
 import { PluginRegistry } from '../plugins/registry.ts'
 import { PortalSwitches } from '../plugins/switches.ts'
 import { ProfileStore } from '../profile/store.ts'
 import { ProposalStore } from '../proposals/store.ts'
-import { fileProvider, keyringProvider } from '../secrets/key-provider.ts'
+import { keyProviderFor } from '../secrets/key-provider.ts'
 import { Scrubber } from '../secrets/scrubber.ts'
 import { SecretStore } from '../secrets/store.ts'
 import { createTelegramClient } from '../telegram/setup.ts'
@@ -49,11 +48,6 @@ export async function quietCommand(config: Config, args: readonly string[]): Pro
     : 'The quiet check is off.'
 }
 
-const keysOf = (config: Config) =>
-  config.keyProvider === 'file'
-    ? fileProvider(resolvePaths(config.home).devMasterKey)
-    : keyringProvider(config.home)
-
 /** `cli coach run`: the weekly brief, now. Never makes a master key: a home with none gets the template. */
 export function briefRun(config: Config, plugins: readonly PluginDef[] = PLUGINS): Promise<string> {
   return withDatabase(config, async (db) => {
@@ -70,7 +64,7 @@ export function briefRun(config: Config, plugins: readonly PluginDef[] = PLUGINS
       plugins: () => registry.plugins,
       log,
     })
-    const key = await keysOf(config).loadKey()
+    const key = await keyProviderFor(config).loadKey()
     const scrubber = new Scrubber()
     const secrets = key === null ? null : await SecretStore.open(db, key, scrubber)
     // The portals' hooks only read, and never ask for AI.

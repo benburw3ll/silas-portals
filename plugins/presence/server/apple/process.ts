@@ -193,6 +193,11 @@ class ProcessHelper implements FindMyHelper {
   #nextId = 1
   #queue: Promise<unknown> = Promise.resolve()
   #idle: ReturnType<typeof setTimeout> | null = null
+  /**
+   * Moves on with each `stop()`: a request queued before it fails `exit` instead of starting the
+   * helper again, so a pause stops collection at once (ADR-0036 decision 4).
+   */
+  #stops = 0
 
   constructor(options: ProcessHelperOptions) {
     this.#locate = options.locate ?? (() => findHelper())
@@ -247,6 +252,7 @@ class ProcessHelper implements FindMyHelper {
 
   /** Kills the helper, then waits a little for it to end and its temp folder to go. */
   async stop(): Promise<void> {
+    this.#stops++
     this.#clearIdle()
     this.#waiting?.fail('exit', false)
     this.#kill()
@@ -266,10 +272,13 @@ class ProcessHelper implements FindMyHelper {
     signal: AbortSignal | undefined,
     timeoutMs = this.#timeouts[op],
   ): Promise<z.output<S>> {
+    const stops = this.#stops
     const run = async (): Promise<z.output<S>> => {
       this.#clearIdle()
       try {
-        return await this.#exchange(op, payload, schema, signal, timeoutMs)
+        // Asked before a stop that came while it waited its turn: it never starts the helper.
+        if (stops !== this.#stops) throw new HelperError('exit')
+        return await this.#exchange(op, payload, schema, signal, timeoutMs, stops)
       } catch (err) {
         const kind = err instanceof HelperError ? err.kind : 'bad-answer'
         this.#log(`The Find My helper's ${op} failed: ${kind}.`)
@@ -293,6 +302,7 @@ class ProcessHelper implements FindMyHelper {
     schema: S,
     signal: AbortSignal | undefined,
     timeoutMs: number,
+    stops: number,
   ): Promise<z.output<S>> {
     if (signal?.aborted === true) throw new HelperError('timeout')
     const paths = this.#locate()
@@ -302,6 +312,11 @@ class ProcessHelper implements FindMyHelper {
       child = await this.#start(paths)
     } catch {
       throw new HelperError('missing')
+    }
+    // Stopped while the helper was starting: it ends before it is sent anything.
+    if (stops !== this.#stops) {
+      this.#kill()
+      throw new HelperError('exit')
     }
     return new Promise((resolve, reject) => {
       const id = this.#nextId++

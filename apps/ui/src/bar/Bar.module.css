@@ -43,9 +43,10 @@
   overflow-y: auto;
 }
 
-/* The chat fills what the window gives it: its thread and its pinned plan scroll, not the box
-   around them. */
+/* The chat fills what the window gives it, which is its place, not its text's size (#1028): its
+   thread and its pinned plan scroll, not the box around them. */
 .above[data-chat='true'] {
+  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -265,14 +266,17 @@
   font-size: 12px;
 }
 
+/* The thread is as tall as its entries, from the chat's head down, and scrolls once its place is
+   full: the page measures it to ask for room (#1028), so it never grows into what is left. Its
+   foot keeps the plan's gap. */
 .thread {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-height: 0;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 0 2px 2px;
+  padding: 0 2px 8px;
 }
 
 .entry {
@@ -315,9 +319,10 @@
   font-size: 12px;
 }
 
-/* The open plan, under the thread and above the field: it keeps its place while the thread
-   scrolls. Taller than its share of the window, its list scrolls and its two buttons stay in
-   view under it: a Save is never cut off. */
+/* The open plan, under the thread and above the field: it keeps its place at the chat's foot
+   while the thread scrolls, and what room the thread leaves is above it. Taller than its share of
+   the window, its list scrolls and its two buttons stay in view under it: a Save is never cut
+   off. */
 .pinned {
   flex: 0 1 auto;
   min-height: 0;
@@ -325,7 +330,7 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  margin-top: 6px;
+  margin-top: auto;
   border-top: 1px solid var(--wb-card-border);
 }
 

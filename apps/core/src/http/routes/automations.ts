@@ -27,12 +27,7 @@ const Patch = z.strictObject({
   on: z.boolean().optional(),
 })
 
-/** A dry run of an unsaved spec (#158), with a sample payload for an event trigger. */
-const DryRunSpec = z.strictObject({
-  spec: z.unknown(),
-  params: Params.optional(),
-  payload: z.unknown().optional(),
-})
+/** A dry run of a saved automation (#158), with a sample payload for an event trigger. */
 const DryRunSaved = z.strictObject({ payload: z.unknown().optional() })
 
 /** The hub's "Runs without asking" switch (ADR-0082): on gives the owner's OK, off takes it. */
@@ -42,8 +37,9 @@ const OkSwitch = z.strictObject({ ok: z.boolean() })
  * /v1/automations (admins only, #109): list and get every automation; create and edit the
  * owner's own (`core.<slug>`); switch any on or off and set its params; delete the owner's own
  * (a portal's default can only be switched off). A refused save answers 400 with each problem
- * naming its field. #158 adds the dry run (`POST /dry-run`, `POST /:id/dry-run`) and the run
- * log (`GET /:id/runs?limit=`).
+ * naming its field. #158 adds the dry run of a saved automation (`POST /:id/dry-run`) and the
+ * run log (`GET /:id/runs?limit=`); an unsaved spec's dry run is the engine's own, for Silas's
+ * preview and a proposal's.
  */
 export function automationRoutes(engine: AutomationEngine): Hono<{ Variables: AuthVariables }> {
   const r = new Hono<{ Variables: AuthVariables }>()
@@ -75,24 +71,6 @@ export function automationRoutes(engine: AutomationEngine): Hono<{ Variables: Au
   // The dry run (#158): what would happen if the trigger came now. It changes, sends and stores
   // nothing; what it answers is for the admin and is never logged. The admin's own screen, so it
   // asks a spec's checks (ADR-0088) and shows their readings.
-  r.post('/dry-run', async (c) => {
-    const parsed = DryRunSpec.safeParse(await body(c))
-    if (!parsed.success) return c.json({ error: 'invalid_input', issues: parsed.error.issues }, 400)
-    const { spec, params, payload } = parsed.data
-    try {
-      return c.json(
-        await engine.dryRun({
-          ask: true,
-          spec,
-          ...(params === undefined ? {} : { params }),
-          ...(payload === undefined ? {} : { payload }),
-        }),
-      )
-    } catch (err) {
-      return failed(c, err)
-    }
-  })
-
   r.post('/:id/dry-run', async (c) => {
     const raw = await body(c)
     const parsed = DryRunSaved.safeParse(raw ?? {})

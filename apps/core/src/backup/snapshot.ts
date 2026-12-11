@@ -318,7 +318,7 @@ export async function makeSnapshot(input: SnapshotInput): Promise<SnapshotOutcom
     const at = input.now()
     await copyDatabase(input.sqlite, copy, { rate: 256, signal })
     signal?.throwIfAborted()
-    const checked = await checkCopy(copy, { prepare: true })
+    const checked = await checkCopy(copy, { prepare: true, keyId: keyIdOf(key) })
     if (!checked.ok) {
       throw new Error(`the database copy failed integrity_check: ${checked.problems.join('; ')}`)
     }

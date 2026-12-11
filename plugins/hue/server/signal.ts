@@ -3,7 +3,8 @@
 // - Rows first: hue.signal writes the signal and one row per light before any light changes. A
 //   light's row has no snapshot until the signal shows on it; showing takes the light's state as
 //   its snapshot, in the same step that writes the colour, so a light never shows a signal with
-//   nothing to go back to.
+//   nothing to go back to. A light still in the colour of a lock whose restore gave up (#656)
+//   takes its kept state instead, and its kept row goes.
 // - One level below a lock (lock.ts): a light in any lock's snapshot (held, or being put back)
 //   waits, and shows once the lock's rows are gone. A lock that starts on a light a signal shows
 //   on takes the signal's snapshot as its original and makes the signal wait there.
@@ -27,6 +28,7 @@ import {
 } from '../contract.ts'
 import type { HueBridge, LightState } from './bridge.ts'
 import {
+  keptOriginals,
   keptStateOf,
   put,
   restoreBody,
@@ -36,7 +38,7 @@ import {
   type Locks,
 } from './lock.ts'
 import type { Groups, Lights } from './model.ts'
-import { signalLights, signals } from './schema.ts'
+import { keptLights, signalLights, signals, type SnapLight } from './schema.ts'
 import { LIGHT_ID } from './send.ts'
 
 /** A light that was off, or very dim, shows the signal at 60% (the bridge counts 1–254). */
@@ -121,15 +123,26 @@ export function createSignals(deps: {
   ): Promise<number> {
     let shown = 0
     const now = ctx.now()
+    // Read once, and only when a light is to show.
+    let kept: Map<string, SnapLight> | undefined
     for (const r of rows) {
       const l = lights[r.light]
       if (r.snapshot !== null || locked.has(r.light) || l === undefined) continue
       if (l.state.reachable === false) continue
+      kept ??= await keptOriginals(ctx, lights)
+      // A light still in the colour of a lock whose restore gave up: its kept state is its
+      // original, and the signal owes it now, so the poll stops putting it back.
+      const original = kept.get(r.light)
       if (!(await put(bridge, r.light, showBody(sig.colour, sig.show, l.state)))) continue
-      await ctx.db
-        .update(signalLights)
-        .set({ snapshot: snapOf(l.state), shownAt: now.toISOString() })
-        .where(eq(signalLights.light, r.light))
+      await ctx.db.batch([
+        ctx.db
+          .update(signalLights)
+          .set({ snapshot: original ?? snapOf(l.state), shownAt: now.toISOString() })
+          .where(eq(signalLights.light, r.light)),
+        ...(original === undefined
+          ? []
+          : [ctx.db.delete(keptLights).where(eq(keptLights.light, r.light))]),
+      ])
       alerted.set(r.light, now.getTime())
       shown++
     }

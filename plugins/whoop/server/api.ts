@@ -147,6 +147,11 @@ export async function exchangeCode(
     client_id: client.client_id,
     client_secret: client.client_secret,
   })
+  // Without a refresh token the sign-in can't last past the hour (the `offline` scope wasn't
+  // granted): say so, and keep whatever was stored, instead of "connected" and the connect step.
+  if (reply.refresh_token == null || reply.refresh_token === '') {
+    throw new WhoopError('WHOOP sent no refresh token. Try again.')
+  }
   // Through rotate, in turn with refreshes: a refresh of the old tokens that was out when the
   // sign-in came would otherwise write them over the new ones when it lands.
   const tokens = JSON.stringify(saved(reply, null, ctx.now()))

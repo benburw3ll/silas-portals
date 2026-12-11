@@ -107,6 +107,26 @@ describe('todo photo advice', () => {
     expect(await suggestionById(ctx, 'missing')).toBeNull()
   })
 
+  it('answers the same photo sent again with its open list, and asks again only with a question', async () => {
+    const { ctx, asked, db } = setup()
+    const send = (question: string) =>
+      photoToList(ctx, { data: PHOTO, question, source: 'telegram', roomId: null })
+    const first = await send('')
+    const again = await send('')
+    expect(again).toMatchObject({ again: true, error: null })
+    expect(again.advice?.id).toBe(first.advice?.id)
+    expect(asked).toHaveLength(1)
+    // A new question is a new look.
+    const asking = await send('What first?')
+    expect(asking.advice?.id).not.toBe(first.advice?.id)
+    expect(asked).toHaveLength(2)
+    // Once its list is added, the photo sent again gets a new one.
+    await markSuggestionAdded(ctx, asking.advice?.id ?? '')
+    await send('')
+    expect(asked).toHaveLength(3)
+    expect(await db.select().from(suggestions)).toHaveLength(3)
+  })
+
   it('stamps a suggestion added once', async () => {
     const { ctx } = setup()
     const { advice } = await photoToList(ctx, {

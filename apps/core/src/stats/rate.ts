@@ -1,5 +1,5 @@
 // `rateBy` (#107): the share of a yes/no outcome in each group (a time window, a weekday, a ladder
-// step), with Wilson 95% intervals. Learning from nudges (#154) reads it.
+// step), with Wilson 95% intervals. Built ahead: learning from nudges (#154) is to read it.
 //
 // Each group is held against the rest (every other group together). The chance check is the
 // two-proportion z test (pooled), |z| over Z95; the size is Cohen's h, 2·asin(√p₁) − 2·asin(√p₂)

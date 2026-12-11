@@ -209,13 +209,16 @@ export class DailySummary {
   }
 
   /**
-   * Whether `line` is portal `id`'s empty line (#1439): the words its `line` glance shows for
-   * nothing, else core's "No data yet". /day folds such a line into its count.
+   * Whether `line` is portal `id`'s empty line (#1439, #1452): one of the lines its `knows`
+   * declares empty, or the words its `line` glance shows for nothing, else core's "No data yet".
+   * /day folds such a line into its count.
    */
   isEmptyLine(id: string, line: string): boolean {
     const plugin = this.#host.registry.plugins.find((p) => p.manifest.id === id)
+    const said = line.trim()
+    if (plugin?.knows?.emptyLines?.includes(said) === true) return true
     const view = plugin?.manifest.scene?.glance?.find((v) => v.shape === 'line')
-    return line.trim() === (view?.empty ?? COMPACT_STATE_TEXT.empty)
+    return said === (view?.empty ?? COMPACT_STATE_TEXT.empty)
   }
 
   /** The owner's day of a time (#1439: whether a late message came on the day it is now). */

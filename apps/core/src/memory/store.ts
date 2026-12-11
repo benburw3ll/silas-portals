@@ -3,8 +3,7 @@
 // class, nothing a stored secret or a secret shape is in, a portal that runs or `general`) and
 // works out each fact's age on read. Writes take turns, so a count and the write it guards can't
 // interleave with another write. Logs carry ids, portals, sources and counts, never a fact's text.
-import { randomUUIDv7 } from 'node:crypto'
-import { secretShapeIn, squash } from '@silas/sdk'
+import { secretShapeIn, squash, uuidv7 } from '@silas/sdk'
 import { and, count, desc, eq, inArray, type SQL } from 'drizzle-orm'
 import type { Db } from '../db/client.ts'
 import { memoryFacts } from '../db/schema/core.ts'
@@ -191,7 +190,7 @@ export class MemoryStore {
       const [row] = await this.#db.orm
         .insert(memoryFacts)
         .values({
-          id: randomUUIDv7(),
+          id: uuidv7(),
           text,
           portal,
           source: input.source,

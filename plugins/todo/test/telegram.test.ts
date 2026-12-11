@@ -199,6 +199,28 @@ describe('/todo', () => {
     ])
   })
 
+  it('starts nothing on a second "Add and start the first", even once that task is done', async () => {
+    await saveSuggestion(fakeContext({ now: NOW, db }).ctx, {
+      id: SUGGESTION,
+      source: 'telegram',
+      summary: 'A synthetic desk.',
+      tips: [],
+      tasks: [{ title: 'Example task', minutes: 10, areaId: null }],
+      photoId: null,
+      roomId: null,
+    })
+    const first = await send(`addphoto ${SUGGESTION} go`)
+    expect(first.text).toContain('Added 1 task.')
+    const started = (await boardNow()).running
+    expect(started).toMatchObject({ title: 'Example task' })
+    await send('stop done')
+    const again = await send(`addphoto ${SUGGESTION} go`)
+    expect(again.text).toBe('Those are on your list already.')
+    const b = await boardNow()
+    expect(b.running).toBeNull()
+    expect(b.tasks.map((t) => [t.title, t.status])).toEqual([['Example task', 'done']])
+  })
+
   it('adds to the shopping list in one line, then lists it with a tick button per line', async () => {
     const added = await send('shop add milk, eggs x2')
     expect(added.text).toContain('Added: milk, eggs ×2.')

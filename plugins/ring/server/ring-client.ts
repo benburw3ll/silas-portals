@@ -180,6 +180,11 @@ const Token = (raw: string | null): string | null => {
   }
 }
 
+/** Thrown inside the token's rotation when a newer token was stored meanwhile: nothing is saved. */
+class Superseded extends Error {
+  override name = 'Superseded'
+}
+
 /** The stored refresh token, or null when there's none (or it can't be read). */
 export async function readToken(ctx: PluginContext): Promise<string | null> {
   return Token(await ctx.secrets.get(TOKEN_SECRET))
@@ -237,6 +242,11 @@ export class CoreRing implements RingSource {
   #cameras = new Map<string, RingCameraLike>()
   #sessions = new Map<string, { session: RingWebRtcLike; startedAt: number }>()
   #rotation: Promise<void> = Promise.resolve()
+  /**
+   * A token Ring handed out that couldn't be stored: Ring no longer takes the stored one, so it
+   * is stored before the next call, or a restart would find a dead token.
+   */
+  #unsaved: string | null = null
   #log: PluginLogger | null = null
   /** Values a sign-in has in flight (email, password, code), masked in the log too. */
   readonly #signingIn = new Set<string>()
@@ -269,7 +279,11 @@ export class CoreRing implements RingSource {
 
   /** Text without tokens, sign-in values, emails, URLs or camera names. */
   scrub(text: string): string {
-    return scrub(text, { secrets: [...this.#known, ...this.#signingIn], names: this.names })
+    const unsaved = this.#unsaved === null ? [] : [this.#unsaved]
+    return scrub(text, {
+      secrets: [...this.#known, ...unsaved, ...this.#signingIn],
+      names: this.names,
+    })
   }
 
   /** Runs a sign-in step with its values masked in anything ring-client-api logs meanwhile. */
@@ -286,6 +300,8 @@ export class CoreRing implements RingSource {
   /** Stores a new token from a sign-in, and starts afresh with it. */
   async store(ctx: PluginContext, refreshToken: string): Promise<void> {
     await this.#rotation
+    // The sign-in's token takes the place of one the old client couldn't store.
+    this.#unsaved = null
     await ctx.secrets.rotate(TOKEN_SECRET, () =>
       Promise.resolve(tokenJson(refreshToken, ctx.now())),
     )
@@ -331,6 +347,7 @@ export class CoreRing implements RingSource {
   async #client(ctx: PluginContext): Promise<RingApiLike> {
     this.#log ??= ctx.log
     await this.#rotation
+    await this.#storeUnsaved(ctx)
     const token = await readToken(ctx)
     if (token === null) {
       this.#drop()
@@ -374,9 +391,12 @@ export class CoreRing implements RingSource {
         )
         .then(
           () => {
+            this.#unsaved = null
             log.info({}, 'stored the rotated Ring token')
           },
           (err: unknown) => {
+            // Ring no longer takes the stored token: this one is stored before the next call.
+            this.#unsaved = newRefreshToken
             log.warn(
               { kind: err instanceof Error ? err.name : typeof err },
               "couldn't store the rotated Ring token",
@@ -386,6 +406,40 @@ export class CoreRing implements RingSource {
     })
     ctx.log.info({}, 'Ring client started')
     return api
+  }
+
+  /**
+   * Stores the token Ring handed out that couldn't be stored then, while the stored token is still
+   * one this client had: a sign-in or a delete since then wins, and it's dropped.
+   */
+  async #storeUnsaved(ctx: PluginContext): Promise<void> {
+    const token = this.#unsaved
+    if (token === null) return
+    this.#rotation = this.#rotation
+      .then(() =>
+        ctx.secrets.rotate(TOKEN_SECRET, (current) => {
+          const stored = Token(current)
+          if (stored === null || !this.#known.has(stored)) return Promise.reject(new Superseded())
+          return Promise.resolve(tokenJson(token, ctx.now()))
+        }),
+      )
+      .then(
+        () => {
+          if (this.#unsaved === token) this.#unsaved = null
+          ctx.log.info({}, 'stored the rotated Ring token')
+        },
+        (err: unknown) => {
+          if (err instanceof Superseded) {
+            if (this.#unsaved === token) this.#unsaved = null
+            return
+          }
+          ctx.log.warn(
+            { kind: err instanceof Error ? err.name : typeof err },
+            "couldn't store the rotated Ring token",
+          )
+        },
+      )
+    await this.#rotation
   }
 
   /**

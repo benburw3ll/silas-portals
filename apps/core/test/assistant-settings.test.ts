@@ -83,7 +83,7 @@ const usagePlugin = definePlugin({
     id: 'usage',
     name: 'Usage',
     version: '0.1.0',
-    description: 'Claude and Codex limits and API spend.',
+    description: 'Claude limits and API spend.',
     apiVersion: 1,
   }),
   actions: [
@@ -517,7 +517,7 @@ describe('buildSystem', () => {
     expect(system).toMatch(/^You are Silas, Sam's coach for focus, routines and habits\. /)
     expect(system).not.toContain('Your voice')
     expect(system).not.toContain('- Lamp:')
-    expect(system).toContain('- Usage: Claude and Codex limits and API spend: usage_status')
+    expect(system).toContain('- Usage: Claude limits and API spend: usage_status')
     expect(system).not.toContain('assistant_rules')
     expect(system).toContain("\n\nSam's own rules (follow these too")
     expect(system).toContain('- Keep it short.')
@@ -661,7 +661,7 @@ describe('the coach prompt (#144)', () => {
     expect(text.replace(door, '')).not.toMatch(/widget|butler|telegram/i)
     // Core's own tools are no portal: they get their own list.
     expect(text).toContain(
-      '- Usage: Claude and Codex limits and API spend: usage_status\n\nYour own tools, apart from the portals:\n- Assistant rules: ',
+      '- Usage: Claude limits and API spend: usage_status\n\nYour own tools, apart from the portals:\n- Assistant rules: ',
     )
     expect(text).toContain('- Keep it short: one to three sentences, and one suggestion at a time.')
     // The proposals line is in with #148's tool, and "remember …" is a fact, never a rule (#152).
@@ -816,7 +816,7 @@ describe('/v1/assistant and assistant.rules', () => {
       STRICT_TOOLS_LIMIT,
     )
     expect(on.filter((x) => x.strict === true).map((x) => x.name)).toEqual(['assistant_setTiles'])
-    expect(view.system).toContain('- Usage: Claude and Codex limits and API spend: usage_status')
+    expect(view.system).toContain('- Usage: Claude limits and API spend: usage_status')
     expect(view.system).toBe(t.assistant.prompt().system)
     expect(view.userTurn).toMatch(/^\[.+\]\n<the message>$/)
     // The "Always follows" card: the built-in rules exactly as the prompt states them.

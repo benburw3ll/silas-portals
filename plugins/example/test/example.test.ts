@@ -2,7 +2,7 @@ import { ActionError, type ActionImpl } from '@silas/sdk'
 import { fakeContext as fake } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
-import { echo } from '../contract.ts'
+import { ask, echo } from '../contract.ts'
 import plugin from '../server/index.ts'
 
 const NOW = new Date('2026-01-02T03:04:05.000Z')
@@ -67,6 +67,10 @@ describe('example.ask', () => {
         messages: [{ role: 'user', content: 'Capital of France?' }],
       }),
     ])
+  })
+
+  it('refuses a blank question before any AI call', () => {
+    expect(ask.input.safeParse({ question: '   ' }).success).toBe(false)
   })
 })
 

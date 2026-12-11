@@ -42,7 +42,7 @@ import {
 import { latestStill, RING_STILL_VIEW } from '../glance.ts'
 import { manifest } from '../manifest.ts'
 import { automations } from './automations.ts'
-import { dailyLine } from './daily.ts'
+import { dailyLine, NO_EVENTS_LINE } from './daily.ts'
 import { isPerson, label, localFull, localShort, short, toBase64 } from './format.ts'
 import { ringLine } from './line.ts'
 import {
@@ -774,7 +774,7 @@ export function ringPlugin(opts: RingOptions = {}) {
 
   return definePlugin({
     manifest,
-    knows: { dailyLine },
+    knows: { dailyLine, emptyLines: [NO_EVENTS_LINE] },
     // The latest still (#388), as the widget captions it, and the rail's line (#1272, line.ts):
     // from what is stored only.
     glance: async (viewId, ctx) => {

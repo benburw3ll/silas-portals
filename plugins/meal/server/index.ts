@@ -13,9 +13,9 @@ import {
   squash,
   type CommandReply,
   type PluginContext,
+  uuidv7,
 } from '@silas/sdk'
 import { and, asc, desc, eq, gte } from 'drizzle-orm'
-import { randomUUIDv7 } from 'node:crypto'
 import { z } from 'zod'
 import {
   addExtra,
@@ -138,6 +138,7 @@ import {
   mealDayAt,
   mondayOf,
   nextDay,
+  optionalForPerfect,
   optionalItem,
   pinDue,
   recordWithFail,
@@ -454,6 +455,26 @@ export function mealPlugin() {
   }
 
   /**
+   * Stores the state a tick was made against when no row is there yet, so the day in progress
+   * stays put; never overwrites one, so a meal.train or meal.split that landed while the tick
+   * ran (the same turn's tool calls run together) keeps what it logged.
+   */
+  const keepState = async (ctx: PluginContext, s: StateRow) => {
+    await ctx.db
+      .insert(state)
+      .values({
+        id: 1,
+        week: s.week,
+        cur: s.cur,
+        split: s.split,
+        trained: s.trained,
+        left: s.left,
+        top: s.top,
+      })
+      .onConflictDoNothing()
+  }
+
+  /**
    * Saves the day's training and keeps the split's chips with it: a split day logged is on, one
    * taken off the day is off again, and once every chip is on they start over (v0.1's rule).
    * Sends meal.trained when what is logged changed.
@@ -648,7 +669,7 @@ export function mealPlugin() {
       id,
       text,
       folder,
-      optional: optionalItem(text),
+      optional: optionalItem(folder, text),
       cells: DAYS.map((day) => ({ day, due: due(day), done: done.has(`${day}|${id}`) })),
     })
     return {
@@ -687,7 +708,7 @@ export function mealPlugin() {
           id: e.id,
           item: e.text,
           folder: e.group === '' ? null : e.group,
-          optional: optionalItem(e.text),
+          optional: optionalForPerfect(e),
           done: isDone(e.id),
         })),
       pins: due.filter((e) => e.pin).map((e) => ({ id: e.id, item: e.text, done: isDone(e.id) })),
@@ -860,7 +881,7 @@ export function mealPlugin() {
       return `${hit.text} was already ticked for ${on}; nothing changed.`
     }
     await setTick(ctx, s.cur, hit.id, true)
-    await saveState(ctx, s)
+    await keepState(ctx, s)
     ctx.log.info({}, 'item checked')
     return `Ticked ${hit.text} for ${on}.`
   }
@@ -921,7 +942,9 @@ export function mealPlugin() {
     const from = recentFrom(today)
     if (date === today) {
       const m = await mealDay(ctx)
-      const counted = [...m.foods, ...m.pins].filter((i) => !optionalItem(i.item))
+      const counted = [...m.foods.filter((f) => !f.optional), ...m.pins].filter(
+        (i) => !optionalItem(null, i.item),
+      )
       return {
         today,
         from,
@@ -969,7 +992,7 @@ export function mealPlugin() {
     reachable(date, today, s.cur)
     if (date === today) {
       await setTicks(ctx, s.cur, ids, done)
-      await saveState(ctx, s)
+      await keepState(ctx, s)
       return
     }
     const { ended, record, kept } = await pastRecord(ctx, s, date)
@@ -1288,7 +1311,7 @@ export function mealPlugin() {
         400,
       )
     }
-    const id = randomUUIDv7()
+    const id = uuidv7()
     const at = now.toISOString()
     const cheat = input.cheat ?? (await isCheatDay(ctx, date))
     // Estimated later when Silas gave none; an empty list from Silas is no estimate.
@@ -1590,7 +1613,7 @@ export function mealPlugin() {
             foods: plan.foods.map((f) => ({
               text: f.text,
               folder: f.folder ?? null,
-              optional: optionalItem(f.text),
+              optional: optionalItem(f.folder ?? null, f.text),
             })),
             folders: [...plan.folders],
             pins: toLegacy(plan).pins,
@@ -1954,7 +1977,7 @@ export function mealPlugin() {
       implement(toggle, async ({ day, id, done }, ctx) => {
         const s = await readState(ctx)
         await setTick(ctx, day, id, done)
-        await saveState(ctx, s)
+        await keepState(ctx, s)
         await changed(ctx)
         return await dashboardOf(ctx)
       }),

@@ -3,7 +3,7 @@
 // plan pinned in it (#976) against a mock core: invented portals and words only.
 import { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -12,6 +12,7 @@ import {
   ABOVE_EDGE,
   Bar,
   BRIEF_LABEL,
+  CHAT_MIN,
   LINE_H,
   matching,
   MAX_LINES,
@@ -135,6 +136,18 @@ const type = (field: HTMLElement, value: string) => {
   fireEvent.change(field, { target: { value } })
 }
 
+/**
+ * What the shell tells the page of the console, as bar.rs sets `--prompt-hole` (#1028): whether
+ * it is open, and the room the upper part can get. The page hears it as the shell's script lands.
+ */
+const shellSays = async ({ open, room }: { open: string; room: string }) => {
+  await act(async () => {
+    document.documentElement.style.setProperty('--prompt-open', open)
+    document.documentElement.style.setProperty('--prompt-room', room)
+    await Promise.resolve()
+  })
+}
+
 /** The row's own status beside the field: the thread has one of its own while Silas works. */
 const rowStatus = (field: HTMLElement) =>
   within(field.parentElement ?? document.body).getByRole('status')
@@ -152,6 +165,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  document.documentElement.removeAttribute('style')
 })
 
 describe('matching', () => {
@@ -1118,8 +1132,8 @@ describe('the chat above the prompt (#1001)', () => {
     expect(within(log).queryAllByRole('article')).toEqual([])
     expect(screen.queryByRole('region', { name: 'Silas’s plan' })).toBeNull()
     expect(document.activeElement).toBe(t.field)
-    // The empty chat still asks its window for room above the row, and has nothing to forget.
-    expect(t.asked.at(-1)).toEqual({ row: ROW_H, above: 100 + ABOVE_EDGE })
+    // The empty chat keeps its place above the row (#1028), and has nothing to forget.
+    expect(t.asked.at(-1)).toEqual({ row: ROW_H, above: CHAT_MIN })
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'New chat' }).disabled).toBe(true)
     // The next line lands in that same thread, in place of the quiet line.
     type(t.field, 'a new day')
@@ -1144,6 +1158,30 @@ describe('the chat above the prompt (#1001)', () => {
     fireEvent.keyDown(t.field, { key: 'Escape' })
     expect(screen.queryByRole('log')).toBeNull()
     expect(screen.queryByRole('button', { name: /^Chat/ })).toBeNull()
+  })
+
+  it('has a place: at least its set height, and the whole room while the console is open (#1028)', async () => {
+    const t = show()
+    type(t.field, 'one line')
+    fireEvent.keyDown(t.field, { key: 'Enter' })
+    // A chat of one line, while Silas works and once he answered: its set height, not its text's.
+    expect(t.asked.at(-1)).toEqual({ row: ROW_H, above: CHAT_MIN })
+    await screen.findByText('Purple, mostly.')
+    expect(t.asked.at(-1)).toEqual({ row: ROW_H, above: CHAT_MIN })
+    // The shell says the console is open, and how much room the pane has: the chat takes it all.
+    await shellSays({ open: '1', room: '588px' })
+    expect(t.asked.at(-1)).toEqual({ row: ROW_H, above: 588 })
+    // The command list keeps its content's height there.
+    type(t.field, '/gl')
+    expect(t.asked.at(-1)).toEqual({ row: ROW_H, above: 100 + ABOVE_EDGE })
+    type(t.field, '')
+    expect(t.asked.at(-1)).toEqual({ row: ROW_H, above: 588 })
+    // Closed again, a thread taller than the set height grows with it, up to the room there is.
+    vi.spyOn(HTMLDivElement.prototype, 'scrollHeight', 'get').mockReturnValue(400)
+    await shellSays({ open: '0', room: '900px' })
+    expect(t.asked.at(-1)).toEqual({ row: ROW_H, above: 400 + ABOVE_EDGE })
+    await shellSays({ open: '0', room: '300px' })
+    expect(t.asked.at(-1)).toEqual({ row: ROW_H, above: 300 })
   })
 })
 

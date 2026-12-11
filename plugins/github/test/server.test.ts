@@ -346,6 +346,21 @@ describe('github on the server', () => {
     expect(t.named(await t.poll(later(2)))).toEqual([])
   })
 
+  it('shows no checks on a merged pull request, whatever they were while it was open', async () => {
+    const t = setup()
+    await t.poll()
+    // Pull request 1's checks were still running at the last look; then it merged.
+    const alpha = t.s.pulls[ALPHA]
+    const one = alpha?.open.shift() as Record<string, unknown>
+    alpha?.closed.unshift({ ...one, merged_at: '2026-03-10T15:00:30Z' })
+    await t.poll(later(1))
+    const merged = (await t.call('github.status', {}, later(1))).repos[0]?.merged
+    expect(merged?.map((p) => [p.number, p.checks])).toEqual([
+      [1, 'none'],
+      [4, 'none'],
+    ])
+  })
+
   it('reads as failing when GitHub refuses the token, and never logs it', async () => {
     const t = setup()
     t.s.status = 401

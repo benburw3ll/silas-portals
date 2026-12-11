@@ -1,11 +1,12 @@
 // The weekly brief's card (#147), on the Alerts page since #1440: what Silas sends on Telegram
 // lives in one place. The one message Silas sends without being asked, off until the owner turns
-// it on here, at the day and time set here. Each change saves at once, as the rest of the Alerts
-// page does: PATCH /v1/assistant takes the brief field by field.
+// it on here, at the day and time set here. Each change saves at once (the time when it is left),
+// as the rest of the Alerts page does: PATCH /v1/assistant takes the brief field by field.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { CoreError } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
 import { Card, Toggle } from '@silas/ui'
+import { useState } from 'react'
 import { z } from 'zod'
 import { BRIEF_DAYS, coreKey, type AssistantSettings, type BriefDay } from './api.ts'
 import styles from './Hub.module.css'
@@ -87,18 +88,13 @@ export function WeeklyBriefCard() {
                 ))}
               </select>
             </label>
-            <label className={styles.field}>
-              Time
-              <input
-                type="time"
-                value={brief.at}
-                disabled={save.isPending}
-                onChange={(e) => {
-                  const at = e.currentTarget.value
-                  if (CLOCK.test(at)) save.mutate({ at })
-                }}
-              />
-            </label>
+            <BriefTime
+              key={brief.at}
+              saved={brief.at}
+              onSave={(at) => {
+                save.mutate({ at })
+              }}
+            />
           </div>
           {save.error !== null && (
             <p className={styles.error} role="alert">
@@ -115,5 +111,30 @@ export function WeeklyBriefCard() {
         </>
       )}
     </Card>
+  )
+}
+
+/**
+ * The brief's time, saved when the field is left: a time field reports each digit as it is typed
+ * (01:00 on the way to 11:00), so saving on each change would send the brief at a time never
+ * meant, and lock the field mid-way. A time that isn't whole shows the saved one again.
+ */
+function BriefTime({ saved, onSave }: { saved: string; onSave: (at: string) => void }) {
+  const [at, setAt] = useState(saved)
+  return (
+    <label className={styles.field}>
+      Time
+      <input
+        type="time"
+        value={at}
+        onChange={(e) => {
+          setAt(e.currentTarget.value)
+        }}
+        onBlur={() => {
+          if (CLOCK.test(at) && at !== saved) onSave(at)
+          else setAt(saved)
+        }}
+      />
+    </label>
   )
 }

@@ -105,6 +105,8 @@ interface Album {
   missed: number
   /** Whether the owner got ALBUM_LINE (an album no portal claimed). */
   told: boolean
+  /** Whether a claimed album's one reply went: a photo that comes later sends no other. */
+  answered: boolean
 }
 /** How often done journal rows are pruned while core runs. */
 const PRUNE_EVERY_MS = 60 * 60_000
@@ -607,7 +609,14 @@ export class TelegramService {
             this.#enqueue('turn', chat, kind, later, 0, id)
             return true
           }
-          const first: Album = { claim: undefined, queued: 1, held: null, missed: 0, told: false }
+          const first: Album = {
+            claim: undefined,
+            queued: 1,
+            held: null,
+            missed: 0,
+            told: false,
+            answered: false,
+          }
           this.#albums.set(group, first)
           if (this.#albums.size > ALBUMS_KEPT) {
             const oldest = this.#albums.keys().next().value
@@ -627,7 +636,11 @@ export class TelegramService {
                 },
                 // Never held once core stops: the photos behind it won't start to send it.
                 hold: (reply) => {
-                  if (first.queued === 0 || first.told || this.#closing) return false
+                  if (first.queued === 0 || first.told || this.#closing) {
+                    // Sent now: it is the album's one reply.
+                    first.answered = true
+                    return false
+                  }
                   first.held = reply
                   return true
                 },
@@ -745,8 +758,8 @@ export class TelegramService {
   /**
    * A later photo of an album (#678), in its turn. Its first claimed: fetched and run on the same
    * command and argument, and its reply held while another photo of the album waits behind it;
-   * the last sends the album's one reply. Otherwise only the portals that keep photos get it
-   * (ADR-0041), and ALBUM_LINE goes once per album.
+   * the last sends the album's one reply, unless it went already. Otherwise only the portals that
+   * keep photos get it (ADR-0041), and ALBUM_LINE goes once per album.
    */
   async #albumPhoto(
     chat: number,
@@ -771,8 +784,12 @@ export class TelegramService {
     const { held, missed } = album
     album.held = null
     album.missed = 0
-    this.#log.info({ missed }, 'answered a Telegram album')
-    await this.#dispatch.albumReply(chat, held, missed)
+    // Photos that came after the album's one reply went (a later poll): their portal has them,
+    // and only those that couldn't be read get a line.
+    const late = album.answered
+    album.answered = true
+    this.#log.info({ missed, ...(late ? { late } : {}) }, 'answered a Telegram album')
+    await this.#dispatch.albumReply(chat, late ? null : held, missed)
   }
 
   /** Lets an album go: a photo of it that comes later isn't read. */

@@ -17,9 +17,13 @@ export function claimMeal(text: string): string | null {
   return m?.[1] ?? m?.[2] ?? null
 }
 
-/** A folder's meal number: "Meal 2" is 2; a folder with any other name has none. */
+/**
+ * A folder's meal number: "Meal 2" is 2, and so is a name the PDF import gives with more after it
+ * ("Meal 2 - post workout", "Meal 2 (post workout)"); a folder with any other name has none.
+ */
 export function mealNumber(folder: string | null): number | null {
-  const m = folder === null ? null : /^\s*meal\s*(\d{1,2})\s*$/i.exec(folder)
+  const m =
+    folder === null ? null : /^\s*meal\s*(\d{1,2})(?:\s*$|\s*[-–—:(,]|\s+\p{L})/iu.exec(folder)
   return m?.[1] === undefined ? null : Number(m[1])
 }
 

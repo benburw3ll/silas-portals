@@ -2,7 +2,7 @@
 // for a hunt. Learning is deterministic: no AI. The purchases noted from Amazon's orders stay in
 // the table, unread since Amazon was decommissioned (ADR-0091): nothing shown, priced, learned or
 // answered comes from them.
-import type { PluginContext } from '@silas/sdk'
+import { type PluginContext, uuidv7 } from '@silas/sdk'
 import {
   and,
   asc,
@@ -19,7 +19,6 @@ import {
   type SQL,
 } from 'drizzle-orm'
 import type { BatchItem } from 'drizzle-orm/batch'
-import { randomUUIDv7 } from 'node:crypto'
 import { ItemSource, type Item, type Money } from '../contract.ts'
 import { storeKey } from './links.ts'
 import { sizeOf } from './money.ts'
@@ -313,7 +312,7 @@ export const notePurchase = async (p: PurchaseInput, ctx: PluginContext): Promis
   const price = p.price ?? null
 
   const found = await matchRow(name, ctx)
-  const id = found?.id ?? randomUUIDv7()
+  const id = found?.id ?? uuidv7()
   const before =
     found !== null
       ? await ctx.db
@@ -352,7 +351,7 @@ export const notePurchase = async (p: PurchaseInput, ctx: PluginContext): Promis
   await ctx.db.batch([
     itemWrite,
     ctx.db.insert(purchases).values({
-      id: randomUUIDv7(),
+      id: uuidv7(),
       itemId: id,
       store,
       priceMinor: price?.minor ?? null,
@@ -566,7 +565,7 @@ export const setWatch = async (
     ...(size !== null ? { size } : {}),
   }
   const found = await matchRow(name, ctx)
-  const id = found?.id ?? randomUUIDv7()
+  const id = found?.id ?? uuidv7()
   if (found === null) {
     const clean = name.trim()
     await ctx.db.insert(items).values({

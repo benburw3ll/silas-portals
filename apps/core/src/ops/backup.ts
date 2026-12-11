@@ -35,15 +35,12 @@ import { CORE_MIGRATIONS } from '../db/sources.ts'
 import { resolvePaths, type Paths } from '../paths.ts'
 import { PLUGINS } from '../plugins/plugins.gen.ts'
 import { PluginRegistry } from '../plugins/registry.ts'
-import { fileProvider, keyringProvider } from '../secrets/key-provider.ts'
+import { keyProviderFor } from '../secrets/key-provider.ts'
 import { CliError, withDatabase } from './database.ts'
 
 /** The home's master key, never created here: a home without one has nothing to back up yet. */
 async function masterKey(config: Config): Promise<Buffer> {
-  const paths = resolvePaths(config.home)
-  const provider =
-    config.keyProvider === 'file' ? fileProvider(paths.devMasterKey) : keyringProvider(config.home)
-  const key = await provider.loadKey()
+  const key = await keyProviderFor(config).loadKey()
   if (key === null) throw new CliError('This home has no master key yet: start core once first.')
   return key
 }
@@ -57,6 +54,7 @@ export function backupNow(config: Config): Promise<RunResult> {
         paths: resolvePaths(config.home),
         key: await masterKey(config),
         log: pino({ level: 'silent' }),
+        otherHomes: realHomes(config.localAppData),
       },
       'manual',
     ),

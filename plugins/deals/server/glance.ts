@@ -7,7 +7,7 @@
 // writes nothing; counts and days only, never what was hunted. No tone asks for the owner: a hunt
 // waiting for the budget runs by itself when there is room.
 import { FREE_LINE_VIEW, type GlanceHook, type LineGlance, type PluginContext } from '@silas/sdk'
-import { count, inArray, max } from 'drizzle-orm'
+import { count, eq, inArray, max } from 'drizzle-orm'
 import { hunts } from './schema.ts'
 import { itemCounts } from './staples.ts'
 
@@ -53,7 +53,11 @@ export async function standingLine(ctx: PluginContext): Promise<LineGlance | nul
   }
   const known = await itemCounts(ctx)
   const watched = known.watching > 0 ? `${String(known.watching)} watched` : ''
-  const [last] = await ctx.db.select({ at: max(hunts.finishedAt) }).from(hunts)
+  // The last hunt that found its answer: a failed or cancelled one also stamps finishedAt.
+  const [last] = await ctx.db
+    .select({ at: max(hunts.finishedAt) })
+    .from(hunts)
+    .where(eq(hunts.status, 'done'))
   const at = last?.at ?? null
   if (at !== null) {
     const days = Math.round(

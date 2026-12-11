@@ -6,9 +6,14 @@
 // Alerts: inside an alert's onButton, core holds its alert queue for the press, so a raise or a
 // resolve awaited there would wait on itself. Calls made for a button press pass `defer`, and
 // their alert calls run once the press is answered.
-import { ActionError, type PluginContext } from '@silas/sdk'
+import {
+  ActionError,
+  type AlertMessage,
+  type AlertStatus,
+  type PluginContext,
+  uuidv7,
+} from '@silas/sdk'
 import { and, eq, isNull, ne } from 'drizzle-orm'
-import { randomUUIDv7 } from 'node:crypto'
 import {
   MAX_BLOCK_MINUTES,
   timerEnded,
@@ -57,6 +62,11 @@ export interface Defer {
 /** The alert key of a block's overtime check-in. */
 export const overKey = (id: string) => `${id}/over`
 
+// Per core process: the time-up and check-in keys whose message didn't go (Telegram refused it, or
+// the raise threw). The row's mark stays, so the event and the light cue go once; the next tick
+// sends the message again (raiseOrKeep). A restart forgets them.
+const unsent = new Set<string>()
+
 /** Runs alert calls now, or after the press when deferred; a failure is logged, never thrown. */
 export async function alertCalls(
   ctx: PluginContext,
@@ -93,14 +103,22 @@ const resolveTimeUp = (ctx: PluginContext, id: string) => async () => {
   await ctx.alerts.resolve(timeUpAlert, overKey(id))
 }
 
+interface EndOptions extends Defer {
+  /**
+   * When it ended, for a block the tick ends at its limit: the limit itself, so a tick that comes
+   * late (core or the PC was down) never counts the time it was down as worked. Now when not given.
+   */
+  endAt?: Date
+}
+
 /** Ends a block, once: null when it had already ended. */
 export async function endSession(
   ctx: PluginContext,
   row: SessionRow,
   outcome: SessionOutcome,
-  opts: Defer = {},
+  opts: EndOptions = {},
 ): Promise<SessionRow | null> {
-  const now = ctx.now()
+  const now = opts.endAt ?? ctx.now()
   const at = now.toISOString()
   // Ended while paused: the pause is not time worked.
   const held = afterPause(row, now)
@@ -109,7 +127,7 @@ export async function endSession(
     .set({
       endedAt: at,
       outcome,
-      updatedAt: at,
+      updatedAt: ctx.now().toISOString(),
       ...held,
       // An untimed block had no plan: what it took stands in for it, so patterns that weigh
       // plan against time read it as on plan.
@@ -123,6 +141,8 @@ export async function endSession(
     .where(and(eq(sessions.id, row.id), isNull(sessions.endedAt)))
     .returning()
   if (ended === undefined) return null
+  unsent.delete(ended.id)
+  unsent.delete(overKey(ended.id))
   const kind = ended.kind === 'break' ? 'break' : 'work'
   const minutes = minutesBetween(ended.startedAt, at)
   // A timer stopped within its first minute was a slip of the hand or a change of mind, not a
@@ -163,7 +183,7 @@ async function begin(ctx: PluginContext, b: NewBlock, opts: Defer): Promise<Sess
   const [row] = await ctx.db
     .insert(sessions)
     .values({
-      id: randomUUIDv7(),
+      id: uuidv7(),
       kind: b.kind,
       taskId: b.taskId,
       areaId: b.areaId,
@@ -400,21 +420,22 @@ export async function tick(ctx: PluginContext): Promise<void> {
   const now = ctx.now()
   const t = now.getTime()
   // A paused block has no time's-up; one left paused as long as the longest block just ends.
+  // Each ends at its limit, not at a late tick's time.
   if (row.pausedAt !== null) {
-    if (t - Date.parse(row.pausedAt) >= MAX_BLOCK_MINUTES * 60_000) {
-      await endSession(ctx, row, 'stopped')
-    }
+    const limit = Date.parse(row.pausedAt) + MAX_BLOCK_MINUTES * 60_000
+    if (t >= limit) await endSession(ctx, row, 'stopped', { endAt: new Date(limit) })
     return
   }
   const ends = Date.parse(row.endsAt)
   if (t < ends) return
   // An untimed block has no time's-up: at its cap, a forgotten one just ends.
   if (row.untimed !== 0) {
-    await endSession(ctx, row, 'ranLong')
+    await endSession(ctx, row, 'ranLong', { endAt: new Date(ends) })
     return
   }
-  if (t >= ends + Math.min(row.plannedMinutes, MAX_OVER_MINUTES) * 60_000) {
-    await endSession(ctx, row, 'ranLong')
+  const limit = ends + Math.min(row.plannedMinutes, MAX_OVER_MINUTES) * 60_000
+  if (t >= limit) {
+    await endSession(ctx, row, 'ranLong', { endAt: new Date(limit) })
     return
   }
   const at = now.toISOString()
@@ -430,7 +451,7 @@ export async function tick(ctx: PluginContext): Promise<void> {
     const kind = marked.kind === 'break' ? 'break' : 'work'
     ctx.emit(timeUp, { sessionId: marked.id, kind, at })
     changed(ctx)
-    const status = await ctx.alerts.raise(timeUpAlert, marked.id, await timeUpMessage(ctx, marked))
+    const status = await raiseOrKeep(ctx, marked.id, () => timeUpMessage(ctx, marked))
     let cue = 'failed'
     try {
       const answer = await ctx.nudges.start(TIME_UP_CUE, marked.id)
@@ -441,14 +462,48 @@ export async function tick(ctx: PluginContext): Promise<void> {
     ctx.log.info({ session: marked.id, kind, alert: status, cue }, "time's up")
     return
   }
-  if (row.kind === 'work' && row.overAt === null && over) {
-    const [marked] = await ctx.db
-      .update(sessions)
-      .set({ overAt: at, updatedAt: at })
-      .where(and(eq(sessions.id, row.id), isNull(sessions.overAt), isNull(sessions.endedAt)))
-      .returning()
-    if (marked === undefined) return
-    const status = await ctx.alerts.raise(timeUpAlert, overKey(marked.id), overMessage(marked))
+  if (unsent.has(row.id)) {
+    // The time-up didn't go: it goes now, and stands for the check-in once that is due too.
+    if (over && row.overAt === null) {
+      await ctx.db
+        .update(sessions)
+        .set({ overAt: at, updatedAt: at })
+        .where(and(eq(sessions.id, row.id), isNull(sessions.endedAt)))
+    }
+    const status = await raiseOrKeep(ctx, row.id, () => timeUpMessage(ctx, row))
+    ctx.log.info({ session: row.id, alert: status }, "time's up, sent again")
+    return
+  }
+  if (row.kind === 'work' && over && (row.overAt === null || unsent.has(overKey(row.id)))) {
+    let marked = row
+    if (row.overAt === null) {
+      const [set] = await ctx.db
+        .update(sessions)
+        .set({ overAt: at, updatedAt: at })
+        .where(and(eq(sessions.id, row.id), isNull(sessions.overAt), isNull(sessions.endedAt)))
+        .returning()
+      if (set === undefined) return
+      marked = set
+    }
+    const status = await raiseOrKeep(ctx, overKey(marked.id), () => overMessage(marked))
     ctx.log.info({ session: marked.id, alert: status }, 'overtime check-in')
   }
+}
+
+/** Raises the time-up or the check-in for `key`; one that didn't go is kept for the next tick. */
+async function raiseOrKeep(
+  ctx: PluginContext,
+  key: string,
+  message: () => AlertMessage | Promise<AlertMessage>,
+): Promise<AlertStatus> {
+  let status: AlertStatus
+  try {
+    status = await ctx.alerts.raise(timeUpAlert, key, await message())
+  } catch (err) {
+    ctx.log.warn({ error: err instanceof Error ? err.name : 'unknown' }, 'time-up alert failed')
+    status = 'failed'
+  }
+  if (status === 'failed') unsent.add(key)
+  else unsent.delete(key)
+  return status
 }
