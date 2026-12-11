@@ -1,6 +1,6 @@
 // The core process: read config, start, and stop cleanly on signals or when the shell goes away.
 // When the portals switched on change (#201), core stops and exits with RESTART_EXIT_CODE; the
-// shell starts it again, as it does after any exit, and reopens the widget windows.
+// shell starts it again, as it does after any exit, and the console reads the portals again.
 import { ConfigError, loadConfig, SENSITIVE_ENV } from './config.ts'
 import { RESTART_EXIT_CODE, startCore } from './core.ts'
 import { HOME_IN_USE_EXIT_CODE, HomeInUseError } from './home-lock.ts'

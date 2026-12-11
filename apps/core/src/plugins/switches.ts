@@ -4,10 +4,11 @@
 // offByDefault: those are off in every home, dev ones included, until switched on.
 //
 // Core reads the switches once, as it starts, and loads only the portals that are on: an off one
-// gets no jobs, tools, commands, alerts, events, routes or widget window. A change made while
-// core runs (the hub, `cli plugins enable|disable`) is seen by watchSwitches, which asks core to
-// restart, so the shell opens the right widget windows again. Switching off never touches a
-// portal's tables, files or settings.
+// gets no jobs, tools, commands, alerts, events or routes, and no body (GET /v1/plugins lists it
+// only under `off`, so the console's rail leaves it out and the shell opens none). A change made
+// while core runs (the hub, `cli plugins enable|disable`) is seen by watchSwitches, which asks
+// core to restart, so the portals that run, and the rail, follow it. Switching off never touches
+// a portal's tables, files or settings.
 import type { PluginDef } from '@silas/sdk'
 import { fileURLToPath } from 'node:url'
 import { eq } from 'drizzle-orm'
@@ -125,9 +126,9 @@ export class PortalSwitches {
   }
 
   /**
-   * The portals that are off and that the scene's collection offers to switch on (#617), in
-   * plugin order: devOnly ones only while SILAS_DEV_PLUGINS is set, so a real home's collection
-   * never lists the dev examples.
+   * The portals that are off, as GET /v1/plugins lists them for the console (#617), in plugin
+   * order: devOnly ones only while SILAS_DEV_PLUGINS is set, so a real home never lists the dev
+   * examples.
    */
   async off(): Promise<PluginDef[]> {
     const off = new Set(

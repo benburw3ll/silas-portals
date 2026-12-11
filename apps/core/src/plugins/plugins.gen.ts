@@ -21,5 +21,5 @@ import whoopPlugin from '../../../../plugins/whoop/server/index.ts'
 
 export const PLUGINS: readonly PluginDef[] = [dealsPlugin, echoPlugin, examplePlugin, githubPlugin, huePlugin, mealPlugin, peoplePlugin, photosPlugin, physiquePlugin, presencePlugin, quitThatPlugin, redLightPlugin, ringPlugin, todoPlugin, weightPlugin, whoopPlugin]
 
-/** Plugins with a widget UI: the shell opens a widget window for each one core loads. */
+/** Plugins with a widget UI, its body: GET /v1/plugins marks them, and the console lists them. */
 export const WIDGET_IDS: ReadonlySet<string> = new Set(['deals', 'echo', 'example', 'github', 'hue', 'meal', 'people', 'photos', 'physique', 'presence', 'quit-that', 'red-light', 'ring', 'todo', 'weight', 'whoop'])
