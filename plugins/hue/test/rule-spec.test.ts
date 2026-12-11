@@ -3,6 +3,7 @@
 import { AutomationSpec } from '@silas/sdk'
 import { describe, expect, it } from 'vitest'
 import {
+  hadRetired,
   NO_CONDITIONS,
   partsOf,
   specOf,
@@ -181,6 +182,7 @@ describe('the rule builder’s parts (#1262)', () => {
       ],
       actions: [{ call: 'hue.apply', input: { kind: 'room', id: '1', on: false } }],
     }
+    expect(hadRetired(older)).toBe(true)
     const parts = partsOf(older, room) ?? fail()
     expect(parts.only).toEqual({ ...NO_CONDITIONS, dark: true, state: true })
     expect(specOf(parts, room, 'k')?.conditions).toEqual([{ sun: 'down' }, isOn])

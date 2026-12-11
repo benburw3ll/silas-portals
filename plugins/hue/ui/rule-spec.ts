@@ -265,6 +265,10 @@ function asKept(spec: unknown): string | null {
  */
 const retired = (c: unknown): boolean => rec(c).check === 'presence.now'
 
+/** Whether a saved rule still holds a retired portal's check, which the builder says before Save. */
+export const hadRetired = (spec: Json): boolean =>
+  (Array.isArray(spec.conditions) ? spec.conditions : []).some(retired)
+
 /**
  * A rule as the builder would write it: a brightness goes through its percent, all seven days
  * are no days, an offset of 0 is none, and a retired portal's check is gone, so Save drops it.

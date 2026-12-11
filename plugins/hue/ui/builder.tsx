@@ -19,6 +19,7 @@ import { dashboard, sensors, setRoomTimer } from '../contract.ts'
 import { EFFECTS } from '../presets.ts'
 import {
   DAYS,
+  hadRetired,
   keyOf,
   NO_CONDITIONS,
   partsOf,
@@ -371,6 +372,11 @@ export function RuleBuilder(props: {
               change({ only })
             }}
           />
+          {rule !== null && hadRetired(rule.spec) && (
+            <p style={{ ...muted, margin: '4px 0 0' }}>
+              This rule&apos;s home-or-away condition is gone; Save keeps it without one.
+            </p>
+          )}
         </>
       )}
       <div style={heading}>DO</div>
