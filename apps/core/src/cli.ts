@@ -1,7 +1,6 @@
 // The command line, configured from the same environment as core: `pnpm silas <command>` (or
 // `node src/cli.ts <command>`) in dev, `node dist/cli.mjs <command>` from a bundle.
 import { createInterface } from 'node:readline'
-import { formatUsd } from './ai/budget.ts'
 import { everyPortalLoad, formatToolLoad } from './assistant/budget.ts'
 import { raisesCaps } from './ai/caps.ts'
 import { ConfigError, loadConfig } from './config.ts'
@@ -9,7 +8,6 @@ import {
   formatCaps,
   formatSpend,
   formatVoice,
-  importLedger,
   setCaps,
   setVoice,
   showCaps,
@@ -202,9 +200,6 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
                                        language, the longest note, its key, and the steps.
   ai voice set <field>=<value>...      Change them: transcriber=off|groq, language=auto|<xx>,
                                        max-seconds=5..300. Turning groq on needs its key stored.
-  ai import-ledger <file>...           Add v0.1's AI cost logs (data\\ai-usage.jsonl and
-                                       data\\xai-usage.jsonl) to core's ledger, so the caps keep
-                                       counting them. Running it again adds nothing.
   assistant tools                      Each portal's tools for Silas (count and characters),
                                        largest first, then the every-portal total against its
                                        budget (ADR-0058). Reads the code only: no core, no AI.
@@ -676,16 +671,6 @@ async function run(args: readonly string[]): Promise<number> {
   if (command === 'ai' && sub === 'voice' && rest[0] === 'set' && rest.length > 1) {
     const { after } = await setVoice(config, rest.slice(1))
     console.log(formatVoice({ ...(await showVoice(config)), settings: after }).join('\n'))
-    return 0
-  }
-
-  if (command === 'ai' && sub === 'import-ledger' && rest.length > 0) {
-    for (const r of await importLedger(config, rest)) {
-      console.log(
-        `${r.file}\n  imported ${String(r.imported)} (${formatUsd(r.usd)}), already there ` +
-          `${String(r.already)}, core's own ${String(r.core)}, unreadable ${String(r.unreadable)}`,
-      )
-    }
     return 0
   }
 

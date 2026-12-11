@@ -297,11 +297,7 @@ Messages core pushes to the owner over its Telegram bot when something needs att
   - Its prompt count, and so its reservation, includes the tools. With `cache`, the tools and system prompt are cached, and so is the conversation so far.
 - **Errors a plugin can pass on:** ActionErrors `ai_cap_reached`, `ai_not_configured`, `ai_key_invalid`, `ai_rate_limited`, `ai_unavailable`, and for `askJson` also `ai_declined` and `ai_incomplete`.
 - **The ledger** is the `ai_usage` table: one row per call, with its cost in US dollars at the time, on the owner's day. The caps count it and nothing else.
-- **v0.1's spend** comes in once, so the caps don't lose it: `cli ai import-ledger <file>...` with v0.1's `data\ai-usage.jsonl` and `data\xai-usage.jsonl` (`src/ai/legacy-import.ts`).
-  - Lines are priced the way v0.1's gateway priced them, from a copy of its price table; reasoning tokens count as output.
-  - Lines whose `source` starts with `core:` are skipped: core wrote them while v0.1 shared the caps, and `ai_usage` already has them.
-  - Imported rows keep v0.1's caller names (`telegram`, `meal`...), so they never count toward a plugin's own daily cap.
-  - Running it again adds nothing: a line matching a row already there (time, source, model and tokens) is reported as "already there". Every file is read before anything is added, in one transaction.
+- **v0.1's spend**, where a home imported it before the import command was retired, keeps v0.1's caller names (`telegram`, `meal`...), so it never counts toward a plugin's own daily cap.
 - **Keys:** the secret `anthropic.api-key`, or `anthropic.dev-api-key` with `SILAS_AI_KEY=dev`. `SILAS_AI_CLIENT=fake` needs neither. Logs record ids, token counts, costs and durations, never prompts or replies.
 
 ## Environment
@@ -396,7 +392,6 @@ Core never makes a new key over existing secrets: if no stored key opens them, i
   - `coach run` sends the weekly brief now (#147, `src/coach/brief.ts`), whatever its day, time or switch, for trying it on a dev home: one AI call (no tools, the chat model, at most 400 output tokens, charged as `core:coach`), or the free template when there is no Claude key or a cap refuses, to Telegram when it is on and paired and always to the desktop chat. It leaves the week's slot as it was; a running core's strip shows it unread at its next scene read. `coach quiet [on|off]` shows or switches the quiet check (#513).
   - `alerts list` prints the delivery settings, then each alert, on or off, its options and how many are active; `alerts on|off <name>` switches one, `alerts remove|restore <name>` takes a portal's alert off the hub's Alerts page, so it never sends, or brings it back as it was (#937), and `alerts set <name> <option>=<value>...` changes its options. `alerts delivery` shows the ceiling per hour and the expiry, and `alerts delivery perHour=6 expiry=30` changes them (#209). All apply to a running core at once.
   - `automations list` prints each automation (#109), on or off, its source, its last run, the param values that apply and why it can't run; `automations on|off <id>` switches one and `automations set <id> <param>=<value>...` sets its params (`<param>=` clears one), with the same checks as `/v1/automations` (admins only). A running core reads them within a minute. `automations dry-run <id> [<payload json>]` (#158, also `POST /v1/automations/:id/dry-run` and `POST /v1/automations/dry-run` for an unsaved spec) says whether it would fire now and why, calling and storing nothing; `GET /v1/automations/:id/runs?limit=` is its run log, metadata only.
-  - `ai import-ledger <file>...` adds v0.1's AI cost logs to `ai_usage` (see "AI") and prints, for each file, what it added and skipped. Give absolute paths: `pnpm --filter` runs it in `apps/core`. Safe while core runs.
   - `assistant tools` prints what Silas's tools weigh (ADR-0058, ADR-0060, `src/assistant/budget.ts`): a line per compiled-in portal and one for core's own tools, largest first, each with its tool count and the characters of the definitions sent to Claude, then the every-portal total (no ceiling: a portal may have any number of tools), then what the largest turn loads in full (core's own tools and the `MAX_PORTALS` largest portals) against `ALL_TOOLS_CHARS`. A portal past `PORTAL_LOADED_TOOLS` (20) tools loads only its `everyday` ones in full on a turn and sends the rest deferred (`everydayCut()`, ADR-0085): its line adds what it loads in full, such as `(20 tools, 17,084 characters in full)`, and the largest turn counts only that part. It reads the code only, as shipped (every portal ready, no tool switched off): no running core, no database, no AI call.
   - `assistant turns [--since 7d|<day>] [--chat <id>] [--stop <stop>] [--limit 50] [--json]` prints the record of every Silas turn (ADR-0065, `src/assistant/turns.ts`), newest first: a header line per turn (id, time, door and chat, stop, models, rounds, cost, time taken, held count), then the owner's words, the answer as sent, and each tool that ran or was held with its input's gist. `--json` prints the rows. `assistant turns forget --before <day> | --all` deletes the turns of the days before that day, or every one, and prints the count; chat memory stays. Safe while core runs; no AI.
   - `assistant marks [--open] [--days N]` lists the turns core marked as looking wrong, with no AI (#1201, `src/assistant/marks.ts`): each mark (id, kind, its code-made detail, open or how it was closed) with its turn's header line, words, answer and what ran. `assistant turns --held <answer>` and `--marked` filter the turns (#1200, #1201). `assistant marks done <id> fixed|filed|fine [<ref>]` closes one: the owner's command, never a session's on the real home.
@@ -437,49 +432,49 @@ Core never makes a new key over existing secrets: if no stored key opens them, i
 
 ## Layout
 
-| Path                                   | What                                                                                                                        |
-| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `src/main.ts`                          | Process entry: config, start, signals, stdin lifeline                                                                       |
-| `src/cli.ts`, `src/ops/`               | The command line: `doctor`, `secrets ...`, `layout ...`                                                                     |
-| `src/core.ts`                          | `startCore()`: dirs, logger, the order of the wiring, `core.json`, the shutdown; used by tests too                          |
-| `src/wire/`                            | One file per area that builds its part of core at start (see "Wiring")                                                      |
-| `src/config.ts`                        | Environment parsing (zod)                                                                                                   |
-| `src/paths.ts`                         | Every location, derived from the data home                                                                                  |
-| `src/log.ts`                           | pino logger with redaction, startup log rotation                                                                            |
-| `src/core-file.ts`                     | Atomic `core.json` write, read and remove                                                                                   |
-| `src/home-lock.ts`                     | One core per data home: the lock on `core.lock`, held by the running core                                                   |
-| `src/http/app.ts`                      | The Hono app and its routes                                                                                                 |
-| `src/http/ui.ts`                       | The built UI for the shell's windows, signed for the shell                                                                  |
-| `src/http/middleware/host-origin.ts`   | Only our own Host and Origins get through                                                                                   |
-| `src/http/middleware/auth.ts`          | Bearer tokens (header, or subprotocol for WebSockets) and scopes                                                            |
-| `src/http/routes/`                     | One file per `/v1/<name>` group, each mounted in `createApp` (`src/http/app.ts`)                                            |
-| `src/profile/`                         | The owner profile store                                                                                                     |
-| `src/layout/`                          | The desktop's settings: clusters, monitors, the scene and the hotkeys                                                       |
-| `src/assistant/`                       | The assistant: settings, prompt and its actions (ADR-0011)                                                                  |
-| `src/telegram/`                        | Telegram: the client and its fake, the poller, commands, formatting (ADR-0011)                                              |
-| `src/alerts/`                          | Alerts: raising and holding back by key, button presses, switches and options (ADR-0015); the ceiling and the retry (#209)  |
-| `src/ai/service.ts`                    | Claude for plugins: checks, reserves, calls, records                                                                        |
-| `src/ai/budget.ts`                     | The caps, enforced by reserving each call's worst-case cost                                                                 |
-| `src/ai/ledger.ts`, `legacy-import.ts` | Where spend is recorded: `ai_usage`, and the one-time import of v0.1's jsonl files                                          |
-| `src/ai/pricing.ts`                    | Per-token prices and the worst case                                                                                         |
-| `src/ai/client.ts`, `fake-client.ts`   | The Anthropic API (key from the secret store) and a fake for tests/dev                                                      |
-| `src/time.ts`, `src/semaphore.ts`      | Calendar days in a time zone; a small async semaphore                                                                       |
-| `src/plugins/registry.ts`              | Checks and indexes the compiled-in plugins                                                                                  |
-| `src/plugins/switches.ts`              | Which portals are on in a home, and the watch that restarts core when that changes                                          |
-| `src/plugins/host.ts`                  | Runs actions (validation, time limits, errors) and plugin contexts                                                          |
-| `src/plugins/tools.ts`                 | JSON Schemas and strict Claude tools from action contracts                                                                  |
-| `src/plugins/plugins.gen.ts`           | Generated plugin list (`pnpm gen:plugins`)                                                                                  |
-| `src/events/bus.ts`                    | In-process events, with the last value kept per retained topic                                                              |
-| `src/jobs/scheduler.ts`                | Cron jobs: no overlap, one catch-up run after missed times                                                                  |
-| `src/jobs/core-jobs.ts`                | Core's own jobs (the hourly encrypted backup, log rotation, the daily summary, trims, the quiet check, automations, nudges) |
-| `src/auth/`, `src/secrets/`            | Token registry and scopes; encrypted secret store                                                                           |
-| `src/db/client.ts`                     | Opens SQLite (`node:sqlite`, WAL) with Drizzle on top                                                                       |
-| `src/db/migrate.ts`                    | Applies migrations per owner, refuses newer or edited ones                                                                  |
-| `src/backup/`                          | Encrypted backups: the sealed format, snapshots, runs, staging (ADR-0021)                                                   |
-| `src/db/backup.ts`                     | Plain database copies (`cli install`) and their retention                                                                   |
-| `src/db/schema/core.ts`                | Core's own tables                                                                                                           |
-| `migrations/core/`                     | Generated SQL migrations (never edit a merged one)                                                                          |
-| `test/`                                | Vitest: unit tests, `app.request()` tests, and real-process tests                                                           |
+| Path                                 | What                                                                                                                        |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| `src/main.ts`                        | Process entry: config, start, signals, stdin lifeline                                                                       |
+| `src/cli.ts`, `src/ops/`             | The command line: `doctor`, `secrets ...`, `layout ...`                                                                     |
+| `src/core.ts`                        | `startCore()`: dirs, logger, the order of the wiring, `core.json`, the shutdown; used by tests too                          |
+| `src/wire/`                          | One file per area that builds its part of core at start (see "Wiring")                                                      |
+| `src/config.ts`                      | Environment parsing (zod)                                                                                                   |
+| `src/paths.ts`                       | Every location, derived from the data home                                                                                  |
+| `src/log.ts`                         | pino logger with redaction, startup log rotation                                                                            |
+| `src/core-file.ts`                   | Atomic `core.json` write, read and remove                                                                                   |
+| `src/home-lock.ts`                   | One core per data home: the lock on `core.lock`, held by the running core                                                   |
+| `src/http/app.ts`                    | The Hono app and its routes                                                                                                 |
+| `src/http/ui.ts`                     | The built UI for the shell's windows, signed for the shell                                                                  |
+| `src/http/middleware/host-origin.ts` | Only our own Host and Origins get through                                                                                   |
+| `src/http/middleware/auth.ts`        | Bearer tokens (header, or subprotocol for WebSockets) and scopes                                                            |
+| `src/http/routes/`                   | One file per `/v1/<name>` group, each mounted in `createApp` (`src/http/app.ts`)                                            |
+| `src/profile/`                       | The owner profile store                                                                                                     |
+| `src/layout/`                        | The desktop's settings: clusters, monitors, the scene and the hotkeys                                                       |
+| `src/assistant/`                     | The assistant: settings, prompt and its actions (ADR-0011)                                                                  |
+| `src/telegram/`                      | Telegram: the client and its fake, the poller, commands, formatting (ADR-0011)                                              |
+| `src/alerts/`                        | Alerts: raising and holding back by key, button presses, switches and options (ADR-0015); the ceiling and the retry (#209)  |
+| `src/ai/service.ts`                  | Claude for plugins: checks, reserves, calls, records                                                                        |
+| `src/ai/budget.ts`                   | The caps, enforced by reserving each call's worst-case cost                                                                 |
+| `src/ai/ledger.ts`                   | Where spend is recorded: `ai_usage`                                                                                         |
+| `src/ai/pricing.ts`                  | Per-token prices and the worst case                                                                                         |
+| `src/ai/client.ts`, `fake-client.ts` | The Anthropic API (key from the secret store) and a fake for tests/dev                                                      |
+| `src/time.ts`, `src/semaphore.ts`    | Calendar days in a time zone; a small async semaphore                                                                       |
+| `src/plugins/registry.ts`            | Checks and indexes the compiled-in plugins                                                                                  |
+| `src/plugins/switches.ts`            | Which portals are on in a home, and the watch that restarts core when that changes                                          |
+| `src/plugins/host.ts`                | Runs actions (validation, time limits, errors) and plugin contexts                                                          |
+| `src/plugins/tools.ts`               | JSON Schemas and strict Claude tools from action contracts                                                                  |
+| `src/plugins/plugins.gen.ts`         | Generated plugin list (`pnpm gen:plugins`)                                                                                  |
+| `src/events/bus.ts`                  | In-process events, with the last value kept per retained topic                                                              |
+| `src/jobs/scheduler.ts`              | Cron jobs: no overlap, one catch-up run after missed times                                                                  |
+| `src/jobs/core-jobs.ts`              | Core's own jobs (the hourly encrypted backup, log rotation, the daily summary, trims, the quiet check, automations, nudges) |
+| `src/auth/`, `src/secrets/`          | Token registry and scopes; encrypted secret store                                                                           |
+| `src/db/client.ts`                   | Opens SQLite (`node:sqlite`, WAL) with Drizzle on top                                                                       |
+| `src/db/migrate.ts`                  | Applies migrations per owner, refuses newer or edited ones                                                                  |
+| `src/backup/`                        | Encrypted backups: the sealed format, snapshots, runs, staging (ADR-0021)                                                   |
+| `src/db/backup.ts`                   | Plain database copies (`cli install`) and their retention                                                                   |
+| `src/db/schema/core.ts`              | Core's own tables                                                                                                           |
+| `migrations/core/`                   | Generated SQL migrations (never edit a merged one)                                                                          |
+| `test/`                              | Vitest: unit tests, `app.request()` tests, and real-process tests                                                           |
 
 ## Database
 
