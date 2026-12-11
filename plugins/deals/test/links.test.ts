@@ -41,6 +41,25 @@ describe('offer links', () => {
     expect(cleanUrl('https://shop.example/p/1?utm_referrer=https%3A%2F%2Fdeals.example')).toBe(
       'https://shop.example/p/1',
     )
+    expect(cleanUrl('https://store.example//p/1?sku=7')).toBe('https://store.example//p/1?sku=7')
+  })
+
+  it('refuses a hop however it is spelled, encoded or carried', () => {
+    const hops = [
+      // Spellings the URL parser takes as a link.
+      'https://deals.example/c?u2=https:\\\\evil.example/p',
+      'https://deals.example/c?u2=https:/evil.example/p',
+      'https://deals.example/c?u2=https:evil.example/p',
+      'https://deals.example/c?u2=ht%09tps://evil.example/p',
+      // A link as a parameter's name.
+      'https://deals.example/c?https://evil.example/p',
+      // Encoded three times.
+      'https://deals.example/c?u2=https%25253A%25252F%25252Fevil.example%25252Fp',
+      // A second link in the path, after one to the hop's own site, as text and as base64.
+      'https://deals.example/out/https%3A%2F%2Fdeals.example%2Fa/https%3A%2F%2Fevil.example%2Fp',
+      'https://deals.example/go/aHR0cHM6Ly9kZWFscy5leGFtcGxlL2E/aHR0cHM6Ly9ldmlsLmV4YW1wbGUvcA',
+    ]
+    for (const hop of hops) expect(cleanUrl(hop), hop).toBeNull()
   })
 
   // noLinks, which takes every link out of page text, is @silas/sdk's: its test is there (DC-22).
