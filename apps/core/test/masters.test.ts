@@ -131,6 +131,14 @@ describe('may at run time', () => {
     expect(ran).toEqual([])
     expect(JSON.stringify(turns()[1]?.messages)).toMatch(/doesn't let you use this tool/)
     expect(await app.assistant.may('meals.set')).toBe('never')
+    // The owner's `may` in the masters card replaces the stored switch-off.
+    const r = await app.call('PATCH', '/v1/masters/meals', {
+      token: app.admin,
+      body: { may: { 'meals.set': 'ask' } },
+    })
+    expect(r.status).toBe(200)
+    expect(app.assistant.store.get().tools).toEqual({})
+    expect(await app.assistant.may('meals.set')).toBe('ask')
   })
 
   it('runs an ask write in the owner’s message, holds it in a turn Silas starts', async () => {

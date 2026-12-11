@@ -303,6 +303,19 @@ describe('AssistantStore', () => {
     expect(store.get().rules.map((r) => r.on)).toEqual([false, true])
     expect((await openStore()).get()).toEqual(store.get())
   })
+
+  it('drops the switch-offs the masters card replaces, keeping one saved just before', async () => {
+    const store = await openStore()
+    await store.update({ tools: { 'lamp.set': false } })
+    // The hub saves a second switch-off while the masters card's `may` drops the first. The
+    // drop reads the settings in its own turn, after that save, so it undoes nothing.
+    await Promise.all([
+      store.update({ tools: { 'lamp.set': false, 'lamp.mood': false } }),
+      store.dropTools(['lamp.set']),
+    ])
+    expect(store.get().tools).toEqual({ 'lamp.mood': false })
+    expect((await openStore()).get().tools).toEqual({ 'lamp.mood': false })
+  })
 })
 
 const settingsWith = (patch: Partial<AssistantSettings> = {}): AssistantSettings => ({

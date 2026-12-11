@@ -86,6 +86,21 @@ export class AssistantStore {
   }
 
   /**
+   * Takes these actions out of the tools switched off: the owner's `may` in the masters card
+   * replaces their switch-offs (ADR-0025). It reads and saves in one turn, so a switch the hub
+   * saves meanwhile is kept. Saves nothing when none of them is off.
+   */
+  dropTools(actions: readonly string[]): Promise<void> {
+    return this.#inTurn(async () => {
+      const { tools } = this.get()
+      if (!actions.some((name) => Object.hasOwn(tools, name))) return
+      await this.#apply({
+        tools: Object.fromEntries(Object.entries(tools).filter(([k]) => !actions.includes(k))),
+      })
+    })
+  }
+
+  /**
    * Replaces the settings with `raw`, cleaned like a stored row: the real-model eval puts a
    * scenario's starting settings back with it (`scripts/evals/pass.ts`).
    */
