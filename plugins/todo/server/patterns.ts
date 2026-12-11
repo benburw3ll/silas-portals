@@ -18,7 +18,8 @@ import {
 } from '../contract.ts'
 import { listNotes } from './notes.ts'
 import { areas, sessions, tasks } from './schema.ts'
-import { daysBetween, median, shiftDay } from './smarts-util.ts'
+import { daysBetween, median } from './smarts-util.ts'
+import { addDays } from './time.ts'
 
 /** The furthest back any finding looks: a repeat needs a few gaps of up to a month. */
 export const LOOKBACK_DAYS = 120
@@ -86,9 +87,9 @@ function hourIn(timeZone: string): (iso: string) => number {
 /** Four small queries, each bounded to the window or grouped: well under a second on a year. */
 async function load(ctx: PluginContext, span: number): Promise<Data> {
   const today = ctx.dayOf()
-  const since = shiftDay(today, -(span - 1))
+  const since = addDays(today, -(span - 1))
   // A day early, so a time zone ahead of UTC loses nothing; the owner day filters below.
-  const doneSince = `${shiftDay(since, -1)}T00:00:00.000Z`
+  const doneSince = `${addDays(since, -1)}T00:00:00.000Z`
   const [blocks, taskRows, areaRows, spans] = await Promise.all([
     ctx.db
       .select({
@@ -173,7 +174,7 @@ const finding = (
 
 /** Areas whose blocks run well over or under the plan: value is the block worth planning. */
 function drift(data: Data): Finding[] {
-  const since = shiftDay(data.today, -(DRIFT_DAYS - 1))
+  const since = addDays(data.today, -(DRIFT_DAYS - 1))
   const names = new Map<string | null, string>([[null, ANYWHERE]])
   for (const a of data.areas) names.set(a.id, a.name)
   const byArea = new Map<string | null, { actual: number[]; planned: number[] }>()
@@ -254,7 +255,7 @@ function quiet(data: Data): Finding[] {
   if (data.firstDay === null || daysBetween(data.firstDay, data.today) < QUIET_HISTORY_DAYS) {
     return []
   }
-  const gapSince = shiftDay(data.today, -(GAP_DAYS - 1))
+  const gapSince = addDays(data.today, -(GAP_DAYS - 1))
   const found: { f: Finding; how: number }[] = []
   for (const area of data.areas) {
     const waiting = data.tasks.filter(
@@ -309,7 +310,7 @@ function choppy(data: Data): Finding[] {
 
 /** The two- or three-hour band whose blocks get finished most: value is its first hour. */
 function bestHours(data: Data): Finding[] {
-  const since = shiftDay(data.today, -(BEST_DAYS - 1))
+  const since = addDays(data.today, -(BEST_DAYS - 1))
   const started = Array.from({ length: 24 }, () => 0)
   const finished = Array.from({ length: 24 }, () => 0)
   let total = 0
@@ -362,7 +363,7 @@ function allFindings(data: Data): Finding[] {
 export async function findPatterns(ctx: PluginContext, days: number): Promise<Patterns> {
   const span = Math.max(1, Math.round(days))
   const data = await load(ctx, Math.max(span, LOOKBACK_DAYS))
-  const from = shiftDay(data.today, -(span - 1))
+  const from = addDays(data.today, -(span - 1))
   const stats = new Map<
     string | null,
     { blocks: number; minutes: number; planned: number; done: number }

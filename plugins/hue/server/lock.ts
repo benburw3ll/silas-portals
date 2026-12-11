@@ -365,8 +365,8 @@ export interface Gated {
   whole: boolean
 }
 
-/** A light write; false when the bridge refused it or didn't answer. */
-async function put(bridge: HueBridge, id: string, body: Record<string, unknown>) {
+/** A light write; false when the bridge refused it or didn't answer. Signals' writes too. */
+export async function put(bridge: HueBridge, id: string, body: Record<string, unknown>) {
   try {
     return (await bridge.put(`/lights/${id}/state`, body)) === null
   } catch (err) {

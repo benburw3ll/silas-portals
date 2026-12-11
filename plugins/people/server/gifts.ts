@@ -19,7 +19,7 @@ import { eq, lt } from 'drizzle-orm'
 import { randomUUIDv7 } from 'node:crypto'
 import { z } from 'zod'
 import { GIFT_IDEA_CHARS, giftIdeas } from '../contract.ts'
-import { addDays } from '../dates.ts'
+import { addDays, clip } from '../dates.ts'
 import { BIRTHDAYS_NUDGE, birthdayTexts, GIFTS_IN_TEXT, textedOn } from './remind.ts'
 import { giftIdeas as giftIdeaRows } from './schema.ts'
 import { loadNotes, loadPeople, noteCount, personRow } from './store.ts'
@@ -55,19 +55,12 @@ const system = (count: number) =>
   `${String(GIFT_IDEA_CHARS)} characters, each grounded in something the notes say. Name no ` +
   'person. If nothing in the notes points to a gift, answer an empty list.'
 
-/** At most `max` characters, cut at a word and marked with "…". */
-function cut(text: string, max: number): string {
-  if (text.length <= max) return text
-  const space = text.lastIndexOf(' ', max - 1)
-  return `${text.slice(0, space > 0 ? space : max - 1).trimEnd()}…`
-}
-
 /** The model's ideas as the contract has them: one line each, cut, no empties or repeats. */
 export function clampIdeas(raw: readonly string[], count: number): string[] {
   const seen = new Set<string>()
   const ideas: string[] = []
   for (const r of raw) {
-    const idea = cut(squash(r), GIFT_IDEA_CHARS)
+    const idea = clip(squash(r), GIFT_IDEA_CHARS)
     const key = idea.toLowerCase()
     if (idea === '' || seen.has(key)) continue
     seen.add(key)

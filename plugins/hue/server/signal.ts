@@ -26,7 +26,15 @@ import {
   type SignalTarget,
 } from '../contract.ts'
 import type { HueBridge, LightState } from './bridge.ts'
-import { keptStateOf, restoreBody, signalSnapOf, snapOf, withKept, type Locks } from './lock.ts'
+import {
+  keptStateOf,
+  put,
+  restoreBody,
+  signalSnapOf,
+  snapOf,
+  withKept,
+  type Locks,
+} from './lock.ts'
 import type { Groups, Lights } from './model.ts'
 import { signalLights, signals } from './schema.ts'
 import { LIGHT_ID } from './send.ts'
@@ -71,16 +79,6 @@ export function showBody(
   if (show === 'pulse') body.alert = 'lselect'
   else if (show === 'flash') body.alert = 'select'
   return body
-}
-
-/** A light write; false when the bridge refused it or didn't answer. */
-async function put(bridge: HueBridge, id: string, body: Record<string, unknown>) {
-  try {
-    return (await bridge.put(`/lights/${id}/state`, body)) === null
-  } catch (err) {
-    if (!(err instanceof ActionError)) throw err
-    return false
-  }
 }
 
 /** A target's lights in the bridge's order; refused when the bridge has no such light or room. */
