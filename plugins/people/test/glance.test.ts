@@ -10,7 +10,6 @@ import {
   comingRow,
   nextDue,
   nextLine,
-  PEOPLE_COMING_VIEW,
   PEOPLE_LINE_VIEW,
   PEOPLE_NEXT_VIEW,
   peopleLine,
@@ -105,7 +104,8 @@ describe("People's glance hook", () => {
         // Its own empty line (#838): with no birthday, the step that fills it.
         empty: 'Add a birthday in People',
       },
-      { id: PEOPLE_COMING_VIEW, label: 'Coming up', shape: 'card' },
+      // The Coming up tile: the widget's `cards.coming` draws it.
+      { id: 'coming', label: 'Coming up', shape: 'card' },
     ])
   })
 
@@ -134,6 +134,6 @@ describe("People's glance hook", () => {
     const due = DuePayload.parse(await plugin.glance?.(PEOPLE_NEXT_VIEW, ctx()))
     expect(due).toEqual({ title: 'Person A · Sun 8 Mar', at: null, state: 'in 6 days' })
     // A card has no payload: core answers its state, and the widget draws it.
-    expect(await plugin.glance?.(PEOPLE_COMING_VIEW, ctx())).toBeNull()
+    expect(await plugin.glance?.('coming', ctx())).toBeNull()
   })
 })

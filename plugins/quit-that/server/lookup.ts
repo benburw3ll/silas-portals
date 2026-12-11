@@ -36,8 +36,6 @@ import {
 } from './dose.ts'
 import { normalize } from './names.ts'
 import { productsOf } from './products.ts'
-
-export { REASONS, type Reason } from './dose.ts'
 import { changed, habitsByIds, type HabitRow } from './habits.ts'
 import { lookups } from './schema.ts'
 import { massFactor } from './units.ts'

@@ -3,7 +3,8 @@ import { fakeContext } from '@silas/sdk/testing'
 import { describe, expect, it } from 'vitest'
 import { readChecks, runHunt, UNCONFIRMED } from '../server/hunt.ts'
 import { landed } from '../server/money.ts'
-import { NO_SHOPPING, type HuntRequest } from '../server/types.ts'
+import type { HuntRequest } from '../server/types.ts'
+import { NO_SHOPPING } from './defaults.ts'
 
 const request = (over: Partial<HuntRequest> = {}): HuntRequest => ({
   id: 'h1',

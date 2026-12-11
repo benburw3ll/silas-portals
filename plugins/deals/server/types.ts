@@ -43,18 +43,6 @@ export interface ShoppingFacts {
   cards: readonly string[]
 }
 
-/** A profile that says nothing: an empty home, and tests about something else. */
-export const NO_SHOPPING: ShoppingFacts = {
-  stores: [],
-  orderedAt: [],
-  memberships: [],
-  pickup: null,
-  area: null,
-  wishes: [],
-  cashback: [],
-  cards: [],
-}
-
 /** One offer as the hunt found it, before money.ts ranks it. */
 export interface OfferDraft {
   kind: OfferKind

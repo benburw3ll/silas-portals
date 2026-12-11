@@ -24,8 +24,6 @@ import * as stats from './stats.ts'
 import { weightCommand } from './telegram.ts'
 import { backfill } from './timeline.ts'
 
-export { localIso } from './save.ts'
-
 export function weightPlugin() {
   return definePlugin({
     manifest,

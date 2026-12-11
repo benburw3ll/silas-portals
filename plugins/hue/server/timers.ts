@@ -230,5 +230,3 @@ export function createRoomTimers(deps: TimerDeps) {
     },
   }
 }
-
-export type RoomTimers = ReturnType<typeof createRoomTimers>
