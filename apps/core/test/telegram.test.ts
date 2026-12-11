@@ -723,6 +723,41 @@ describe('Telegram messages', () => {
     }
   })
 
+  it('closes the tags open at a cut and opens them again in the next part', () => {
+    /** Every tag closed in the order it opened, none left open: valid HTML on its own. */
+    const balanced = (html: string): boolean => {
+      const open: string[] = []
+      for (const [, close, name] of html.matchAll(/<(\/?)([a-z]+)[^>]*>/g)) {
+        if (close === '') open.push(name ?? '')
+        else if (open.pop() !== name) return false
+      }
+      return open.length === 0
+    }
+    const link = 'https://example.org/zorb'
+    // The cut falls inside <b>, inside a link's words, and inside <b><code>.
+    for (const html of [
+      md2html(`**${'b'.repeat(PART_CHARS + 50)}**`),
+      md2html(`See [${'l'.repeat(PART_CHARS + 50)}](${link}) now`),
+      md2html(`**\`${'c'.repeat(PART_CHARS * 2)}\`**`),
+    ]) {
+      const parts = split(html)
+      expect(parts.length).toBeGreaterThan(1)
+      // No part grows past the limit for the tags added, and each stands alone.
+      expect(parts.every((p) => p.length <= PART_CHARS)).toBe(true)
+      expect(parts.filter((p) => !balanced(p))).toEqual([])
+      // Every word kept, in order: only tags were added.
+      const words = (h: string) => h.replace(/<[^>]+>/g, '')
+      expect(parts.map(words).join('')).toBe(words(html))
+    }
+    // A plain resend of either part keeps the link's address.
+    const parts = split(md2html(`See [${'l'.repeat(PART_CHARS + 50)}](${link}) now`))
+    expect(parts.map((p) => plain(p).includes(`(${link})`))).toEqual([true, true])
+    expect(parts[1]?.startsWith(`<a href="${link}">`)).toBe(true)
+    expect(split(md2html(`**\`${'c'.repeat(PART_CHARS)}\`**`))[0]?.endsWith('</code></b>')).toBe(
+      true,
+    )
+  })
+
   it('a send that fails twice and then succeeds reaches the chat once (#194)', async () => {
     const client = new FakeTelegramClient()
     const waits: number[] = []
