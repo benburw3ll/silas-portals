@@ -262,10 +262,27 @@ export function presencePlugin(options: PresenceOptions = {}) {
     ...(options.home === undefined ? {} : { home: options.home }),
   })
 
+  /**
+   * Home or away as stored, while a named device is there to look for. With none, nothing is
+   * known: the last arrival stays in the history, and no departure is made up for it.
+   */
+  const stateOf = async (
+    ctx: PluginContext,
+    devices: readonly Device[] | null,
+  ): Promise<{ home: boolean; since: string | null }> =>
+    devices === null ? { home: false, since: null } : await currentState(ctx)
+
+  /** Takes presence.state off the bus while no named device is left to look for. */
+  const unannounce = (ctx: PluginContext) => {
+    if (published === null) return
+    ctx.dropRetained(state)
+    published = null
+  }
+
   const view = async (ctx: PluginContext): Promise<Status> => {
     const s = await readSettings(ctx)
     const devices = parseDevices(await ctx.secrets.get(DEVICES_SECRET))
-    const now = await currentState(ctx)
+    const now = await stateOf(ctx, devices)
     return {
       ...now,
       // Named one by one: Silas reads this answer, and the settings row holds the sign-in's too.
@@ -343,11 +360,16 @@ export function presencePlugin(options: PresenceOptions = {}) {
       lookingSince = null
       return
     }
+    const devices = parseDevices(await ctx.secrets.get(DEVICES_SECRET))
+    if (devices === null) {
+      // Nothing to look for: a state from before the last device went isn't put back.
+      lookingSince = null
+      unannounce(ctx)
+      return
+    }
     const stored = await currentState(ctx)
     // Read again before each publish: a paused portal publishes nothing new.
     if (!(await paused(ctx))) announce(ctx, stored)
-    const devices = parseDevices(await ctx.secrets.get(DEVICES_SECRET))
-    if (devices === null) return
     let seen: string[]
     try {
       seen = await probe.look(devices, ctx.signal)
@@ -456,9 +478,10 @@ export function presencePlugin(options: PresenceOptions = {}) {
     actions: [
       implement(status, (_input, ctx) => view(ctx)),
       // A rule's check (#1419): the stored state as presence.status answers it, as switches only.
-      // Known once a first arrival is stored; it asks nothing of the network or the secret.
+      // Known once a first arrival is stored, while a named device is there to look for; it asks
+      // nothing of the network.
       implement(nowCheck, async (_input, ctx) => {
-        const now = await currentState(ctx)
+        const now = await stateOf(ctx, parseDevices(await ctx.secrets.get(DEVICES_SECRET)))
         const known = now.since !== null
         return { known, home: known && now.home, paused: await isPaused(ctx) }
       }),
@@ -537,8 +560,10 @@ export function presencePlugin(options: PresenceOptions = {}) {
           if (!devices?.some((d) => d.id === id)) {
             throw new ActionError('unknown_device', 'No named device has that name.', 404)
           }
-          if (devices.length === 1) await ctx.secrets.delete(DEVICES_SECRET)
-          else {
+          if (devices.length === 1) {
+            await ctx.secrets.delete(DEVICES_SECRET)
+            unannounce(ctx)
+          } else {
             await ctx.secrets.rotate(DEVICES_SECRET, (current) => {
               const stored = parseDevices(current)
               if (stored === null) {

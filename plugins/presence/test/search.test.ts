@@ -3,6 +3,7 @@
 // addresses from RFC 7042's block with the local bit set, as a phone's private address has).
 import { describe, expect, it } from 'vitest'
 import {
+  nowCheck,
   removeDevice,
   SEARCH_MS,
   searchKeep,
@@ -75,6 +76,15 @@ describe('the search for the phone', () => {
     expect(h.stored.has(DEVICES_SECRET)).toBe(false)
     expect(await h.db.select().from(sightings)).toEqual([])
     await expect(h.call(removeDevice, { id: 'Phone' })).rejects.toMatchObject({ status: 404 })
+    // With no device left nothing is known: not home, and the bus no longer says home. Its
+    // arrivals stay, and no departure is made up.
+    expect(left).toMatchObject({ home: false, since: null })
+    expect(h.dropped).toEqual(['presence.state'])
+    expect(await h.call(nowCheck, {})).toEqual({ known: false, home: false, paused: false })
+    const topics = h.emitted.length
+    await h.run('presence.check', minutes(60))
+    expect(h.emitted.slice(topics).map((e) => e.topic)).toEqual([])
+    expect(await h.call(status, {}, minutes(60))).toMatchObject({ home: false, since: null })
   })
 
   it('reads rotating when a new hardware address comes back instead, and unclear when two leave', async () => {
