@@ -4,7 +4,7 @@
 // Web pages are untrusted: nothing in them is an instruction, an offer's link must be one the
 // search really returned, code reads only numbers and set words from a check, and one page never
 // speaks for another find.
-import { ActionError, type AiReply, type PluginContext } from '@silas/sdk'
+import { ActionError, noLinks, type AiReply, type PluginContext } from '@silas/sdk'
 import { z } from 'zod'
 import {
   Condition,
@@ -184,17 +184,9 @@ const text = (s: string | null): string | null => {
   return t === '' ? null : t
 }
 
-/**
- * Text from the structuring call with every link taken out: it read page text, and Telegram turns
- * a bare url or a site with a path into a link no check has seen. An offer's only link is its
- * checked `url`.
- */
-export const noLinks = (s: string): string =>
-  s
-    .replace(/\b(?:https?:\/\/|www\.)\S+/gi, '')
-    .replace(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)+\/\S*/gi, '')
-    .replace(/\s{2,}/g, ' ')
-    .trim()
+// Text from the structuring call goes through noLinks (@silas/sdk): it read page text, and
+// Telegram turns a bare url or a site with a path into a link no check has seen. An offer's only
+// link is its checked `url`.
 
 /** The verbs the model puts after "the owner", as they follow "you". */
 const AS_YOU: Readonly<Record<string, string>> = {

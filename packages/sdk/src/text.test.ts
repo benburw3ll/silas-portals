@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { LinePayload, MAX_GLANCE_TEXT_CHARS } from './glance.ts'
 import { exportPathSegments } from './exports.ts'
-import { clamp, daysAgo, dayWords, oneLine, squash } from './index.ts'
+import { clamp, daysAgo, dayWords, noLinks, oneLine, squash } from './index.ts'
 import { cleanStatus, MAX_STATUS_TEXT_CHARS } from './status.ts'
 
 /** A high surrogate with no low one after it: half an emoji, which shows as a broken glyph. */
@@ -41,6 +41,19 @@ describe('oneLine', () => {
     expect(oneLine('abc', 0)).toBe('')
     expect(oneLine('abc', -2)).toBe('')
     expect(oneLine('abc', Number.NaN)).toBe('')
+  })
+})
+
+describe('noLinks', () => {
+  // Moved here from Deals' links test with the helper (DC-22).
+  it('takes every link out of text a page could have written', () => {
+    expect(noLinks('Code SAVE20, activate at https://phish.example/login now')).toBe(
+      'Code SAVE20, activate at now',
+    )
+    expect(noLinks('See www.example-store.com/deal or example.org/x?y=1 for terms')).toBe(
+      'See or for terms',
+    )
+    expect(noLinks('Same oats, 24 oz')).toBe('Same oats, 24 oz')
   })
 })
 

@@ -1,6 +1,7 @@
 // The SDK's text and number helpers, exported from the index: `squash` (whitespace to one space),
-// `oneLine` (squashed, and cut with "…"), `clamp` (a number kept in a range), `dayWords` (a day
-// key as "yesterday" or "Mon, Dec 1") and `daysAgo` (a count of days as "3 weeks ago"). Portals
+// `oneLine` (squashed, and cut with "…"), `noLinks` (web text with its links taken out), `clamp`
+// (a number kept in a range), `dayWords` (a day key as "yesterday" or "Mon, Dec 1") and `daysAgo`
+// (a count of days as "3 weeks ago"). Portals
 // and core import these instead of writing their own: `pnpm check` refuses a plugin file that
 // defines one of the shared names (SHARED_HELPERS in scripts/lib/check-shared-helpers.ts).
 // Nothing is imported here, so a widget can use them as well as a server.
@@ -26,6 +27,20 @@ export function oneLine(text: string, max: number): string {
   const last = one.charCodeAt(n - 1)
   if (last >= 0xd800 && last <= 0xdbff) n--
   return one.slice(0, n) + '…'
+}
+
+/**
+ * `text` with every link taken out: a url with its scheme or `www.`, and a site with a path
+ * ("example.org/x"), then the spaces they leave squashed. For text a web page or the model wrote
+ * (a find's title, a lookup's effects): Telegram turns a bare url into a link no check has seen,
+ * so a portal's only link is the one it checked itself.
+ */
+export function noLinks(text: string): string {
+  return text
+    .replace(/\b(?:https?:\/\/|www\.)\S+/gi, '')
+    .replace(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)+\/\S*/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
 }
 
 /**

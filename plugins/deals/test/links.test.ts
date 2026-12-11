@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import { noLinks } from '../server/hunt.ts'
 import { cleanUrl, hostOf } from '../server/links.ts'
 
 describe('offer links', () => {
@@ -26,13 +25,5 @@ describe('offer links', () => {
     expect(cleanUrl('not a link')).toBeNull()
   })
 
-  it('takes every link out of text a page could have written', () => {
-    expect(noLinks('Code SAVE20, activate at https://phish.example/login now')).toBe(
-      'Code SAVE20, activate at now',
-    )
-    expect(noLinks('See www.example-store.com/deal or example.org/x?y=1 for terms')).toBe(
-      'See or for terms',
-    )
-    expect(noLinks('Same oats, 24 oz')).toBe('Same oats, 24 oz')
-  })
+  // noLinks, which takes every link out of page text, is @silas/sdk's: its test is there (DC-22).
 })
