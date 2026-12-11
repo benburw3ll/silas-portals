@@ -17,6 +17,7 @@ import {
   remove,
   removeDetail,
   setDetail,
+  upcoming,
   update,
   type Detail,
   type DetailKind,
@@ -125,6 +126,29 @@ describe("a person's card", () => {
     })
     expect(container.textContent).not.toMatch(/turns/)
     expect(screen.getByRole('switch', { name: 'Birthday text' })).toBeTruthy()
+  })
+
+  it('mutes the "Birthday text" switch and says so while the texts have no time', async () => {
+    const stored = person({ birthday: { month: 4, day: 15, year: null }, remind: true })
+    const core = new MockCore()
+      .handle(get, () => ({ ...stored, details: [], notes: [], noteCount: 0 }))
+      .handle(circles, () => ({ circles: [], noCircle: 1 }))
+      .handle(upcoming, () => ({
+        today: TODAY,
+        birthdays: [],
+        texts: { at: null, daysAhead: null },
+      }))
+      .handle(update, () => ({ ...stored, remind: false }))
+    const { container } = show(core)
+    const toggle = await screen.findByRole('switch', { name: 'Birthday text' })
+    await waitFor(() => {
+      expect(container.querySelector('[data-texts-off]')?.textContent).toBe('texts are off')
+    })
+    // It still keeps the person's choice for when the texts are on.
+    fireEvent.click(toggle)
+    await waitFor(() => {
+      expect(callsOf(core, 'people.update')).toEqual([{ id: 'p1', remind: false }])
+    })
   })
 
   it('says the age and the days to it only when the year is known', () => {
