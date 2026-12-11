@@ -209,6 +209,20 @@ describe("People's body", () => {
     expect(within(region('Archived')).getByText('Person D')).toBeTruthy()
   })
 
+  it("orders Recent by the owner's day a person was added, not the UTC date", async () => {
+    // Added at 18:00 on 10 March in the owner's zone (UTC-8), already 11 March in UTC.
+    const added = person('p-f', 'Person F', { createdAt: '2026-03-11T02:00:00.000Z' })
+    const met = person('p-g', 'Person G', { metOn: '2026-03-11' })
+    const core = coreWith([added, met])
+    core.owner = { ...core.owner, timeZone: 'Etc/GMT+8' }
+    show(core)
+    const everyone = await screen.findByRole('region', { name: 'Everyone' })
+    fireEvent.click(within(everyone).getByRole('button', { name: 'Recent' }))
+    await waitFor(() => {
+      expect(rowNames(viewOf(everyone))).toEqual(['p-g', 'p-f'])
+    })
+  })
+
   it('finds a person by where the owner knows them from; Enter opens them, Back returns', async () => {
     show(coreWith())
     const box = await screen.findByRole('searchbox', { name: 'Search people' })

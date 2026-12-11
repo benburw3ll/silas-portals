@@ -2,6 +2,7 @@
 // count, its people by name, "No circle" last. A–Z: one list. Recent: by the day they met, else
 // when they were added, newest first, for "who did I meet last week". Archived people sit in a
 // closed fold at the foot. A circle is a text label, never a colour.
+import { useOwner } from '@silas/sdk/react'
 import { useState } from 'react'
 import type { Circle, Person } from '../contract.ts'
 import { fullDay } from '../dates.ts'
@@ -19,16 +20,19 @@ export const NO_CIRCLE = 'No circle'
 
 const byName = (a: Person, b: Person) => compareNames(a.name, b.name) || compareNames(a.id, b.id)
 
-/** The day that orders Recent: the day they met, else the day they were added. */
-const recentKey = (p: Person) => p.metOn ?? p.createdAt.slice(0, 10)
-
-/** Newest first: the day met (or added), then the moment added, then the name. */
-const byRecent = (a: Person, b: Person) => {
-  const ka = recentKey(a)
-  const kb = recentKey(b)
-  if (ka !== kb) return ka < kb ? 1 : -1
-  if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? 1 : -1
-  return byName(a, b)
+/**
+ * Newest first: the day met, else the owner's day they were added (`day` gives a moment's day key
+ * in the owner's zone, as metOn is), then the moment added, then the name.
+ */
+const byRecent = (day: Intl.DateTimeFormat) => {
+  const recentKey = (p: Person) => p.metOn ?? day.format(new Date(p.createdAt))
+  return (a: Person, b: Person) => {
+    const ka = recentKey(a)
+    const kb = recentKey(b)
+    if (ka !== kb) return ka < kb ? 1 : -1
+    if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? 1 : -1
+    return byName(a, b)
+  }
 }
 
 interface Group {
@@ -87,6 +91,14 @@ export function Everyone(props: {
   onView?: (view: View) => void
 }) {
   const [own, setOwn] = useState<View>('circles')
+  // The owner's day key, "2026-03-10"; the screen's zone until the profile has loaded.
+  const timeZone = useOwner()?.timeZone
+  const day = new Intl.DateTimeFormat('en-CA', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    timeZone,
+  })
   const view = props.view ?? own
   const setView = props.onView ?? setOwn
   const active = props.people.filter((p) => p.archivedAt === null)
@@ -103,7 +115,7 @@ export function Everyone(props: {
           ))}
         {view === 'az' && <Rows people={[...active].sort(byName)} onOpen={props.onOpen} />}
         {view === 'recent' && (
-          <Rows people={[...active].sort(byRecent)} onOpen={props.onOpen} recent />
+          <Rows people={[...active].sort(byRecent(day))} onOpen={props.onOpen} recent />
         )}
       </div>
       {archived.length > 0 && (
