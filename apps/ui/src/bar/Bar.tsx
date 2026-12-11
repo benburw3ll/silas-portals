@@ -385,14 +385,16 @@ export function Bar({ shell }: { shell: BarShell }) {
   }, [brief.data, remembered.data])
 
   // The chat shown with an unread brief in it marks it read: the row's control and the strip's
-  // ticker stop naming it (core publishes the scene again).
+  // ticker stop naming it (core publishes the scene again). A mark that failed is sent again on
+  // the next read that still says unread (its time is a dep), not only when the chat reopens.
+  const briefReadAt = brief.dataUpdatedAt
   useEffect(() => {
     if (!chatShown || !unread) return
     void client
       .request('POST', '/v1/commands/brief/read', BriefMarked, { body: {} })
       .then(() => refetchBrief())
       .catch(() => undefined)
-  }, [chatShown, unread, client, refetchBrief])
+  }, [chatShown, unread, briefReadAt, client, refetchBrief])
 
   // The window getting the keyboard asks for the brief again, and opens the chat with it while
   // it is unread: the strip's "Weekly brief from Silas" gives it the keyboard, maybe before the

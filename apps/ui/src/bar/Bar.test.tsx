@@ -56,6 +56,8 @@ interface Mock {
   command?: () => Response | Promise<Response>
   /** The last weekly brief (#147); none by default. Its read marks it read here. */
   brief?: { unread: boolean; at: string | null; text: string | null }
+  /** What the brief's mark answers instead, a failure that marks nothing; undefined to mark it. */
+  briefRead?: () => Response | undefined
 }
 
 const json = (body: unknown, status = 200) =>
@@ -86,6 +88,8 @@ function mockCore(mock: Mock = {}) {
       return Promise.resolve(json({ cleared: true, cancelled: true }))
     }
     if (path === '/v1/commands/brief/read') {
+      const failed = mock.briefRead?.()
+      if (failed !== undefined) return Promise.resolve(failed)
       if (mock.brief !== undefined) mock.brief = { ...mock.brief, unread: false }
       return Promise.resolve(json({ read: true }))
     }
@@ -1287,6 +1291,28 @@ describe('the weekly brief in the chat (#147)', () => {
     await waitFor(() => {
       expect(articles()).toEqual([turn.text, BRIEF])
     })
+  })
+
+  it('marks the brief read again on the next read that still says unread, after a mark failed', async () => {
+    const brief = { unread: true, at: '2030-01-06T18:00:00.000Z', text: BRIEF }
+    let fails = 1
+    const t = show({
+      chat: { turns: [turn], plan: null },
+      brief,
+      briefRead: () => (fails-- > 0 ? json({ error: 'Core is restarting.' }, 500) : undefined),
+    })
+    fireEvent.click(await screen.findByRole('button', { name: BRIEF_LABEL }))
+    const mark = { path: '/v1/commands/brief/read', body: {} }
+    await waitFor(() => {
+      expect(t.calls).toEqual([mark])
+    })
+    // The chat stays open; the next read of the brief still says unread, so it is marked again.
+    focusWindow()
+    await waitFor(() => {
+      expect(t.calls).toEqual([mark, mark])
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    await screen.findByRole('button', { name: 'Chat' })
   })
 
   it('shows a brief core already remembered once, and opens it from the row', async () => {
