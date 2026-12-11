@@ -3,11 +3,10 @@
 // 1,000 facts and 30 pinned hold; facts age on read; ctx.memory reads only its own portal's
 // facts, and none while its memory is off; a memory proposal saves on Approve (as edited) and
 // nothing on Reject; export and forget-all, over HTTP and the CLI, on a database opened again.
-import { randomUUIDv7 } from 'node:crypto'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { defineManifest, definePlugin, SDK_API_VERSION } from '@silas/sdk'
+import { defineManifest, definePlugin, SDK_API_VERSION, uuidv7 } from '@silas/sdk'
 import { eq } from 'drizzle-orm'
 import { pino } from 'pino'
 import { describe, expect, it } from 'vitest'
@@ -75,7 +74,7 @@ describe('/v1/memory (#151)', () => {
     const off = await call('POST', '/v1/memory', { text: 'Quux', portal: 'zorbulon' })
     expect(off.status).toBe(400)
     expect((await json(off)).error).toBe('unknown_portal')
-    expect((await call('POST', `/v1/memory/${randomUUIDv7()}/pin`)).status).toBe(404)
+    expect((await call('POST', `/v1/memory/${uuidv7()}/pin`)).status).toBe(404)
 
     expect((await call('DELETE', `/v1/memory/${fact.id}`)).status).toBe(200)
     expect((await call('DELETE', `/v1/memory/${fact.id}`)).status).toBe(404)
@@ -158,7 +157,7 @@ describe('the memory store (#151)', () => {
     const rest = MEMORY_RULES.maxFacts - MEMORY_RULES.maxPinned - 1
     await t.db.orm.insert(memoryFacts).values(
       Array.from({ length: rest }, (_, i) => ({
-        id: randomUUIDv7(),
+        id: uuidv7(),
         text: `Zorbulon filler ${String(i)}`,
         portal: 'general',
         source: 'owner' as const,
@@ -257,7 +256,7 @@ describe('the memory store (#151)', () => {
     const now = new Date('2026-06-01T00:00:00Z')
     const daysAgo = (d: number) => new Date(now.getTime() - d * 86_400_000).toISOString()
     const row = (over: Partial<FactRow>): FactRow => ({
-      id: randomUUIDv7(),
+      id: uuidv7(),
       text: 'Quux',
       portal: 'general',
       source: 'owner',

@@ -1,8 +1,7 @@
 // Hunts and offers in the tables (server lane): queueing, reading and saving what a hunt found.
 // An offer's landed price is kept as the hunt worked it out; its unit price and savings are
 // worked out again on every read, against its hunt's baseline, with money.ts.
-import { randomUUIDv7 } from 'node:crypto'
-import type { PluginContext } from '@silas/sdk'
+import { type PluginContext, uuidv7 } from '@silas/sdk'
 import { and, asc, count, desc, eq, gte, inArray, isNotNull, lt, lte, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import {
@@ -116,7 +115,7 @@ function discountRow(
     [d.amount, d.cap, d.minOrder, d.off, d.needs].find((m) => m !== null)?.currency ?? offerCurrency
   const minor = (m: Money | null): number | null => (m?.currency === currency ? m.minor : null)
   return {
-    id: randomUUIDv7(),
+    id: uuidv7(),
     offerId,
     position,
     layer: d.layer,
@@ -333,7 +332,7 @@ export async function queueHunt(input: QueueInput, ctx: PluginContext): Promise<
   const [row] = await ctx.db
     .insert(hunts)
     .values({
-      id: randomUUIDv7(),
+      id: uuidv7(),
       query: input.query.trim(),
       itemId: input.itemId ?? null,
       depth: input.depth,

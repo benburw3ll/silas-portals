@@ -5,10 +5,9 @@
 // person lacks, never overwriting; other names are added with source `import`. A detail goes in
 // only when its person has none of the same kind and value (detail-values.ts `detailKey`); none is
 // ever changed or removed. Every write lands in one batch; logs hold counts only.
-import { implement, type PluginContext } from '@silas/sdk'
+import { implement, type PluginContext, uuidv7 } from '@silas/sdk'
 import { and, eq, isNull, notInArray } from 'drizzle-orm'
 import type { BatchItem } from 'drizzle-orm/batch'
-import { randomUUIDv7 } from 'node:crypto'
 import {
   added,
   importPeople,
@@ -91,7 +90,7 @@ function newDetails(
     const sort = held.next.get(d.kind) ?? 0
     held.next.set(d.kind, sort + 1)
     rows.push({
-      id: randomUUIDv7(),
+      id: uuidv7(),
       personId,
       kind: d.kind,
       label: d.label ?? null,
@@ -111,7 +110,7 @@ export async function importContacts(
 ): Promise<{ added: number; filled: number; skipped: number }> {
   const steps = planImport(await knownPeople(ctx), rows)
   const at = ctx.now().toISOString()
-  const fresh = steps.flatMap((s) => (s.kind === 'add' ? [{ ...s, id: randomUUIDv7() }] : []))
+  const fresh = steps.flatMap((s) => (s.kind === 'add' ? [{ ...s, id: uuidv7() }] : []))
   const writes: BatchItem<'sqlite'>[] = []
   for (let i = 0; i < fresh.length; i += INSERT_CHUNK) {
     const values = fresh.slice(i, i + INSERT_CHUNK).map((p) => ({

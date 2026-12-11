@@ -217,6 +217,21 @@ describe('plugin tables', () => {
     ])
   })
 
+  it("takes ids from the SDK's uuidv7, never node's randomUUIDv7", async () => {
+    await goodPlugin()
+    const node =
+      "import { randomUUIDv7 } from 'node:crypto'\nexport const id = () => randomUUIDv7()\n"
+    await write('server/ids.ts', node)
+    await write('test/ids.test.ts', node)
+    await write(
+      'server/fine.ts',
+      "import { uuidv7 } from '@silas/sdk'\nexport const id = uuidv7()\n",
+    )
+    expect(await checkFiles(dir, 'notes')).toEqual([
+      "server/ids.ts uses node's randomUUIDv7; take ids from uuidv7 in '@silas/sdk', which keeps ids made in one millisecond in order",
+    ])
+  })
+
   it("keeps plugins off core's settings and AI ledger, where the caps live", () => {
     expect(coreTablesNamed("db.run(sql`insert into settings values ('ai', 'caps')`)")).toEqual([
       'settings',

@@ -13,9 +13,9 @@ import {
   squash,
   type CommandReply,
   type PluginContext,
+  uuidv7,
 } from '@silas/sdk'
 import { and, asc, desc, eq, gte } from 'drizzle-orm'
-import { randomUUIDv7 } from 'node:crypto'
 import { z } from 'zod'
 import {
   addExtra,
@@ -1311,7 +1311,7 @@ export function mealPlugin() {
         400,
       )
     }
-    const id = randomUUIDv7()
+    const id = uuidv7()
     const at = now.toISOString()
     const cheat = input.cheat ?? (await isCheatDay(ctx, date))
     // Estimated later when Silas gave none; an empty list from Silas is no estimate.

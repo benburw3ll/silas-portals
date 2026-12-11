@@ -4,10 +4,15 @@
 // github_writes, and reads the board again. Only the owner's press or Silas's tool moves
 // anything (ctx.startedBy). One move at a time, and never during a board read.
 // Logs carry counts, kinds and statuses only: never a title.
-import { ActionError, type ActionDescribe, type PluginContext, type StartedBy } from '@silas/sdk'
+import {
+  ActionError,
+  type ActionDescribe,
+  type PluginContext,
+  type StartedBy,
+  uuidv7,
+} from '@silas/sdk'
 import { lt } from 'drizzle-orm'
 import type { BatchItem } from 'drizzle-orm/batch'
-import { randomUUIDv7 } from 'node:crypto'
 import type { z } from 'zod'
 import {
   boardsUpdated,
@@ -68,7 +73,7 @@ export function recordWrites(
     ctx.db.delete(writesTable).where(lt(writesTable.at, cutoff)),
     ...rows.map((r) =>
       ctx.db.insert(writesTable).values({
-        id: randomUUIDv7(),
+        id: uuidv7(),
         at,
         day: ctx.dayOf(now),
         door: doorOf(ctx.startedBy),

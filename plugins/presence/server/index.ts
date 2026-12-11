@@ -16,7 +16,6 @@
 // helper (./apple/helper.ts) does the Apple part: the owner's own devices, read only when the owner
 // looks, and Play sound on the owner's press (./apple/devices.ts). Home or away never depends on
 // Apple. Every Apple action is the owner's alone.
-import { randomUUIDv7 } from 'node:crypto'
 import {
   ActionError,
   defineJob,
@@ -27,6 +26,7 @@ import {
   READY,
   type PluginContext,
   type PortalStatus,
+  uuidv7,
 } from '@silas/sdk'
 import { and, count, desc, eq, gte, inArray, lt, max, min } from 'drizzle-orm'
 import {
@@ -412,7 +412,7 @@ export function presencePlugin(options: PresenceOptions = {}) {
     const writes = seen.map((deviceId) =>
       ctx.db
         .insert(sightings)
-        .values({ id: randomUUIDv7(), deviceId, seenAt: at, createdAt: at, updatedAt: at })
+        .values({ id: uuidv7(), deviceId, seenAt: at, createdAt: at, updatedAt: at })
         .onConflictDoUpdate({ target: sightings.deviceId, set: { seenAt: at, updatedAt: at } }),
     )
     const recorded =
@@ -420,7 +420,7 @@ export function presencePlugin(options: PresenceOptions = {}) {
         ? []
         : [
             ctx.db.insert(changes).values({
-              id: randomUUIDv7(),
+              id: uuidv7(),
               kind: change.kind,
               at: change.at,
               day: ctx.dayOf(new Date(change.at)),
@@ -461,7 +461,7 @@ export function presencePlugin(options: PresenceOptions = {}) {
         ...(carried
           ? [
               ctx.db.insert(changes).values({
-                id: randomUUIDv7(),
+                id: uuidv7(),
                 kind: 'arrived',
                 at: cutoff,
                 day: ctx.dayOf(new Date(cutoff)),

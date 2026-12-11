@@ -372,6 +372,13 @@ export async function checkFiles(dir: string, id: string): Promise<string[]> {
       )
     }
     problems.push(...sharedHelperProblems(file, source))
+    // node's randomUUIDv7 can put a second id made in one millisecond before the first, and a
+    // fake clock gives rows one time, so their order rests on the id (ADR-0020 rule 4).
+    if (!file.startsWith('test/') && /\brandomUUIDv7\b/.test(withoutComments(source))) {
+      problems.push(
+        `${file} uses node's randomUUIDv7; take ids from uuidv7 in '@silas/sdk', which keeps ids made in one millisecond in order`,
+      )
+    }
   }
 
   if (hasUi) {

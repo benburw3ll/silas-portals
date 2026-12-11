@@ -23,6 +23,7 @@ import {
   type IncomingFile,
   type IncomingPhoto,
   type PluginContext,
+  uuidv7,
 } from '@silas/sdk'
 import { count, desc, eq, inArray } from 'drizzle-orm'
 import { randomBytes } from 'node:crypto'
@@ -43,20 +44,6 @@ import {
 import { manifest } from '../manifest.ts'
 import { photosGlance } from './glance.ts'
 import { items } from './schema.ts'
-
-/** A UUIDv7 (ADR-0020 rule 4): the time first, so ids sort by when they were made. */
-function uuidv7(at: Date): string {
-  const b = randomBytes(16)
-  let ms = at.getTime()
-  for (let i = 5; i >= 0; i--) {
-    b[i] = ms % 256
-    ms = Math.floor(ms / 256)
-  }
-  b[6] = ((b[6] ?? 0) & 0x0f) | 0x70
-  b[8] = ((b[8] ?? 0) & 0x3f) | 0x80
-  const h = b.toString('hex')
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`
-}
 
 /** What a door's non-video file may be kept as: a picture sent as a file, else opaque bytes. */
 const NOT_VIDEO_TYPES: readonly BlobType[] = [...IMAGE_BLOB_TYPES, FILE_BLOB_TYPE]

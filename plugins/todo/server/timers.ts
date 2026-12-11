@@ -6,9 +6,14 @@
 // Alerts: inside an alert's onButton, core holds its alert queue for the press, so a raise or a
 // resolve awaited there would wait on itself. Calls made for a button press pass `defer`, and
 // their alert calls run once the press is answered.
-import { ActionError, type AlertMessage, type AlertStatus, type PluginContext } from '@silas/sdk'
+import {
+  ActionError,
+  type AlertMessage,
+  type AlertStatus,
+  type PluginContext,
+  uuidv7,
+} from '@silas/sdk'
 import { and, eq, isNull, ne } from 'drizzle-orm'
-import { randomUUIDv7 } from 'node:crypto'
 import {
   MAX_BLOCK_MINUTES,
   timerEnded,
@@ -178,7 +183,7 @@ async function begin(ctx: PluginContext, b: NewBlock, opts: Defer): Promise<Sess
   const [row] = await ctx.db
     .insert(sessions)
     .values({
-      id: randomUUIDv7(),
+      id: uuidv7(),
       kind: b.kind,
       taskId: b.taskId,
       areaId: b.areaId,

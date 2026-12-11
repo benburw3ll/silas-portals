@@ -2,8 +2,7 @@
 // delivery rules, memberships, whether pickup is fine, an area for local stores, cashback portals,
 // store cards, sales they name and standing wishes for hunts. Only what the owner gives is kept:
 // no store is in it until they name it. Logs keep counts, never a store, a wish or the area.
-import { randomUUIDv7 } from 'node:crypto'
-import { ActionError, type PluginContext } from '@silas/sdk'
+import { ActionError, type PluginContext, uuidv7 } from '@silas/sdk'
 import { asc, desc, eq } from 'drizzle-orm'
 import type { BatchItem } from 'drizzle-orm/batch'
 import { z } from 'zod'
@@ -232,7 +231,7 @@ export async function changeShopping(
     }
     const usual = last === null ? null : (USUAL_FREE_DELIVERY[key]?.[last] ?? null)
     const fresh: StoreRow = {
-      id: randomUUIDv7(),
+      id: uuidv7(),
       name: name.trim(),
       key,
       shops,

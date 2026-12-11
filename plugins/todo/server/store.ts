@@ -3,9 +3,8 @@
 // Ids are UUIDv7 (ADR-0020); times come from ctx.now(), days from ctx.dayOf().
 // Every open task is on a day or in the Backlog (day null, ADR-0055); carried is read, never
 // written: nothing moves a task but the owner's press or words.
-import { ActionError, type PluginContext } from '@silas/sdk'
+import { ActionError, type PluginContext, uuidv7 } from '@silas/sdk'
 import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm'
-import { randomUUIDv7 } from 'node:crypto'
 import {
   added,
   AREA_COLORS,
@@ -205,7 +204,7 @@ export async function resolveArea(
   const [row] = await ctx.db
     .insert(areas)
     .values({
-      id: randomUUIDv7(),
+      id: uuidv7(),
       name,
       color: color ?? freeColor(list.map((a) => a.color)),
       sort: list.reduce((n, a) => Math.max(n, a.sort + 1), 0),
@@ -576,7 +575,7 @@ async function insertTasks(
   const rows: TaskRow[] = []
   for (const [i, t] of list.entries()) {
     const at = new Date(now + i).toISOString()
-    const id = randomUUIDv7()
+    const id = uuidv7()
     rows.push({
       id,
       title: cleanTitle(t.title),
@@ -685,7 +684,7 @@ export async function completeTask(
     ? null
     : {
         ...row,
-        id: randomUUIDv7(),
+        id: uuidv7(),
         choreId: choreOf(row),
         status: 'open',
         day: nextCopyDay(row, ctx.dayOf()),

@@ -6,8 +6,7 @@
 // missing key costs the list, never the photo: the error comes back beside the kept photo, so
 // each door says it its own way. Logs carry ids, counts, sizes and the cost: never the reply's
 // text, a caption, a room's name or the bytes.
-import { randomUUIDv7 } from 'node:crypto'
-import { clamp, type AiImageType, type AiRequest, type PluginContext } from '@silas/sdk'
+import { clamp, type AiImageType, type AiRequest, type PluginContext, uuidv7 } from '@silas/sdk'
 import { asc } from 'drizzle-orm'
 import { z } from 'zod'
 import { MAX_BLOCK_MINUTES, MAX_TITLE_CHARS, type PhotoAdvice } from '../contract.ts'
@@ -177,7 +176,7 @@ async function adviseOn(
   )
   const advice = cleanAdvice(reply.output, areaIds)
   const stored = await saveSuggestion(ctx, {
-    id: randomUUIDv7(),
+    id: uuidv7(),
     source: input.source,
     ...advice,
     photoId: photo.id,

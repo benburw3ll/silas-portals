@@ -14,9 +14,9 @@ import {
   squash,
   type AiRequest,
   type PluginContext,
+  uuidv7,
 } from '@silas/sdk'
 import { eq, lt } from 'drizzle-orm'
-import { randomUUIDv7 } from 'node:crypto'
 import { z } from 'zod'
 import { GIFT_IDEA_CHARS, giftIdeas } from '../contract.ts'
 import { addDays, clip } from '../dates.ts'
@@ -200,7 +200,7 @@ export async function prepareGiftIdeas(ctx: PluginContext): Promise<number> {
     await ctx.db
       .insert(giftIdeaRows)
       .values({
-        id: randomUUIDv7(),
+        id: uuidv7(),
         personId,
         day,
         ideas: JSON.stringify(ideas),

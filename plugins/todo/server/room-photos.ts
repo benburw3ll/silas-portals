@@ -3,9 +3,8 @@
 // room comes from the owner's words (roomFromWords) or the widget's pick, never from the picture.
 // Nothing here calls Claude. Logs hold ids, counts and sizes: never a caption, a room's name or
 // the bytes.
-import { ActionError, IMAGE_BLOB_TYPES, type PluginContext } from '@silas/sdk'
+import { ActionError, IMAGE_BLOB_TYPES, type PluginContext, uuidv7 } from '@silas/sdk'
 import { and, count, desc, eq, inArray, isNotNull, isNull, max, sql, type SQL } from 'drizzle-orm'
-import { randomUUIDv7 } from 'node:crypto'
 import type { RoomPhoto } from '../contract.ts'
 import { imageSize } from './image-size.ts'
 import { roomPhotos, suggestions } from './schema.ts'
@@ -77,7 +76,7 @@ export async function keepPhoto(
   const [added] = await ctx.db
     .insert(roomPhotos)
     .values({
-      id: randomUUIDv7(),
+      id: uuidv7(),
       blobId: blob.id,
       roomId: input.roomId,
       day: ctx.dayOf(),

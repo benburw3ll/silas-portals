@@ -3,8 +3,7 @@
 // schedule and never from a Silas tool. Titles, area names and notes are owner data sent to
 // Claude through ctx.ai, which caps and counts the call; they never reach a log, which carries
 // ids, counts and the cost. Cap and no-key ActionErrors from ctx.ai go through as they are.
-import { randomUUIDv7 } from 'node:crypto'
-import { ActionError, clamp, type AiRequest, type PluginContext } from '@silas/sdk'
+import { ActionError, clamp, type AiRequest, type PluginContext, uuidv7 } from '@silas/sdk'
 import { asc, desc, eq, gte, or } from 'drizzle-orm'
 import { z } from 'zod'
 import {
@@ -167,7 +166,7 @@ export async function askForInsights(ctx: PluginContext): Promise<Insights> {
   const lines = insightLines(p, new Map(areaRows.map((a) => [a.id, a.name])), done, open)
   const reply = await ctx.ai.askJson(InsightLists, insightsRequest(lines))
   const body = cleanInsights(reply.output)
-  const id = randomUUIDv7()
+  const id = uuidv7()
   const at = ctx.now().toISOString()
   await ctx.db
     .insert(insights)

@@ -1,7 +1,6 @@
 // Deals's jobs: the hunt queue (one hunt a minute, within the AI budget), the daily sweep that
 // hunts watched items again, and the nightly learning of what the owner buys.
-import { randomUUIDv7 } from 'node:crypto'
-import { ActionError, defineJob, type JobDef, type PluginContext } from '@silas/sdk'
+import { ActionError, defineJob, type JobDef, type PluginContext, uuidv7 } from '@silas/sdk'
 import { cheaperFound, huntDone, type Depth, type Hunt, type Item } from '../contract.ts'
 import {
   cheaper,
@@ -174,7 +173,7 @@ export async function runNextHunt(deps: HuntDeps, ctx: PluginContext): Promise<s
       ctx,
     )
     const seenAt = ctx.now().toISOString()
-    const offers = rankOffers(row.id, baseline, outcome.offers, seenAt, randomUUIDv7, everyDays)
+    const offers = rankOffers(row.id, baseline, outcome.offers, seenAt, uuidv7, everyDays)
     // The cart math and the one button (#1170), worked out now: what is due depends on the day.
     const winner = winnerOf(offers, baseline)
     const bought = winner?.shortOfFree == null ? [] : await boughtAt(winner.store, ctx)

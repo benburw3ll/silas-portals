@@ -22,9 +22,9 @@ import {
   READY,
   type GlanceHook,
   type PluginContext,
+  uuidv7,
 } from '@silas/sdk'
 import { eq } from 'drizzle-orm'
-import { randomUUIDv7 } from 'node:crypto'
 import {
   add,
   added,
@@ -543,7 +543,7 @@ async function splitTask(ctx: PluginContext, id: string, given?: readonly SplitS
   const now = ctx.now().getTime()
   const rows: TaskRow[] = steps.slice(0, MAX_SPLIT_STEPS).map((s, i) => {
     const at = new Date(now + i).toISOString()
-    const stepId = randomUUIDv7()
+    const stepId = uuidv7()
     return {
       id: stepId,
       title: s.title.trim().slice(0, 120),

@@ -2,10 +2,9 @@
 // todo_tasks or todo_sessions, so a line is never in the board's tasks, the rotation, patterns,
 // the review, the history, the insights or the daily line. Every change emits todo.updated; a
 // tick emits todo.itemBought (ids and numbers only). Logs carry ids and counts, never a name.
-import { ActionError, type PluginContext } from '@silas/sdk'
+import { ActionError, type PluginContext, uuidv7 } from '@silas/sdk'
 import { and, asc, count, desc, eq, inArray } from 'drizzle-orm'
 import type { BatchItem } from 'drizzle-orm/batch'
-import { randomUUIDv7 } from 'node:crypto'
 import {
   itemBought,
   MAX_SHOP_QUANTITY,
@@ -118,7 +117,7 @@ export async function addShopItems(
     }
     const made = new Date(now + i).toISOString()
     const row: ShopRow = {
-      id: randomUUIDv7(),
+      id: uuidv7(),
       name,
       quantity,
       note,

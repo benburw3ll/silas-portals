@@ -5,9 +5,8 @@
 // Writes that land together go in one ctx.db.batch: a person with their first note and a circle
 // the call names, a person with every note, detail and gift idea, a circle with its people's places.
 // Logs carry ids and counts, never a name, a how-met, a note or a detail.
-import { ActionError, squash, type PluginContext } from '@silas/sdk'
+import { ActionError, squash, type PluginContext, uuidv7 } from '@silas/sdk'
 import { and, asc, desc, eq, gte, isNull, sql, type SQL } from 'drizzle-orm'
-import { randomUUIDv7 } from 'node:crypto'
 import {
   added,
   BirthdayInput,
@@ -365,7 +364,7 @@ function makeCircle(ctx: PluginContext, name: string, key: string, at: string) {
   return ctx.db
     .insert(circles)
     .values({
-      id: randomUUIDv7(),
+      id: uuidv7(),
       name,
       nameKey: key,
       sort: sql`(SELECT coalesce(max(${circles.sort}), -1) + 1 FROM ${circles})`,
@@ -425,9 +424,9 @@ export async function addPerson(
   if (name === '') throw new ActionError('blank_name', 'A person needs a name.')
   const circle = input.circle === undefined ? null : await circleFor(ctx, input.circle, at)
   const birthday = birthdayColumns(input.birthday ?? null)
-  const id = randomUUIDv7()
+  const id = uuidv7()
   const noteText = trimmedOrNull(input.note)
-  const noteId = noteText === null ? null : randomUUIDv7()
+  const noteId = noteText === null ? null : uuidv7()
   await ctx.db.batch([
     ...(circle?.make == null ? [] : [circle.make]),
     ctx.db.insert(people).values({
@@ -563,7 +562,7 @@ export async function addNote(
   if (body === '') throw new ActionError('blank_note', 'A note needs a few words.')
   const at = ctx.now().toISOString()
   const row: NoteRow = {
-    id: randomUUIDv7(),
+    id: uuidv7(),
     personId,
     text: body,
     kind,

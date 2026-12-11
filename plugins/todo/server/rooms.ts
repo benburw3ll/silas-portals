@@ -7,9 +7,14 @@
 //   room a day at most, the quietest, and each room once per quiet spell: cuedAt marks it, and
 //   only a task done there since frees it. The message names the room through nudgeText, from
 //   this table. No AI anywhere here; logs hold ids and counts, never a room's name.
-import { ActionError, type JobContext, type PluginContext, type PortalKnows } from '@silas/sdk'
+import {
+  ActionError,
+  type JobContext,
+  type PluginContext,
+  type PortalKnows,
+  uuidv7,
+} from '@silas/sdk'
 import { and, eq, gte, inArray, isNotNull, max, sql } from 'drizzle-orm'
-import { randomUUIDv7 } from 'node:crypto'
 import { ROOM_DONE_DAYS, type Room } from '../contract.ts'
 import { areaKey } from '../quick.ts'
 import { photoCounts } from './room-photos.ts'
@@ -148,7 +153,7 @@ export async function setRooms(ctx: PluginContext, names: readonly string[]): Pr
     const found = current.find((r) => !kept.has(r.id) && areaKey(r.name) === areaKey(name))
     if (found === undefined) {
       return ctx.db.insert(rooms).values({
-        id: randomUUIDv7(),
+        id: uuidv7(),
         name,
         sort,
         cuedAt: null,
