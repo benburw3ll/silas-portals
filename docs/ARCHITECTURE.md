@@ -106,7 +106,7 @@ flowchart LR
 **Jobs**
 
 - A croner scheduler that skips overlapping runs and catches up once after sleep.
-- Jobs declare whether they need the network. Widgets show a stale badge when their data is old.
+- Jobs declare `catchUp` (one run after sleep, or none) and `quiet` (runs logged at debug). Widgets show a stale badge when their data is old.
 
 **Storage** (ADR-0003)
 
