@@ -893,17 +893,25 @@ export function huePlugin(opts: HueOptions = {}) {
           puts.push(lightPut(x.id, state))
         }
         // A rule's change to a light a lock holds waits for the lock (#1257); it counts as done.
+        // Paced like every other write here; a light the bridge refuses (one left off, say, given
+        // a colour and no "on") didn't change.
         const gated = await roomLocks.gate(ctx, bridge, puts)
-        for (const p of gated.send) await bridge.put(p.path, p.body)
-        const changed = puts.length
-        ctx.log.info({ changed, skipped, usd: reply.usd }, 'mood applied')
+        const refused = await sendPaced(bridge, gated.send, sleep)
+        const changed = puts.length - refused
+        ctx.log.info({ changed, refused, skipped, usd: reply.usd }, 'mood applied')
         await refresh(ctx)
+        const error =
+          changed === 0
+            ? 'No reachable lights were changed'
+            : refused > 0
+              ? `The bridge refused ${String(refused)} ${refused === 1 ? 'light' : 'lights'}`
+              : null
         return {
           ok: changed > 0,
           result: reply.output.summary,
           lights_changed: changed,
           skipped_unreachable: skipped,
-          ...(changed > 0 ? {} : { error: 'No reachable lights were changed' }),
+          ...(error === null ? {} : { error }),
         }
       }),
 

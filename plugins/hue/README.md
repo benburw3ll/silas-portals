@@ -118,7 +118,7 @@ An animation keeps a room's lights moving until it is stopped: `hue.startEffect 
 | `hue.status`       | yes  | v0.1's `hue_status`: rooms and zones (all/some/off, brightness), lights with their room and kind, and scene names with their room.  |
 | `hue.set`          | yes  | v0.1's `hue_set`: a room, zone or light by name (or "all"), on/off, brightness in %, or a scene; reads the change back.             |
 | `hue.paint`        | yes  | Sets lights one by one, with no AI: on/off, brightness in %, and a colour (#rrggbb, to xy in its gamut) or a white (kelvin).        |
-| `hue.mood`         | no   | v0.1's `hue_mood`: Claude turns a description into a state per light (Sonnet 5.5, effort low, `core:hue`); applied light by light.  |
+| `hue.mood`         | no   | Claude turns a description into a state per light (Sonnet 5.5, effort low, `core:hue`), sent paced; counts lights the bridge took.  |
 | `hue.dashboard`    | no   | What the widget shows.                                                                                                              |
 | `hue.apply`        | no   | The widget's changes to one room or light: on/off, brightness, colour (hue and saturation), white, or a scene.                      |
 | `hue.switchAll`    | no   | The card's power button: off saves the lights that are on and turns every light off; on puts them back as they were.                |
