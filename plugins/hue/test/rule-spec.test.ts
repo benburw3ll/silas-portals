@@ -200,6 +200,13 @@ describe('the rule builder’s parts (#1262)', () => {
     const parts = partsOf(stored, room) ?? fail()
     // Save writes no days for a full week, which means the same.
     expect(specOf(parts, room, 'k')).toMatchObject({ trigger: { at: '07:00' }, conditions: [] })
+    // An offset of 0 is none, which Save leaves out the same way.
+    const apply = {
+      call: 'hue.apply',
+      input: { kind: 'room', id: '1', on: true, bri: 152, ct: 454 },
+    }
+    const sunset = { trigger: { sun: 'sunset', offsetMinutes: 0 }, actions: [apply] }
+    expect(partsOf(sunset, room)?.when).toEqual({ kind: 'sun', sun: 'sunset', offset: 0 })
   })
 
   it('reads as nothing a rule Save would change: another target, a step it drops, its limits', () => {
