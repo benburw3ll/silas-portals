@@ -1,7 +1,7 @@
 // One eval pass's data home: a new folder the harness makes itself, with the brain fixture's
 // synthetic fortnight, its rows for the six other everyday portals (#1149) and made-up rows on
 // the shared timeline for the pattern questions (#107, timeline-seed.ts), every portal but
-// the dev example switched on, the dev key copied in from a dev home that already holds it, and
+// the dev example and the Echo switched on, the dev key copied in from a dev home that already holds it, and
 // AI caps equal to what the run may still spend. Never the real data home, never a home the
 // harness didn't just make (it must not exist yet), and nothing personal: the fixture is made up
 // and the profile stays the dev default.

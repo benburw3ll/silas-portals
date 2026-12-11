@@ -93,7 +93,7 @@ async function atAGlance(page: Page, name: string, view: string) {
   await expect(choice).toBeEnabled()
 }
 
-// The dev home's ten portals, then twenty with ten synthetic stand-ins (#395): the console's
+// The dev home's portals (13), then those with ten synthetic stand-ins on top (#395): the console's
 // rail lists them all, and a chosen slot survives a restart.
 for (const [synthetic, name] of [
   [0, 'Example'],

@@ -222,7 +222,7 @@ A plugin is the product unit: the widget(s), data, integrations and assistant to
 
 The look is tokens (`src/tokens.ts`, `styles/tokens.css`), so every body matches and theming is possible later. It's dark only for now. There are three families: a plugin picks `glass` or `panel` for its body, and the page that shows the body may override it (`WidgetFamilyOverride`): the widget page sets `console` for a body in the console's pane or kept open, so the desktop is one look without a plugin changing.
 
-- **Glass** (every portal's body):
+- **Glass** (the default: every portal's body that does not pick `panel`):
   - Card fill `rgb(22 22 26 / .87)`, radius 20, a 1px `#ffffff22` border and a soft drop shadow.
   - Inner cards radius 16.
   - Segoe UI Variable. iOS-style accents: green `#34C759`, orange `#FF9F0A`, red `#FF453A`, gold `#FFD27A`, blue `#8FB8FF`.
