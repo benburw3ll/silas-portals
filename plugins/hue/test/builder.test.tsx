@@ -304,6 +304,30 @@ describe('the rule builder', () => {
     })
   })
 
+  it('shows an offset and a length its menus do not list as themselves', async () => {
+    const off = (on: boolean) => ({ call: 'hue.apply', input: { kind: 'room', id: '1', on } })
+    const odd = {
+      ...SUNSET,
+      title: 'Sunset −20 min → on for 45 min',
+      spec: {
+        trigger: { sun: 'sunset', offsetMinutes: -20 },
+        conditions: [],
+        actions: [SUNSET.spec.actions[0], { wait: { minutes: 45 } }, off(false)],
+      },
+    }
+    show([odd])
+    const den = await screen.findByRole('region', { name: 'Den' })
+    fireEvent.click(await within(den).findByRole('button', { name: odd.title }))
+    fireEvent.click(within(den).getByRole('button', { name: 'Change' }))
+    const panel = within(den).getByRole('group', { name: `Change ${odd.title}` })
+    const chosen = (name: string) => {
+      const s = within(panel).getByRole<HTMLSelectElement>('combobox', { name })
+      return s.selectedOptions[0]?.textContent
+    }
+    expect(chosen('Before or after')).toBe('20 min before')
+    expect(chosen('Then')).toBe('Off after 45 min')
+  })
+
   it('fills the parts from each starting point and saves nothing until Save', async () => {
     const { mock, sent } = show()
     const den = await openDen()

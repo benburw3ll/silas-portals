@@ -115,6 +115,9 @@ const DAY_NAME: Record<Day, string> = {
 const OFFSETS = [-60, -30, -15, 0, 15, 30, 60]
 const LASTS = [5, 15, 30, 60, 120]
 const TIMER_MINUTES = [15, 30, 45, 60, 90, 120, 180]
+/** A menu's values with the one in use, which a rule made by Silas may hold, in order. */
+const withNow = (values: readonly number[], now: number | null): readonly number[] =>
+  now === null || values.includes(now) ? values : [...values, now].sort((a, b) => a - b)
 
 const paint = (c: Colour) => ('ct' in c ? rgb(ctRgb(c.ct)) : rgb(hsRgb(c.hue, c.sat)))
 const sameColour = (a: Colour | null, b: Colour) =>
@@ -600,7 +603,7 @@ function WhenPart(props: {
           }}
           style={select}
         >
-          {OFFSETS.map((m) => (
+          {withNow(OFFSETS, w.offset).map((m) => (
             <option key={m} value={String(m)}>
               {m === 0 ? 'At it' : m < 0 ? `${span(-m)} before` : `${span(m)} after`}
             </option>
@@ -875,10 +878,10 @@ function DoPart(props: {
       </label>
     )
   }
-  const thenOptions = (verb: string, none: string) => (
+  const thenOptions = (verb: string, none: string, now: Then) => (
     <>
       <option value="none">{none}</option>
-      {LASTS.map((m) => (
+      {withNow(LASTS, now.kind === 'minutes' ? now.minutes : null).map((m) => (
         <option key={m} value={`m:${String(m)}`}>
           {verb} {span(m)}
         </option>
@@ -948,7 +951,7 @@ function DoPart(props: {
               }}
               style={select}
             >
-              {thenOptions('For', 'Until cleared')}
+              {thenOptions('For', 'Until cleared', a.until)}
             </select>
           </div>
         </>
@@ -1039,7 +1042,7 @@ function DoPart(props: {
               }}
               style={select}
             >
-              {thenOptions('Off after', 'Stays on')}
+              {thenOptions('Off after', 'Stays on', a.then)}
             </select>
           )}
         </>
