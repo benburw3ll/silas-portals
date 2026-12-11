@@ -93,13 +93,28 @@ describe('the shared timeline (#105)', () => {
     expect(JSON.stringify(rows())).not.toMatch(/Zorbles/i)
   })
 
+  it('counts a use logged without an amount at the default product’s dose, as the portal’s day total does', async () => {
+    const { at, call, rows } = setup()
+    const { id } = await call(addHabit, {
+      name: 'Zorbles',
+      amountUnit: 'mg',
+      presets: [{ name: 'Fizz', amount: 80 }],
+    })
+    await call(log, { habit: 'Zorbles', method: 'Fizz' })
+    await call(log, { habit: 'Zorbles' }, at(minutes(1)).ctx)
+    expect(rows().metrics.filter((r) => r.metric === 'dose')).toEqual([
+      metric('dose', id, '2026-03-03', 0.00016, 'kg'),
+    ])
+  })
+
   it('backfills every day from the tables as the actions wrote them, the same twice', async () => {
     const { instance, db, call, rows } = setup()
     const z1 = await call(addHabit, { name: 'Zorbles', amountUnit: 'mg', plan: { startLimit: 3 } })
     const q1 = await call(addHabit, { name: 'Quibbles', plan: { mode: 'track' } })
     // Yesterday, before the plan started: a use with an amount, so a dose and no limit.
     await call(log, { habit: 'Zorbles', amount: 30, at: '2026-03-02T20:00:00.000Z' })
-    // Today: a use with no amount (no dose), and an urge of a habit tracked only (no limit).
+    // Today: a use with no amount, which counts 1 mg as the portal's day total does for a habit
+    // with no products, and an urge of a habit tracked only (no limit).
     await call(log, { habit: 'Zorbles' })
     await call(log, { habit: 'Quibbles', kind: 'waited' })
     const written = rows()
@@ -120,6 +135,7 @@ describe('the shared timeline (#105)', () => {
       ['2026-03-02', 'dose', 0.00003],
       ['2026-03-02', 'uses', 1],
       ['2026-03-02', 'waits', 0],
+      ['2026-03-03', 'dose', 0.000001],
       ['2026-03-03', 'limit', 3],
       ['2026-03-03', 'uses', 1],
       ['2026-03-03', 'waits', 0],
