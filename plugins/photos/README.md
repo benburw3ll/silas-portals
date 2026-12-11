@@ -13,7 +13,7 @@ Keeps every photo, video and file sent to the bot, under Photos, Videos and File
 
 ## The folder
 
-Nothing leaves the data home until the owner sets the portal's own folder, once, in a terminal:
+Each new item is also copied into the profile's export folders, when the owner set any (ADR-0013), under `Files\`, as every portal's copies are; the hub's consent grid can keep the `media` class from every folder, the portal's own below too. Beyond those, nothing leaves the data home until the owner sets the portal's own folder, once, in a terminal:
 
 ```
 cli plugins folder photos "D:\Pictures\From phone"
