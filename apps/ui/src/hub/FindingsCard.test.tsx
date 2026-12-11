@@ -93,6 +93,20 @@ describe('the Findings card', () => {
     expect(screen.getByText(/^2 older ones:/)).toBeTruthy()
   })
 
+  it('stops a capture download when the card goes (UG-6)', async () => {
+    const signals: AbortSignal[] = []
+    renderCard(TWO, (_id, signal) => {
+      signals.push(signal)
+      return new Promise<Blob | null>(() => undefined)
+    })
+    expect(await screen.findByText('Zorbulon orb hides the gate')).toBeTruthy()
+    await waitFor(() => {
+      expect(signals.map((s) => s.aborted)).toEqual([false])
+    })
+    cleanup()
+    expect(signals.map((s) => s.aborted)).toEqual([true])
+  })
+
   it('says when there are none', async () => {
     renderCard([], () => Promise.resolve(null))
     expect(await screen.findByText('No findings yet.')).toBeTruthy()

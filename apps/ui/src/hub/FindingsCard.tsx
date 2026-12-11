@@ -29,14 +29,15 @@ const FROM: Record<Finding['source'], string> = { hotkey: 'Hotkey', telegram: 'T
 /** The newest shown, each fetching its capture: the rest are a line away in the CLI. */
 export const SHOWN = 20
 
-/** A capture's PNG, or null when there is none to show. */
-export type CaptureFetch = (id: number) => Promise<Blob | null>
+/** A capture's PNG, or null when there is none to show; `signal` stops it when its row goes. */
+export type CaptureFetch = (id: number, signal: AbortSignal) => Promise<Blob | null>
 
 /** The capture under the hub's own token: an image can't send one, so it is fetched. */
-const fetchCapture: CaptureFetch = async (id) => {
+const fetchCapture: CaptureFetch = async (id, signal) => {
   const boot = await readBoot()
   const res = await fetch(`${boot.coreUrl}/v1/findings/${String(id)}/capture`, {
     headers: authHeaders(boot),
+    signal,
   })
   return res.ok ? await res.blob() : null
 }
@@ -161,27 +162,30 @@ const MISSING = 'missing'
 
 /**
  * The capture as an object URL while the row shows, revoked when it goes; null without one or
- * until it loads; MISSING when it couldn't be read.
+ * until it loads; MISSING when it couldn't be read. A download still running when the row goes
+ * is stopped.
  */
 function useCapture(finding: Finding, capture: CaptureFetch): string | null {
   const [src, setSrc] = useState<string | null>(null)
   useEffect(() => {
     if (!finding.hasCapture || typeof URL.createObjectURL !== 'function') return
     let url: string | null = null
-    let stopped = false
-    capture(finding.id).then(
+    const stop = new AbortController()
+    capture(finding.id, stop.signal).then(
       (blob) => {
-        if (stopped) return
+        if (stop.signal.aborted) return
         url = blob === null ? null : URL.createObjectURL(blob)
         setSrc(url ?? MISSING)
       },
       (err: unknown) => {
+        // Stopped because the row went: nothing waits for it.
+        if (stop.signal.aborted) return
         console.error('A capture could not be read', err)
-        if (!stopped) setSrc(MISSING)
+        setSrc(MISSING)
       },
     )
     return () => {
-      stopped = true
+      stop.abort()
       if (url !== null) URL.revokeObjectURL(url)
     }
   }, [finding.id, finding.hasCapture, capture])
