@@ -190,6 +190,24 @@ export function otherPluginImport(id: string, file: string, specifier: string): 
   return reached === undefined || reached === id ? null : reached
 }
 
+/**
+ * Why no file of a plugin may import `specifier`, imported by `file` (relative to plugins/<id>/),
+ * or null. A portal reaches core only through its ctx and @silas/sdk, and Claude only through
+ * ctx.ai, which reserves against the AI caps and records every call (hard rule 3): never core's or
+ * the app's own code, the Anthropic SDK, or a file outside plugins/.
+ */
+export function forbiddenImport(id: string, file: string, specifier: string): string | null {
+  const viaCore = 'a portal reaches core only through ctx and @silas/sdk'
+  const own = /^@silas\/(core|app)(?:\/|$)/.exec(specifier)?.[1]
+  if (own !== undefined) return `${own === 'core' ? "core's" : "the app's"} own code; ${viaCore}`
+  if (specifier.startsWith('@anthropic-ai/')) {
+    return 'the Anthropic SDK; a portal reaches Claude only through ctx.ai, so every call is capped and counted'
+  }
+  if (!specifier.startsWith('.')) return null
+  const target = posix.join('plugins', id, posix.dirname(file), specifier)
+  return target.startsWith('plugins/') ? null : `a file outside plugins/; ${viaCore}`
+}
+
 /** Why `specifier` can't be imported by code that also runs in a widget window, or null. */
 function browserUnsafe(specifier: string): string | null {
   if (specifier.startsWith('node:') || NODE_MODULES.has(specifier)) return 'a Node module'
@@ -287,7 +305,8 @@ export async function checkFiles(dir: string, id: string): Promise<string[]> {
   }
 
   // One async door to the database: awaited ctx.db calls and ctx.db.batch (ADR-0020 rule 10).
-  // Portals reach each other through core, never by importing each other (ADR-0026).
+  // Portals reach each other through core, never by importing each other (ADR-0026), and core and
+  // Claude only through ctx (hard rule 3).
   for (const file of files.filter((f) => /\.(?:ts|tsx|mts)$/.test(f))) {
     const source = await readFile(join(dir, file), 'utf8')
     for (const specifier of importsOf(withoutComments(source))) {
@@ -297,6 +316,8 @@ export async function checkFiles(dir: string, id: string): Promise<string[]> {
           `${file} imports "${specifier}", which is the "${other}" plugin's; portals reach each other only through core: list its event in "listens" and parse the payload with your own schema`,
         )
       }
+      const forbidden = forbiddenImport(id, file, specifier)
+      if (forbidden !== null) problems.push(`${file} imports "${specifier}", ${forbidden}`)
     }
     const found = syncDbCalls(source)
     if (found.length > 0) {

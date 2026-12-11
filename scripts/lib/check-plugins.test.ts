@@ -127,6 +127,30 @@ describe('checkFiles', () => {
     ])
   })
 
+  it("refuses core's code, the Anthropic SDK and files outside plugins/, and passes the SDK and the UI kit", async () => {
+    await goodPlugin()
+    await write(
+      'server/x.ts',
+      [
+        "import { reserve } from '../../../apps/core/src/ai/service.ts'",
+        "import { db } from '@silas/core'",
+        "import { App } from '@silas/app/src/main.tsx'",
+        "import Anthropic from '@anthropic-ai/sdk'",
+        "const sdk = await import('@anthropic-ai/claude-agent-sdk')",
+        "import { definePlugin } from '@silas/sdk'",
+        "import { Button } from '@silas/ui'",
+        "import { helper } from './helper.ts'",
+      ].join('\n'),
+    )
+    expect(await checkFiles(dir, 'notes')).toEqual([
+      'server/x.ts imports "../../../apps/core/src/ai/service.ts", a file outside plugins/; a portal reaches core only through ctx and @silas/sdk',
+      'server/x.ts imports "@silas/core", core\'s own code; a portal reaches core only through ctx and @silas/sdk',
+      'server/x.ts imports "@silas/app/src/main.tsx", the app\'s own code; a portal reaches core only through ctx and @silas/sdk',
+      'server/x.ts imports "@anthropic-ai/sdk", the Anthropic SDK; a portal reaches Claude only through ctx.ai, so every call is capped and counted',
+      'server/x.ts imports "@anthropic-ai/claude-agent-sdk", the Anthropic SDK; a portal reaches Claude only through ctx.ai, so every call is capped and counted',
+    ])
+  })
+
   it('refuses a folder name that is not a plugin id', async () => {
     await goodPlugin()
     expect((await checkFiles(dir, 'My_Notes'))[0]).toMatch(/must be a plugin id/)
