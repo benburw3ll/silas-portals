@@ -792,10 +792,11 @@ function TelegramCard() {
     },
   })
   const code = t?.chatSet === false ? pair.data : undefined
-  // While a code shows, the minutes count down and the card looks again, so a captured chat
-  // replaces the spent code within 15 seconds.
+  // While a code shows and holds, the minutes count down and the card looks again, so a captured
+  // chat replaces the spent code within 15 seconds. The tick that finds it expired is the last.
+  const live = code !== undefined && Date.parse(code.expires) > now
   useEffect(() => {
-    if (code === undefined) return
+    if (!live) return
     const timer = setInterval(() => {
       setNow(Date.now())
       void queryClient.invalidateQueries({ queryKey: coreKey('/v1/telegram') })
@@ -803,7 +804,7 @@ function TelegramCard() {
     return () => {
       clearInterval(timer)
     }
-  }, [code, queryClient])
+  }, [live, queryClient])
   const minutesLeft =
     code === undefined ? 0 : Math.ceil((new Date(code.expires).getTime() - now) / 60_000)
   return (

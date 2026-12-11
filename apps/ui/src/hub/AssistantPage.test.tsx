@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { CoreClient } from '@silas/sdk/client'
 import { CoreProvider, createQueryClient } from '@silas/sdk/react'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AssistantSettings, AssistantView } from './api.ts'
 import { SilasPage } from './AssistantPage.tsx'
 
@@ -81,6 +81,7 @@ function fakeCore(initial: AssistantSettings = SETTINGS, callerDailyUsd = 0.5) {
   const asks: unknown[] = []
   const presses: unknown[] = []
   const masterPatches: unknown[] = []
+  let telegramReads = 0
   const master = {
     id: 'lights',
     name: 'Lights',
@@ -155,6 +156,7 @@ function fakeCore(initial: AssistantSettings = SETTINGS, callerDailyUsd = 0.5) {
       return Promise.resolve(json({ ...caps, callerDailyUsd }))
     }
     if (url.pathname === '/v1/telegram') {
+      telegramReads++
       return Promise.resolve(
         json({
           mode: 'off',
@@ -232,7 +234,10 @@ function fakeCore(initial: AssistantSettings = SETTINGS, callerDailyUsd = 0.5) {
   const elsewhere = (change: (s: AssistantSettings) => AssistantSettings) => {
     settings = change(settings)
   }
-  return { client, patches, asks, presses, masterPatches, elsewhere }
+  return {
+    ...{ client, patches, asks, presses, masterPatches, elsewhere },
+    telegramReads: () => telegramReads,
+  }
 }
 
 afterEach(() => {
@@ -637,5 +642,22 @@ describe('the Assistant tab', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Pair a chat' }))
     expect(await screen.findByText('ZORBUL')).toBeTruthy()
     expect(screen.getByText(/expires in 5 minutes/)).toBeTruthy()
+  })
+
+  it('stops looking for a captured chat once the pairing code has expired', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const core = show()
+      await open('Telegram')
+      fireEvent.click(await screen.findByRole('button', { name: 'Pair a chat' }))
+      expect(await screen.findByText('ZORBUL')).toBeTruthy()
+      await act(() => vi.advanceTimersByTimeAsync(6 * 60_000))
+      expect(screen.getByText(/expired: make a new one/)).toBeTruthy()
+      const reads = core.telegramReads()
+      await act(() => vi.advanceTimersByTimeAsync(5 * 60_000))
+      expect(core.telegramReads()).toBe(reads)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
