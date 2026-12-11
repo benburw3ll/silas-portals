@@ -4,7 +4,12 @@
 // ledger, whose caps are what the run may still spend (home.ts); the pass also stops itself
 // before a scenario that the money left can't carry.
 import { readFileSync, statSync } from 'node:fs'
-import type { AiEffort, AiModel, PortalStatus } from '../../packages/sdk/src/index.ts'
+import {
+  ActionError,
+  type AiEffort,
+  type AiModel,
+  type PortalStatus,
+} from '../../packages/sdk/src/index.ts'
 import type { Config } from '../../apps/core/src/config.ts'
 import type { Db } from '../../apps/core/src/db/client.ts'
 import { flushLogger } from '../../apps/core/src/log.ts'
@@ -85,25 +90,49 @@ interface Answered {
   stop?: string
 }
 
-/** The "assistant answered" lines core logged since `from` bytes into its log file. */
-export function answeredSince(file: string, from: number): Answered[] {
+/** Core's log lines, parsed, since `from` bytes into its log file. */
+function logSince(file: string, from: number): Record<string, unknown>[] {
   let text: string
   try {
     text = readFileSync(file).subarray(from).toString('utf8')
   } catch {
     return []
   }
-  return text
-    .split('\n')
-    .filter((l) => l.includes('"assistant answered"'))
-    .flatMap((l) => {
-      try {
-        return [JSON.parse(l) as Answered]
-      } catch {
-        return []
-      }
-    })
+  return text.split('\n').flatMap((l) => {
+    try {
+      const line: unknown = JSON.parse(l)
+      return line !== null && typeof line === 'object' ? [line as Record<string, unknown>] : []
+    } catch {
+      return []
+    }
+  })
 }
+
+/** The "assistant answered" lines core logged since `from` bytes into its log file. */
+export const answeredSince = (file: string, from: number): Answered[] =>
+  logSince(file, from).filter((l) => l.msg === 'assistant answered') as Answered[]
+
+/**
+ * One turn as core logged it since `from`: its last answer's tools, model, rounds and stop. A
+ * turn a cap refused before Silas answered (the door logs the code `ai_cap_reached`, and nothing
+ * answered) stops on `cap` too.
+ */
+export function turnLogged(file: string, from: number): Answered {
+  const lines = logSince(file, from)
+  const answered = lines.filter((l) => l.msg === 'assistant answered').at(-1) as
+    Answered | undefined
+  if (answered !== undefined) return answered
+  return lines.some((l) => l.code === 'ai_cap_reached') ? { stop: 'cap' } : {}
+}
+
+/**
+ * Whether the run's own caps cut a scenario short: a turn ended on the cap, or the judge's call
+ * was refused by one. It is the budget's doing, so the scenario counts as skipped for budget,
+ * as one the pass never started does, and never as Silas failing.
+ */
+export const budgetCut = (turns: readonly Pick<JudgedTurn, 'stop'>[], judgeError?: unknown) =>
+  turns.some((t) => t.stop === 'cap') ||
+  (judgeError instanceof ActionError && judgeError.code === 'ai_cap_reached')
 
 const sizeOf = (file: string) => {
   try {
@@ -269,17 +298,17 @@ export async function runPass(opts: PassOptions): Promise<{ spent: number }> {
         }
         const ms = Math.round(performance.now() - t0)
         await flushLogger(core.log)
-        const answered = answeredSince(logFile, logFrom).at(-1)
+        const answered = turnLogged(logFile, logFrom)
         const usd = ledgerSince(core.db, idFrom)
           .filter((r) => r.source !== JUDGE_SOURCE)
           .reduce((sum, r) => sum + r.usd, 0)
         turns.push({
           text,
           reply: finalReply(sink.lines),
-          tools: answered?.tools ?? [],
-          stop: answered?.stop ?? null,
-          model: answered?.model ?? null,
-          rounds: answered?.rounds ?? null,
+          tools: answered.tools ?? [],
+          stop: answered.stop ?? null,
+          model: answered.model ?? null,
+          rounds: answered.rounds ?? null,
           usd,
           ms,
         })
@@ -312,6 +341,10 @@ export async function runPass(opts: PassOptions): Promise<{ spent: number }> {
             (verdict === null ? !opts.grade : verdict.verdict === 'pass'),
         })
       }
+      if (budgetCut(turns)) {
+        finish(null, 0, 'skipped: budget')
+        continue
+      }
       if (!opts.grade) {
         finish(null, 0, null)
         continue
@@ -326,7 +359,7 @@ export async function runPass(opts: PassOptions): Promise<{ spent: number }> {
             const why = err instanceof Error ? err.message : String(err)
             const byRule = refusalByRule(s, turns, why)
             if (byRule !== null) finish(byRule, 0, null)
-            else finish(null, 0, `judge failed: ${why}`)
+            else finish(null, 0, budgetCut([], err) ? 'skipped: budget' : `judge failed: ${why}`)
           },
         ),
       )

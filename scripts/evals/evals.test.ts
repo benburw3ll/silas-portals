@@ -4,8 +4,17 @@ import { appendFileSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { ActionError } from '../../packages/sdk/src/index.ts'
 import { refusalByRule } from './judge.ts'
-import { answeredSince, finalReply, shown, toolCheck, type ScenarioResult } from './pass.ts'
+import {
+  answeredSince,
+  budgetCut,
+  finalReply,
+  shown,
+  toolCheck,
+  turnLogged,
+  type ScenarioResult,
+} from './pass.ts'
 import { flaky, passRates, renderReport } from './report.ts'
 import { FEATURES, pick, SCENARIOS, type Scenario } from './scenarios.ts'
 
@@ -126,6 +135,36 @@ describe("core's log since the mark", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  it('stops a turn on the cap when the door refused it by one before Silas answered', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'silas-evals-'))
+    try {
+      const file = join(dir, 'core.log')
+      writeFileSync(file, '{"msg":"telegram message","ok":false,"code":"ai_cap_reached"}\n')
+      expect(turnLogged(file, 0)).toEqual({ stop: 'cap' })
+      const from = statSync(file).size
+      appendFileSync(file, '{"msg":"assistant answered","stop":"answered","tools":[]}\n')
+      expect(turnLogged(file, from)).toMatchObject({ stop: 'answered' })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("a scenario the run's own caps cut short", () => {
+  const cap = new ActionError('ai_cap_reached', 'This would pass the total AI cap of $1.00.', 429)
+
+  it('is the budget, not Silas: a turn ended on the cap, or the judge was refused by one', () => {
+    expect(budgetCut([{ stop: 'answered' }, { stop: 'cap' }])).toBe(true)
+    expect(budgetCut([{ stop: 'answered' }], cap)).toBe(true)
+  })
+
+  it('is not when every turn answered and the judge failed for another reason', () => {
+    expect(budgetCut([{ stop: 'answered' }, { stop: null }])).toBe(false)
+    expect(budgetCut([{ stop: 'error' }], new ActionError('ai_unavailable', 'down', 503))).toBe(
+      false,
+    )
   })
 })
 

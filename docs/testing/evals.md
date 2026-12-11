@@ -13,7 +13,7 @@
 
 - `--budget` (default $10, at most $200) is what the whole run may spend, read from the eval homes' own ledgers (Silas's turns, the router and the judge).
 - Each pass's home gets **AI caps equal to what the run may still spend**, so core's own AI service refuses any call whose worst case would pass it, as it does on any home. The harness only ever sets caps on a home it has just made itself; it never touches another home's caps.
-- A pass stops before a scenario when less than $0.60 is left, and a new pass doesn't start under $0.75. Skipped scenarios are marked "skipped: budget" in the report.
+- A pass stops before a scenario when less than $0.60 is left, and a new pass doesn't start under $0.75. Skipped scenarios are marked "skipped: budget" in the report, and so is one the caps cut short part-way (a turn ended on the cap, or the judge's call was refused by one): it is the budget's doing, never counted as Silas failing, and `--rerun` runs it again.
 - When the run passes half its budget it prints `HALFWAY`: open the Claude Console (Settings, Billing) and check that the balance dropped by about what the run says it spent.
 
 ## Running it each month
