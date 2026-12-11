@@ -519,15 +519,22 @@ function useLive(): { state: LiveState; start: (cameraId: string) => void; stop:
   const [state, setState] = useState<LiveState>({ status: 'off' })
   useEffect(() => {
     // A hidden console ends live view, so no camera streams unseen; the owner presses it again.
-    const hidden = () => {
-      if (document.visibilityState !== 'hidden' || current.current === null) return
+    const end = () => {
+      if (current.current === null) return
       current.current.stop()
       current.current = null
       setState({ status: 'off' })
     }
-    document.addEventListener('visibilitychange', hidden)
+    const changed = () => {
+      if (document.visibilityState === 'hidden') end()
+    }
+    document.addEventListener('visibilitychange', changed)
+    // The shell's hotkey hides its windows without telling the page; it says so first with
+    // `wb:hidden` (HIDDEN_EVENT in apps/ui/src/shell.ts, which a plugin can't import).
+    window.addEventListener('wb:hidden', end)
     return () => {
-      document.removeEventListener('visibilitychange', hidden)
+      document.removeEventListener('visibilitychange', changed)
+      window.removeEventListener('wb:hidden', end)
       current.current?.stop()
       current.current = null
     }

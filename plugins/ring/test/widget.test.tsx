@@ -313,9 +313,13 @@ describe('the Ring widget', () => {
 
   it('ends live view when the console is hidden, and leaves it off when it shows again (SQ-6)', async () => {
     vi.stubGlobal('RTCPeerConnection', FakePeer)
+    let started = 0
     const mock = new MockCore()
       .handle(dashboard, () => data())
-      .handle(liveStart, () => ({ session: 'session-8', answer: 'v=0 synthetic answer' }))
+      .handle(liveStart, () => ({
+        session: `session-${String(8 + started++)}`,
+        answer: 'v=0 synthetic answer',
+      }))
       .handle(liveEnd, () => ({ ok: true as const }))
     show(mock)
     await userEvent.click(await screen.findByRole('button', { name: 'Live view' }))
@@ -345,6 +349,21 @@ describe('the Ring widget', () => {
       ])
     })
     expect(mock.calls.filter((c) => c.action === 'ring.liveStart')).toHaveLength(1)
+
+    // The shell's hotkey hides the window without a visibilitychange, saying so with wb:hidden.
+    await userEvent.click(screen.getByRole('button', { name: 'Live view' }))
+    await screen.findByText('● LIVE')
+    act(() => {
+      window.dispatchEvent(new Event('wb:hidden'))
+    })
+    expect(FakePeer.last?.closed).toBe(true)
+    await screen.findByRole('button', { name: 'Live view' })
+    await vi.waitFor(() => {
+      expect(mock.calls.filter((c) => c.action === 'ring.liveEnd').map((c) => c.input)).toEqual([
+        { session: 'session-8' },
+        { session: 'session-9' },
+      ])
+    })
   })
 
   it('runs live view with the Live chip and Stop as the one primary, then ends it', async () => {

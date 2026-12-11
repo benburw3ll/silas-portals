@@ -26,6 +26,12 @@ export function noteRefusal(err: unknown): void {
 export const SHOWN_EVENT = 'wb:shown'
 
 /**
+ * Dispatched on window by the shell just before the hotkey hides its windows: a raw hide doesn't
+ * tell WebView2, so `visibilitychange` may never fire. Ring's live view ends on it.
+ */
+export const HIDDEN_EVENT = 'wb:hidden'
+
+/**
  * The body's Expand control (ADR-0069 decision 2): asks the shell to grow the console round this
  * focus view (`on`), or to shrink it back. The window stays the same, never reloaded, so the body
  * keeps its state; the shell answers with the new place (widget/focus.ts, PLACE_EVENT). Outside
