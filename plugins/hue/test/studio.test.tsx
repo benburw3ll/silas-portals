@@ -108,8 +108,23 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function show() {
+/** The owner's light rules, as core's automations.ownFor answers them. */
+const rule = (id: string, title: string, target: { kind: 'room' | 'light'; id: string }) => ({
+  id,
+  title,
+  summary: `${title}, in words`,
+  on: true,
+  reason: null,
+  next: null,
+  spec: {
+    trigger: { sun: 'sunset' },
+    actions: [{ call: 'hue.apply', input: { ...target, on: true } }],
+  },
+})
+
+function show(rules: readonly ReturnType<typeof rule>[] = []) {
   const mock = new MockCore()
+    .route('POST', '/v1/actions/automations.ownFor', () => ({ output: { rules } }))
     .handle(dashboard, data)
     .handle(apply, data)
     .handle(themes, () => ({
@@ -211,5 +226,32 @@ describe('the Lights studio', () => {
     fireEvent.click(within(stage).getByRole('button', { name: 'Start' }))
     await within(stage).findByText(/A lock holds these lights/)
     expect(calls('hue.startEffect')).toEqual([{ room: '1', effect: 'breathe', speed: 'fast' }])
+  })
+
+  it('shows the light rules on the stage and its tiles, with + Rule, as the pane does', async () => {
+    show([
+      rule('core.lights1', 'Sunset → on', { kind: 'room', id: '1' }),
+      rule('core.lights2', 'Dusk lamp', { kind: 'light', id: '1' }),
+      rule('core.lights3', 'Late → all off', { kind: 'room', id: '0' }),
+    ])
+    const stage = await screen.findByRole('region', { name: 'Den' })
+    const den = await within(stage).findByRole('group', { name: 'Den rules' })
+    expect(den.textContent).toBe('Sunset → on+ Rule')
+    const tiles = within(stage).getByRole('group', { name: 'Den lights' })
+    expect(within(tiles).getByRole('group', { name: 'Desk lamp rules' }).textContent).toBe(
+      'Dusk lamp+ Rule',
+    )
+    expect(screen.getByRole('group', { name: 'Every light rules' }).textContent).toBe(
+      'Late → all off',
+    )
+    // The room's chip opens its detail on the stage, and Change the builder.
+    fireEvent.click(within(den).getByRole('button', { name: 'Sunset → on' }))
+    const detail = within(stage).getByRole('group', { name: 'Rule: Sunset → on' })
+    fireEvent.click(within(detail).getByRole('button', { name: 'Change' }))
+    expect(within(stage).getByRole('group', { name: 'Change Sunset → on' })).toBeTruthy()
+    // A tile's chip opens under the tiles, not inside the tile.
+    fireEvent.click(within(tiles).getByRole('button', { name: 'Dusk lamp' }))
+    expect(within(tiles).queryByRole('group', { name: 'Rule: Dusk lamp' })).toBeNull()
+    expect(within(stage).getByRole('group', { name: 'Rule: Dusk lamp' })).toBeTruthy()
   })
 })

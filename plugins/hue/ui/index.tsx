@@ -169,13 +169,15 @@ export default function Widget() {
           </p>
         )}
         {studio ? (
-          <Studio
-            data={data}
-            readAt={query.dataUpdatedAt}
-            pending={change.isPending}
-            width={box.width}
-            set={set}
-          />
+          <RulesProvider signals={data.signals}>
+            <Studio
+              data={data}
+              readAt={query.dataUpdatedAt}
+              pending={change.isPending}
+              width={box.width}
+              set={set}
+            />
+          </RulesProvider>
         ) : (
           <>
             {data !== undefined && data.rooms.length > 0 && !setup && (
