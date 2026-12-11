@@ -62,6 +62,8 @@ describe('parseSize', () => {
     ['2 x 100', 200, 'each'],
     ['2-pack', 2, 'each'],
     ['12 rolls', 12, 'each'],
+    ['Pack of 24 x 330 ml', 7920, 'ml'],
+    ['pack of 6 x 1 L', 6000, 'ml'],
   ]
   it.each(cases)('reads %s', (text, amount, unit) => {
     const size = parseSize(text)

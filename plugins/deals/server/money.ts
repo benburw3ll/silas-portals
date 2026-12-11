@@ -138,6 +138,11 @@ export const parseSize = (text: string | null): Size | null => {
     packs *= Number(n)
     return ' '
   }
+  // "pack of 24 x 330 ml": the pack's count, before the "N x" rule takes 24 and leaves "pack of
+  // 330" a count with the measure's unit lost.
+  s = s.replace(/\b(?:pack|case|set|box)\s+of\s+(\d+)\s*x\s*(?=\d)/g, (_m, n: string) =>
+    multiply(n),
+  )
   // "6 x 500 ml", "2 x 100": the number before x is how many.
   s = s.replace(/(\d+(?:\.\d+)?)\s*x\s*(?=\d)/g, (_m, n: string) => multiply(n))
   // "pack of 6", "case of 12".
