@@ -133,13 +133,15 @@ const latest = (times: readonly (string | null)[]): number =>
   Math.max(0, ...times.map((t) => (t === null ? 0 : Date.parse(t))))
 
 /** The snapshot's repositories: those with open pull requests first, then by latest activity. */
-function reposOf(looks: readonly RepoLook[], rows: ReadonlyMap<string, PullRow>): Repo[] {
+function reposOf(looks: readonly RepoLook[]): Repo[] {
   const repos = looks.map((r, index) => {
     const open = r.open
       .map((p) => toPull(r.name, p, p.checks))
       .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+    // A merged pull request's checks say nothing to act on, and the last ones seen while it was
+    // open are usually still running (the merge follows the green within seconds): none.
     const merged = r.merged
-      .map((p) => toPull(r.name, p, rows.get(keyOf(r.name, p.number))?.checks ?? 'none'))
+      .map((p) => toPull(r.name, p, 'none'))
       .sort((a, b) => Date.parse(b.mergedAt ?? '') - Date.parse(a.mergedAt ?? ''))
     const activity = latest([
       r.pushedAt,
@@ -314,7 +316,7 @@ export async function look(
     const before = prev?.view.checkedAt == null ? null : prev.view
     const known = new Set(before?.repos.map((r) => r.name) ?? [])
     const noted = notePulls(ctx, looks, rows, (repo) => !known.has(repo))
-    const shown = reposOf(looks, rows)
+    const shown = reposOf(looks)
     const hidden = looks.filter((r) => r.hidden).length
     const view: View = {
       account: me.login,
