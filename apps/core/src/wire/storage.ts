@@ -92,10 +92,11 @@ export async function wireStorage(base: CoreBase, registry: PluginRegistry): Pro
   const legacyKey = await adoptLegacyKey({ ...config, db, keyring: opts.keyring })
   for (const line of legacyLines(null, legacyKey)) log.info(line.fields, line.msg)
   const masterKey = await keys.loadOrCreateKey()
-  // Which key this home's data is under, so "cli recovery-key import" can prove a key in a
-  // home with no secrets (ADR-0021).
-  await recordKeyId(db, keyIdOf(masterKey))
   const secrets = await SecretStore.open(db, masterKey, scrubber)
+  // Which key this home's data is under, so "cli recovery-key import" can prove a key in a
+  // home with no secrets (ADR-0021). Only once that key opened every stored secret: a key that
+  // doesn't throws above, so it never overwrites the id of the key the data is under.
+  await recordKeyId(db, keyIdOf(masterKey))
   log.info({ keyProvider: keys.kind, secrets: scrubber.size }, 'secrets unlocked')
 
   const tokens = await TokenRegistry.open(db, scrubber, base.opts.now)
