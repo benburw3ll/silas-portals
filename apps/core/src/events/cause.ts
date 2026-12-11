@@ -6,7 +6,10 @@
 import { randomUUID } from 'node:crypto'
 import type { CallVia } from '../plugins/host.ts'
 
-/** An event at this depth reaches the bus (widgets) but no listener; #157 refuses calls here. */
+/**
+ * An event at this depth reaches the bus (widgets) but no listener; a call past it is refused
+ * with `loop` (#157).
+ */
 export const MAX_DEPTH = 5
 
 /** Where a chain began: a call's `via`, or a job (which has none). */
