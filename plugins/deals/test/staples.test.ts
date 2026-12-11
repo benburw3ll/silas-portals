@@ -1,6 +1,6 @@
 // What the owner buys: matching, cadence, imports and the hunt queue's order, on a fake clock with
 // invented products only.
-import type { PluginDb } from '@silas/sdk'
+import { ActionError, type PluginDb } from '@silas/sdk'
 import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { eq } from 'drizzle-orm'
@@ -312,5 +312,30 @@ describe('the sweep', () => {
     expect(ran).toBe(1)
     expect(fake.raised).toEqual([])
     expect(fake.emitted.map((e) => e.topic)).not.toContain('deals.cheaperFound')
+  })
+
+  it('an item whose hunt fails for good waits its week, so the next watched item gets the slot', async () => {
+    const db = testDb(plugin.migrations)
+    const none = { price: null, store: null, size: null, watch: true }
+    const oats = await setWatch('Example Oats', none, ctxAt(db, 0))
+    const rice = await setWatch('Example Rice', none, ctxAt(db, 0))
+    const deps: HuntDeps = {
+      runHunt: (req) =>
+        req.query.includes('Oats')
+          ? Promise.reject(new ActionError('bad_words', 'Made-up refusal.', 422))
+          : Promise.resolve(cheaperOffer),
+      fitsHunt: () => Promise.resolve({ ok: true }),
+    }
+    for (const n of [0, 1, 2]) {
+      const ctx = ctxAt(db, n)
+      await sweep(ctx)
+      // Two tries each: the second fails for good.
+      while ((await runNextHunt(deps, ctx)) !== null);
+    }
+    const all = await db.select().from(hunts)
+    expect(all.filter((h) => h.itemId === oats.id).map((h) => [h.status, h.tries])).toEqual([
+      ['failed', 2],
+    ])
+    expect(all.filter((h) => h.itemId === rice.id).map((h) => h.status)).toEqual(['done'])
   })
 })

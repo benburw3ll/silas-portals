@@ -94,9 +94,15 @@ async function tellFailed(row: HuntRow, error: string, ctx: PluginContext): Prom
   await ctx.alerts.raise(found, row.id, failedMessage(row.query, error))
 }
 
-/** A try that went wrong: queued again, or failed after the second. */
+/**
+ * A try that went wrong: queued again, or failed after the second. A sweep hunt that failed for
+ * good marks its item hunted, so it waits its week like one that finished, instead of taking the
+ * day's slot again each morning (two paid tries a day) while every other watched item waits.
+ */
 async function failTry(row: HuntRow, error: string, ctx: PluginContext): Promise<void> {
-  if ((await retryOrFail(row, error, ctx)) === 'failed') await tellFailed(row, error, ctx)
+  if ((await retryOrFail(row, error, ctx)) !== 'failed') return
+  if (row.askedVia === 'sweep' && row.itemId !== null) await markHunted(row.itemId, ctx)
+  await tellFailed(row, error, ctx)
 }
 
 /** What a finished hunt sets off: the item's record, the events and the message. */
