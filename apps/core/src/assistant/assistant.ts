@@ -7,6 +7,7 @@
 // channel has its own memory, and the daily limit counts them all. The desktop prompt is a third
 // channel (ADR-0049): its turn plans, so every change is held for the owner's Save.
 import type { AiImageType, AiModel, May, OwnerProfile, PluginDef, PortalStatus } from '@silas/sdk'
+import { z } from 'zod'
 import type { AiService } from '../ai/service.ts'
 import { BRIEF_ASK } from '../coach/brief.ts'
 import type { Plan, PlanChat, PlanEdit, Plans } from '../confirm/plan.ts'
@@ -290,10 +291,11 @@ export interface AssistantDeps {
   /**
    * The owner's consent by class (#112): a tool whose result carries a class kept from the AI,
    * or from a Telegram turn's door, isn't offered, and each turn runs on its door so recall and
-   * the per-row readers keep to it. A photo the owner sends goes to the model only while `media`
-   * may go to the AI. Without it every tool is offered, as before #112.
+   * the per-row readers keep to it. A portal with such a class sends neither its goals nor which
+   * of them are met. A photo the owner sends goes to the model only while `media` may go to the
+   * AI. Without it every tool is offered, as before #112.
    */
-  consent?: Pick<Consent, 'forTool' | 'onTurn' | 'inTurn' | 'allows'>
+  consent?: Pick<Consent, 'forTool' | 'forPortal' | 'onTurn' | 'inTurn' | 'allows'>
 }
 
 /** The chat door a channel's answers rest on outside the hub PC (#112): Telegram's only. */
@@ -455,6 +457,16 @@ export class Assistant {
     })
   }
 
+  /**
+   * Whether a portal's own data stays out of a turn on `door` (#112): its goals and which of them
+   * are met, as its daily line does, while any of its classes is kept from the AI or that door.
+   */
+  #keptBack(id: string, door: ConsentDestination | null): boolean {
+    const consent = this.#consent
+    if (consent === undefined) return false
+    return consent.forPortal(id, door === null ? ['ai'] : ['ai', door]) !== null
+  }
+
   /** Core's AI service: a door turns a voice note into text with it (#212). */
   get ai(): AiService {
     return this.#ai
@@ -545,12 +557,14 @@ export class Assistant {
   /**
    * The masters of the attached portals (all when `attached` is null), rendered from their
    * charters and the owner's values in the plugins' order, and fitted to the per-turn limits;
-   * `whole` (the portals a plan turn names, #995) fits each to the whole turn's limit.
+   * `whole` (the portals a plan turn names, #995) fits each to the whole turn's limit. A portal
+   * the owner keeps from the AI or the turn's `door` names no goals (#112).
    */
   #masterTexts(
     groups: readonly ToolGroup[],
     attached: ReadonlySet<string> | null,
     whole = false,
+    door: ConsentDestination | null = null,
   ): string[] {
     // A portal that needs setup offers no tools, so its master names none to wait for (#206).
     const asks = new Map(
@@ -566,7 +580,8 @@ export class Assistant {
       if (master === undefined) return []
       const text = renderMaster({
         name: p.manifest.name,
-        master,
+        // Its goals are its data too: with no wants to read, none is named.
+        master: this.#keptBack(p.manifest.id, door) ? { ...master, wants: z.object({}) } : master,
         values: this.#masters.values(p.manifest.id),
         asks: asks.get(p.manifest.id) ?? [],
       })
@@ -669,7 +684,12 @@ export class Assistant {
         settings,
         this.#profile(),
         attached,
-        this.#masterTexts(all, focus ?? (reach ? new Set(picked?.ids) : attached), focus !== null),
+        this.#masterTexts(
+          all,
+          focus ?? (reach ? new Set(picked?.ids) : attached),
+          focus !== null,
+          door,
+        ),
       ),
       tools,
       counts: toolCounts(groups, tools),
@@ -1034,9 +1054,11 @@ export class Assistant {
       touched.map((p) => p.manifest.id),
       day,
     )
+    // A portal kept from the AI or this door (#112) brings only why it isn't working, if it isn't:
+    // the daily summary keeps its lines back, and with no hooks it says none of its goals met.
     const today = await todayPart(
       { host: this.#host, log: this.#log, masters: this.#masters },
-      touched,
+      touched.map((p) => (this.#keptBack(p.manifest.id, door) ? { ...p, knows: null } : p)),
       day,
       statuses,
       lines,
