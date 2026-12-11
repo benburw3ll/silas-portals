@@ -12,7 +12,8 @@
 //   snapshot, and one started over lights another room's animation holds takes their saved state
 //   and ends that animation, whose other lights go back. Stopping (or `minutes` running out)
 //   puts each light back as a lock's restore does (lock.ts); sunrise ends on its last look
-//   instead. An end found more than a minute late (the PC slept) writes nothing.
+//   instead. An end found more than a minute late (the PC slept) puts nothing back; a colorloop,
+//   which the bridge runs by itself, still gets `effect: none` and stays on the colour it reached.
 // - Only a run's first step turns a light on, so a light switched off since stays off; a reading
 //   that finds every light of a run off ends it, not put back.
 // - Any other change to a room's lights (hue.apply, hue.set, hue.paint, hue.mood, hue.cue,
@@ -55,7 +56,8 @@ const SUNRISE_MINUTES = 20
 const END_TT = 20
 /**
  * An end found later than this (the PC slept, core was stopped) is missed: the animation goes
- * without putting anything back or showing a last look, so no light changes hours late.
+ * without putting anything back or showing a last look, so no light changes hours late. A
+ * colorloop still gets `effect: none`, or the bridge would loop on by itself.
  */
 const MISSED_END_MS = 60_000
 
