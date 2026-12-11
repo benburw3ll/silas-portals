@@ -7,7 +7,7 @@
 //   answered by the assistant too, with the photo, after the portal's reply.
 // - A voice note (#212, ADR-0028) becomes text through the AI service, is shown back in one line,
 //   and is then handled as typed words (spoken()), never as a command.
-// - /reset, /rules, /memory, /day, /start and /help are core's; then plugins' commands. A plain
+// - Core's own commands (`CORE_COMMANDS`) answer first; then plugins' commands. A plain
 //   "forget …" that names facts is core's too (#152): a question with buttons, and no AI.
 // - A message whose later change it doesn't name, or one sent with /hold, ends as a plan
 //   (ADR-0050, ADR-0056, #1002): the changes it names run at once ("tick A, B and C"), and what
@@ -18,11 +18,12 @@
 // - Buttons whose data starts with "wa:" are alerts' (ADR-0015), and go to the alert's plugin.
 // - Buttons whose data starts with "wc:" answer core's questions (confirm/service.ts), such as
 //   Run again on an update a stop or a crash cut off (#202).
-// Any other command or button (such as one under an old v0.1 message) gets a short "unknown"
-// reply. A tool's chat photo goes to the chat before the assistant's answer. A portal command's
-// reply, once sent, joins the owner's conversation as a note (#208), so "why?" has something to
-// refer to. Silas's answer shows as drafts while it is written (drafts.ts, #210), then goes as
-// the reply. Logs record the command's name, how it came and lengths, never the text.
+// Any other command or button (such as one from a portal switched off or removed) gets a short
+// "unknown" reply. A tool's chat photo goes to the chat before the assistant's answer. A portal
+// command's reply, once sent, joins the owner's conversation as a note (#208), so "why?" has
+// something to refer to. Silas's answer shows as drafts while it is written (drafts.ts, #210),
+// then goes as the reply. Logs record the command's name, how it came and lengths, never the
+// text.
 //
 // Nothing old acts unasked (#86). A message sent more than 5 minutes before it is handled, or a
 // press made while core was away, is "late": a question to Silas runs with every call that would
@@ -1130,8 +1131,8 @@ export class TelegramDispatch {
       return await this.#ask(chat, photoNote(theirs), signal, sent.quoted, false, null, after, seen)
     }
     // The caption may still be a portal's keyword or a command, as it was before photos were
-    // read (#196): those answer as typed, for free, and the photo isn't kept. /ask and /think
-    // take the photo to Silas.
+    // read (#196): those answer as typed, for free; the portals that keep photos have it already
+    // (ADR-0041). /ask and /think take the photo to Silas.
     const words = sent.caption
     let said = words
     let think = false
@@ -1423,7 +1424,7 @@ export class TelegramDispatch {
       }
       return
     }
-    // No one's button now, such as one under an old v0.1 message.
+    // No one's button now, such as one from a portal switched off or removed.
     this.#log.info({ button: data.split(':')[0] }, 'unknown telegram button')
     await deliver(this.#client, chat, { text: UNKNOWN_BUTTON }, this.#log)
   }

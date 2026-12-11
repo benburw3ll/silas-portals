@@ -1,7 +1,7 @@
-// Telegram messages, as v0.1's bot sends them: the assistant's light Markdown turned into
-// Telegram's HTML, long texts split under Telegram's 4,096-character limit with the buttons on
-// the last part, a photo with the text as its caption, and a resend as plain text when Telegram
-// can't parse the HTML. Each message is tried as send.ts says (#194).
+// Telegram messages: the assistant's light Markdown turned into Telegram's HTML, long texts split
+// under Telegram's 4,096-character limit with the buttons on the last part, a photo with the
+// text as its caption, and a resend as plain text when Telegram can't parse the HTML. Each
+// message is tried as send.ts says (#194).
 import { ALERT_PHOTO_TYPES, MAX_ALERT_PHOTO_BYTES, type CommandPhoto } from '@silas/sdk'
 import type { SentNote } from '../assistant/notes.ts'
 import type { Logger } from '../log.ts'
@@ -10,7 +10,7 @@ import { TelegramError } from './client.ts'
 import { mayHaveLanded, sendFailure, trySend, type TryOptions } from './send.ts'
 import { head } from '../text.ts'
 
-/** Below Telegram's 4,096, as in v0.1, so escaping can't push a part over. */
+/** Below Telegram's 4,096, so escaping can't push a part over. */
 export const PART_CHARS = 3900
 
 /** Button data of core's and plugins' commands starts with this, then the command. */
@@ -40,9 +40,9 @@ export const esc = (s: string): string =>
   s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c] ?? c)
 
 /**
- * The assistant's Markdown as Telegram HTML: bullets, **bold** and `code`, as v0.1 does it, and
- * [links](https://…) to a web address, so the owner taps words, not raw Markdown. An address may
- * hold pairs of brackets one deep ("…/Zorb_(unit)"); any other bracket ends it.
+ * The assistant's Markdown as Telegram HTML: bullets, **bold**, `code` and [links](https://…)
+ * to a web address, so the owner taps words, not raw Markdown. An address may hold pairs of
+ * brackets one deep ("…/Zorb_(unit)"); any other bracket ends it.
  */
 export const md2html = (s: string): string =>
   esc(s)
