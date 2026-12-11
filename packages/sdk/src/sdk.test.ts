@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import {
   ActionError,
+  answering,
   defineAction,
   defineEvent,
   defineJob,
@@ -90,6 +91,15 @@ describe('defaults', () => {
     expect(err).toMatchObject({ name: 'ActionError', code: 'no_bridge', status: 503 })
     expect(new ActionError('x', 'y').status).toBe(422)
     expect(SDK_API_VERSION).toBe(1)
+  })
+
+  it("answers a command's refusal as its reply, and throws anything else on (DC-22)", async () => {
+    const refused = () => Promise.reject(new ActionError('no_list', 'That list is gone.'))
+    await expect(answering(refused)).resolves.toEqual({ text: '⚠️ That list is gone.' })
+    await expect(answering(() => Promise.resolve({ text: 'ok' }))).resolves.toEqual({
+      text: 'ok',
+    })
+    await expect(answering(() => Promise.reject(new Error('bug')))).rejects.toThrow('bug')
   })
 })
 

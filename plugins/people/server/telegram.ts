@@ -5,7 +5,7 @@
 // - /people add <name>, <how you know them>: adds one as the owner's own press; the part after
 //   the first comma is how they know them.
 // Nothing found says so in one line. Logs hold counts, never a name, a how-met or a note.
-import { ActionError, defineCommand, type CommandReply, type PluginContext } from '@silas/sdk'
+import { answering, defineCommand, type CommandReply, type PluginContext } from '@silas/sdk'
 import { MAX_HOW_MET_CHARS, MAX_NAME_CHARS, MAX_QUERY_CHARS } from '../contract.ts'
 import { inDaysLabel, nameWithAge, shortDay, upcomingBirthdays } from '../dates.ts'
 import { matchPeople } from '../match.ts'
@@ -73,15 +73,6 @@ async function quickAdd(ctx: PluginContext, rest: string): Promise<CommandReply>
   }
   const person = await addPerson(ctx, howMet === '' ? { name } : { name, howMet }, 'telegram')
   return { text: `Added ${person.name}${person.howMet === null ? '' : ` · ${person.howMet}`}.` }
-}
-
-async function answering(work: () => Promise<CommandReply>): Promise<CommandReply> {
-  try {
-    return await work()
-  } catch (err) {
-    if (err instanceof ActionError) return { text: `⚠️ ${err.message}` }
-    throw err
-  }
 }
 
 export const peopleCommand = defineCommand({

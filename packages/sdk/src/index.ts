@@ -121,6 +121,7 @@ export {
   type ChatPhotoPick,
 } from './chat-photo.ts'
 export {
+  answering,
   COMMAND_NAME,
   DEFAULT_COMMAND_TIMEOUT_MS,
   defineCommand,
