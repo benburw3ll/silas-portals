@@ -77,6 +77,13 @@ export function useFormats() {
     clock: new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', timeZone }),
     full: new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone }),
     day: new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', timeZone }),
+    /** The owner's day key, "2026-03-20". */
+    key: new Intl.DateTimeFormat('en-CA', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      timeZone,
+    }),
   }
 }
 export type Formats = ReturnType<typeof useFormats>

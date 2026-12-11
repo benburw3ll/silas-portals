@@ -139,9 +139,22 @@ export function placeOf(group: Group, card: BoardCard): string {
   return at < 0 ? group.name : `${group.name} · ${String(at + 1)} of ${String(milestones.length)}`
 }
 
-/** Past its due day and not done. */
-export const pastDue = (card: BoardCard, group: Group | undefined, now: number): boolean =>
-  card.dueOn !== null && group?.lane?.done !== true && Date.parse(card.dueOn) < now
+/**
+ * A milestone's due day, "2026-03-20". GitHub keeps a due date as an instant at the start of that
+ * day in its own zone ("2026-03-20T07:00:00Z"), so the day is its UTC date, never the instant.
+ */
+export const dueDay = (dueOn: string): string =>
+  new Date(Date.parse(dueOn)).toISOString().slice(0, 10)
+
+/** "Mar 20" (or "20 Mar"): a due day in the screen's words; a day, so no zone moves it. */
+export const dueWords = (dueOn: string): string =>
+  new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(
+    Date.parse(`${dueDay(dueOn)}T12:00:00Z`),
+  )
+
+/** Past its due day and not done: the due day is over in the owner's `today` ("2026-03-21"). */
+export const pastDue = (card: BoardCard, group: Group | undefined, today: string): boolean =>
+  card.dueOn !== null && group?.lane?.done !== true && dueDay(card.dueOn) < today
 
 /**
  * A card's state, the one thing its bar, its edge, its count and its panel's bar say: every issue
@@ -149,9 +162,9 @@ export const pastDue = (card: BoardCard, group: Group | undefined, now: number):
  * started and untouched.
  */
 export type CardState = 'complete' | 'started' | 'untouched' | 'late'
-export function cardState(card: BoardCard, group: Group | undefined, now: number): CardState {
+export function cardState(card: BoardCard, group: Group | undefined, today: string): CardState {
   if (card.total > 0 && card.closed >= card.total) return 'complete'
-  if (pastDue(card, group, now)) return 'late'
+  if (pastDue(card, group, today)) return 'late'
   return card.closed > 0 ? 'started' : 'untouched'
 }
 const STATE_TONE: Record<CardState, Tone> = {
@@ -161,8 +174,8 @@ const STATE_TONE: Record<CardState, Tone> = {
   late: 'bad',
 }
 /** The tone of a card's state. */
-export const stateTone = (card: BoardCard, group: Group | undefined, now: number): Tone =>
-  STATE_TONE[cardState(card, group, now)]
+export const stateTone = (card: BoardCard, group: Group | undefined, today: string): Tone =>
+  STATE_TONE[cardState(card, group, today)]
 const toneVar = (tone: Tone) => `var(--wb-tone-${tone})`
 
 /**
@@ -1025,6 +1038,7 @@ function Lanes(props: {
   formats: Formats
 }) {
   const { dnd } = props
+  const today = props.formats.key.format(props.now)
   return (
     <div
       role="group"
@@ -1169,8 +1183,8 @@ function Lanes(props: {
                 <CardTile
                   key={c.number}
                   card={c}
-                  late={cardState(c, g, props.now) === 'late'}
-                  tone={stateTone(c, g, props.now)}
+                  late={cardState(c, g, today) === 'late'}
+                  tone={stateTone(c, g, today)}
                   colour={colour}
                   picked={c.number === props.picked}
                   dim={
@@ -1316,7 +1330,7 @@ function CardTile(props: {
           <span style={{ flex: 1 }} />
           {late && card.dueOn !== null && (
             <span data-late="" style={{ fontSize: 11, color: BAD, whiteSpace: 'nowrap' }}>
-              Due {props.formats.day.format(Date.parse(card.dueOn))}
+              Due {dueWords(card.dueOn)}
             </span>
           )}
           <WaitsMark on={card.waitsOnOwner} />
@@ -1795,13 +1809,14 @@ function Panel(props: {
   const summaries = useSummaries(repo, card.number, props.pending ? [] : open)
   const findings = isFindings(card)
   // Its due day shows in red only while it is the card's state: complete wins over a passed date.
-  const late = cardState(card, group, now) === 'late'
-  const tone = stateTone(card, group, now)
+  const today = formats.key.format(now)
+  const late = cardState(card, group, today) === 'late'
+  const tone = stateTone(card, group, today)
   const caption: ReactNode[] = [group === undefined ? '' : placeOf(group, card)]
   if (late && card.dueOn !== null) {
     caption.push(
       <span style={{ color: BAD }} data-late="">
-        Past due {formats.day.format(Date.parse(card.dueOn))}
+        Past due {dueWords(card.dueOn)}
       </span>,
     )
   }
