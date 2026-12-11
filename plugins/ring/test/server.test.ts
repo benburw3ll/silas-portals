@@ -804,6 +804,29 @@ describe('the Ring sign-in', () => {
     }
   })
 
+  it('leaves no timer behind once a 2FA sign-in finishes', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const s = signIns(fakeSignIn(CODE, TOKEN_2).factory)
+      const { ctx } = fakeContext({ now: T0 })
+      const asked = await s.run(ctx, { email: EMAIL, password: PASSWORD })
+      if (asked.status !== 'code_needed') throw new Error('no code asked for')
+      expect(vi.getTimerCount()).toBe(1)
+      const done = await s.run(ctx, {
+        email: EMAIL,
+        password: PASSWORD,
+        code: CODE,
+        attempt: asked.attempt,
+      })
+      expect(done).toEqual({ status: 'signed_in' })
+      // Nothing holds the sign-in, or what it was given, for the rest of the 10 minutes.
+      expect(s.waiting).toBe(0)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('signs in with 2FA, keeps the attempt through a wrong code, and logs none of it', async () => {
     const ring = fakeSignIn(CODE, TOKEN_3)
     const s = setup({ restClientFactory: ring.factory })

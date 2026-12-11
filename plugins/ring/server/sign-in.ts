@@ -47,7 +47,10 @@ type Result = z.input<typeof signIn.output>
 export class SignIns {
   readonly #factory: RestClientFactory
   readonly #core: CoreRing
-  readonly #attempts = new Map<string, { client: RestClientLike; expires: number }>()
+  readonly #attempts = new Map<
+    string,
+    { client: RestClientLike; expires: number; timer: ReturnType<typeof setTimeout> }
+  >()
 
   constructor(factory: RestClientFactory, core: CoreRing) {
     this.#factory = factory
@@ -59,13 +62,30 @@ export class SignIns {
     return this.#attempts.size
   }
 
+  /** Drops an attempt with its timer and its client, which holds the email and password. */
+  #forget(id: string): void {
+    const a = this.#attempts.get(id)
+    if (a === undefined) return
+    clearTimeout(a.timer)
+    a.client.clearTimeouts()
+    this.#attempts.delete(id)
+  }
+
+  /**
+   * An attempt never finished goes at 10 minutes, not at the next sign-in. Made here, from the id
+   * alone, so the timer holds nothing of the sign-in's input.
+   */
+  #expire(id: string): ReturnType<typeof setTimeout> {
+    const timer = setTimeout(() => {
+      this.#forget(id)
+    }, ATTEMPT_MS)
+    timer.unref()
+    return timer
+  }
+
   async run(ctx: PluginContext, input: Input): Promise<Result> {
     const now = ctx.now().getTime()
-    for (const [id, a] of this.#attempts) {
-      if (a.expires > now) continue
-      a.client.clearTimeouts()
-      this.#attempts.delete(id)
-    }
+    for (const [id, a] of this.#attempts) if (a.expires <= now) this.#forget(id)
     const values = [input.email, input.password, ...(input.code === undefined ? [] : [input.code])]
     const failed = (err: unknown): Result => ({
       status: 'failed',
@@ -86,8 +106,7 @@ export class SignIns {
         }
         try {
           const auth = await within(attempt.client.getAuth(input.code), AUTH_MS, ctx.signal)
-          this.#attempts.delete(id)
-          attempt.client.clearTimeouts()
+          this.#forget(id)
           await this.#core.store(ctx, auth.refresh_token)
           return { status: 'signed_in' }
         } catch (err) {
@@ -109,15 +128,11 @@ export class SignIns {
         const prompt = client.promptFor2fa
         if (prompt !== undefined && prompt !== '' && !(err instanceof RingTimeout)) {
           const attempt = randomUUID()
-          this.#attempts.set(attempt, { client, expires: now + ATTEMPT_MS })
-          // The client holds the email and password: one never finished goes at 10 minutes, not
-          // at the next sign-in (which sweeps by the clock too).
-          setTimeout(() => {
-            const a = this.#attempts.get(attempt)
-            if (a === undefined) return
-            a.client.clearTimeouts()
-            this.#attempts.delete(attempt)
-          }, ATTEMPT_MS).unref()
+          this.#attempts.set(attempt, {
+            client,
+            expires: now + ATTEMPT_MS,
+            timer: this.#expire(attempt),
+          })
           ctx.log.info({}, 'Ring asked for a 2FA code')
           return { status: 'code_needed', attempt, prompt }
         }
