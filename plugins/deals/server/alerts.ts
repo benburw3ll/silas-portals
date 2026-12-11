@@ -14,7 +14,7 @@ import type { AnswerLine, Condition, Hunt, Offer } from '../contract.ts'
 import { formatMoney, winnerOf } from './money.ts'
 import { NEW_HERE_HINT } from './stack.ts'
 import { setWatch, getItem, markHunted } from './staples.ts'
-import { emitUpdated, getHunt, linkItem, queueHunt } from './store.ts'
+import { emitUpdated, getHunt, linkItem, openHuntFor, queueHunt } from './store.ts'
 
 /** How many offers a message lists. */
 const TOP = 3
@@ -177,6 +177,10 @@ async function press({ key, button }: AlertPress, ctx: PluginContext): Promise<A
     return keep('Watching it: I hunt for it again by myself and say when it is cheaper.')
   }
   if (button === 'deeper') {
+    // A second press (core runs it on the answered message too) must not pay for a second one.
+    if ((await openHuntFor(hunt.query, ctx))?.depth === 'deep') {
+      return keep('Already searching hard for it: the results come by message.')
+    }
     await queueHunt(
       {
         query: hunt.query,
