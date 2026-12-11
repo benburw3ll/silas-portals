@@ -84,7 +84,7 @@ What waits runs only on the owner's press, through the plugin host, with no AI:
 - **A plan:** a chat's one list of held changes. `Plans.add()` in `confirm/plan.ts` puts a turn's held calls on it; later turns add or take off. Save runs the stored calls, never Silas's words (`Plans.run()` from the desktop, `Plans.pressed()` from Telegram).
 - **Run and Cancel:** a late message's held calls (`confirm/held.ts`), pressed through `ConfirmService.press()` in `confirm/service.ts`.
 - **Confirm:** a change to one of Silas's rules or an automation is shown first (`assistant/rule-change.ts`, `assistant/automation-change.ts`).
-- **Proposals:** what Silas thinks of himself (a goal, a nudge, an automation, a rule) goes to the inbox with `assistant.propose` (`ProposalService.propose()` in `proposals/service.ts`, at most 3 a day) and changes nothing until the owner's Approve (`ProposalService.approve()`).
+- **Proposals:** what Silas thinks of himself (a nudge, an automation, a rule, a memory fact) goes to the inbox with `assistant.propose` (`ProposalService.propose()` in `proposals/service.ts`, at most 3 a day) and changes nothing until the owner's Approve (`ProposalService.approve()`).
 
 ## 7. Chat memory
 
