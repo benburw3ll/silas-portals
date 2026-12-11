@@ -426,6 +426,7 @@ describe('the appearance check section (#688)', () => {
       appearance: {
         on: true,
         windowSet: true,
+        learned: ['Synthetic look line one', 'Synthetic look line two'],
         latest: {
           id: 3,
           weekOf: '2026-11-30',
@@ -433,11 +434,12 @@ describe('the appearance check section (#688)', () => {
           askedAt: '2026-12-03T15:00:00.000Z',
           answeredAt: '2026-12-03T15:01:00.000Z',
           photo: pic('20261203-160100.jpg'),
+          // A check judged while posture was scored: its chip is gone.
           scores: { hair: 6, facial_hair: 8, skin: 7, clothes_fit: 5, posture: 4, overall: 7 },
           notes: ['A synthetic note.'],
           doNext: ['Synthetic item C'],
           previous: [
-            { item: 'Synthetic item A', state: 'done' },
+            { item: 'Synthetic item A', state: 'done', remark: 'Synthetic remark on A' },
             { item: 'Synthetic item B', state: 'not_done' },
           ],
           judgedAt: '2026-12-03T15:01:30.000Z',
@@ -469,13 +471,19 @@ describe('the appearance check section (#688)', () => {
       'Facial hair 8',
       'Skin 7',
       'Clothes fit 5',
-      'Posture 4',
     ])
     expect(screen.getByText('Synthetic item C')).toBeTruthy()
     const last = within(screen.getByRole('list', { name: 'Last time' })).getAllByRole('listitem')
     expect(last.map((l) => l.textContent)).toEqual([
-      'Synthetic item A ✅ done',
+      'Synthetic item A ✅ done · Synthetic remark on A',
       'Synthetic item B ❌ not done',
+    ])
+    const look = within(screen.getByRole('list', { name: 'Your look so far' })).getAllByRole(
+      'listitem',
+    )
+    expect(look.map((l) => l.textContent)).toEqual([
+      'Synthetic look line one',
+      'Synthetic look line two',
     ])
     expect(await screen.findByRole('img', { name: 'Appearance check photo' })).toBeTruthy()
     const weeks = within(screen.getByRole('list', { name: 'Appearance history' })).getAllByRole(

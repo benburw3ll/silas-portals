@@ -46,7 +46,7 @@ export const manifest = defineManifest({
         'Weekly progress: each week’s average weight and newest scores, and the 1, 4 and 12-week changes.',
         'A weekly read of what changed in the photos against earlier check-ins, at most one a week.',
         'A before and after: a check-in’s photos side by side with those of about 4 weeks earlier.',
-        'Appearance checks: scores, what the judge saw, what to do next with a YouTube how-to search.',
+        'Appearance checks: scores, what the judge saw, what to do next with a how-to search, and what suits the owner.',
       ],
       // The data catalog (#106): check-ins, scores, reads and the judging prompts are the body:
       // health. The rows that are pictures (the image files and the inspiration board) are media.
@@ -91,7 +91,7 @@ export const manifest = defineManifest({
           name: 'physique_appearance',
           kind: 'table',
           about:
-            'Appearance checks: when asked and answered, the photo, scores and what to do next',
+            'Appearance checks: when asked and answered, the photo, scores, what to do next and what suits the owner',
           granularity: 'moment',
           class: 'health',
           readBy: ['physique.appearanceChecks', 'physique.dashboard'],

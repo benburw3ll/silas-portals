@@ -76,7 +76,7 @@ import {
 } from './appearance-judge.ts'
 import { beforeAfterOf, newestWithPhotos, NO_BEFORE_AFTER, pairPhotoNames } from './before-after.ts'
 import { dailyLine } from './daily.ts'
-import { judgePhotos, type JudgeReference, type JudgeResult } from './judge.ts'
+import { judgePhotos, MAX_SENT_BYTES, type JudgeReference, type JudgeResult } from './judge.ts'
 import {
   ARCHIVE,
   CHECKINS_FILE,
@@ -245,10 +245,33 @@ const parseJson = (s: string | null): unknown => {
 
 const PREVIOUS_MARKS: Record<string, string> = { done: '✅', not_done: '❌', cant_tell: '❔' }
 
+/** A check's last-time items as kept on its row: each with its state and, when given, the remark. */
+const previousOf = (row: Pick<AppearanceRow, 'previous'>): PreviousItem[] => {
+  const list = parseJson(row.previous)
+  return Array.isArray(list)
+    ? (list as unknown[]).flatMap((p) => {
+        const parsed = AppearancePrevious.safeParse(p)
+        if (!parsed.success) return []
+        const { item, state, remark } = parsed.data
+        return [{ item, state, ...(remark === undefined ? {} : { remark }) }]
+      })
+    : []
+}
+
+/** A column's JSON list of lines; empty when it is unset or not a list. */
+const linesOf = (s: string | null): string[] => {
+  const list = parseJson(s)
+  return Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : []
+}
+
+/** How many judged checks back the judge is told of: last time's and the ones before it. */
+export const APPEARANCE_HISTORY = 6
+
 /**
  * A judged appearance check as Telegram Markdown (#687): the overall out of 10, the categories on
  * one line, "Do next" with each item's YouTube how-to search when the judge gave one, and, when
- * there were items last time, "Last time" with each one's state. Never logged.
+ * there were items last time, "Last time" with each one's state and what the photo showed. Never
+ * logged.
  */
 export function appearanceText(
   row: Pick<AppearanceRow, 'scores' | 'doNext' | 'previous'> &
@@ -257,7 +280,7 @@ export function appearanceText(
   const scores = (parseJson(row.scores) ?? {}) as Record<string, unknown>
   const num = (k: string) => (typeof scores[k] === 'number' ? String(scores[k]) : '--')
   const doNext = parseJson(row.doNext)
-  const previous = parseJson(row.previous)
+  const previous = previousOf(row)
   const lines = [
     `Appearance check: **${num('overall')}/10**`,
     APPEARANCE_CATEGORIES.map(([k, label]) => `${label} ${num(k)}`).join(' · '),
@@ -271,12 +294,15 @@ export function appearanceText(
     }
     lines.push('', '**Do next**', ...doNext.map((d, i) => `- ${plainText(String(d))}${link(i)}`))
   }
-  if (Array.isArray(previous) && previous.length > 0) {
+  if (previous.length > 0) {
     lines.push(
       '',
       '**Last time**',
-      ...(previous as PreviousItem[]).map(
-        (p) => `- ${PREVIOUS_MARKS[p.state] ?? '❔'} ${plainText(p.item)}`,
+      ...previous.map(
+        (p) =>
+          `- ${PREVIOUS_MARKS[p.state] ?? '❔'} ${plainText(p.item)}${
+            p.remark === undefined ? '' : ` · ${plainText(p.remark)}`
+          }`,
       ),
     )
   }
@@ -445,10 +471,11 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
         : null
     }
     const latest = rows[0]
-    const previous = parseJson(latest?.previous ?? null)
     return {
       on: wants.appearanceCheck === true,
       windowSet: windowOf({ ...wants, appearanceCheck: true }) !== null,
+      // As of the newest judged check: a missed week since doesn't empty it.
+      learned: linesOf(rows.find((r) => r.learned !== null)?.learned ?? null),
       latest:
         latest === undefined
           ? null
@@ -462,12 +489,7 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
               scores: scoresOf(latest),
               notes: strings(parseJson(latest.notes)),
               doNext: strings(parseJson(latest.doNext)),
-              previous: Array.isArray(previous)
-                ? (previous as unknown[]).flatMap((p) => {
-                    const parsed = AppearancePrevious.safeParse(p)
-                    return parsed.success ? [parsed.data] : []
-                  })
-                : [],
+              previous: previousOf(latest),
               judgedAt: latest.judgedAt,
             },
       history: rows.slice(0, APPEARANCE_WEEKS).map((r) => ({
@@ -586,9 +608,11 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
   const judgingChecks = new Set<number>()
 
   /**
-   * Judges an answered appearance check's photo (#687): one AI call, within the caps, with
-   * last time's items as data. The scores are saved on the row. Logs carry the cost and
-   * counts only.
+   * Judges an answered appearance check's photo (#687): one AI call, within the caps, with what
+   * came before as data: last time's photo to compare with, its scores and items, the items of
+   * the checks before it with how they went, and what the judge had learned about the owner's
+   * look. The judgement and the updated lines are saved on the row. Logs carry the cost and counts
+   * only.
    */
   async function judgeCheck(
     ctx: PluginContext,
@@ -608,18 +632,54 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
       if (blob === null || !isImageBlobType(blob.type)) {
         throw new ActionError('no_photos', 'That appearance check’s photo isn’t there.', 404)
       }
-      const [before] = await ctx.db
+      // The judged checks before this one, newest first: the first is "last time".
+      const earlier = await ctx.db
         .select()
         .from(appearance)
         .where(and(lt(appearance.id, id), isNotNull(appearance.judgedAt)))
         .orderBy(desc(appearance.id))
-        .limit(1)
+        .limit(APPEARANCE_HISTORY)
+      const before = earlier[0]
+      // Last time's photo, when it is still there and small enough to send: without it the judge
+      // can't see what changed since, and marks a done item not done.
+      const lastFile = before?.photo == null ? undefined : await fileRow(ctx, before.photo)
+      const lastBlob = lastFile === undefined ? null : await ctx.blobs.get(lastFile.original)
+      const lastPhoto =
+        lastBlob !== null &&
+        isImageBlobType(lastBlob.type) &&
+        lastBlob.data.length <= MAX_SENT_BYTES
+          ? { type: lastBlob.type, data: lastBlob.data }
+          : null
+      const lastScores = parseJson(before?.scores ?? null)
+      const known = linesOf(earlier.find((r) => r.learned !== null)?.learned ?? null)
       const s = await settingsRow(ctx)
       const result = await judgeAppearancePhoto(ctx, {
         prompt: s?.appearancePrompt ?? DEFAULT_APPEARANCE_PROMPT,
         photo: { type: blob.type, data: blob.data },
-        previous: strings(before?.doNext === undefined ? null : parseJson(before.doNext)),
+        last:
+          before === undefined
+            ? null
+            : {
+                day: before.answeredAt === null ? null : ctx.dayOf(new Date(before.answeredAt)),
+                photo: lastPhoto,
+                scores:
+                  lastScores !== null &&
+                  typeof lastScores === 'object' &&
+                  !Array.isArray(lastScores)
+                    ? Object.fromEntries(
+                        Object.entries(lastScores).filter(
+                          (e): e is [string, number] => typeof e[1] === 'number',
+                        ),
+                      )
+                    : {},
+                items: linesOf(before.doNext),
+              },
+        // Each row's `previous` is how the items of the check before it went: oldest first.
+        earlier: earlier.toReversed().flatMap((r) => previousOf(r)),
+        learned: known,
       })
+      // A judgement that hands back no lines doesn't wipe what was known.
+      const learned = result.learned.length > 0 ? result.learned : known
       const [saved] = await ctx.db
         .update(appearance)
         .set({
@@ -628,13 +688,20 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
           doNext: JSON.stringify(result.doNext),
           watch: JSON.stringify(result.watch),
           previous: JSON.stringify(result.previous),
+          learned: JSON.stringify(learned),
           judgedAt: ctx.now().toISOString(),
           model: result.model,
         })
         .where(eq(appearance.id, id))
         .returning()
       ctx.log.info(
-        { usd: result.usd, doNext: result.doNext.length, previous: result.previous.length },
+        {
+          usd: result.usd,
+          doNext: result.doNext.length,
+          previous: result.previous.length,
+          learned: learned.length,
+          compared: lastPhoto !== null,
+        },
         'appearance judged',
       )
       changed(ctx)
@@ -1450,10 +1517,10 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
         return {
           ok: true as const,
           on: wants.appearanceCheck === true,
+          learned: linesOf(rows.find((r) => r.learned !== null)?.learned ?? null),
           checks: rows.map((r) => {
             const scores = parseJson(r.scores)
             const watch = parseJson(r.watch)
-            const previous = parseJson(r.previous)
             return {
               weekOf: mondayOf(r.week),
               answeredOn: r.answeredAt === null ? null : ctx.dayOf(new Date(r.answeredAt)),
@@ -1470,12 +1537,7 @@ export function physiquePlugin(opts: { random?: () => number } = {}) {
                 const words = Array.isArray(watch) ? (watch as unknown[])[i] : undefined
                 return { item, youtube: typeof words === 'string' ? youtubeSearch(words) : null }
               }),
-              previous: Array.isArray(previous)
-                ? (previous as unknown[]).flatMap((p) => {
-                    const parsed = AppearancePrevious.safeParse(p)
-                    return parsed.success ? [parsed.data] : []
-                  })
-                : [],
+              previous: previousOf(r),
             }
           }),
         }

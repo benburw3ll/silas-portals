@@ -135,6 +135,8 @@ export const Inspiration = z.object({
 export const AppearancePrevious = z.object({
   item: z.string(),
   state: z.enum(['done', 'not_done', 'cant_tell']),
+  /** What the new photo showed, in the judge's words; none on a check judged before remarks. */
+  remark: z.string().optional(),
 })
 
 /** The newest appearance check past its ask (#688): never a drawn one, never its moment. */
@@ -146,7 +148,10 @@ export const AppearanceLatest = z.object({
   askedAt: z.string().nullable(),
   answeredAt: z.string().nullable(),
   photo: Photo.nullable(),
-  /** hair, facial_hair, skin, clothes_fit, posture and overall, 1–10; null until judged. */
+  /**
+   * hair, facial_hair, skin, clothes_fit and overall, 1–10; null until judged. A check judged
+   * while posture was scored keeps that key.
+   */
   scores: z.record(z.string(), z.number()).nullable(),
   notes: z.array(z.string()),
   doNext: z.array(z.string()),
@@ -158,6 +163,11 @@ export const Appearance = z.object({
   /** The check is switched on, and its hours make a window. */
   on: z.boolean(),
   windowSet: z.boolean(),
+  /**
+   * What the judge has learned about the owner's look and what suits them, as of the newest
+   * judged check: short lines, none before the first check that kept them.
+   */
+  learned: z.array(z.string()).default([]),
   latest: AppearanceLatest.nullable(),
   /** The last 8 weeks past their ask, newest first. */
   history: z.array(
@@ -348,7 +358,7 @@ export const APPEARANCE_CHECKS_MAX = 8
 export const appearanceChecks = defineAction({
   name: 'physique.appearanceChecks',
   description:
-    'Physique: the judged appearance checks (a candid photo judged on hair, facial hair, skin, clothes fit and posture), newest first: the scores, what the judge saw in the photo (notes), what to do next with a YouTube how-to search, and how last time’s items went. Never the photo. Use for questions about an appearance check, its scores or advice, grooming, shaving, hair, clothes fit or posture.',
+    'Physique: the judged appearance checks (a candid photo judged on hair, facial hair, skin and clothes fit), newest first: the scores, what the judge saw in the photo (notes), what to do next with a YouTube how-to search, and how last time’s items went with what the photo showed; and what the judge has learned so far about the owner’s look and what suits them (learned). Never the photo. Use for questions about an appearance check, its scores or advice, grooming, shaving, hair, clothes fit or what suits the owner.',
   input: z.object({
     limit: z
       .number()
@@ -362,13 +372,15 @@ export const appearanceChecks = defineAction({
     ok: z.literal(true),
     /** The weekly check is switched on. */
     on: z.boolean(),
+    /** What the judge has learned about the owner's look, as of the newest of these checks. */
+    learned: z.array(z.string()).default([]),
     checks: z.array(
       z.object({
         /** The Monday that starts its week. */
         weekOf: z.iso.date(),
         /** The owner's day the photo came in. */
         answeredOn: z.iso.date().nullable(),
-        /** hair, facial_hair, skin, clothes_fit, posture and overall, 1–10. */
+        /** hair, facial_hair, skin, clothes_fit and overall, 1–10 (posture too on older checks). */
         scores: z.record(z.string(), z.number()),
         notes: z.array(z.string()),
         doNext: z.array(AppearanceStep),
