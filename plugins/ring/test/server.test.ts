@@ -818,7 +818,10 @@ describe('the Ring sign-in', () => {
       status: string
       attempt: string
     }
-    expect(asked).toMatchObject({ status: 'code_needed', prompt: expect.any(String) })
+    expect(asked).toMatchObject({
+      status: 'code_needed',
+      prompt: 'Please enter the code sent to your text/email',
+    })
 
     const wrong = ['99', '99', '99'].join('')
     const step = (code: string) =>

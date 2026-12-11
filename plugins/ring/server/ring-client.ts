@@ -186,7 +186,7 @@ async function readAtMost(res: Response, max: number): Promise<Uint8Array | null
     return null
   }
   if (body === null) return new Uint8Array(0)
-  const reader = body.getReader()
+  const reader: ReadableStreamDefaultReader<Uint8Array> = body.getReader()
   const chunks: Uint8Array[] = []
   let size = 0
   for (;;) {
