@@ -104,8 +104,11 @@ interface Answered {
   stop?: string
 }
 
+type LogLine = Record<string, unknown>
+const isLogLine = (v: unknown): v is LogLine => v !== null && typeof v === 'object'
+
 /** Core's log lines, parsed, since `from` bytes into its log file. */
-function logSince(file: string, from: number): Record<string, unknown>[] {
+function logSince(file: string, from: number): LogLine[] {
   let text: string
   try {
     text = readFileSync(file).subarray(from).toString('utf8')
@@ -115,7 +118,7 @@ function logSince(file: string, from: number): Record<string, unknown>[] {
   return text.split('\n').flatMap((l) => {
     try {
       const line: unknown = JSON.parse(l)
-      return line !== null && typeof line === 'object' ? [line as Record<string, unknown>] : []
+      return isLogLine(line) ? [line] : []
     } catch {
       return []
     }
@@ -124,7 +127,7 @@ function logSince(file: string, from: number): Record<string, unknown>[] {
 
 /** The "assistant answered" lines core logged since `from` bytes into its log file. */
 export const answeredSince = (file: string, from: number): Answered[] =>
-  logSince(file, from).filter((l) => l.msg === 'assistant answered') as Answered[]
+  logSince(file, from).filter((l) => l.msg === 'assistant answered')
 
 /**
  * One turn as core logged it since `from`: its last answer's tools, model, rounds and stop. A
