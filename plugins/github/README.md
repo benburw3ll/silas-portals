@@ -159,7 +159,7 @@ The master lets Silas call `github.status`, `github.runners`, `github.boards` an
 
 - The glance view `pulls` ("Pull requests", a `line`): the open count, then how many are failing ("3 open · 1 failing"); red only with a failing pull request. **A draft never counts as failing** (the owner, 2026-11-27: a parked draft kept GitHub red for days): the snapshot's `totals.failing`, the line, its tone and a repository's count in the body leave drafts out, while the draft's row in the body keeps its checks' mark beside its Draft tag. **The runners never reach the line, its tone or the daily line**: a runner offline, parked on purpose or not, turns nothing red. Silas still reads them in `github.status`, and `github.runnersChanged` still goes. Not ready, or before the first look, the line shows the portal's state words.
 - The daily line: "Merged 3 and opened 5 pull requests.", from the pull requests seen on that day, or null when there is nothing.
-- Kept open on the desktop its window may be 820 by 880 (`kept`), the body 760 wide; elsewhere the body is 640 wide.
+- Kept open on the desktop its window may be 820 by 880 (`kept`), the body 760 wide; elsewhere the body is 560 wide on its own, and fills its window in the pane and grown.
 
 ## Data
 

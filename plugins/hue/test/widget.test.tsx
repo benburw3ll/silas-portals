@@ -251,6 +251,23 @@ describe('the Lights widget', () => {
     })
   })
 
+  it('says which lights the bridge refused when a mood lands only in part', async () => {
+    const { mock } = show()
+    mock.handle(mood, () => ({
+      ok: true,
+      result: 'Warm and low.',
+      lights_changed: 2,
+      skipped_unreachable: 0,
+      error: 'The bridge refused 1 light',
+    }))
+    fireEvent.click(await screen.findByRole('button', { name: /Describe a mood/ }))
+    fireEvent.change(screen.getByLabelText('Describe a mood'), {
+      target: { value: 'cozy evening' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Set' }))
+    await screen.findByText('Warm and low. The bridge refused 1 light.')
+  })
+
   it('fits 340 px with eight rooms: no element is set wider and long names cut off', async () => {
     const many = (): Dash => {
       const base = data()
