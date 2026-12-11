@@ -29,16 +29,6 @@ description = "Enables the hub_leave command: the scene's hub leaves the hub scr
 commands.allow = ["hub_leave"]
 
 [[permission]]
-identifier = "allow-scene-pointer"
-description = "Enables the scene_pointer command: the scene asks whether the mouse is over its focus view."
-commands.allow = ["scene_pointer"]
-
-[[permission]]
-identifier = "allow-scene-collection"
-description = "Enables the scene_collection command: the scene opens or closes its collection."
-commands.allow = ["scene_collection"]
-
-[[permission]]
 identifier = "allow-scene-console"
 description = "Enables the scene_console command: the scene opens or closes its console's body (#695)."
 commands.allow = ["scene_console"]

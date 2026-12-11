@@ -122,8 +122,6 @@ pub mod scene {
         pub focus: LRect,
         /// The stage is right of the console (else above it).
         pub focus_right: bool,
-        /// The collection's place, the stage's: the console has no collection to open there.
-        pub collection: LRect,
         /// The hub screen (ADR-0031): the hub's window opens here, never a body (ADR-0069).
         pub screen: LRect,
         /// Under each slot, in the slots' order, the most a portal's body opened from it takes
@@ -332,9 +330,9 @@ pub mod scene {
         /// `entered` the open panel, `interior` and each slot's body the pane, `slots` the tiles
         /// shown (a prefix of the slots), `zone` the open console with its prompt's row (also
         /// while closed or grown, so the hub screen and the stage never move with it, and nothing
-        /// covers the prompt), `focus` and `collection` the stage on the hub screen, no orbs and
-        /// no labels; the console's own parts; and where each kept body goes, in the input's
-        /// order (None: no size yet, or no room).
+        /// covers the prompt), `focus` the stage on the hub screen, no orbs and no labels; the
+        /// console's own parts; and where each kept body goes, in the input's order (None: no
+        /// size yet, or no room).
         #[derive(Clone, Debug, PartialEq)]
         pub struct ConsolePlan {
             pub plan: ScenePlan,
@@ -482,7 +480,6 @@ pub mod scene {
                     },
                     focus: stage,
                     focus_right: stage.x >= open_panel.right(),
-                    collection: stage,
                     screen,
                 },
                 console,

@@ -80,9 +80,6 @@ const HUB_BEAT: Duration = Duration::from_millis(400);
 /// prompt's window too (bar.rs).
 pub(crate) const CONSOLE_SURFACE: tauri::window::Color =
     tauri::window::Color(0x0d, 0x0d, 0x11, 0xff);
-/// The smallest place the collection opens in (logical px): its preview column, two tile columns
-/// and a few rows (Collection.tsx).
-const MIN_COLLECTION: (f64, f64) = (420.0, 300.0);
 /// A slot window's label: this and the slot's index (ADR-0032).
 pub const SLOT_PREFIX: &str = "s-";
 /// A card shows once its page has loaded, or after this anyway, as the scene's hub does.
@@ -150,9 +147,6 @@ struct State {
     /// (came_forward, #1453); None for one the console opened, which leaves at once on a loss of
     /// its activation.
     hub_forward: Option<Instant>,
-    /// The collection ("All portals", #466) is open in the outside stage's place. One thing is
-    /// open at a time: opening it closes a body and leaves the hub; a body or an entry closes it.
-    collection: bool,
     /// Which scene window is the current one (one more per open), and the last one ready.
     instance: u64,
     ready: u64,
@@ -556,7 +550,6 @@ pub fn forget_windows(app: &AppHandle) {
     s.focus_keys = false;
     s.place = FocusPlace::default();
     s.hub = false;
-    s.collection = false;
     s.console_open = false;
     // No move goes on over windows that are gone, and none is waited for.
     s.moving = None;
@@ -863,8 +856,6 @@ fn plan_rects(s: &State, p: &ScenePlan) -> Value {
         // it (#472).
         "focusFromSlot": s.focus.is_some() && matches!(s.place, FocusPlace::Slot(_)),
         "hubOpen": s.hub,
-        "collection": rect(&p.collection),
-        "collectionOpen": s.collection,
         "screen": rect(&p.screen),
     })
 }
@@ -1681,12 +1672,7 @@ fn watch_ready(app: &AppHandle, instance: u64) {
 /// always have (stuck, stuck_kept).
 fn close_all(app: &AppHandle) {
     // The focus view stays the focus view until its window is gone (close_focus).
-    let hub = {
-        let mut s = state(app);
-        // A reopened page starts with the collection closed (#466).
-        s.collection = false;
-        std::mem::take(&mut s.hub)
-    };
+    let hub = std::mem::take(&mut state(app).hub);
     let mut ws: Vec<WebviewWindow> = focus_label(app)
         .and_then(|l| app.get_webview_window(&l))
         .into_iter()
@@ -1946,7 +1932,6 @@ pub fn core_gone(app: &AppHandle) {
     close_cards(app);
     close_kept(app);
     bar::close(app);
-    state(app).collection = false;
     let placed = state(app).placed.clone();
     if let (Some(w), Some((m, plan))) = (app.get_webview_window(SCENE), placed) {
         fallback_form(app, &w, &m, &plan);
@@ -2086,8 +2071,6 @@ pub fn open_focus(
                 _ => opens_in,
             };
             s.wide_noted = false;
-            // A body closes the collection (#466): one thing open at a time.
-            s.collection = false;
             s.place
         };
         // A body in the pane opens the console first (#695).
@@ -2128,35 +2111,6 @@ pub fn open_focus(
             warn!("scene: could not give the keyboard back to the scene");
         }
     }
-    apply(app);
-    Ok(())
-}
-
-/// Opens or closes the collection, "All portals" (#466), in the outside stage's place. Opening
-/// closes the focus view and leaves the hub first, so one thing is open at a time; then the
-/// panel's rect joins the scene window's region and the page hears it. Not on the main thread.
-pub fn set_collection(app: &AppHandle, open: bool) -> Result<(), String> {
-    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-    if !on(app) {
-        return Err("the scene is not open".into());
-    }
-    // The console's rail holds every portal (#695): it has no collection to open.
-    if state(app).collection == open || (open && state(app).console.is_some()) {
-        return Ok(());
-    }
-    // A work area too small for the stage squeezes its rect: the panel would be drawn outside
-    // the region, where the desktop takes its clicks. Refused; the hub's Portals page lists all.
-    let roomy = state(app).placed.as_ref().is_some_and(|(_, p)| {
-        p.collection.width >= MIN_COLLECTION.0 && p.collection.height >= MIN_COLLECTION.1
-    });
-    if open && !roomy {
-        return Err("no room for the collection on this work area".into());
-    }
-    if open {
-        close_focus(app)?;
-        leave(app);
-    }
-    state(app).collection = open;
     apply(app);
     Ok(())
 }
@@ -2267,8 +2221,6 @@ pub fn enter(app: &AppHandle, page: Option<&str>, keyboard: bool) -> Result<(), 
     if app.get_webview_window(HUB).is_some() && !hub_open(app) {
         return Err("the hub is open in its own window".into());
     }
-    // An entry closes the collection (#466), applied with the rest below.
-    state(app).collection = false;
     // The hub and a body never show together: the body closes first (#436, ADR-0031).
     close_focus(app).inspect_err(|_| apply(app))?;
     leave(app);
@@ -3548,11 +3500,6 @@ pub fn expand_from(app: &AppHandle, label: &str) -> Result<(), String> {
 
 // For the self-test (selftest.rs).
 
-/// The collection is open (#466).
-pub fn collection_open(app: &AppHandle) -> bool {
-    state(app).collection
-}
-
 /// The current scene window has said it is ready.
 pub fn ready(app: &AppHandle) -> bool {
     let s = state(app);
@@ -3689,35 +3636,6 @@ pub async fn scene_focus(
         page == Some(true),
         slot.map(|i| i as usize),
     )
-}
-
-/// Whether the mouse is over the open focus view's window: the scene page's hover mode polls it
-/// to close the view once the mouse has left it and its row (#392). A yes or no, never where.
-/// The window is a rectangle wherever it is.
-#[tauri::command]
-pub fn scene_pointer(app: AppHandle, window: WebviewWindow) -> Result<bool, String> {
-    scene_label(&window)?;
-    let Some(w) = focus_label(&app).and_then(|l| app.get_webview_window(&l)) else {
-        return Ok(false);
-    };
-    let (Ok(at), Ok(pos), Ok(size)) = (app.cursor_position(), w.outer_position(), w.outer_size())
-    else {
-        return Ok(false);
-    };
-    let (x, y) = (f64::from(pos.x), f64::from(pos.y));
-    let (w, h) = (f64::from(size.width), f64::from(size.height));
-    Ok(at.x >= x && at.y >= y && at.x < x + w && at.y < y + h)
-}
-
-/// Opens or closes the collection (#466); the scene's own region and windows only.
-#[tauri::command]
-pub async fn scene_collection(
-    app: AppHandle,
-    window: WebviewWindow,
-    open: bool,
-) -> Result<(), String> {
-    scene_label(&window)?;
-    set_collection(&app, open)
 }
 
 /// Opens or closes the console's body (#695); the scene's own region and windows only.
@@ -3920,8 +3838,6 @@ mod tests {
         assert_eq!(
             keys,
             [
-                "collection",
-                "collectionOpen",
                 "console",
                 "entered",
                 "focus",
@@ -3950,10 +3866,8 @@ mod tests {
             (&v["focusOpen"], &v["focusPlace"]),
             (&json!("example"), &json!("pane"))
         );
-        // No orbs and no labels; the collection's place is the stage's, and never open.
+        // No orbs and no labels.
         assert_eq!((&v["orbs"], &v["labels"]), (&json!([]), &json!([])));
-        assert_eq!(v["collection"], v["focus"]);
-        assert_eq!(v["collectionOpen"], false);
         assert_eq!(rects(&State::default()), Value::Null);
     }
 
@@ -4224,9 +4138,7 @@ mod tests {
                 "allow-scene-rects",
                 "allow-scene-ready",
                 "allow-scene-focus",
-                "allow-scene-pointer",
                 "allow-scene-enter",
-                "allow-scene-collection",
                 "allow-scene-console",
                 "allow-scene-bar"
             ])
