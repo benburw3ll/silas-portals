@@ -154,6 +154,17 @@ describe('To-do on the server', () => {
     })
   })
 
+  it('emits todo.updated when Silas keeps or deletes a note, so the full page reads its notes again', async () => {
+    const kept = at(0)
+    const note = (await action(remember).run({ text: 'Works best before noon' }, kept.ctx)) as {
+      id: string
+    }
+    expect(kept.emitted.map((e) => e.topic)).toEqual(['todo.updated'])
+    const gone = at(1)
+    await action(forget).run({ id: note.id }, gone.ctx)
+    expect(gone.emitted.map((e) => e.topic)).toEqual(['todo.updated'])
+  })
+
   it("adds no second row for an open task's title, and answers that it is already on the list (#1095)", async () => {
     const logged: string[] = []
     const sink = (obj: object, msg?: string) => logged.push(JSON.stringify([obj, msg]))

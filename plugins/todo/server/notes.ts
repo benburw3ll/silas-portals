@@ -6,6 +6,7 @@ import { asc, count, eq } from 'drizzle-orm'
 import { MAX_NOTE_CHARS, type Note } from '../contract.ts'
 import { notes } from './schema.ts'
 import { cutLine } from './smarts-util.ts'
+import { changed } from './store.ts'
 
 /** The most notes kept: past it, adding one asks the owner to delete one first. */
 export const MAX_NOTES = 50
@@ -44,11 +45,16 @@ export async function addNote(
   const row: NoteRow = { id: uuidv7(), text: clean, source, createdAt: at, updatedAt: at }
   await ctx.db.insert(notes).values(row)
   ctx.log.info({ note: row.id, source }, 'note kept')
+  // The full page's notes are read again on todo.updated: one Silas keeps shows at once.
+  changed(ctx)
   return toNote(row)
 }
 
 export async function removeNote(ctx: PluginContext, id: string): Promise<boolean> {
   const gone = await ctx.db.delete(notes).where(eq(notes.id, id)).returning({ id: notes.id })
-  if (gone.length > 0) ctx.log.info({ note: id }, 'note deleted')
+  if (gone.length > 0) {
+    ctx.log.info({ note: id }, 'note deleted')
+    changed(ctx)
+  }
   return gone.length > 0
 }
