@@ -100,17 +100,26 @@ function DayAdd({ b, day, name }: { b: Board; day: string; name: string }) {
   const [said, setSaid] = useState<string | null>(null)
   const adding = useChange(add)
   const input = addInput(text, b, day)
+  // Said open or closed: an add that fails after its field closed must still say so.
+  const failed = adding.error !== null && (
+    <p role="alert" style={{ ...alertLine, fontSize: 11 }}>
+      {adding.error.message}
+    </p>
+  )
   if (!open)
     return (
-      <Button
-        style={{ ...quiet, justifySelf: 'start', color: 'var(--wb-text-muted)' }}
-        aria-label={`Add a task on ${name}`}
-        onClick={() => {
-          setOpen(true)
-        }}
-      >
-        + Add
-      </Button>
+      <>
+        <Button
+          style={{ ...quiet, justifySelf: 'start', color: 'var(--wb-text-muted)' }}
+          aria-label={`Add a task on ${name}`}
+          onClick={() => {
+            setOpen(true)
+          }}
+        >
+          + Add
+        </Button>
+        {failed}
+      </>
     )
   const submit = (e: SyntheticEvent) => {
     e.preventDefault()
@@ -160,11 +169,7 @@ function DayAdd({ b, day, name }: { b: Board; day: string; name: string }) {
           {said}
         </p>
       )}
-      {adding.error !== null && (
-        <p role="alert" style={{ ...alertLine, fontSize: 11 }}>
-          {adding.error.message}
-        </p>
-      )}
+      {failed}
     </form>
   )
 }

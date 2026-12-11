@@ -6,7 +6,7 @@
 // under the week. Synthetic data only.
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
-import { MockCore } from '@silas/sdk/testing'
+import { MockActionError, MockCore } from '@silas/sdk/testing'
 import { addDays, WidgetPageContext } from '@silas/ui'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createElement } from 'react'
@@ -387,5 +387,34 @@ describe("To-do's full page, the week", () => {
         { title: 'Example plan', minutes: 25, day: '2026-03-06' },
       ])
     })
+  })
+
+  it('says a quick add failed beside "+ Add" when its field closed while it was saving', async () => {
+    let fail: () => void = () => undefined
+    const core = weekCore().handle(
+      add,
+      () =>
+        new Promise<never>((_, no) => {
+          fail = () => {
+            no(new MockActionError('example_failed', 'Example add failed.'))
+          }
+        }),
+    )
+    const { container } = showPage(core)
+    await screen.findByText('Thursday example')
+    const col = within(dayCol(container, '2026-03-06'))
+    fireEvent.click(col.getByRole('button', { name: /^Add a task on/ }))
+    const field = col.getByRole('textbox')
+    fireEvent.change(field, { target: { value: 'Example plan' } })
+    fireEvent.submit(field)
+    await waitFor(() => {
+      expect(callsOf(core, 'todo.add')).toHaveLength(1)
+    })
+    // The owner clicks away while it saves: the emptied field closes.
+    fireEvent.blur(field)
+    expect(col.queryByRole('textbox')).toBeNull()
+    fail()
+    expect((await col.findByRole('alert')).textContent).toBe('Example add failed.')
+    expect(col.getByRole('button', { name: /^Add a task on/ })).toBeTruthy()
   })
 })
