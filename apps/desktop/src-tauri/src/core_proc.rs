@@ -76,6 +76,32 @@ impl CoreProc {
     pub fn pid(&self) -> u32 {
         self.pid.load(Ordering::SeqCst)
     }
+
+    /// Takes a core just started as the running one: its lifeline, then its pid. A restart or a
+    /// quit asked while it was being started found no core to stop (pid 0) and would be lost, the
+    /// restart leaving the health watch off for this core's whole life: so its lifeline closes at
+    /// once, core shuts down cleanly, and the supervisor starts the next one (or stops). A request
+    /// that lands after the check below finds this pid, or this lifeline, as for any running core.
+    /// Answers whether one was asked.
+    fn running(&self, stdin: Option<ChildStdin>, pid: u32) -> bool {
+        *self.stdin.lock().unwrap_or_else(|e| e.into_inner()) = stdin;
+        self.pid.store(pid, Ordering::SeqCst);
+        let asked = self.restarting.load(Ordering::SeqCst) || self.stopping.load(Ordering::SeqCst);
+        if asked {
+            drop(self.stdin.lock().unwrap_or_else(|e| e.into_inner()).take());
+        }
+        asked
+    }
+
+    /// The flags' half of a restart on purpose: marks it, then closes the running core's
+    /// lifeline. Answers the pid it found, 0 between two starts (the supervisor's next start comes
+    /// at once, and a core being started takes the request in `running`).
+    fn ask_restart(&self) -> u32 {
+        let pid = self.pid();
+        self.restarting.store(true, Ordering::SeqCst);
+        drop(self.stdin.lock().unwrap_or_else(|e| e.into_inner()).take());
+        pid
+    }
 }
 
 /// Starts core and keeps it running, on a thread of its own.
@@ -130,8 +156,9 @@ fn supervise(app: &AppHandle) {
                 {
                     warn!("core {pid} is not in the job object: {e}");
                 }
-                *proc.stdin.lock().unwrap_or_else(|e| e.into_inner()) = child.stdin.take();
-                proc.pid.store(pid, Ordering::SeqCst);
+                if proc.running(child.stdin.take(), pid) {
+                    info!("core {pid}: a restart or a quit came while it started: stopping it");
+                }
                 if let Some(stderr) = child.stderr.take() {
                     forward_stderr(stderr);
                 }
@@ -365,13 +392,12 @@ pub fn restart(app: &AppHandle) {
         if proc.stopping.load(Ordering::SeqCst) {
             return;
         }
-        let pid = proc.pid();
         info!("restarting core on request");
-        proc.restarting.store(true, Ordering::SeqCst);
-        drop(proc.stdin.lock().unwrap_or_else(|e| e.into_inner()).take());
+        let pid = proc.ask_restart();
         if pid == 0 {
             // Between two starts: the supervisor's next start comes at once (it cuts a backoff
-            // short), and clears the request when it starts core.
+            // short), and clears the request when it starts core; a core being started now
+            // takes the request when it is stored (CoreProc::running).
             return;
         }
         let deadline = Instant::now() + STOP_TIMEOUT;
@@ -411,6 +437,51 @@ mod tests {
         drop(f);
         assert!(!held(&file), "a run that was cut off can't keep core down");
         let _ = std::fs::remove_file(&file);
+    }
+
+    /// A lifeline as core's: the stdin of a process that ends at once.
+    fn lifeline() -> (Child, Option<ChildStdin>) {
+        let mut child = Command::new("cmd")
+            .args(["/c", "exit"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take();
+        (child, stdin)
+    }
+
+    #[test]
+    fn a_restart_asked_while_core_is_being_started_stops_that_core_and_is_kept() {
+        let proc = CoreProc::default();
+        // The supervisor starts core, answering any request from before it (supervise).
+        proc.restarting.store(false, Ordering::SeqCst);
+        // "Restart core" lands before the new core is stored: there is no core to stop yet.
+        assert_eq!(proc.ask_restart(), 0);
+        // Stored as running, the new core loses its lifeline at once, and the request stays for
+        // the supervisor's next start, which comes without a backoff.
+        let (mut first, stdin) = lifeline();
+        assert!(proc.running(stdin, first.id()));
+        assert!(proc.stdin.lock().unwrap().is_none());
+        assert!(proc.restarting.load(Ordering::SeqCst));
+        // A quit asked then is taken the same way.
+        let quitting = CoreProc::default();
+        quitting.stopping.store(true, Ordering::SeqCst);
+        let (mut second, stdin) = lifeline();
+        assert!(quitting.running(stdin, second.id()));
+        assert!(quitting.stdin.lock().unwrap().is_none());
+        // Nothing asked: the core keeps its lifeline, and a restart asked while it runs finds it
+        // and closes it.
+        let calm = CoreProc::default();
+        let (mut third, stdin) = lifeline();
+        assert!(!calm.running(stdin, third.id()));
+        assert!(calm.stdin.lock().unwrap().is_some());
+        assert_eq!(calm.ask_restart(), third.id());
+        assert!(calm.stdin.lock().unwrap().is_none());
+        for child in [&mut first, &mut second, &mut third] {
+            let _ = child.wait();
+        }
     }
 
     /// The checks a fake core answers, in turn; the index of the one that asks for a restart.
