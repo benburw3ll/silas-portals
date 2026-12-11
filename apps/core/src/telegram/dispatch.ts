@@ -1935,9 +1935,14 @@ export class TelegramDispatch {
     const title = day === today ? `<b>Today, ${when}</b>, so far` : `<b>${when}</b>`
     return {
       text: [title, ...(lines.length > 0 ? lines : ['No portal had a line.'])].join('\n'),
-      // One press to the day before (#1439), as /day yesterday.
+      // One press to the day before the one shown (#1439), by its key: a press on a later day,
+      // or one made while core was away, still shows that day.
       ...(day === today
-        ? { buttons: [[{ text: 'Yesterday', callback_data: `${CORE_CALLBACK}/day yesterday` }]] }
+        ? {
+            buttons: [
+              [{ text: 'Yesterday', callback_data: `${CORE_CALLBACK}/day ${addDays(today, -1)}` }],
+            ],
+          }
         : {}),
     }
   }
