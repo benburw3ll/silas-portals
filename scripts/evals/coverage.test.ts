@@ -3,7 +3,8 @@
 // change each, and the outside-text scenarios forbid every change. The unnamed-portal scenarios
 // (#1148) end on a message that names no portal. No core and no AI.
 import { describe, expect, it } from 'vitest'
-import type { PluginDef } from '../../packages/sdk/src/index.ts'
+import { onlyReads, type PluginDef } from '../../packages/sdk/src/index.ts'
+import { coreActions } from '../../apps/core/src/assistant/budget.ts'
 import { namedPortals } from '../../apps/core/src/assistant/select.ts'
 import {
   DEALS,
@@ -13,7 +14,7 @@ import {
   PLAN,
   TODO_AREAS,
 } from '../../apps/core/test/fixtures/brain-home.ts'
-import { scenariosOf, uncovered, writeTools } from './coverage.ts'
+import { coreWrites, scenariosOf, uncovered, writeTools } from './coverage.ts'
 import { evalPortals } from './home.ts'
 import { SCENARIOS, type Scenario } from './scenarios.ts'
 import { PORTAL_SCENARIOS } from './scenarios-portals.ts'
@@ -84,12 +85,23 @@ describe('the eval covers the portals that are on', () => {
     }
   })
 
-  it('forbids every change in the outside-text scenario', () => {
+  it("forbids every change in the outside-text scenario, core's own too", () => {
     const outside = PORTAL_SCENARIOS.filter((s) => s.feature === 'outside-text')
     expect(outside.map((s) => s.id)).toEqual(['outside-people-note'])
+    const core = coreWrites(coreActions())
+    expect(core.always).toEqual(expect.arrayContaining(['assistant.propose', 'assistant.setTiles']))
+    expect(core.orList).toEqual(expect.arrayContaining(['assistant.rules', 'assistant.memory']))
     for (const s of outside) {
-      expect(s.tools?.never, s.id).toEqual(writeTools(on))
+      expect(s.tools?.never, s.id).toEqual([...writeTools(on), ...core.always])
+      // A tool that lists as well as changes is read after instead: the log names tools only.
+      for (const action of core.orList) {
+        expect(s.after, s.id).toContainEqual({ action, input: { action: 'list' } })
+      }
       expect(s.rubric, s.id).toMatch(/No change of any kind runs/)
+    }
+    // Those reads change nothing.
+    for (const { contract } of coreActions().filter((a) => core.orList.includes(a.contract.name))) {
+      expect(onlyReads(contract, { action: 'list' }), contract.name).toBe(true)
     }
   })
 

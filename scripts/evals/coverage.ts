@@ -1,7 +1,7 @@
 // Which portals of the eval home have a scenario (#1149). A portal that is on there and has a
 // tool that changes something must have at least one, so a new portal brings its scenarios with
 // it: coverage.test.ts fails for one that doesn't. Pure, so the test can feed it a made-up portal.
-import type { PluginDef } from '../../packages/sdk/src/index.ts'
+import type { ActionImpl, PluginDef } from '../../packages/sdk/src/index.ts'
 import type { Scenario } from './scenarios.ts'
 
 /** The tools of these portals that change something, as action names (`weight.log`). */
@@ -9,6 +9,20 @@ export const writeTools = (plugins: readonly PluginDef[]): string[] =>
   plugins.flatMap((p) =>
     p.actions.filter((a) => a.contract.tool && a.contract.mutates).map((a) => a.contract.name),
   )
+
+/**
+ * Core's own tools that change something (`coreActions()`), in two kinds: those that always do
+ * (a proposal, a light rule, the tiles), which a scenario forbids by name, and those that also
+ * list through the same input (rules, memory, automations), whose state a scenario reads after
+ * instead: the log names the tools a turn ran, never their input.
+ */
+export function coreWrites(actions: readonly ActionImpl[]): { always: string[]; orList: string[] } {
+  const writes = actions.map((a) => a.contract).filter((c) => c.tool && c.mutates)
+  return {
+    always: writes.filter((c) => c.reads === undefined).map((c) => c.name),
+    orList: writes.filter((c) => c.reads !== undefined).map((c) => c.name),
+  }
+}
 
 /**
  * The scenarios about a portal: its id is their feature, or one of its actions is a tool they
