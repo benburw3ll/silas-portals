@@ -68,7 +68,7 @@ const EVENTS = [
     portal: 'todo',
     portalName: 'To-do',
     label: null,
-    description: 'Sent when a block starts.',
+    description: 'Sent when a block starts, with its minutes. A short block counts too.',
     fields: ['minutes'],
   },
   {
@@ -244,13 +244,31 @@ describe('the rule builder', () => {
         .map((o) => [o.textContent, o.getAttribute('title')]),
     ).toEqual([
       ['the example timer rings', 'Sent when the example timer rings.'],
-      ['Sent when a block starts.', 'Sent when a block starts.'],
+      [
+        'Sent when a block starts, with its minutes. A short block counts too.',
+        'Sent when a block starts, with its minutes. A short block counts too.',
+      ],
       ['Sent when a block ends.', 'Sent when a block ends.'],
     ])
     pick('Event', 'example.rang', panel)
     fireEvent.click(within(panel).getByRole('button', { name: 'Signal' }))
     fireEvent.click(within(panel).getByRole('button', { name: 'Green' }))
     pick('Show', 'pulse', panel)
+    // Until lists the events under their portals too, each in a few words.
+    const until = within(panel).getByRole('combobox', { name: 'Until' })
+    expect(
+      within(until)
+        .getAllByRole('group')
+        .map((g) => [
+          g.getAttribute('label'),
+          within(g)
+            .getAllByRole('option')
+            .map((o) => o.textContent),
+        ]),
+    ).toEqual([
+      ['Example', ['Until the example timer rings']],
+      ['To-do', ['Until a block starts', 'Until a block ends']],
+    ])
     pick('Until', 'e:todo.timerEnded', panel)
     await within(panel).findByText('A synthetic summary')
     fireEvent.click(within(panel).getByRole('button', { name: 'Save' }))

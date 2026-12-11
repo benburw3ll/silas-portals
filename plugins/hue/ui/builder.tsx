@@ -518,6 +518,17 @@ function EventSelect(props: {
   )
 }
 
+/**
+ * An event in a few words after "Until": its label, else the first clause of its description
+ * without "Sent when". Descriptions are written for Silas, often two sentences; the option's
+ * title keeps the whole of it.
+ */
+function untilWords(e: RuleEvent): string {
+  if (e.label !== null) return e.label
+  const rest = e.description.replace(/^Sent (?:once )?when /, '')
+  return (rest.split(/[,.] /)[0] ?? rest).replace(/\.$/, '')
+}
+
 type WhenKind = When['kind']
 
 function WhenPart(props: {
@@ -878,6 +889,8 @@ function DoPart(props: {
       </label>
     )
   }
+  const portals = [...new Set(props.others.map((e) => e.portalName))]
+  // Another portal's events under its name, as the When side lists them, each in a few words.
   const thenOptions = (verb: string, none: string, now: Then) => (
     <>
       <option value="none">{none}</option>
@@ -886,10 +899,16 @@ function DoPart(props: {
           {verb} {span(m)}
         </option>
       ))}
-      {props.others.map((e) => (
-        <option key={e.topic} value={`e:${e.topic}`} title={e.description}>
-          Until {e.label ?? e.description}
-        </option>
+      {portals.map((p) => (
+        <optgroup key={p} label={p}>
+          {props.others
+            .filter((e) => e.portalName === p)
+            .map((e) => (
+              <option key={e.topic} value={`e:${e.topic}`} title={e.description}>
+                Until {untilWords(e)}
+              </option>
+            ))}
+        </optgroup>
       ))}
     </>
   )
