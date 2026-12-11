@@ -442,8 +442,9 @@ export function toolGroups(input: {
   if (own.length > 0) {
     groups.push({
       key: ASSISTANT_PLUGIN,
-      name: 'Assistant rules',
-      about: 'the standing rules you follow, which the owner can teach you',
+      name: 'Core',
+      about:
+        "your rules and memory, proposals, automations, the desktop's tiles and reads across every portal",
       tools: own,
     })
   }
