@@ -274,11 +274,20 @@ export const cost = (n: number) => `$${n.toFixed(n > 0 && n < 0.01 ? 4 : 2)}`
 export const clock = (iso: string): string =>
   new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
-/** The portals' names in the order Silas first asked of each, with their items. */
-export function byPortal(items: readonly PlanItem[]): { name: string; items: PlanItem[] }[] {
-  const groups = new Map<string, { name: string; items: PlanItem[] }>()
+/**
+ * The portals in the order Silas first asked of each, with their items. Each group keeps its
+ * portal's id: two names can be one text (the assistant's name is the owner's to choose).
+ */
+export function byPortal(
+  items: readonly PlanItem[],
+): { portal: string; name: string; items: PlanItem[] }[] {
+  const groups = new Map<string, { portal: string; name: string; items: PlanItem[] }>()
   for (const item of items) {
-    const group = groups.get(item.portal) ?? { name: item.portalName, items: [] }
+    const group = groups.get(item.portal) ?? {
+      portal: item.portal,
+      name: item.portalName,
+      items: [],
+    }
     group.items.push(item)
     groups.set(item.portal, group)
   }
@@ -318,7 +327,12 @@ export function PlanView({
     >
       <div className={styles.planItems}>
         {byPortal(plan.items).map((group) => (
-          <div key={group.name} role="group" aria-label={group.name} className={styles.portalGroup}>
+          <div
+            key={group.portal}
+            role="group"
+            aria-label={group.name}
+            className={styles.portalGroup}
+          >
             <h3 className={styles.cap}>{group.name}</h3>
             {group.items.map((item) => {
               const result = results?.get(item.n)

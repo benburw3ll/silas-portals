@@ -3,10 +3,37 @@
 // input's rows still shown when it may come from text the owner didn't type (#306). Invented
 // portals and words only.
 import { cleanup, render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
-import { BESIDE_CHARS, nextPlan, PlanView, type PlanItem } from './Plan.tsx'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { BESIDE_CHARS, byPortal, nextPlan, PlanView, type PlanItem } from './Plan.tsx'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+describe('the plan’s portal groups', () => {
+  it('keeps two portals with one name apart, by their ids', () => {
+    const one = (n: number, portal: string): PlanItem => ({
+      n,
+      portal,
+      portalName: 'Same',
+      action: `${portal}.glow`,
+      label: `Glow ${String(n)}`,
+      input: {},
+    })
+    const items = [one(1, 'a'), one(2, 'b')]
+    expect(byPortal(items).map((g) => [g.portal, g.name])).toEqual([
+      ['a', 'Same'],
+      ['b', 'Same'],
+    ])
+    const said = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    render(
+      <PlanView plan={nextPlan({ id: 1, expires: '2030-01-01T10:00:00.000Z', items }, 0, null)} />,
+    )
+    expect(screen.getAllByRole('group', { name: 'Same' })).toHaveLength(2)
+    expect(said).not.toHaveBeenCalled()
+  })
+})
 
 describe('a saved item’s result', () => {
   const item: PlanItem = {
