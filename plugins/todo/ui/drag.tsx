@@ -63,12 +63,32 @@ interface Drag {
   begin: (t: Task, e: ReactPointerEvent) => void
   /** Lifts a row of a photo's list. */
   lift: (row: LooseRow, e: ReactPointerEvent) => void
+  /**
+   * What the last placing of a photo's rows said (alreadyLine), dropped or pressed, shown where
+   * the list is even once it has closed; null when there is nothing to say.
+   */
+  said: string | null
+  say: (line: string | null) => void
 }
 
 const DragContext = createContext<Drag | null>(null)
 
 /** The drag, for a row; null outside the lists (a row then never lifts). */
 export const useDrag = (): Drag | null => useContext(DragContext)
+
+/**
+ * The rows of a photo's list that an open task already had, as todo.suggestionAdd answers them in
+ * `already`: they leave the list and nothing is added, so the open task stays on its own day and
+ * in its own room. Null when there are none.
+ */
+export function alreadyLine(already: readonly Pick<Task, 'title'>[]): string | null {
+  const titles = [...new Set(already.map((t) => `"${t.title}"`))]
+  if (titles.length === 0) return null
+  if (titles.length === 1)
+    return `${String(titles[0])} is already on the list; it stays where it is.`
+  const last = titles.pop()
+  return `${titles.join(', ')} and ${String(last)} are already on the list; they stay where they are.`
+}
 
 /**
  * Where a row of a photo's list goes when let go on `zone`, as todo.suggestionAdd takes it: a day,
@@ -153,6 +173,7 @@ export function DragProvider({ children }: { children: ReactNode }) {
   // A loose row being placed now, set the moment it is sent: a second drop before the answer
   // (read in listeners made when its press began) sends nothing.
   const placing = useRef(false)
+  const [said, say] = useState<string | null>(null)
   const plant = planning.mutate
   const add = adding.mutate
 
@@ -172,9 +193,13 @@ export function DragProvider({ children }: { children: ReactNode }) {
         // One placement at a time: the server reads the list, adds and writes it back.
         if (placing.current) return
         placing.current = true
+        say(null)
         add(
           { id: item.loose.list, only: [item.loose.n], ...looseTo(zone) },
           {
+            onSuccess: (out) => {
+              say(alreadyLine(out.already))
+            },
             onSettled: () => {
               placing.current = false
             },
@@ -257,8 +282,8 @@ export function DragProvider({ children }: { children: ReactNode }) {
 
   const busy = adding.isPending
   const value = useMemo(
-    () => ({ dragging, over, busy, begin, lift }),
-    [dragging, over, busy, begin, lift],
+    () => ({ dragging, over, busy, begin, lift, said, say }),
+    [dragging, over, busy, begin, lift, said],
   )
   const failed = planning.error ?? adding.error
   return (

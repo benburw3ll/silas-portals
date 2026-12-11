@@ -567,6 +567,40 @@ describe("a photo's loose list", () => {
     })
   })
 
+  it('names the rows an open task already has, dropped or pressed, once the list closes too (WG-13)', async () => {
+    let open: PhotoAdvice | null = LIST
+    withList(LIST)
+      .handle(suggestion, () => ({ suggestion: open }))
+      .handle(suggestionAdd, ({ only }) => {
+        const tasks = open?.tasks ?? []
+        const placed = tasks.filter((t) => only === undefined || only.includes(t.n))
+        const rest = tasks.filter((t) => !placed.includes(t))
+        open = open === null || rest.length === 0 ? null : { ...open, tasks: rest }
+        // Every row's title is an open task's already: nothing is added, nothing moves.
+        return { added: [], already: placed.map((t) => task(`o${String(t.n)}`, t.title)) }
+      })
+    const loose = await screen.findByRole('region', { name: 'From your photo' })
+    const today = document.querySelector('[data-day]')
+    if (today === null) throw new Error('no day')
+    press(within(loose).getByText('Bin the junk mail'))
+    fireEvent.pointerMove(today, MOUSE)
+    fireEvent.pointerUp(today, MOUSE)
+    expect(
+      await within(loose).findByText(
+        '"Bin the junk mail" is already on the list; it stays where it is.',
+      ),
+    ).toBeTruthy()
+    fireEvent.click(within(loose).getByRole('button', { name: 'Add all to today' }))
+    await waitFor(() => {
+      expect(screen.queryByRole('region', { name: 'From your photo' })).toBeNull()
+    })
+    expect(
+      screen.getByText(
+        '"Stack the books" and "File the letters" are already on the list; they stay where they are.',
+      ),
+    ).toBeTruthy()
+  })
+
   it('takes a row off with ×, and Discard the rest puts the list away adding nothing', async () => {
     const core = withList(LIST)
     const loose = await screen.findByRole('region', { name: 'From your photo' })
