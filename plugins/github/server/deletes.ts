@@ -231,7 +231,8 @@ export function runIssueDelete(
         503,
       )
     }
-    // Still on its card: the stored list keeps it, so a second press from the panel finishes.
+    // Still on its card: its card's issues aren't read again here. The panel's next read stores it
+    // as dropped (closed as not planned), which no delete names, so the line points at GitHub.
     await afterMove(ctx, async () => {
       await rereadCards(ctx, http, row)
       if (!onCard) await readCardIssues(ctx, http, row.repo, card.number)
@@ -247,7 +248,7 @@ export function runIssueDelete(
       ...(steps.includes(unlink) && !onCard ? ['off its card'] : []),
     ]
     const line = onCard
-      ? `${label} is ${listed(done)}, but still on its card, so it still counts: ${got.stopped ?? ''} Press Delete issue again, or take it off the card on GitHub.`
+      ? `${label} is ${listed(done)}, but still on its card, so it still counts: ${got.stopped ?? ''} Take it off the card on GitHub.`
       : `${label} is ${listed(done)}.`
     return { closed, onCard, line: cut(line, LINE_CHARS) }
   })

@@ -233,6 +233,7 @@ export default function Widget() {
             data={boardsData}
             error={offline ? null : boardsQ.error}
             account={data?.account ?? null}
+            lookError={data?.checkedAt == null ? (data?.error ?? null) : null}
             now={now}
             formats={formats}
             look={{

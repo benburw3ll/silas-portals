@@ -29,7 +29,7 @@ import {
 import { hostOf, storeKey } from './links.ts'
 import { bestOffer, landed, plainExtras, savings, unitPrice, yearlyOf } from './money.ts'
 import { hunts, items, offerDiscounts, offers, purchases, stores } from './schema.ts'
-import { itemCounts } from './staples.ts'
+import { cancelSweepHunts, itemCounts } from './staples.ts'
 
 export type HuntRow = typeof hunts.$inferSelect
 
@@ -551,6 +551,25 @@ export async function retryOrFail(
   return status
 }
 
+/**
+ * Fails a hunt for good, with the reason, when its status is one of `from` (one that can never
+ * run: queued or waiting). False when it is not (a cancel or another run got there first).
+ */
+export async function failHunt(
+  id: string,
+  error: string,
+  ctx: PluginContext,
+  from: readonly string[] = ['queued', 'waiting'],
+): Promise<boolean> {
+  const at = iso(ctx)
+  const rows = await ctx.db
+    .update(hunts)
+    .set({ status: 'failed', error, finishedAt: at, updatedAt: at })
+    .where(and(eq(hunts.id, id), inArray(hunts.status, [...from])))
+    .returning({ id: hunts.id })
+  return rows.length > 0
+}
+
 /** Holds a hunt for the AI budget, with the reason. */
 export async function holdHunt(id: string, reason: string, ctx: PluginContext): Promise<void> {
   await ctx.db
@@ -595,16 +614,7 @@ export async function openHuntFor(query: string, ctx: PluginContext): Promise<Hu
 export async function unlinkItem(itemId: string, ctx: PluginContext): Promise<void> {
   const at = iso(ctx)
   await ctx.db.batch([
-    ctx.db
-      .update(hunts)
-      .set({ status: 'cancelled', finishedAt: at, updatedAt: at })
-      .where(
-        and(
-          eq(hunts.itemId, itemId),
-          eq(hunts.askedVia, 'sweep'),
-          inArray(hunts.status, ['queued', 'waiting']),
-        ),
-      ),
+    cancelSweepHunts(itemId, ctx),
     ctx.db.update(hunts).set({ itemId: null, updatedAt: at }).where(eq(hunts.itemId, itemId)),
   ])
 }

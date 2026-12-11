@@ -24,6 +24,7 @@ import {
   clipped,
   Failure,
   field,
+  hubOnlyLine,
   isPaused,
   list,
   muted,
@@ -304,7 +305,10 @@ function SignInForm(props: {
   const [code, setCode] = useState('')
   // Where Apple sent the code while the sign-in waits for it; null on the first step.
   const [sentTo, setSentTo] = useState<'device' | 'sms' | null>(null)
-  const [failure, setFailure] = useState<keyof typeof FAILED | 'paused' | null>(null)
+  // A reason by name, or core's own line for a step only the hub takes.
+  const [failure, setFailure] = useState<keyof typeof FAILED | 'paused' | { hub: string } | null>(
+    null,
+  )
   const [busy, setBusy] = useState(false)
   const onCode = sentTo !== null
   const ready = onCode ? /^\d{6}$/.test(code) : appleId.trim().length >= 3 && password !== ''
@@ -322,11 +326,13 @@ function SignInForm(props: {
     const input = onCode ? { code } : { appleId, password }
     let out
     let paused = false
+    let hub: string | null = null
     try {
       out = await core.call(appleSignIn, input)
     } catch (err) {
       out = null
       paused = isPaused(err)
+      hub = hubOnlyLine(err)
     }
     setBusy(false)
     if (!onCode) setPassword('')
@@ -336,7 +342,7 @@ function SignInForm(props: {
         forget()
         props.onPaused()
       }
-      setFailure(paused ? 'paused' : 'unreached')
+      setFailure(paused ? 'paused' : hub !== null ? { hub } : 'unreached')
       return
     }
     if (out.status === 'signed_in') {
@@ -443,7 +449,13 @@ function SignInForm(props: {
         </p>
       ) : null}
       {failure === null ? null : (
-        <Failure>{failure === 'paused' ? PAUSED_LINE : FAILED[failure]}</Failure>
+        <Failure>
+          {typeof failure === 'object'
+            ? failure.hub
+            : failure === 'paused'
+              ? PAUSED_LINE
+              : FAILED[failure]}
+        </Failure>
       )}
       <p style={row}>
         <Button type="submit" variant="primary" disabled={!ready || busy || props.offline}>
@@ -601,7 +613,9 @@ export function AppleCard(props: {
       <div data-testid="presence-apple">
         <div style={stack}>
           {line}
-          {signOut.isError ? <Failure>That didn&apos;t work. Try again.</Failure> : null}
+          {signOut.isError ? (
+            <Failure>{hubOnlyLine(signOut.error) ?? "That didn't work. Try again."}</Failure>
+          ) : null}
         </div>
       </div>
     </Card>

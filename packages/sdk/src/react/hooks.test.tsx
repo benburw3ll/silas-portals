@@ -105,6 +105,52 @@ describe('useQuery', () => {
     await waitFor(() => {
       expect(result.current.data).toEqual({ count: 5 })
     })
+    // Once: the reconnect's read, which the newer replay doesn't restart.
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(mock.calls).toHaveLength(2)
+  })
+
+  it('refetches after a reconnect on a screen whose clock runs a minute ahead of core', async () => {
+    // TanStack stamps the data with Date.now(); the mock stamps events with core's own clock.
+    const coreNow = Date.now.bind(Date)
+    const ahead = vi.spyOn(Date, 'now').mockImplementation(() => coreNow() + 60_000)
+    try {
+      let count = 3
+      const mock = new MockCore().handle(history, () => ({ count }))
+      mock.emit(logged, { lbs: 170 })
+      const client = mock.client({ plugin: 'weight', retry: { minMs: 10, maxMs: 20 } })
+      clients.push(client)
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <CoreProvider client={client}>{children}</CoreProvider>
+      )
+      const { result } = renderHook(
+        () => useQuery(history, { days: 30 }, { refreshOn: [logged] }),
+        { wrapper },
+      )
+      await waitFor(() => {
+        expect(result.current.data).toEqual({ count: 3 })
+        expect(client.connection).toBe('open')
+      })
+      expect(mock.calls).toHaveLength(1)
+      act(() => {
+        mock.disconnect({ stayDown: true })
+      })
+      await waitFor(() => {
+        expect(client.connection).toBe('offline')
+      })
+      count = 5
+      mock.emit(logged, { lbs: 172 })
+      act(() => {
+        mock.up()
+      })
+      await waitFor(() => {
+        expect(result.current.data).toEqual({ count: 5 })
+      })
+      // Once per reconnect.
+      expect(mock.calls).toHaveLength(2)
+    } finally {
+      ahead.mockRestore()
+    }
   })
 
   it('reports core’s error without retrying a 4xx', async () => {
@@ -129,6 +175,62 @@ describe('useQuery', () => {
       expect(result.current.error?.code).toBe('not_set_up')
     })
     expect(mock.calls).toHaveLength(1)
+  })
+
+  it('reads again once the owner’s day turns, with no event, and not before', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      // The owner's zone is UTC in MockCore: two minutes to midnight.
+      vi.setSystemTime(new Date('2026-03-03T23:58:00.000Z'))
+      let count = 3
+      const mock = new MockCore().handle(history, () => ({ count }))
+      const { wrapper } = setup(mock)
+      const { result } = renderHook(
+        () => useQuery(history, { days: 30 }, { refreshOnDayTurn: true }),
+        { wrapper },
+      )
+      await waitFor(() => {
+        expect(result.current.data).toEqual({ count: 3 })
+      })
+      count = 4
+      await act(() => vi.advanceTimersByTimeAsync(90_000))
+      expect(mock.calls).toHaveLength(1)
+      // Past midnight: the "today" it answered is yesterday now.
+      await act(() => vi.advanceTimersByTimeAsync(60_000))
+      await waitFor(() => {
+        expect(result.current.data).toEqual({ count: 4 })
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('reads the owner once for every day-turn query: their checks poll core for nothing', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      vi.setSystemTime(new Date('2026-03-03T12:00:00.000Z'))
+      const mock = new MockCore().handle(history, () => ({ count: 3 }))
+      const fetched = vi.spyOn(mock, 'fetch')
+      const profileReads = () =>
+        fetched.mock.calls.filter(([input]) =>
+          (input instanceof Request ? input.url : input.toString()).endsWith('/v1/profile'),
+        ).length
+      const { wrapper } = setup(mock)
+      renderHook(
+        () => [
+          useQuery(history, { days: 30 }, { refreshOnDayTurn: true }),
+          useQuery(history, { days: 7 }, { refreshOnDayTurn: true }),
+        ],
+        { wrapper },
+      )
+      await waitFor(() => {
+        expect(profileReads()).toBe(1)
+      })
+      await act(() => vi.advanceTimersByTimeAsync(10 * 60_000))
+      expect(profileReads()).toBe(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

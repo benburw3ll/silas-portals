@@ -584,10 +584,23 @@ pub fn windows(app: &AppHandle) -> Vec<WebviewWindow> {
 /// Whether the scene wants the prompt open (#974): while it is on and has not fallen back, unless
 /// its window crashed too often, until the scene opens again (#757).
 fn prompt_wanted(s: &State) -> bool {
-    s.on && s.fell_back.is_none() && !s.given_up.contains(bar::BAR)
+    console_shown(s) && !s.given_up.contains(bar::BAR)
 }
 
-/// prompt_wanted, for the prompt's keys: without it there is no console (#1043).
+/// Whether there is a console: the scene is on and has not fallen back. Only without one do the
+/// prompt's keys open a prompt of its own (#1043), never beside it, not even while the docked
+/// prompt stays closed after crashing too often (#757).
+fn console_shown(s: &State) -> bool {
+    s.on && s.fell_back.is_none()
+}
+
+/// console_shown, for the prompt's keys.
+pub fn console_up(app: &AppHandle) -> bool {
+    console_shown(&state(app))
+}
+
+/// prompt_wanted, for the prompt's keys: whether the docked prompt opens with the scene's
+/// windows, or stays closed after crashing too often.
 pub fn wants_prompt(app: &AppHandle) -> bool {
     prompt_wanted(&state(app))
 }
@@ -4228,6 +4241,25 @@ mod tests {
         assert!(!prompt_wanted(&crashed));
         crashed.given_up.clear();
         assert!(prompt_wanted(&crashed));
+    }
+
+    #[test]
+    fn the_prompt_given_up_leaves_the_console_up_so_its_keys_open_no_prompt_of_its_own() {
+        let mut crashed = State {
+            on: true,
+            ..State::default()
+        };
+        crashed.given_up.insert(crate::bar::BAR.to_string());
+        assert!(!prompt_wanted(&crashed));
+        assert!(console_shown(&crashed));
+        // No console: the scene off, or fallen back (#1043).
+        assert!(!console_shown(&State::default()));
+        let fell = State {
+            on: true,
+            fell_back: Some(FallBack::Renderer),
+            ..State::default()
+        };
+        assert!(!console_shown(&fell));
     }
 
     // Bodies kept open (#700).

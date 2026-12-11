@@ -57,6 +57,9 @@ export function duration(minutes: number): string {
 /** A daily average with one decimal: "4.6", "5". */
 export const perDay = (n: number): string => String(Math.round(n * 10) / 10)
 
+/** A dose or a size to a thousandth, as the products' figures are: a tenth would show 0.04 g as "0 g". */
+export const toThousandth = (n: number): string => String(Math.round(n * 1000) / 1000)
+
 /** "3rd". */
 export function ordinal(n: number): string {
   const tens = n % 100
@@ -109,7 +112,8 @@ export const unitOf = (s: { limitBy: 'uses' | 'amount'; amountUnit: string | nul
 
 /**
  * The day's dose beside the count (#1358): "340 mg" for a habit with a unit whose limit counts
- * uses; none when the limit counts the amount (the total is the dose then) or with no unit.
+ * uses; none when the limit counts the amount (the total is the dose then) or with no unit. To a
+ * thousandth, as the body's is, so a 0.04 g dose isn't "0 g".
  */
 export const doseToday = (s: {
   limitBy: 'uses' | 'amount'
@@ -117,7 +121,7 @@ export const doseToday = (s: {
   amount: number | null
 }): string | null =>
   s.limitBy === 'uses' && s.amount !== null && s.amountUnit !== null
-    ? `${perDay(s.amount)} ${s.amountUnit}`
+    ? `${toThousandth(s.amount)} ${s.amountUnit}`
     : null
 
 /** A half-life in words: "45 min", "5 h", "1 h 30 min". */

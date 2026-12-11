@@ -760,7 +760,7 @@ export default function Widget() {
                 ))}
               </ul>
             )}
-            {shown.length < data.total ? (
+            {shown.length >= data.total ? null : limit < MAX_LIST ? (
               <Button
                 onClick={() => {
                   setLimit(Math.min(MAX_LIST, limit + PAGE))
@@ -768,7 +768,12 @@ export default function Widget() {
               >
                 Show more
               </Button>
-            ) : null}
+            ) : (
+              // A list reads at most MAX_LIST, so a press past it would show nothing new.
+              <p style={{ ...muted, margin: 0 }}>
+                The newest {String(MAX_LIST)} {named.many} are shown.
+              </p>
+            )}
           </>
         )}
         {note === null || staged !== null || openItem !== undefined ? null : (

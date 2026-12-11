@@ -4,7 +4,7 @@ Silas earns its place when an answer needs more than one portal. This page lists
 
 ## How a question reaches several portals
 
-- **Name each portal you ask about.** Its name, one of its keywords or one of your own terms counts ("Zorbles" for a habit called Zorbles, "weight", "meal plan"). Silas then gets those portals and no others (#140). A question that names none goes to the small router, or to every portal when four or fewer are on.
+- **Name each portal you ask about.** Its name, one of its keywords or one of your own terms counts ("Zorbles" for a habit called Zorbles, "weight", "meal plan"). Silas then loads those portals' tools in full; every other portal's go deferred behind tool search, so none is out of reach (`docs/brain.md`, step 2). A question that names none goes to the small router, or to every portal when four or fewer are on.
 - **For each portal it touches, Silas gets:**
   - the portal's master in the system prompt (ADR-0025);
   - its daily line for today and for each of the last 7 days, from the daily summary (#108), in the message;
@@ -24,7 +24,7 @@ Only the first row is tested: `apps/core/test/brain-proof.test.ts` asks it on a 
 
 ## Where it falls short
 
-- **Daily lines that say little.** Weight's says only whether you weighed in, and WHOOP's only when its data was last refreshed. The numbers come from their tools, so Silas has to call them.
-- **No history for some portals.** WHOOP keeps only its latest 7 days, and the lights keep only now, so a past day has no line for them.
+- **Daily lines that say little.** Weight's says only whether you weighed in. The numbers come from its tools, so Silas has to call them.
+- **No history for some portals.** WHOOP's line reads only its latest snapshot (its past days are in its tools and the timeline), and the lights keep only now, so a past day has no line for them.
 - **The last 7 days only, in the message.** Anything older comes from a portal's own tool, if it has one that reads a range.
-- **Counting, not statistics.** Silas lines days up by eye. Trends and correlations are #107, and remembering what it learned is O6.
+- **A few statistics, on request.** The daily lines are read by eye; for a pattern Silas has the stats tools (trend, compare, correlate: #107), which say when there is too little data. Remembering what it learned is O6.

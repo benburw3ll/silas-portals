@@ -663,6 +663,15 @@ export default function Widget() {
         />
       }
     >
+      {/* A failed read says core's words; only a read on its way says Loading…. */}
+      {s === undefined &&
+        (q.error !== null ? (
+          <p role="alert" style={{ ...muted, color: 'var(--wb-tone-bad)' }}>
+            {q.error.message}
+          </p>
+        ) : (
+          <p style={muted}>Loading…</p>
+        ))}
       {s !== undefined && (
         <div ref={watch} data-rl-body="" style={{ display: 'grid', gap: 16, minWidth: 0 }}>
           <Alarm s={s} nudges={nudges} next={next} clock={clock} />

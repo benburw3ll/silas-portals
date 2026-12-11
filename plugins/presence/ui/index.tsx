@@ -47,7 +47,9 @@ export function compactOf(
 export default function PresenceWidget() {
   const offline = useConnection() === 'offline'
   const { when } = useTimes()
-  const now = useQuery(status, {}, { refreshOn: [updated] })
+  // Read again at the owner's midnight too, so "since 6:12 PM" gains its weekday once that is
+  // yesterday: nothing else draws the body again overnight.
+  const now = useQuery(status, {}, { refreshOn: [updated], refreshOnDayTurn: true })
   const data = now.data
   // No helper in this build (a dev run), learnt from a sign-in step or the list's answer: the
   // Apple row is one line, and there is no form.

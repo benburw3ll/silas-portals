@@ -245,6 +245,22 @@ describe('hue.mood', () => {
     ])
   })
 
+  it('counts only the lights the bridge took, and says how many it refused', async () => {
+    const bridge = fakeBridge()
+    bridge.refuse.add('/lights/3/state')
+    const s = setup({ bridge })
+    const out = await s
+      .action('hue.mood')
+      .run({ description: 'cozy' }, s.make({ json: () => reply }).ctx)
+    expect(out).toEqual({
+      ok: true,
+      result: 'Cozy and warm.',
+      lights_changed: 2,
+      skipped_unreachable: 2,
+      error: 'The bridge refused 1 light',
+    })
+  })
+
   it('says when no light changed', async () => {
     const s = setup()
     const out = await s

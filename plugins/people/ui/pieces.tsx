@@ -11,14 +11,20 @@ import { birthdayLabel } from '../dates.ts'
 // ---------------------------------------------------------------------------------------------
 // Reads and writes
 
-/** Everyone, the archived too (the list splits them off), with the owner's day. */
+/**
+ * Everyone, the archived too (the list splits them off), with the owner's day: read again at
+ * their midnight too, when "Today" moves on with no write to say so.
+ */
 export function usePeople() {
-  return useQuery(list, { archived: true }, { refreshOn: [updated] })
+  return useQuery(list, { archived: true }, { refreshOn: [updated], refreshOnDayTurn: true })
 }
 
-/** The birthdays coming up (30 days unless asked) and when the texts go out. */
+/** The birthdays coming up (30 days unless asked) and when the texts go out; again at midnight. */
 export function useComing(days?: number) {
-  return useQuery(upcoming, days === undefined ? {} : { days }, { refreshOn: [updated] })
+  return useQuery(upcoming, days === undefined ? {} : { days }, {
+    refreshOn: [updated],
+    refreshOnDayTurn: true,
+  })
 }
 
 /** The owner's circles in their order, for the groups and the add row's dropdown. */

@@ -20,8 +20,11 @@ export interface Size {
 
 const digitsCache = new Map<string, number>()
 
-/** How many minor-unit digits a currency has: 2 for USD, 0 for JPY, 2 when Intl doesn't know it. */
-const minorDigits = (currency: string): number => {
+/**
+ * How many minor-unit digits a currency has: 2 for USD, 0 for JPY, 2 when Intl doesn't know it.
+ * The one answer for stored minor units and for the amounts the prompts write.
+ */
+export const minorDigits = (currency: string): number => {
   const code = currency.toUpperCase()
   const cached = digitsCache.get(code)
   if (cached !== undefined) return cached
@@ -138,6 +141,11 @@ export const parseSize = (text: string | null): Size | null => {
     packs *= Number(n)
     return ' '
   }
+  // "pack of 24 x 330 ml": the pack's count, before the "N x" rule takes 24 and leaves "pack of
+  // 330" a count with the measure's unit lost.
+  s = s.replace(/\b(?:pack|case|set|box)\s+of\s+(\d+)\s*x\s*(?=\d)/g, (_m, n: string) =>
+    multiply(n),
+  )
   // "6 x 500 ml", "2 x 100": the number before x is how many.
   s = s.replace(/(\d+(?:\.\d+)?)\s*x\s*(?=\d)/g, (_m, n: string) => multiply(n))
   // "pack of 6", "case of 12".
@@ -173,12 +181,16 @@ export const parseSize = (text: string | null): Size | null => {
   return Number.isFinite(amount) && amount > 0 ? { amount, unit } : null
 }
 
-/** A size's words in a product's title: "6 x", "pack of 2", and a number with its unit. */
+/**
+ * A size's words in a product's title: "6 x", "pack of 2", and a number with its unit, with a
+ * trailing "x 24" ("500 ml x 24"). The trailing count rides on a measure only, so a model number
+ * ("Model X 12") is no size.
+ */
 const TITLE_SIZE = new RegExp(
   [
     '\\b\\d+(?:[.,]\\d+)?\\s*[x×]\\s*(?=\\d)',
     '\\b(?:pack|case|set|box)\\s+of\\s+\\d+\\b',
-    `\\b\\d+(?:[.,]\\d+)?\\s*-?\\s*(?:fl\\.?\\s*oz|fluid\\s+ounces?|ounces?|pounds?|kilo(?:gram)?s?|grams?|millilit(?:er|re)s?|lit(?:er|re)s?|gallons?|quarts?|pints?|${UNIT_WORDS})\\b`,
+    `\\b\\d+(?:[.,]\\d+)?\\s*-?\\s*(?:fl\\.?\\s*oz|fluid\\s+ounces?|ounces?|pounds?|kilo(?:gram)?s?|grams?|millilit(?:er|re)s?|lit(?:er|re)s?|gallons?|quarts?|pints?|${UNIT_WORDS})\\b(?:\\s*[x×]\\s*\\d+\\b)?`,
   ].join('|'),
   'gi',
 )

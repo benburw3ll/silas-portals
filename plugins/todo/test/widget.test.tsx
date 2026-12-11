@@ -35,6 +35,7 @@ import {
   type Session,
   type Task,
 } from '../contract.ts'
+import { addInput } from '../ui/add.tsx'
 import Widget from '../ui/index.tsx'
 
 const DAY = '2026-03-02'
@@ -377,6 +378,11 @@ describe('the To-do widget at the pane width', () => {
       expect(callsOf(core, 'todo.plan')).toEqual([{ id: 't2', day: TOMORROW }])
     })
     row = await more()
+    // A year being typed: Chromium's field holds "0002-03-10" after its first digit. Not sent.
+    fireEvent.change(row.getByLabelText('Move Second example to a day'), {
+      target: { value: '0002-03-10' },
+    })
+    expect(callsOf(core, 'todo.plan')).toHaveLength(1)
     fireEvent.change(row.getByLabelText('Move Second example to a day'), {
       target: { value: '2026-03-10' },
     })
@@ -461,6 +467,36 @@ describe('the To-do widget at the pane width', () => {
         },
       ])
     })
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+  })
+
+  it('keeps the split review open while "Splitting…": Escape and a press outside close nothing (WG-19)', async () => {
+    atWidth(PANE)
+    let answer: () => void = () => undefined
+    const core = coreWith()
+      .handle(shrinkDraft, () => ({ steps: [{ title: 'Example step', minutes: 5 }] }))
+      .handle(
+        shrink,
+        () =>
+          new Promise<z.input<typeof shrink.output>>((resolve) => {
+            answer = () => {
+              resolve({ steps: [], removed: 't2' })
+            }
+          }),
+      )
+    const { container } = show(core, createElement(Widget))
+    fireEvent.click(await screen.findByRole('button', { name: 'More for Second example' }))
+    fireEvent.click(within(rowOf(container, 't2')).getByRole('button', { name: 'Shrink it' }))
+    const review = await screen.findByRole('dialog', { name: 'Split “Second example”' })
+    fireEvent.click(within(review).getByRole('button', { name: 'Confirm split' }))
+    await within(review).findByRole('button', { name: 'Splitting…' })
+    fireEvent.keyDown(window, { key: 'Escape' })
+    const scrim = must(container.ownerDocument.querySelector('[data-split-review]') ?? undefined)
+    fireEvent.pointerDown(scrim)
+    expect(screen.getByRole('dialog', { name: 'Split “Second example”' })).toBeTruthy()
+    answer()
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).toBeNull()
     })
@@ -691,7 +727,8 @@ describe('the timer strip', () => {
     })
     const { container } = show(core, createElement(Widget))
     expect((await screen.findByRole('timer')).textContent).toBe('02:05')
-    expect(container.querySelector('[data-until]')?.textContent).toMatch(/^since \d\d:\d\d$/)
+    // No "since 14:18": a pause moves the start on, so the time would be wrong after one (WG-22).
+    expect(container.querySelector('[data-until]')?.textContent).toBe('counting up')
     expect(screen.queryByRole('button', { name: '+5 min' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Done' })).toBeTruthy()
   })
@@ -797,6 +834,35 @@ describe('the add line', () => {
     })
     expect(container.querySelectorAll('[data-task]')).toHaveLength(rows)
     expect(callsOf(core, 'todo.add')).toEqual([{ title: 'Example task' }])
+  })
+
+  it("reads a category whose name the one-word tag can't hold (WG-9)", () => {
+    const areas = ['Area & More', "Kid's Room", '3D Prints'].map((name) => ({ name }))
+    const b = { day: DAY, areas: areas as Board['areas'] }
+    expect(addInput('Example task #Area & More', b, DAY)).toEqual({
+      title: 'Example task',
+      area: 'Area & More',
+    })
+    expect(addInput("Example task #kid's room 25m", b, DAY)).toEqual({
+      title: 'Example task',
+      minutes: 25,
+      area: "Kid's Room",
+    })
+    expect(addInput('Example task #3D Prints tomorrow', b, DAY)).toEqual({
+      title: 'Example task',
+      area: '3D Prints',
+      day: TOMORROW,
+    })
+    // One category a line: a second "#word" stays in the title, wherever the known one is.
+    const home = { day: DAY, areas: [{ name: 'Home' }] as Board['areas'] }
+    expect(addInput('Ask #Someone about #Home', home, DAY)).toEqual({
+      title: 'Ask #Someone about',
+      area: 'Home',
+    })
+    expect(addInput('#home ask #Someone', home, DAY)).toEqual({
+      title: 'ask #Someone',
+      area: 'Home',
+    })
   })
 
   it('puts a task on the day its last word names, else on the day in view', async () => {

@@ -9,6 +9,7 @@ import {
   parseSize,
   rankOffers,
   savings,
+  sizeOf,
   toMinor,
   unitPrice,
   yearlyOf,
@@ -61,6 +62,8 @@ describe('parseSize', () => {
     ['2 x 100', 200, 'each'],
     ['2-pack', 2, 'each'],
     ['12 rolls', 12, 'each'],
+    ['Pack of 24 x 330 ml', 7920, 'ml'],
+    ['pack of 6 x 1 L', 6000, 'ml'],
   ]
   it.each(cases)('reads %s', (text, amount, unit) => {
     const size = parseSize(text)
@@ -70,6 +73,16 @@ describe('parseSize', () => {
   it('answers null for what it cannot read', () => {
     expect(parseSize(null)).toBeNull()
     expect(parseSize('family size')).toBeNull()
+  })
+})
+
+describe('sizeOf', () => {
+  it('keeps a trailing "x 24" with its measure, and reads no model number as a size', () => {
+    expect(sizeOf('Example Sparkling Water 500 ml x 24')).toBe('500 ml x 24')
+    expect(sizeOf('Example Sparkling Water 0.5 L × 24')).toBe('0.5 L × 24')
+    expect(parseSize(sizeOf('Example Sparkling Water 500 ml x 24'))?.amount).toBe(12000)
+    expect(sizeOf('Example Kibble, 5 lb Bag')).toBe('5 lb')
+    expect(sizeOf('Example Case for Model X 12')).toBeNull()
   })
 })
 

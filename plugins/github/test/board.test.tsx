@@ -23,6 +23,7 @@ import {
   show,
   useBoardTest,
 } from './board-fixtures.tsx'
+import { dueWords, pastDue } from '../ui/board.tsx'
 
 useBoardTest()
 
@@ -237,6 +238,20 @@ describe('the Board view', () => {
     fireEvent.click(row(201))
     const beta = within(pane()).getByRole('meter')
     expect((beta.firstElementChild as HTMLElement).style.background).toContain('--wb-tone-info')
+  })
+
+  it('reads a card past due only once its due day is over in the owner’s day', () => {
+    // GitHub keeps "due Mar 20" as the start of that day in its own zone.
+    const [first] = ALPHA_BOARD.cards
+    if (first === undefined) throw new Error('no card')
+    const card = { ...first, dueOn: '2026-03-20T07:00:00.000Z' }
+    expect(pastDue(card, undefined, '2026-03-20')).toBe(false)
+    expect(pastDue(card, undefined, '2026-03-21')).toBe(true)
+    expect(dueWords(card.dueOn)).toBe(
+      new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' }).format(
+        new Date(2026, 2, 20, 12),
+      ),
+    )
   })
 
   it('colours a card’s bar and edge by its state: complete good, started info, untouched neutral, past due bad', async () => {

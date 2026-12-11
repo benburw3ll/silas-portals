@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 // The Quit That widget against a mock core, with synthetic habits.
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
-import { MockCore } from '@silas/sdk/testing'
+import { MockActionError, MockCore } from '@silas/sdk/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
 import {
@@ -15,6 +15,7 @@ import {
   freshTake,
   history,
   log,
+  updated,
   updateHabit,
   type Habit,
   type Status,
@@ -411,6 +412,61 @@ describe('the Quit That widget', () => {
     ])
   })
 
+  it('saves only what the owner changed, though the habit changed elsewhere while Settings was open', async () => {
+    let habit = HABIT
+    const mock = new MockCore()
+      .handle(dashboard, () => board(habit))
+      .handle(updateHabit, () => habit)
+    show(mock)
+    await openRow('Habit A')
+    await userEvent.click(await screen.findByRole('button', { name: 'Settings for Habit A' }))
+    // Silas changes the plan, and the benefits draft lands, while the form is open.
+    habit = {
+      ...HABIT,
+      plan: { startLimit: 4, goal: 0, stepBy: 1, stepEveryDays: 7 },
+      benefits: [{ afterMinutes: 60, kind: 'physical', text: 'Lighter.' }],
+    }
+    act(() => {
+      mock.emit(updated, { at: new Date().toISOString(), habitId: HABIT.id })
+    })
+    await vi.waitFor(() => {
+      expect(mock.calls.filter((c) => c.action === 'quit-that.dashboard')).toHaveLength(2)
+    })
+    expect(screen.queryByText('Saving a new plan restarts it from today.')).toBeNull()
+    await userEvent.type(screen.getByDisplayValue('Habit A'), ' new')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    // Neither the plan nor the benefits go back as they were when the form opened.
+    await vi.waitFor(() => {
+      expect(
+        mock.calls.filter(
+          (c) => c.action === 'quit-that.updateHabit' || c.action === 'quit-that.setBenefits',
+        ),
+      ).toEqual([
+        {
+          action: 'quit-that.updateHabit',
+          input: { habit: HABIT.id, name: 'Habit A new', aliases: ['ha'] },
+        },
+      ])
+    })
+  })
+
+  it('says so when the new habit’s benefits draft fails, after the form has closed', async () => {
+    const mock = new MockCore()
+      .handle(dashboard, () => ({ ...board(), habits: [] }))
+      .handle(addHabit, ({ name }) => ({ ...HABIT, id: 'bbbb0002', name, benefits: [] }))
+      .handle(draftBenefits, () => {
+        throw new MockActionError('draft_failed', 'Claude’s answer couldn’t be used.', 503)
+      })
+    show(mock)
+    await userEvent.click(await screen.findByRole('button', { name: 'Add a habit' }))
+    await userEvent.type(screen.getByLabelText('Habit name'), 'Habit B')
+    await userEvent.click(screen.getByRole('button', { name: 'Add' }))
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Habit B is added, but its benefits weren’t drafted. Claude’s answer couldn’t be used. Its settings can draft them again.',
+    )
+    expect(screen.queryByLabelText('Habit name')).toBeNull()
+  })
+
   it('offers a row of presets under "Having one" for a habit that has them, and logs with one', async () => {
     const presets = [
       { name: 'Zorb', amount: 1 },
@@ -481,6 +537,34 @@ describe('the Quit That widget', () => {
             aliases: ['ha'],
             amountUnit: 'zu',
             limitBy: 'amount',
+          },
+        },
+      ])
+    })
+  })
+
+  it('takes a plan in a small unit, above 100, and saves a habit that has one (#1358)', async () => {
+    const habit = { ...HABIT, plan: { startLimit: 400, goal: 200, stepBy: 50, stepEveryDays: 7 } }
+    const mock = new MockCore()
+      .handle(dashboard, () => board(habit))
+      .handle(updateHabit, () => habit)
+    show(mock)
+    await openRow('Habit A')
+    await userEvent.click(await screen.findByRole('button', { name: 'Settings for Habit A' }))
+    expect(screen.getByLabelText<HTMLInputElement>('Starting daily limit').value).toBe('400')
+    await userEvent.clear(screen.getByLabelText('Daily goal'))
+    await userEvent.type(screen.getByLabelText('Daily goal'), '250')
+    expect(screen.getByLabelText<HTMLInputElement>('Daily goal').value).toBe('250')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await vi.waitFor(() => {
+      expect(mock.calls.filter((c) => c.action === 'quit-that.updateHabit')).toEqual([
+        {
+          action: 'quit-that.updateHabit',
+          input: {
+            habit: HABIT.id,
+            name: 'Habit A',
+            aliases: ['ha'],
+            plan: { mode: 'step-down', startLimit: 400, goal: 250, stepBy: 50, stepEveryDays: 7 },
           },
         },
       ])

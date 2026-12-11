@@ -49,6 +49,8 @@ import {
   MAX_ALIASES,
   MAX_BENEFITS,
   MAX_HALF_LIFE,
+  MAX_LIMIT,
+  MAX_STEP,
   MIN_HALF_LIFE,
   setBenefits,
   undo,
@@ -170,10 +172,13 @@ const daysText = (n: number) => (n === 1 ? '1 day' : `${String(n)} days`)
 /** A habit tracked only (#1357): no limit, verdict, pacing or plan. */
 const tracked = (s: StatusData) => s.plan.phase === 'tracking'
 
-/** The day's dose beside the count, "415 mg": while tracking, or when the limit counts uses. */
+/**
+ * The day's dose beside the count, "415 mg": while tracking, or when the limit counts uses. To a
+ * thousandth, as the products' figures are, so a 0.04 g dose isn't "0 g".
+ */
 const doseOf = (s: StatusData): string | null =>
   s.amount !== null && s.amountUnit !== null && (tracked(s) || s.limitBy === 'uses')
-    ? `${perDay(s.amount)} ${s.amountUnit}`
+    ? `${num(s.amount)} ${s.amountUnit}`
     : null
 
 /** The count column: "3 · 415 mg" with a dose, else today's total. */
@@ -370,10 +375,14 @@ const column = (share: number): CSSProperties => ({
 })
 
 export default function Widget() {
-  const query = useQuery(dashboard, {}, { refreshOn: [updated] })
-  const days = useQuery(history, {}, { refreshOn: [updated] })
+  // Both read again at the owner's midnight too: "today" turns with nothing logged to say so.
+  const query = useQuery(dashboard, {}, { refreshOn: [updated], refreshOnDayTurn: true })
+  const days = useQuery(history, {}, { refreshOn: [updated], refreshOnDayTurn: true })
   const offline = useConnection() === 'offline'
   const [adding, setAdding] = useState(false)
+  // The benefits draft of the habit added last, by name: it outlives the closed form.
+  const draft = useAction(draftBenefits, { invalidates: [dashboard] })
+  const [added, setAdded] = useState<string | null>(null)
   // Undefined until the owner opens or closes a row: then a lone habit stands open (#1438).
   const [open, setOpen] = useState<string | null | undefined>(undefined)
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set())
@@ -487,6 +496,7 @@ export default function Widget() {
                   style={rowButton}
                   onClick={() => {
                     setAdding((a) => !a)
+                    draft.reset()
                   }}
                 >
                   <span style={tile} aria-hidden>
@@ -497,11 +507,20 @@ export default function Widget() {
                 {adding && (
                   <div style={{ padding: '0 6px 6px' }}>
                     <AddHabit
-                      onDone={() => {
+                      onAdded={(habit) => {
                         setAdding(false)
+                        // Claude drafts the benefits in the background; the card shows them once
+                        // saved, and a draft that fails says so here, the form being gone.
+                        setAdded(habit.name)
+                        draft.mutate({ habit: habit.id })
                       }}
                     />
                   </div>
+                )}
+                {draft.error !== null && added !== null && (
+                  <p role="alert" style={{ ...alert, padding: '0 6px' }}>
+                    {`${added} is added, but its benefits weren’t drafted. ${draft.error.message} Its settings can draft them again.`}
+                  </p>
                 )}
               </li>
             </ul>
@@ -646,7 +665,7 @@ function TrackStats({ data }: { data: Row }) {
     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, margin: '4px 0' }}>
       <Stat
         label="Today"
-        value={perDay(dosed ? (s.amount ?? 0) : s.total)}
+        value={dosed ? num(s.amount ?? 0) : perDay(s.total)}
         {...(dosed && s.amountUnit !== null ? { unit: s.amountUnit } : {})}
         {...(dosed ? { sub: `from ${String(s.count)}` } : {})}
       />
@@ -807,7 +826,7 @@ function loggedMessage(
   if (r.verdict === null) {
     // Tracked only: no limit, so no "measuring" either.
     const dose =
-      r.amount !== null && s?.amountUnit != null ? ` · ${perDay(r.amount)} ${s.amountUnit}` : ''
+      r.amount !== null && s?.amountUnit != null ? ` · ${num(r.amount)} ${s.amountUnit}` : ''
     return `✅ Logged${what === null ? '' : ` ${what}`}. Today ${String(r.count)}${dose}.`
   }
   const your = what === null ? '✅ Logged: your' : `✅ Logged ${what}. Your`
@@ -1168,11 +1187,11 @@ function StepDownFields({
             aria-label="Starting daily limit"
             type="number"
             min={0}
-            max={100}
+            max={MAX_LIMIT}
             style={number}
             value={plan.startLimit ?? 0}
             onChange={(e) => {
-              onChange({ ...plan, startLimit: num(e.currentTarget.value, 0, 100) })
+              onChange({ ...plan, startLimit: num(e.currentTarget.value, 0, MAX_LIMIT) })
             }}
           />
           a day
@@ -1185,11 +1204,11 @@ function StepDownFields({
             aria-label="Step size"
             type="number"
             min={1}
-            max={20}
+            max={MAX_STEP}
             style={number}
             value={plan.stepBy}
             onChange={(e) => {
-              onChange({ ...plan, stepBy: num(e.currentTarget.value, 1, 20) })
+              onChange({ ...plan, stepBy: num(e.currentTarget.value, 1, MAX_STEP) })
             }}
           />
         </label>
@@ -1214,11 +1233,11 @@ function StepDownFields({
             aria-label="Daily goal"
             type="number"
             min={0}
-            max={100}
+            max={MAX_LIMIT}
             style={number}
             value={plan.goal}
             onChange={(e) => {
-              onChange({ ...plan, goal: num(e.currentTarget.value, 0, 100) })
+              onChange({ ...plan, goal: num(e.currentTarget.value, 0, MAX_LIMIT) })
             }}
           />
           a day
@@ -1231,9 +1250,9 @@ function StepDownFields({
   )
 }
 
-function AddHabit({ onDone }: { onDone: () => void }) {
+/** The new habit form; `onAdded` closes it and has Claude draft the benefits (the widget's). */
+function AddHabit({ onAdded }: { onAdded: (habit: { id: string; name: string }) => void }) {
   const add = useAction(addHabit, { invalidates: [dashboard] })
-  const draft = useAction(draftBenefits, { invalidates: [dashboard] })
   const [name, setName] = useState('')
   const [aliases, setAliases] = useState('')
   const [plan, setPlan] = useState<Plan>(DEFAULT_PLAN)
@@ -1244,11 +1263,7 @@ function AddHabit({ onDone }: { onDone: () => void }) {
     add.mutate(
       { name, aliases: splitAliases(aliases), plan: planInput(plan) },
       {
-        onSuccess: (habit) => {
-          // Claude drafts the benefits in the background; the card shows them once saved.
-          draft.mutate({ habit: habit.id })
-          onDone()
-        },
+        onSuccess: onAdded,
         onError: (err: CoreError) => {
           setError(err.message)
         },
@@ -1492,6 +1507,19 @@ function usualHoursLine(hours: readonly number[]): string {
   return `Usual hours: ${said.join(' and ')}.`
 }
 
+/** A half-life in hours, as the field shows it: 300 minutes is "5"; none is empty. */
+const halfLifeHours = (minutes: number | null): string =>
+  minutes === null ? '' : String(Math.round((minutes / 60) * 100) / 100)
+
+/**
+ * Changed in the form since it opened (`was`), and not to what the hub holds now: only that goes
+ * back with Save.
+ */
+function edited(mine: unknown, was: unknown, now: unknown): boolean {
+  const m = JSON.stringify(mine)
+  return m !== JSON.stringify(was) && m !== JSON.stringify(now)
+}
+
 function Settings({
   habit,
   usualHours,
@@ -1512,18 +1540,17 @@ function Settings({
   const [wakeEnd, setWakeEnd] = useState(habit.wakeEnd)
   const [unit, setUnit] = useState(habit.amountUnit ?? '')
   const [limitBy, setLimitBy] = useState<LimitByData>(habit.limitBy)
-  // In hours, as the field shows it: 300 minutes is "5".
-  const savedHalfLife =
-    habit.halfLifeMinutes === null
-      ? ''
-      : String(Math.round((habit.halfLifeMinutes / 60) * 100) / 100)
-  const [halfLife, setHalfLife] = useState(savedHalfLife)
+  const [halfLife, setHalfLife] = useState(halfLifeHours(habit.halfLifeMinutes))
   const [benefits, setList] = useState<BenefitData[]>(habit.benefits)
+  // The habit as the form opened on it. A field goes back with Save only when the owner changed
+  // it here, so what changed elsewhere meanwhile (Silas, the new habit's benefits draft) stays.
+  const [opened] = useState(habit)
   const [confirmArchive, setConfirmArchive] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // While a product is open, its Save is the view's one blue button.
   const [editingProduct, setEditingProduct] = useState(false)
-  const planChanged = JSON.stringify(plan) !== JSON.stringify(habit.plan)
+  const planChanged = edited(plan, opened.plan, habit.plan)
+  const limitByChanged = edited(limitBy, opened.limitBy, habit.limitBy)
   const windowOk = wakeStart < wakeEnd
   const newUnit = unit.trim() === '' ? null : unit.trim()
   const newHalfLife = halfLifeOf(halfLife)
@@ -1543,16 +1570,22 @@ function Settings({
         aliases: splitAliases(aliases),
         ...(planChanged ? { plan: planInput(plan) } : {}),
         // The waking window paces the day; changing it keeps the plan's start.
-        ...(wakeStart === habit.wakeStart ? {} : { wakeStart }),
-        ...(wakeEnd === habit.wakeEnd ? {} : { wakeEnd }),
+        ...(edited(wakeStart, opened.wakeStart, habit.wakeStart) ? { wakeStart } : {}),
+        ...(edited(wakeEnd, opened.wakeEnd, habit.wakeEnd) ? { wakeEnd } : {}),
         // The unit keeps the plan; what the limit counts restarts it. Products save on their own.
-        ...(newUnit === habit.amountUnit ? {} : { amountUnit: newUnit }),
-        ...(limitBy === habit.limitBy ? {} : { limitBy }),
+        ...(edited(newUnit, opened.amountUnit, habit.amountUnit) ? { amountUnit: newUnit } : {}),
+        ...(limitByChanged ? { limitBy } : {}),
         // The half-life keeps the plan; empty clears it. Saved only when the owner changed it.
-        ...(halfLife === savedHalfLife ? {} : { halfLifeMinutes: newHalfLife }),
+        ...(edited(
+          halfLife,
+          halfLifeHours(opened.halfLifeMinutes),
+          halfLifeHours(habit.halfLifeMinutes),
+        )
+          ? { halfLifeMinutes: newHalfLife }
+          : {}),
       })
       const kept = benefits.filter((b) => b.text.trim() !== '')
-      if (JSON.stringify(kept) !== JSON.stringify(habit.benefits)) {
+      if (edited(kept, opened.benefits, habit.benefits)) {
         await saveBenefits.mutateAsync({ habit: habit.id, benefits: kept })
       }
       onClose()
@@ -1603,7 +1636,7 @@ function Settings({
         onLimitBy={setLimitBy}
         onHalfLife={setHalfLife}
       />
-      {limitBy !== habit.limitBy && (
+      {limitByChanged && (
         <p style={muted}>Changing what the limit counts restarts the plan from today.</p>
       )}
       <Products habit={habit} onEditing={setEditingProduct} />

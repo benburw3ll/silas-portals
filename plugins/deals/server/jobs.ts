@@ -14,13 +14,22 @@ import { answerLines } from './answer.ts'
 import { actOf, cartMath } from './cart.ts'
 import { bestOffer, rankOffers, winnerOf } from './money.ts'
 import { shoppingFacts } from './shopping.ts'
-import { backfillSizes, boughtAt, dueForHunt, markHunted, ownFinds, relearn } from './staples.ts'
+import {
+  backfillSizes,
+  boughtAt,
+  dueForHunt,
+  getItem,
+  markHunted,
+  ownFinds,
+  relearn,
+} from './staples.ts'
 import { timingFor } from './timing.ts'
 import {
   avoidLists,
   baselineOf,
   cadenceOf,
   emitUpdated,
+  failHunt,
   getHunt,
   hasOpenHunt,
   holdHunt,
@@ -37,7 +46,8 @@ import type { HuntOutcome, HuntRequest } from './types.ts'
 /** A hunt still 'running' after this long was left behind by a run that died. */
 export const STUCK_MS = 15 * 60_000
 
-export type Fit = { ok: true } | { ok: false; reason: string }
+/** `never`: the hunt costs more than a whole day may, so no wait makes room for it. */
+export type Fit = { ok: true } | { ok: false; reason: string; never?: true }
 
 /** What the hunt jobs run on; tests pass fakes. */
 export interface HuntDeps {
@@ -79,8 +89,13 @@ async function hold(row: HuntRow, reason: string, ctx: PluginContext): Promise<v
   await emitUpdated(ctx)
 }
 
-/** A hunt that failed for good: the owner hears of it when they asked for it. */
-async function tellFailed(row: HuntRow, error: string, ctx: PluginContext): Promise<void> {
+/**
+ * A hunt that failed for good: the owner hears of it when they asked for it. A sweep hunt marks
+ * its item hunted, so it waits its week like one that finished, instead of taking the day's slot
+ * again each morning (two paid tries a day) while every other watched item waits.
+ */
+async function failedForGood(row: HuntRow, error: string, ctx: PluginContext): Promise<void> {
+  if (row.askedVia === 'sweep' && row.itemId !== null) await markHunted(row.itemId, ctx)
   if (unasked(row)) return
   await ctx.alerts.resolve(found, row.id)
   await ctx.alerts.raise(found, row.id, failedMessage(row.query, error))
@@ -88,7 +103,34 @@ async function tellFailed(row: HuntRow, error: string, ctx: PluginContext): Prom
 
 /** A try that went wrong: queued again, or failed after the second. */
 async function failTry(row: HuntRow, error: string, ctx: PluginContext): Promise<void> {
-  if ((await retryOrFail(row, error, ctx)) === 'failed') await tellFailed(row, error, ctx)
+  if ((await retryOrFail(row, error, ctx)) === 'failed') await failedForGood(row, error, ctx)
+}
+
+/** A running hunt that went wrong in a way a second try would repeat: failed now. */
+async function failNow(row: HuntRow, error: string, ctx: PluginContext): Promise<void> {
+  if (await failHunt(row.id, error, ctx, ['running'])) await failedForGood(row, error, ctx)
+}
+
+/** Codes of a moment: Claude out of reach or busy, or a call that ran out of time. */
+const PASSING = new Set(['ai_unavailable', 'ai_rate_limited', 'timeout'])
+
+/**
+ * Whether a hunt that went wrong may pass on a second try: a failure of the moment, or the run
+ * cut short (core stopping). A refusal, a reply cut off at its length, a reply that didn't parse
+ * or a bug would fail the same way again, after paying for every search again.
+ */
+const passesLater = (err: unknown, ctx: PluginContext): boolean =>
+  ctx.signal.aborted || (err instanceof ActionError && PASSING.has(err.code))
+
+/**
+ * A hunt that costs more than a whole day may: no wait makes room, so it fails for good rather
+ * than wait, never to run, ahead of the hunts behind it.
+ */
+async function cannotRun(row: HuntRow, reason: string, ctx: PluginContext): Promise<void> {
+  const error = row.depth === 'deep' ? `${reason} Ask for a quick hunt instead.` : reason
+  if (!(await failHunt(row.id, error, ctx))) return
+  await failedForGood(row, error, ctx)
+  await emitUpdated(ctx)
 }
 
 /** What a finished hunt sets off: the item's record, the events and the message. */
@@ -112,6 +154,8 @@ async function finished(hunt: Hunt, ctx: PluginContext): Promise<void> {
     return
   }
   if (hunt.itemId === null) return
+  // The watch stopped while the hunt ran: nothing to say about an item no longer watched.
+  if ((await getItem(hunt.itemId, ctx))?.watch !== true) return
   const { minSavingsPct } = await ctx.alerts.options(cheaper)
   const best = bestOffer(hunt.offers, minSavingsPct)
   if (best === null) return
@@ -144,11 +188,14 @@ export async function runNextHunt(deps: HuntDeps, ctx: PluginContext): Promise<s
       row = candidate
       break
     }
-    await hold(candidate, fit.reason, ctx)
+    if (fit.never === true) await cannotRun(candidate, fit.reason, ctx)
+    else await hold(candidate, fit.reason, ctx)
   }
   if (row === null || !(await startHunt(row.id, ctx))) return null
   await emitUpdated(ctx)
   const baseline = baselineOf(row)
+  // Whether its search came back: paid for, so a later break fails it rather than buy it again.
+  let searched = false
   try {
     const [{ avoid, wrong }, shopping, found, everyDays] = await Promise.all([
       avoidLists(ctx),
@@ -172,6 +219,7 @@ export async function runNextHunt(deps: HuntDeps, ctx: PluginContext): Promise<s
       },
       ctx,
     )
+    searched = true
     const seenAt = ctx.now().toISOString()
     const offers = rankOffers(row.id, baseline, outcome.offers, seenAt, uuidv7, everyDays)
     // The cart math and the one button (#1170), worked out now: what is due depends on the day.
@@ -199,11 +247,18 @@ export async function runNextHunt(deps: HuntDeps, ctx: PluginContext): Promise<s
       ctx,
     )
   } catch (err) {
-    if (isCap(err)) {
+    if (searched) {
+      ctx.log.error(
+        { huntId: row.id, name: err instanceof Error ? err.name : typeof err },
+        'a hunt broke after its search',
+      )
+      await failNow(row, 'Something went wrong while saving what it found.', ctx)
+      await emitUpdated(ctx)
+    } else if (isCap(err)) {
       await hold({ ...row, status: 'running' }, err.message, ctx)
     } else if (err instanceof ActionError) {
       ctx.log.warn({ huntId: row.id, code: err.code }, 'a hunt failed')
-      await failTry(row, err.message, ctx)
+      await (passesLater(err, ctx) ? failTry : failNow)(row, err.message, ctx)
       await emitUpdated(ctx)
     } else {
       ctx.log.error(
@@ -211,7 +266,11 @@ export async function runNextHunt(deps: HuntDeps, ctx: PluginContext): Promise<s
         { huntId: row.id, name: err instanceof Error ? err.name : typeof err },
         'a hunt broke',
       )
-      await failTry(row, 'Something went wrong while hunting.', ctx)
+      await (passesLater(err, ctx) ? failTry : failNow)(
+        row,
+        'Something went wrong while hunting.',
+        ctx,
+      )
       await emitUpdated(ctx)
     }
     return row.id

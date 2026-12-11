@@ -35,6 +35,8 @@ const PAIR: &str = "pair";
 const HOTKEY: &str = "Ctrl+Alt+KeyH";
 /// How often the menu's status line asks the hub.
 const POLL: Duration = Duration::from_secs(20);
+/// How long the app waits at exit for the hub to revoke the hub window's token.
+const EXIT_WAIT: Duration = Duration::from_secs(2);
 /// Passed by the login item, so a start at login opens no window.
 const AT_LOGIN: &str = "--at-login";
 /// Dev only, with a loopback hub: pair at start with this code, no pair window.
@@ -205,15 +207,40 @@ fn build_hub(app: &AppHandle, hub: &Hub, child: session::Child) {
 
 /// Revokes the hub window's child token, off the main thread.
 fn revoke_child(app: &AppHandle) {
-    let Some((id, hub)) = lock(&screen(app).child).take() else {
-        return;
-    };
+    if let Some(revoke) = child_revoke(app) {
+        thread::spawn(revoke);
+    }
+}
+
+/// At exit (logout, restart, shutdown) the process ends right after `RunEvent::Exit`, so the
+/// revoke is waited for, briefly; a token it misses goes at the next connected start.
+fn revoke_child_at_exit(app: &AppHandle) {
+    if let Some(revoke) = child_revoke(app)
+        && !wait_at_most(EXIT_WAIT, revoke)
+    {
+        log::line("exit: the hub didn't answer in time; the window token goes at the next start");
+    }
+}
+
+/// Takes the hub window's child token and returns the call that revokes it.
+fn child_revoke(app: &AppHandle) -> Option<impl FnOnce() + Send + 'static> {
+    let (id, hub) = lock(&screen(app).child).take()?;
     let store = store_for(app, &hub);
-    thread::spawn(move || {
+    Some(move || {
         if session::revoke_child(&HubClient::new(hub), &store, &id) {
             log::line("hub window closed and token revoked");
         }
+    })
+}
+
+/// Runs `work` on its own thread and waits for it, at most `bound`: whether it finished.
+fn wait_at_most(bound: Duration, work: impl FnOnce() + Send + 'static) -> bool {
+    let (done, finished) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        work();
+        let _ = done.send(());
     });
+    finished.recv_timeout(bound).is_ok()
 }
 
 /// The menu's Open hub takes a window that went to a portal's page back to hub.html.
@@ -599,7 +626,7 @@ fn main() {
         RunEvent::ExitRequested {
             api, code: None, ..
         } => api.prevent_exit(),
-        RunEvent::Exit => revoke_child(app),
+        RunEvent::Exit => revoke_child_at_exit(app),
         _ => {}
     });
 }
@@ -607,6 +634,22 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_exit_waits_for_the_revoke_but_no_longer_than_its_bound() {
+        let ran = Arc::new(AtomicBool::new(false));
+        let flag = ran.clone();
+        assert!(wait_at_most(Duration::from_secs(5), move || {
+            flag.store(true, Ordering::SeqCst)
+        }));
+        assert!(ran.load(Ordering::SeqCst));
+
+        let started = std::time::Instant::now();
+        assert!(!wait_at_most(Duration::from_millis(50), || {
+            thread::sleep(Duration::from_secs(2))
+        }));
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
 
     #[test]
     fn the_hotkey_parses() {

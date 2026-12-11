@@ -417,7 +417,44 @@ export function ringPlugin(opts: RingOptions = {}) {
       .onConflictDoUpdate({ target: t.snapshots.cameraId, set })
   }
 
+  /**
+   * Marks a try, touching only `triedAt`: a snapshot kept since the row was read keeps its blob,
+   * not the one it replaced (and deleted).
+   */
+  async function markTried(ctx: PluginContext, cameraId: string): Promise<void> {
+    const triedAt = ctx.now().toISOString()
+    await ctx.db
+      .insert(t.snapshots)
+      .values({ cameraId, blobId: null, takenAt: null, triedAt })
+      .onConflictDoUpdate({ target: t.snapshots.cameraId, set: { triedAt } })
+  }
+
+  /**
+   * One camera's photos are kept one at a time: each reads the row it replaces, so a forced and a
+   * due snapshot landing together would leave the first one's blob with no row, for good.
+   */
+  const keeping = new Map<string, Promise<unknown>>()
+
   async function keepPhoto(
+    ctx: PluginContext,
+    cam: SourceCamera,
+    photo: { data: Uint8Array; takenAt: Date },
+  ): Promise<SnapRow | null> {
+    const before = keeping.get(cam.id) ?? Promise.resolve()
+    const mine = before.then(() => keepPhotoNow(ctx, cam, photo))
+    const settled = mine.then(
+      () => undefined,
+      () => undefined,
+    )
+    keeping.set(cam.id, settled)
+    try {
+      return await mine
+    } finally {
+      if (keeping.get(cam.id) === settled) keeping.delete(cam.id)
+    }
+  }
+
+  async function keepPhotoNow(
     ctx: PluginContext,
     cam: SourceCamera,
     photo: { data: Uint8Array; takenAt: Date },
@@ -466,10 +503,7 @@ export function ringPlugin(opts: RingOptions = {}) {
     const running = snapping.get(key)
     if (running !== undefined) return await running
     const task = (async () => {
-      await upsertSnap(ctx, {
-        ...(row ?? { cameraId: cam.id, blobId: null, takenAt: null }),
-        triedAt: ctx.now().toISOString(),
-      })
+      await markTried(ctx, cam.id)
       try {
         const photo = await source.snapshot(ctx, cam)
         if (photo === null) return row
@@ -885,7 +919,7 @@ export function ringPlugin(opts: RingOptions = {}) {
             .onConflictDoUpdate({ target: t.clips.eventId, set: row })
           ctx.log.info({ event: eventId, bytes: bytes.length }, 'Ring clip kept')
         } catch (err) {
-          // Too big or not an MP4: played this once, fetched again next time.
+          // Not an MP4: played this once, fetched again next time (one too big is refused before here).
           if (!(err instanceof ActionError)) throw err
           ctx.log.warn(
             { event: eventId, bytes: bytes.length, code: err.code },

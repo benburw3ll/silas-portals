@@ -50,7 +50,7 @@ import {
   quiet,
 } from './styles.ts'
 import { SplitReview } from './split.tsx'
-import { addDays, durationWords } from './time.ts'
+import { addDays, durationWords, pickedDay } from './time.ts'
 import { TimerWheel, useSettledLength, wheelMinutes } from './wheel.tsx'
 
 /** A select in the body's look: its size and shape; its colours come from the one select rule. */
@@ -473,8 +473,8 @@ function Moves(props: {
           min={today}
           disabled={busy}
           onChange={(e) => {
-            const day = e.currentTarget.value
-            if (/^\d{4}-\d{2}-\d{2}$/.test(day)) moveTo(day)
+            const day = pickedDay(e.currentTarget.value, today)
+            if (day !== null) moveTo(day)
           }}
           style={{ ...field, padding: '2px 6px', fontSize: 12, colorScheme: 'dark' }}
         />

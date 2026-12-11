@@ -581,6 +581,27 @@ describe('the meal widget', () => {
     expect(inputs(mock, 'meal.edit_plan')).toEqual([])
   })
 
+  it('keeps what was typed when a change is refused, and clears it once one lands (WG-23)', async () => {
+    let refuse = true
+    const mock = show().handle(changePlan, () => {
+      if (refuse) throw new MockActionError('exists', 'That food is on the list already.', 409)
+      return { ok: true, result: 'Changed.' }
+    })
+    await screen.findByRole('region', { name: 'Lunch box' })
+    tab('Plan')
+    const field = screen.getByLabelText<HTMLInputElement>('New food')
+    fireEvent.change(field, { target: { value: 'Snorkel beans (2 tbsp)' } })
+    fireEvent.click(screen.getByRole('button', { name: '+ Add food' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('That food is on the list already.')
+    expect(field.value).toBe('Snorkel beans (2 tbsp)')
+    refuse = false
+    fireEvent.click(screen.getByRole('button', { name: '+ Add food' }))
+    await waitFor(() => {
+      expect(field.value).toBe('')
+    })
+    expect(inputs(mock, 'meal.change_plan')).toHaveLength(2)
+  })
+
   it('says everything checked when the day is complete, and nothing due with an empty list', async () => {
     show(allDone)
     expect(await screen.findByText('Wednesday · everything checked')).toBeTruthy()

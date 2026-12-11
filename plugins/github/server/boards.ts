@@ -35,6 +35,7 @@ import {
 import {
   cardPageOf,
   fieldsOf,
+  inRepo,
   itemReposOf,
   milestonesOf,
   projectsOf,
@@ -267,7 +268,9 @@ export async function readBoard(
         )
       : new ActionError('unknown_card', 'That card is not on this board as last read.', 404)
   }
-  const issues = await oneAtATime(http, () => readCardIssues(ctx, http, row.repo, card.number))
+  const { issues, full } = await oneAtATime(http, () =>
+    readCardIssues(ctx, http, row.repo, card.number),
+  )
   const waiting = new Set(waitingOfRow(row))
   // Closed as not planned (#1317): listed apart, last, and counted nowhere.
   const dropped = issues.filter((i) => i.dropped)
@@ -275,7 +278,6 @@ export async function readBoard(
   const closed = issues.filter((i) => !i.open && !i.dropped)
   const counted = toCard(card, dropped.length)
   // A full page may not be all of them: the card's own summary counts the rest.
-  const full = issues.length >= 100
   return {
     ...view,
     cards: [counted],
@@ -353,24 +355,30 @@ function issueWrites(
   ]
 }
 
-/** Reads a card's issues from GitHub (ETag) and keeps them; answers them in the card's order. */
+/**
+ * Reads a card's issues from GitHub (ETag) and keeps this repository's; answers those in the
+ * card's order, and whether the page read was full. Another repository's sub-issue is left out:
+ * a move or delete here names this repository's issue by its number (#20 of another repository
+ * is not this one's #20).
+ */
 export async function readCardIssues(
   ctx: PluginContext,
   http: Fetch,
   repo: string,
   card: number,
-): Promise<StoredSubIssue[]> {
+): Promise<{ issues: StoredSubIssue[]; full: boolean }> {
   const token = await tokenOf(ctx)
   const key = `${BOARD_CACHE} ${subIssuesPath(repo, card)}`
   const client = gitHubClient(ctx, http, token, await boardCache(ctx, key), BOARD_CACHE)
   try {
-    const issues = await subIssuesOf(client, repo, card)
+    const read = await subIssuesOf(client, repo, card)
+    const issues = read.filter((i) => inRepo(i.repositoryUrl, repo))
     await ctx.db.batch([
       storeCallsLeft(ctx, client.stats.callsLeft),
       ...issueWrites(ctx, repo, card, issues),
       ...freshWrites(ctx, client),
     ])
-    return issues
+    return { issues, full: read.length >= 100 }
   } catch (err) {
     if (ctx.signal.aborted) throw err
     const status = err instanceof GitHubError ? err.status : 0
@@ -522,6 +530,15 @@ export function readBoardsNow(ctx: PluginContext, http: Fetch): Promise<void> {
   })
   reading.set(http, read)
   return read
+}
+
+/**
+ * Reads every board again after a board word changed: a read already under way took the old
+ * words when it started, so it is waited out, not joined, and a fresh one runs.
+ */
+export async function rereadBoards(ctx: PluginContext, http: Fetch): Promise<void> {
+  await reading.get(http)?.catch(() => undefined)
+  await readBoardsNow(ctx, http)
 }
 
 async function readAll(ctx: PluginContext, http: Fetch): Promise<void> {

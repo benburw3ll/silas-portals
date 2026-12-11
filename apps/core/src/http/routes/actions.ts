@@ -14,6 +14,9 @@ import type { AuthVariables } from '../middleware/auth.ts'
 
 type Ctx = Context<{ Variables: AuthVariables }>
 
+/** What a paired screen hears for a sign-in, a connect or a pairing step: the hub's to take. */
+const HUB_ONLY_MESSAGE = "Do this on the hub: a paired screen can't sign in, connect or pair."
+
 const describe = ({ contract }: ActionImpl) => ({
   name: contract.name,
   description: contract.description,
@@ -90,20 +93,18 @@ export function actionRoutes(host: PluginHost): Hono<{ Variables: AuthVariables 
   const scopeFor = (name: string) => pluginScope(ownerOf(name))
   const isCoreForPortals = (name: string) =>
     PORTAL_CORE_ACTIONS.has(host.registry.resolveAction(name))
-  // Its plugins' own actions, or exactly an action one of them `uses` (an old alias of it too).
-  // Core's actions a portal names only through their own door.
-  const allowed = (c: Ctx, name: string) => {
+  // A sign-in, a connect or the hub's own setup stays on the hub (#75): a paired screen's token
+  // never reaches one.
+  const hubOnlyFor = (c: Ctx, name: string) =>
+    c.get('auth').kind !== 'api' &&
+    host.action(host.registry.resolveAction(name))?.contract.hubOnly === true
+  // Its plugins' own actions, or exactly an action one of them `uses` (an old alias of it too):
+  // what the token's scopes reach, the hub-only rule aside. Core's actions a portal names only
+  // through their own door.
+  const reachable = (c: Ctx, name: string) => {
     const { scopes, kind } = c.get('auth')
-    // A sign-in, a connect or the hub's own setup stays on the hub (#75): a paired screen's
-    // token never reaches one.
-    if (
-      kind !== 'api' &&
-      host.action(host.registry.resolveAction(name))?.contract.hubOnly === true
-    ) {
-      return false
-    }
-    // Nor does it reach core's or Silas's own actions through `plugin:*` (#75): only the pairs a
-    // portal's own window may use (PORTAL_CORE_ACTIONS), through that portal's exact scope.
+    // A screen doesn't reach core's or Silas's own actions through `plugin:*` (#75): only the
+    // pairs a portal's own window may use (PORTAL_CORE_ACTIONS), through that portal's exact scope.
     if (
       (kind === 'device' || kind === 'child') &&
       RESERVED_IDS.has(ownerOf(host.registry.resolveAction(name))) &&
@@ -123,6 +124,7 @@ export function actionRoutes(host: PluginHost): Hono<{ Variables: AuthVariables 
         : usedActions(scopes, host.registry)
     return others.has(host.registry.resolveAction(name))
   }
+  const allowed = (c: Ctx, name: string) => !hubOnlyFor(c, name) && reachable(c, name)
 
   r.get('/', (c) =>
     c.json({
@@ -176,7 +178,14 @@ export function actionRoutes(host: PluginHost): Hono<{ Variables: AuthVariables 
     const name = c.req.param('name')
     if (isCoreForPortals(name)) return await callCoreAction(c, host.registry.resolveAction(name))
     // Scope first, so a token can't probe which actions exist outside its plugins.
-    if (!allowed(c, name)) return c.json({ error: 'forbidden', scope: scopeFor(name) }, 403)
+    if (!allowed(c, name)) {
+      // A screen with the portal hears why, in words the portal shows as they are: the step is
+      // the hub's (#75). One without it hears only no.
+      if (hubOnlyFor(c, name) && reachable(c, name)) {
+        return c.json({ error: 'hub_only', message: HUB_ONLY_MESSAGE }, 403)
+      }
+      return c.json({ error: 'forbidden', scope: scopeFor(name) }, 403)
+    }
     // Another portal's action, reached through `uses`, still meets its `may` (#565): the owner's
     // Never holds for every portal's widget but its own, as it holds for `ctx.call`. One that
     // isn't running is left to `call()`, which answers `portal_off` or an unknown action.

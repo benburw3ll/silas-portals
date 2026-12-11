@@ -330,6 +330,11 @@ export const StoredSubIssue = z.object({
    * body cached before it is asked for again in full.
    */
   dropped: z.boolean(),
+  /**
+   * Where it lives (GitHub's `repository_url`, null when it sent none): a card may hold another
+   * repository's issue, which no move or delete of this board names. Required, as above.
+   */
+  repositoryUrl: z.string().nullable(),
 })
 export type StoredSubIssue = z.infer<typeof StoredSubIssue>
 /** A label as GitHub lists it on an issue: an object with its name, or the bare name. */
@@ -345,6 +350,7 @@ const RawSubIssueFields = z.looseObject({
   updated_at: z.string().nullish(),
   labels: z.array(RawLabel).nullish(),
   milestone: z.looseObject({ number: z.int().min(1) }).nullish(),
+  repository_url: z.string().nullish(),
 })
 type RawSubIssueFields = z.infer<typeof RawSubIssueFields>
 const storedSubIssue = (i: RawSubIssueFields): StoredSubIssue => ({
@@ -359,6 +365,7 @@ const storedSubIssue = (i: RawSubIssueFields): StoredSubIssue => ({
   ),
   updatedAt: iso(i.updated_at ?? i.created_at),
   dropped: dropped(i),
+  repositoryUrl: i.repository_url ?? null,
 })
 
 /** The path of a card's sub-issues: the cache key the board read keeps for each card it read. */
@@ -378,19 +385,16 @@ export async function subIssuesOf(client: GitHubClient, repo: string, card: numb
 }
 
 /**
- * A card's issue with where it lives: a sub-issue may be another repository's, which
- * `repositoryUrl` (GitHub's `repository_url`, null when it sent none) says. What a delete checks.
+ * A card's issue with where it lives (`repositoryUrl`, a sub-issue may be another repository's)
+ * and why it closed. What a delete checks.
  */
 export const IssueAt = StoredSubIssue.extend({
-  repositoryUrl: z.string().nullable(),
   /** Why a closed issue closed ("not_planned", "completed"); null while open or unsaid. */
   stateReason: z.string().nullable(),
 })
 export type IssueAt = z.infer<typeof IssueAt>
-const RawIssueAtFields = RawSubIssueFields.extend({ repository_url: z.string().nullish() })
-const issueAt = (i: z.infer<typeof RawIssueAtFields>): IssueAt => ({
+const issueAt = (i: RawSubIssueFields): IssueAt => ({
   ...storedSubIssue(i),
-  repositoryUrl: i.repository_url ?? null,
   stateReason: i.state_reason ?? null,
 })
 
@@ -398,7 +402,7 @@ const issueAt = (i: z.infer<typeof RawIssueAtFields>): IssueAt => ({
 export async function issuesAtOf(client: GitHubClient, repo: string, card: number) {
   return await client.read(
     subIssuesPath(repo, card),
-    z.array(RawIssueAtFields.transform(issueAt)),
+    z.array(RawSubIssueFields.transform(issueAt)),
     z.array(IssueAt),
   )
 }
@@ -412,7 +416,7 @@ export async function issueAtOf(
   try {
     return await client.read(
       `/repos/${repoPath(repo)}/issues/${n(number)}`,
-      RawIssueAtFields.transform(issueAt),
+      RawSubIssueFields.transform(issueAt),
       IssueAt,
     )
   } catch (err) {
@@ -424,7 +428,7 @@ export async function issueAtOf(
 /** A card's issue with its body cut to SUMMARY_BODY_CHARS: what a summary is written from. */
 export const IssueText = IssueAt.extend({ body: z.string() })
 export type IssueText = z.infer<typeof IssueText>
-const RawIssueText = RawIssueAtFields.extend({ body: z.string().nullish() }).transform(
+const RawIssueText = RawSubIssueFields.extend({ body: z.string().nullish() }).transform(
   (i): IssueText => ({ ...issueAt(i), body: cut(i.body ?? '', SUMMARY_BODY_CHARS) }),
 )
 

@@ -9,8 +9,9 @@ import { requireScope, type AuthVariables } from '../middleware/auth.ts'
 const Switch = z.strictObject({ on: z.boolean() })
 
 /**
- * /v1/plugins: the loaded plugins this token may use, and whether each has a widget window.
- * The shell opens one widget window per plugin with `widget: true`. A plugin that depends on
+ * /v1/plugins: the loaded plugins this token may use, and whether each has a widget (its body).
+ * The console lists the ones with `widget: true`, and the shell opens a body only for one of
+ * them, when the owner asks (apps/desktop's scene.rs). A plugin that depends on
  * something unofficial also has its `experimental` sentence. Each carries its `scene`: the orb's
  * glyph and its glance views (#388); a `scene` token sees every portal's entry (ADR-0030). A
  * portal under another as a tab carries that portal's id as `tabOf` (ADR-0068 decision 7), here
@@ -19,9 +20,9 @@ const Switch = z.strictObject({ on: z.boolean() })
  * Synthetic stand-ins (#395, dev homes only) follow, listed with the example's widget; they have
  * no switch, so /switches never lists them.
  *
- * A `scene` token also gets `off` (#617): the compiled-in portals with a widget that
- * are switched off, each with its id, name and glyph alone, so the scene's collection can show
- * them unlit with the way to the hub. devOnly ones are listed only on a dev core.
+ * A `scene` token also gets `off` (#617): the compiled-in portals with a widget that are switched
+ * off, each with its id, name and glyph alone. The console reads them as off and keeps them off
+ * its rail (apps/ui/src/scene/data.ts). devOnly ones are listed only on a dev core.
  *
  * /v1/plugins/switches (admins only, #201): every compiled-in portal with its switch for this
  * home, whether this core runs it, its orb's glyph (the hub's tiles, #614), and whether core is
@@ -56,9 +57,9 @@ export function pluginRoutes(
 
   r.get('/', async (c) => {
     const { scopes } = c.get('auth')
-    // The collection's off portals (#617): for the scene's own token alone (an admin reads
-    // /switches), and only id, name and glyph. A switch read that fails (a busy database) costs
-    // the scene its off tiles, never the portals that are on.
+    // The off portals (#617): for the scene's own token alone (an admin reads /switches), and
+    // only id, name and glyph. A switch read that fails (a busy database) costs the console its
+    // off list, never the portals that are on.
     const off = scopes.includes(SCENE)
       ? (await switches.off().catch(() => []))
           .filter(({ manifest: { id } }) => widgets.has(id) && !running.has(id))

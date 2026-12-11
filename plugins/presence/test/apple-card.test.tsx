@@ -2,6 +2,7 @@
 // The Apple row (O46, ADR-0087 decision 6): one sign-in in two steps (the Apple ID and password,
 // then the code alone, neither kept), Sign out asking once, Apple ending the sign-in, a build with
 // no helper, and the pause. Invented values only: Account A and Device A.
+import { MockActionError } from '@silas/sdk/testing'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { appleDevices, appleSignIn, appleSignOut, type Status } from '../contract.ts'
@@ -170,6 +171,32 @@ describe('the Apple row', () => {
     expect(within(apple()).getByRole('button', { name: 'Sign in' })).toBeTruthy()
     // Home or Away doesn't depend on it.
     expect(within(screen.getByTestId('presence-now')).getByText('Home')).toBeTruthy()
+  })
+
+  it('says to use the hub when a paired screen signs in or out, not that the hub is unreached', async () => {
+    const HUB = "Do this on the hub: a paired screen can't sign in, connect or pair."
+    const refuse = () => {
+      throw new MockActionError('hub_only', HUB, 403)
+    }
+    const view = show(coreOf(() => statusOf()).handle(appleSignIn, refuse))
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in' }))
+    await firstStep()
+    expect((await within(apple()).findByText(HUB)).textContent).toBe(HUB)
+    expect(within(apple()).queryByText(/didn't reach the hub/)).toBeNull()
+    view.unmount()
+
+    show(
+      coreOf(() => statusOf({ apple: SIGNED_IN }))
+        .handle(appleDevices, () => ({ devices: [], readAt: null, failed: null }))
+        .handle(appleSignOut, refuse),
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }))
+    fireEvent.click(
+      within(screen.getByRole('alertdialog', { name: 'Sign out of Apple' })).getByRole('button', {
+        name: 'Sign out',
+      }),
+    )
+    expect((await within(apple()).findByText(HUB)).textContent).toBe(HUB)
   })
 
   it('is one line in a build with no helper, with no form', async () => {

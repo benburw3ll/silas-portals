@@ -2,9 +2,10 @@
 // Synthetic data only.
 import { describe, expect, it } from 'vitest'
 import { Boards, BoardView, Moved, Snapshot } from '../contract.ts'
+import type { Fetch } from '../server/api.ts'
 import { etags } from '../server/schema.ts'
-import { BETA, boardHarness, boardWorld, GAMMA } from './fake-board.ts'
-import { ALPHA, later, NOW } from './fake-github.ts'
+import { BETA, boardFetch, boardHarness, boardWorld, GAMMA } from './fake-board.ts'
+import { ALPHA, harness, later, NOW } from './fake-github.ts'
 
 type Harness = ReturnType<typeof boardHarness>
 const boards = async (t: Harness, done = false) =>
@@ -224,6 +225,41 @@ describe('the boards', () => {
       'Needs owner',
       'Done',
     ])
+  })
+
+  it('reads the boards again with a board word changed while a read was under way', async () => {
+    const w = boardWorld()
+    const one = w.issues.find((i) => i.repo === ALPHA && i.number === 1)
+    if (one === undefined) throw new Error('fixture')
+    one.labels.push('outcome card')
+    const gh = boardFetch(w)
+    // Holds the next card read with the old word until released.
+    let gate: { reached: () => void; open: Promise<void> } | null = null
+    const http: Fetch = (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      const held = gate
+      if (held !== null && url.includes(encodeURIComponent('label:"milestone card"'))) {
+        gate = null
+        held.reached()
+        return held.open.then(() => gh.http(input, init))
+      }
+      return gh.http(input, init)
+    }
+    const t = harness({ http, calls: gh.calls }, w)
+    await t.job('github.poll')
+    let release: () => void = () => undefined
+    const reached = new Promise<void>((resolve) => {
+      gate = { reached: resolve, open: new Promise<void>((open) => (release = open)) }
+    })
+    const reading = t.call('github.refreshBoards')
+    await reached
+    const saving = t.call('github.setSettings', { repos: [], cardLabel: 'outcome card' })
+    // The settings are saved and the change joins the read under way, which has the old word.
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    release()
+    await reading
+    await saving
+    expect((await boards(t)).boards[0]?.cards.map((c) => c.code)).toEqual(['O1'])
   })
 
   it('without a token: needs setup, and the boards job leaves GitHub alone', async () => {

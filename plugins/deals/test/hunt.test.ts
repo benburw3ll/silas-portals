@@ -386,6 +386,42 @@ describe('runHunt', () => {
     ])
   })
 
+  it("prices the next order's delivery by the next order's own items: free once they clear the minimum", async () => {
+    const usd = (minor: number) => ({ minor, currency: 'USD' })
+    const store = {
+      name: 'Shop B',
+      shops: true,
+      ordered: false,
+      freeDeliveryMin: usd(4900),
+      delivery: usd(495),
+      pickup: false,
+      right: 0,
+      wrong: 0,
+      beaten: 0,
+    }
+    const f = fakeContext({
+      reply: searched,
+      json: structured([
+        found({
+          price: 60,
+          shipping: null,
+          discounts: [
+            disc({ layer: 'subscription_first', pct: 35, cap: 20, firstOrder: true }),
+            disc({ layer: 'subscription_repeat', pct: 5 }),
+          ],
+        }),
+      ]),
+    })
+    const req = request({ shopping: { ...NO_SHOPPING, stores: [store] } })
+    const [offer] = (await runHunt(req, f.ctx)).offers
+    if (offer === undefined) throw new Error('no offer')
+    // The first order is $40.00 of items, under the $49.00 minimum: $4.95 delivery.
+    expect(landed(offer)).toEqual(usd(4495))
+    expect(offer.shortOfFree).toEqual(usd(900))
+    // The next is $57.00 of items, over it: free delivery.
+    expect(offer.repeat).toEqual(usd(5700))
+  })
+
   it.each([
     ['says they never ordered there', false, 5000],
     ['has the store, not said', true, 7000],

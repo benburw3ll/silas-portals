@@ -124,6 +124,15 @@ describe('Delete issue', () => {
     expect(line.style.color).toBe('var(--wb-tone-bad)')
     expect(issueItem(1166)).toBeTruthy()
   })
+
+  it('says in the panel’s red line when the issue closed but stays on its card (WG-11)', async () => {
+    const words = '#1166 is closed as not planned, but still on its card, so it still counts.'
+    const mock = boardCore().handle(deleteIssue, () => ({ closed: 1, onCard: true, line: words }))
+    show(mock)
+    fireEvent.click(await rowDelete())
+    fireEvent.click(within(pane()).getByRole('button', { name: 'Yes' }))
+    expect((await within(pane()).findByRole('alert')).textContent).toBe(words)
+  })
 })
 
 describe('Delete milestone', () => {

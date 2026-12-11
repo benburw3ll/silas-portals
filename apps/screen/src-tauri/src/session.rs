@@ -338,6 +338,42 @@ mod tests {
     }
 
     #[test]
+    fn a_pairing_answer_cut_off_mid_body_says_the_hub_cant_be_reached() {
+        // One answer: a 200 that promises 200 bytes, sends 10 and closes.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut len = 0usize;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some((name, value)) = line.split_once(':')
+                    && name.eq_ignore_ascii_case("content-length")
+                {
+                    len = value.trim().parse().unwrap_or(0);
+                }
+            }
+            let mut body = vec![0; len];
+            let _ = reader.read_exact(&mut body);
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 X\r\nContent-Type: application/json\r\nContent-Length: 200\r\n\r\n{{\"device\":"
+            );
+        });
+        let hub = Hub::parse(&format!("http://127.0.0.1:{port}")).unwrap();
+        let store = MemoryStore::default();
+        let e = pair(&hub, "123-456", &store).unwrap_err();
+        assert!(e.starts_with("Can't reach the hub"), "{e}");
+        assert_eq!(store.get().unwrap(), None);
+    }
+
+    #[test]
     fn a_401_for_the_device_token_unpairs_the_app() {
         let (hub, _) = fake_hub(Box::new(|r| match r.path.as_str() {
             contract::HEALTH => (200, r#"{"ok":true,"apiVersion":1}"#.into()),

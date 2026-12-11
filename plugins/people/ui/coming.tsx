@@ -11,7 +11,10 @@ import { ellipsis, muted, number, Part, plainList, useFocusRing } from './pieces
 /** The most rows Coming up shows. */
 export const COMING_ROWS = 3
 
-/** "Texts at 09:00, and 7 days before", "Texts at 09:00", or how to switch them on. */
+/**
+ * "Texts at 09:00, and 7 days before, while the Birthdays nudge is on", or how to switch them on.
+ * The nudge ships off and a portal can't read its switch, so a time set promises no text alone.
+ */
 export function TextsLine({ texts }: { texts: BirthdayTexts }) {
   if (texts.at === null) {
     return (
@@ -26,9 +29,10 @@ export function TextsLine({ texts }: { texts: BirthdayTexts }) {
       Texts at <Num>{texts.at}</Num>
       {ahead !== null && ahead > 0 && (
         <>
-          , and <Num>{ahead}</Num> {ahead === 1 ? 'day' : 'days'} before
+          , and <Num>{ahead}</Num> {ahead === 1 ? 'day' : 'days'} before,
         </>
-      )}
+      )}{' '}
+      while the Birthdays nudge is on
     </p>
   )
 }

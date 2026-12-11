@@ -244,7 +244,7 @@ export default function Widget() {
       ? s.pausedAt !== null
         ? `${s.kind === 'break' ? 'Break' : 'Timer'} paused`
         : s.untimed
-          ? `Timer since ${timeOfDay(s.startedAt, owner?.timeZone)}`
+          ? 'Timer counting up'
           : `${s.kind === 'break' ? 'Break' : 'Timer'} until ${timeOfDay(s.endsAt, owner?.timeZone)}`
       : b === undefined
         ? 'Loading…'

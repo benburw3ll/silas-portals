@@ -1,12 +1,13 @@
 // What the owner buys: matching, cadence, imports and the hunt queue's order, on a fake clock with
 // invented products only.
-import type { PluginDb } from '@silas/sdk'
+import { ActionError, type PluginDb } from '@silas/sdk'
 import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import { Item } from '../contract.ts'
 import plugin, { dealsPlugin } from '../server/index.ts'
+import { runNextHunt, sweep, type HuntDeps } from '../server/jobs.ts'
 import { hunts, items, purchases } from '../server/schema.ts'
 import {
   cadence,
@@ -21,6 +22,7 @@ import {
   relearn,
   setWatch,
 } from '../server/staples.ts'
+import type { HuntOutcome } from '../server/types.ts'
 
 const T0 = new Date('2026-03-02T12:00:00.000Z')
 const usd = (minor: number) => ({ minor, currency: 'USD' })
@@ -245,4 +247,218 @@ describe('learning what the owner buys', () => {
     await tick()
     expect(await findItem('Example Tea', fake.ctx)).toMatchObject({ store: 'Amazon' })
   })
+})
+
+describe('the sweep and the hunts job', () => {
+  const cheaperOffer: HuntOutcome = {
+    summary: 'Store B has it for less.',
+    offers: [
+      {
+        kind: 'same',
+        title: 'Example Oats',
+        store: 'Store B',
+        url: 'https://store-b.example/p/oats',
+        price: usd(300),
+        shipping: usd(0),
+        coupon: null,
+        couponMinor: null,
+        size: null,
+        quality: 'same',
+        why: 'The same oats.',
+        confidence: 90,
+      },
+    ],
+    product: null,
+    searches: 2,
+    costUsd: 0.01,
+    checks: { coupons: true, pages: 0 },
+  }
+
+  it('stopping a watch cancels its hunt not yet run, and one already running sends no message', async () => {
+    const db = testDb(plugin.migrations)
+    const fake = fakeContext({ now: day(0), db })
+    const watched = { price: usd(500), store: null, size: null, watch: true }
+    const oats = await setWatch('Example Oats', watched, fake.ctx)
+    let room = false
+    let during: (() => Promise<unknown>) | null = null
+    let ran = 0
+    const deps: HuntDeps = {
+      runHunt: async () => {
+        ran++
+        await during?.()
+        return cheaperOffer
+      },
+      fitsHunt: () =>
+        Promise.resolve(room ? { ok: true } : { ok: false, reason: 'The sweep spent its half.' }),
+    }
+    const unwatch = dealsPlugin().actions.find((a) => a.contract.name === 'deals.watch')
+    const stop = async () => {
+      await unwatch?.run({ name: 'Example Oats', watch: false }, fake.ctx)
+    }
+    const sweepHunts = () => db.select().from(hunts).where(eq(hunts.itemId, oats.id))
+
+    // Held for the budget, then the watch stops: the hunt never runs.
+    expect(await sweep(fake.ctx)).toBe(1)
+    expect(await runNextHunt(deps, fake.ctx)).toBeNull()
+    expect((await sweepHunts()).map((h) => h.status)).toEqual(['waiting'])
+    await stop()
+    room = true
+    expect(await runNextHunt(deps, fake.ctx)).toBeNull()
+    expect((await sweepHunts()).map((h) => h.status)).toEqual(['cancelled'])
+
+    // Watched again, and stopped while its hunt runs: it finishes, and says nothing.
+    await setWatch('Example Oats', watched, fake.ctx)
+    expect(await sweep(fake.ctx)).toBe(1)
+    during = stop
+    expect(await runNextHunt(deps, fake.ctx)).not.toBeNull()
+    expect(ran).toBe(1)
+    expect(fake.raised).toEqual([])
+    expect(fake.emitted.map((e) => e.topic)).not.toContain('deals.cheaperFound')
+  })
+
+  it('an item whose hunt fails for good waits its week, so the next watched item gets the slot', async () => {
+    const db = testDb(plugin.migrations)
+    const none = { price: null, store: null, size: null, watch: true }
+    const oats = await setWatch('Example Oats', none, ctxAt(db, 0))
+    const rice = await setWatch('Example Rice', none, ctxAt(db, 0))
+    const deps: HuntDeps = {
+      runHunt: (req) =>
+        req.query.includes('Oats')
+          ? Promise.reject(new ActionError('ai_unavailable', 'Could not reach Claude.', 503))
+          : Promise.resolve(cheaperOffer),
+      fitsHunt: () => Promise.resolve({ ok: true }),
+    }
+    for (const n of [0, 1, 2]) {
+      const ctx = ctxAt(db, n)
+      await sweep(ctx)
+      // Two tries each: the second fails for good.
+      while ((await runNextHunt(deps, ctx)) !== null);
+    }
+    const all = await db.select().from(hunts)
+    expect(all.filter((h) => h.itemId === oats.id).map((h) => [h.status, h.tries])).toEqual([
+      ['failed', 2],
+    ])
+    expect(all.filter((h) => h.itemId === rice.id).map((h) => h.status)).toEqual(['done'])
+  })
+
+  it('a hunt that can never fit the caps fails for good, and the waiting hunt behind it runs', async () => {
+    const db = testDb(plugin.migrations)
+    const fake = fakeContext({ now: day(0), db })
+    const hunt = (id: string, depth: string, hoursAgo: number) => {
+      const at = new Date(day(0).getTime() - hoursAgo * 3_600_000).toISOString()
+      return {
+        id,
+        query: `made-up thing ${id}`,
+        depth,
+        status: 'waiting',
+        askedVia: 'silas',
+        createdAt: at,
+        updatedAt: at,
+      }
+    }
+    // Five deep hunts that can never fit, older than a quick one waiting for an ordinary day.
+    await db
+      .insert(hunts)
+      .values([
+        ...[1, 2, 3, 4, 5].map((n) => hunt(`deep-${String(n)}`, 'deep', 10 - n)),
+        hunt('quick-1', 'quick', 1),
+      ])
+    const never =
+      "This could cost up to $0.47, more than Deals may spend on it in a day ($0.45), so it can't run."
+    const deps: HuntDeps = {
+      runHunt: () => Promise.resolve(cheaperOffer),
+      fitsHunt: (h) =>
+        Promise.resolve(
+          h.depth === 'deep' ? { ok: false, reason: never, never: true } : { ok: true },
+        ),
+    }
+    // The first minute fails the five it looked at; the next runs the hunt behind them.
+    expect(await runNextHunt(deps, fake.ctx)).toBeNull()
+    expect(await runNextHunt(deps, fake.ctx)).toBe('quick-1')
+    const rows = await db.select().from(hunts)
+    expect(rows.filter((h) => h.depth === 'deep').map((h) => h.status)).toEqual(
+      Array(5).fill('failed'),
+    )
+    expect(rows.find((h) => h.id === 'deep-1')?.error).toBe(
+      `${never} Ask for a quick hunt instead.`,
+    )
+    // The owner hears once, for each hunt they asked for, that it failed.
+    const failed = fake.raised.filter((r) => r.message.text.includes('The hunt failed'))
+    expect(failed.map((r) => r.key)).toEqual(['deep-1', 'deep-2', 'deep-3', 'deep-4', 'deep-5'])
+  })
+
+  it('a hunt that breaks after its search is paid for fails, and its search is not bought again', async () => {
+    const db = testDb(plugin.migrations)
+    const fake = fakeContext({ now: day(0), db })
+    const at = day(0).toISOString()
+    await db.insert(hunts).values({
+      id: 'hunt-1',
+      query: 'Example Oats',
+      depth: 'quick',
+      status: 'queued',
+      askedVia: 'silas',
+      createdAt: at,
+      updatedAt: at,
+    })
+    let ran = 0
+    const deps: HuntDeps = {
+      runHunt: () => {
+        ran++
+        // An offer with no price stands in for anything that breaks once the search is paid for.
+        const [offer] = cheaperOffer.offers
+        const broken = { ...cheaperOffer, offers: [{ ...offer, price: undefined }] }
+        return Promise.resolve(broken as unknown as HuntOutcome)
+      },
+      fitsHunt: () => Promise.resolve({ ok: true }),
+    }
+    await runNextHunt(deps, fake.ctx)
+    await runNextHunt(deps, fake.ctx)
+    expect(ran).toBe(1)
+    expect((await db.select().from(hunts))[0]).toMatchObject({
+      status: 'failed',
+      error: 'Something went wrong while saving what it found.',
+    })
+    expect(fake.raised.map((r) => r.message.text)).toEqual([
+      expect.stringContaining('The hunt failed'),
+    ])
+  })
+
+  it.each([
+    // The structure step's reply ran out of room after every search was paid for: it would again.
+    ['ai_incomplete', 'Claude ran out of room before finishing.', 1],
+    // Claude out of reach for a moment: the second try may pass.
+    ['ai_unavailable', 'Could not reach Claude.', 2],
+  ])(
+    'a hunt that fails with %s is tried again only when a second try can pass',
+    async (code, message, runs) => {
+      const db = testDb(plugin.migrations)
+      const fake = fakeContext({ now: day(0), db })
+      const at = day(0).toISOString()
+      await db.insert(hunts).values({
+        id: 'hunt-1',
+        query: 'Example Oats',
+        depth: 'deep',
+        status: 'queued',
+        askedVia: 'silas',
+        createdAt: at,
+        updatedAt: at,
+      })
+      let ran = 0
+      const deps: HuntDeps = {
+        runHunt: () => {
+          ran++
+          return Promise.reject(new ActionError(code, message, 422))
+        },
+        fitsHunt: () => Promise.resolve({ ok: true }),
+      }
+      await runNextHunt(deps, fake.ctx)
+      await runNextHunt(deps, fake.ctx)
+      await runNextHunt(deps, fake.ctx)
+      expect(ran).toBe(runs)
+      expect((await db.select().from(hunts))[0]).toMatchObject({ status: 'failed', error: message })
+      expect(fake.raised.map((r) => r.message.text)).toEqual([
+        expect.stringContaining('The hunt failed'),
+      ])
+    },
+  )
 })

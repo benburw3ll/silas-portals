@@ -106,6 +106,27 @@ describe('stackOffer', () => {
     expect(s.discounts[2]?.why).toMatch(/^only cashback comes on top/)
   })
 
+  it('takes cashback off what checkout charged, after a store card listed later comes off', () => {
+    const cart = offer('Target', 10000, [
+      discount({ layer: 'sale', label: '10% off', pct: 10 }),
+      discount({
+        layer: 'cashback_portal',
+        label: '10% cashback',
+        pct: 10,
+        when: 'after_purchase',
+      }),
+      discount({ layer: 'card_or_membership', label: '5% with the store card', pct: 5 }),
+    ])
+    const got = stackOffer(cart, ORDERED_THERE, 10000)
+    // $100 less 10%, less 5% of that: $85.50 at checkout; 10% of $85.50 back.
+    expect(got).toMatchObject({ today: usd(8550), after: usd(7695) })
+    expect(got.discounts.map((d) => [d.layer, d.off?.minor ?? null])).toEqual([
+      ['sale', 1000],
+      ['cashback_portal', 855],
+      ['card_or_membership', 450],
+    ])
+  })
+
   it('shows a code whose minimum the order misses as needing more, and takes nothing off', () => {
     const s = stackOffer(
       offer('Shop Q', 3200, [

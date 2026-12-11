@@ -1,12 +1,14 @@
 // Ring's server, with synthetic data only: a fake Ring cloud in place of ring-client-api.
 // Nothing here reaches Ring.
-import type { ActionImpl, JobDef } from '@silas/sdk'
+import type { ActionImpl, JobDef, PluginDb } from '@silas/sdk'
 import { fakeContext, type FakeContextOptions } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it, vi } from 'vitest'
 import { dashboard as dashboardContract } from '../contract.ts'
+import { scrub } from '../server/format.ts'
 import { ringPlugin, type RingOptions } from '../server/index.ts'
 import {
+  CoreRing,
   createRingApi,
   tokenJson,
   type RingApiFactory,
@@ -16,6 +18,7 @@ import {
   type RingLogSink,
 } from '../server/ring-client.ts'
 import * as t from '../server/schema.ts'
+import { ATTEMPT_MS, SignIns, type RestClientFactory } from '../server/sign-in.ts'
 import { SourceError, type RingSource, type SourceCamera } from '../server/source.ts'
 
 const T0 = new Date('2026-03-01T12:00:00.000Z')
@@ -24,6 +27,7 @@ const CAMERA_NAME = 'Test Porch'
 // Assembled, so no token-shaped string sits in the source.
 const TOKEN_1 = ['synthetic', 'refresh', 'one'].join('-')
 const TOKEN_2 = ['synthetic', 'refresh', 'two'].join('-')
+const TOKEN_3 = ['synthetic', 'refresh', 'three'].join('-')
 
 /** A tiny JPEG-looking byte array (the blob store tells images by their first bytes). */
 const jpeg = (n: number) => new Uint8Array([0xff, 0xd8, 0xff, 0xe0, n, 1, 2, 3])
@@ -42,6 +46,8 @@ class FakeRing {
   made: string[] = []
   apis: FakeApi[] = []
   events: { id: string; kind: string; detection: string | null; at: string }[] = []
+  /** Where Ring keeps the events' recordings; none when null. */
+  clipUrl: string | null = null
 
   readonly factory: RingApiFactory = (options, log) => {
     this.made.push(options.refreshToken)
@@ -117,7 +123,10 @@ class FakeApi implements RingApiLike {
           Object.assign(jpeg(100 + ring.snapshots), { timeMillis: T0.getTime() }),
         )
       },
-      getRecordingUrl: () => Promise.reject(new Error('Not found')),
+      getRecordingUrl: () =>
+        ring.clipUrl === null
+          ? Promise.reject(new Error('Not found'))
+          : Promise.resolve(ring.clipUrl),
       createSimpleWebRtcSession: () => {
         throw new Error('not used here')
       },
@@ -127,15 +136,102 @@ class FakeApi implements RingApiLike {
 
   disconnected = false
 
+  /**
+   * ring-client-api's disconnect() ends its own subscriptions, not its subscribers': a token
+   * refresh it had out can still hand out a new token after it.
+   */
   disconnect(): void {
     this.disconnected = true
-    this.#listeners.clear()
+  }
+}
+
+// ---- a fake Ring sign-in ----
+
+const EMAIL = 'owner@example.com'
+const PASSWORD = ['synthetic', 'pass', 'word'].join('-')
+const CODE = ['48', '15', '16'].join('')
+
+/**
+ * Ring's sign-in, which asks for a 2FA code and takes only `code`. It logs what it is given, so
+ * the tests can see the plugin's log never carries it.
+ */
+function fakeSignIn(code: string, token: string) {
+  const out = { cleared: 0 }
+  const factory: RestClientFactory = (auth, log) => {
+    const client = {
+      promptFor2fa: undefined as string | undefined,
+      getCurrentAuth: () => {
+        log('info', [`signing in as ${auth.email} with ${auth.password}`])
+        client.promptFor2fa = 'Please enter the code sent to your text/email'
+        return Promise.reject(new Error('Your Ring account is configured to use 2fa.'))
+      },
+      getAuth: (given?: string) => {
+        log('error', [`code ${String(given)} for ${auth.email}`])
+        return given === code
+          ? Promise.resolve({ refresh_token: token })
+          : Promise.reject(new Error(`Verification code ${String(given)} is not valid`))
+      },
+      clearTimeouts: () => {
+        out.cleared++
+      },
+    }
+    return Promise.resolve(client)
+  }
+  return { factory, out }
+}
+
+/**
+ * The plugin's database, with its next read of a snapshot row answered only on `release()`. The
+ * read itself runs at once, so another snapshot can land between it and the write after it.
+ */
+function holdNextSnapRead(db: PluginDb) {
+  type Settle = (value: unknown) => unknown
+  interface Query {
+    then: (ok?: Settle, ko?: Settle) => Promise<unknown>
+  }
+  let open = (): void => undefined
+  const gate = new Promise<void>((resolve) => {
+    open = resolve
+  })
+  let reach = (): void => undefined
+  const reached = new Promise<void>((resolve) => {
+    reach = resolve
+  })
+  let armed = true
+  const select = db.select.bind(db) as unknown as (...args: unknown[]) => {
+    from: (table: unknown) => Query
+  }
+  const held = Object.assign(Object.create(db) as PluginDb, {
+    select: (...args: unknown[]) => {
+      const builder = select(...args)
+      const from = builder.from.bind(builder)
+      builder.from = (table: unknown) => {
+        const query = from(table)
+        if (!armed || table !== t.snapshots) return query
+        armed = false
+        const then = query.then.bind(query)
+        query.then = (ok?: Settle, ko?: Settle) => {
+          const read = then()
+          reach()
+          return gate.then(() => read).then(ok, ko)
+        }
+        return query
+      }
+      return builder
+    },
+  })
+  return {
+    db: held,
+    reached,
+    release: () => {
+      open()
+    },
   }
 }
 
 // ---- setup ----
 
-function setup(opts: Pick<RingOptions, 'restClientFactory'> = {}) {
+function setup(opts: Pick<RingOptions, 'restClientFactory' | 'fetch'> = {}) {
   const ring = new FakeRing()
   const plugin = ringPlugin({ ringApiFactory: ring.factory, ...opts })
   const db = testDb(plugin.migrations)
@@ -279,6 +375,78 @@ describe('the Ring plugin', () => {
     await s.job('ring.poll').run(s.make().job)
     expect(JSON.parse(s.secrets.get('token') ?? '{}')).toMatchObject({ refreshToken: TOKEN_2 })
     expect(s.ring.made).toEqual([TOKEN_1])
+  })
+
+  it('stores a token a dropped client still hands out, unless another was stored since', async () => {
+    const s = setup()
+    const stored = () => JSON.parse(s.secrets.get('token') ?? '{}') as { refreshToken?: string }
+    await s.job('ring.poll').run(s.make().job)
+    // The camera list fails and the client is dropped; the token refresh it had out answers later.
+    s.ring.mode = 'unavailable'
+    await s.job('ring.poll').run(s.make().job)
+    expect(s.ring.apis[0]?.disconnected).toBe(true)
+    s.ring.apis[0]?.rotate(TOKEN_2)
+    await vi.waitFor(() => {
+      expect(stored().refreshToken).toBe(TOKEN_2)
+    })
+    // The next client starts from it, not from the token Ring has rotated away.
+    s.ring.mode = 'ok'
+    await s.job('ring.poll').run(s.make().job)
+    expect(s.ring.made).toEqual([TOKEN_1, TOKEN_2])
+
+    // A token stored since (a sign-in) wins over a late one from the client it replaced.
+    s.secrets.set('token', tokenJson(TOKEN_3, T0))
+    await s.job('ring.poll').run(s.make().job)
+    s.ring.apis[1]?.rotate(['synthetic', 'refresh', 'late'].join('-'))
+    await s.job('ring.poll').run(s.make().job)
+    expect(stored().refreshToken).toBe(TOKEN_3)
+    expect(s.ring.made).toEqual([TOKEN_1, TOKEN_2, TOKEN_3])
+  })
+
+  it('plays a clip whole, and refuses one too big to keep without reading it whole', async () => {
+    /** A clip Ring serves in pieces, counting the pieces read. */
+    let read = 0
+    const served = (pieces: Uint8Array[], headers: Record<string, string> = {}) =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          pull: (c) => {
+            const piece = pieces[read++]
+            if (piece === undefined) c.close()
+            else c.enqueue(piece)
+          },
+        }),
+        { headers },
+      )
+    let next = (): Response => served([])
+    const s = setup({ fetch: () => Promise.resolve(next()) })
+    s.ring.clipUrl = 'https://clips.example.com/a/7.mp4'
+    s.ring.events = [{ id: '7000000000000000041', kind: 'motion', detection: null, at: ago(30) }]
+    const { ctx } = s.make()
+    await s.job('ring.poll').run(s.make().job)
+    const play = () => s.action('ring.clip').run({ eventId: '7000000000000000041' }, ctx)
+
+    // Within the bound: played whole, its pieces joined.
+    next = () => served([new Uint8Array([1, 2, 3]), new Uint8Array([4, 5])])
+    expect(await play()).toEqual({
+      type: 'video/mp4',
+      data: Buffer.from([1, 2, 3, 4, 5]).toString('base64'),
+    })
+
+    // 40 pieces of 1 MB (the same one), past the 25 MB a blob can be.
+    const mb = new Uint8Array(1024 * 1024)
+    const big = Array.from({ length: 40 }, () => mb)
+    const tooBig = { code: 'clip_failed', message: 'That clip is too big to play here.' }
+    // Its length says so: refused before the body is read.
+    read = 0
+    next = () => served(big, { 'content-length': String(40 * 1024 * 1024) })
+    await expect(play()).rejects.toMatchObject(tooBig)
+    expect(read).toBeLessThanOrEqual(1)
+    // No length: refused once the pieces pass the bound, not after all 40.
+    read = 0
+    next = () => served(big)
+    await expect(play()).rejects.toMatchObject(tooBig)
+    expect(read).toBeLessThan(30)
+    expect(await s.db.select().from(t.clips)).toEqual([])
   })
 
   it('answers the stored dashboard at once, with no read of Ring and no snapshot (#1301)', async () => {
@@ -474,6 +642,53 @@ describe('the Ring plugin', () => {
     expect(await db.select().from(t.cameras)).toHaveLength(1)
   })
 
+  it('keeps one snapshot blob per camera when a forced and a due snapshot land together', async () => {
+    let taken = 0
+    const camera: SourceCamera = {
+      id: CAMERA_ID,
+      name: CAMERA_NAME,
+      model: null,
+      battery: null,
+      onBattery: false,
+    }
+    const source: RingSource = {
+      cameras: () => Promise.resolve([camera]),
+      history: () => Promise.resolve([]),
+      snapshot: () => Promise.resolve({ data: jpeg(taken++), takenAt: T0 }),
+      clip: () => Promise.resolve(null),
+    }
+    const plugin = ringPlugin({ source })
+    const db = testDb(plugin.migrations)
+    const blobs = new Map<string, Uint8Array>()
+    const [poll] = plugin.jobs
+    await poll?.run(fakeContext({ now: T0, db, blobs }).job)
+    const { ctx } = fakeContext({ now: new Date(T0.getTime() + 60_000), db, blobs })
+    const run = (name: string, input: unknown) =>
+      plugin.actions.find((a) => a.contract.name === name)?.run(input, ctx)
+    // The widget's Snapshot button while the dashboard takes its due one.
+    await Promise.all([
+      run('ring.takeSnapshot', { cameraId: CAMERA_ID }),
+      run('ring.dashboard', {}),
+    ])
+    expect(taken).toBe(2)
+    const [row] = await db.select().from(t.snapshots)
+    expect([...blobs.keys()]).toEqual([row?.blobId])
+
+    // A forced snapshot reads the row; the due one is kept before the forced one marks its try.
+    const held = holdNextSnapRead(db)
+    const later = fakeContext({ now: new Date(T0.getTime() + 120_000), db: held.db, blobs })
+    const act = (name: string, input: unknown) =>
+      plugin.actions.find((a) => a.contract.name === name)?.run(input, later.ctx)
+    const forced = act('ring.takeSnapshot', { cameraId: CAMERA_ID })
+    await held.reached
+    await act('ring.dashboard', {})
+    held.release()
+    await forced
+    expect(taken).toBe(4)
+    const [last] = await db.select().from(t.snapshots)
+    expect([...blobs.keys()]).toEqual([last?.blobId])
+  })
+
   it('asks a home that never had Ring to connect, with no alert; a sign-in lost later alerts', async () => {
     const s = setup()
     s.secrets.delete('token')
@@ -623,4 +838,111 @@ describe('the Ring plugin', () => {
     // with every runner on the machine busy (PR #526), and past 60 s with several runs at once
     // (PR #609).
   }, 120_000)
+})
+
+describe('the Ring sign-in', () => {
+  const signIns = (factory: RestClientFactory) => {
+    const core = new CoreRing({
+      factory: new FakeRing().factory,
+      fetch: () => Promise.reject(new Error('not used here')),
+    })
+    return new SignIns(factory, core)
+  }
+
+  it('lets a sign-in left waiting for its code go after 10 minutes, with no other call', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const ring = fakeSignIn(CODE, TOKEN_2)
+      const s = signIns(ring.factory)
+      const { ctx } = fakeContext({ now: T0 })
+      const first = await s.run(ctx, { email: EMAIL, password: PASSWORD })
+      expect(first).toMatchObject({ status: 'code_needed' })
+      expect(s.waiting).toBe(1)
+      // The client holding the email and password is let go, not kept until the next sign-in.
+      await vi.advanceTimersByTimeAsync(ATTEMPT_MS + 1_000)
+      expect(s.waiting).toBe(0)
+      expect(ring.out.cleared).toBe(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('leaves no timer behind once a 2FA sign-in finishes', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const s = signIns(fakeSignIn(CODE, TOKEN_2).factory)
+      const { ctx } = fakeContext({ now: T0 })
+      const asked = await s.run(ctx, { email: EMAIL, password: PASSWORD })
+      if (asked.status !== 'code_needed') throw new Error('no code asked for')
+      expect(vi.getTimerCount()).toBe(1)
+      const done = await s.run(ctx, {
+        email: EMAIL,
+        password: PASSWORD,
+        code: CODE,
+        attempt: asked.attempt,
+      })
+      expect(done).toEqual({ status: 'signed_in' })
+      // Nothing holds the sign-in, or what it was given, for the rest of the 10 minutes.
+      expect(s.waiting).toBe(0)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('signs in with 2FA, keeps the attempt through a wrong code, and logs none of it', async () => {
+    const ring = fakeSignIn(CODE, TOKEN_3)
+    const s = setup({ restClientFactory: ring.factory })
+    const lines: unknown[] = []
+    const at = (level: string) => (fields: object, msg?: string) => {
+      lines.push([level, fields, msg])
+    }
+    const log = { debug: at('debug'), info: at('info'), warn: at('warn'), error: at('error') }
+    const { ctx } = s.make({ log })
+    const signIn = s.action('ring.signIn')
+    const asked = (await signIn.run({ email: EMAIL, password: PASSWORD }, ctx)) as {
+      status: string
+      attempt: string
+    }
+    expect(asked).toMatchObject({
+      status: 'code_needed',
+      prompt: 'Please enter the code sent to your text/email',
+    })
+
+    const wrong = ['99', '99', '99'].join('')
+    const step = (code: string) =>
+      signIn.run({ email: EMAIL, password: PASSWORD, code, attempt: asked.attempt }, ctx)
+    const refused = (await step(wrong)) as { status: string; message: string }
+    expect(refused.status).toBe('failed')
+    expect(refused.message).not.toContain(wrong)
+    expect(JSON.parse(s.secrets.get('token') ?? '{}')).toMatchObject({ refreshToken: TOKEN_1 })
+
+    // The same attempt takes the right code; only the new token is kept.
+    expect(await step(CODE)).toEqual({ status: 'signed_in' })
+    expect(JSON.parse(s.secrets.get('token') ?? '{}')).toMatchObject({ refreshToken: TOKEN_3 })
+    expect(await step(CODE)).toMatchObject({ status: 'failed', message: /expired/ })
+
+    const logged = JSON.stringify(lines)
+    expect(lines.length).toBeGreaterThan(0)
+    for (const value of [EMAIL, PASSWORD, CODE, wrong, TOKEN_3]) {
+      expect(logged).not.toContain(value)
+    }
+  })
+})
+
+describe('scrub', () => {
+  // Assembled: a run of letters and digits, as Ring's tokens and URL signatures are.
+  const tokenish = 'ab12'.repeat(8)
+  it.each([
+    [`refresh ${TOKEN_1} refused`, 'refresh *** refused'],
+    [`Bearer ${tokenish}`, 'Bearer ***'],
+    [`signed in as ${EMAIL}`, 'signed in as <email>'],
+    [
+      `GET https://clips.example.com/a/7.mp4?sig=${tokenish}&expires=1 failed`,
+      'GET https://clips.example.com/a/7.mp4 failed',
+    ],
+    [`${CAMERA_NAME} is offline`, '<camera> is offline'],
+  ])('%s', (text, out) => {
+    expect(scrub(text, { secrets: [TOKEN_1], names: [CAMERA_NAME] })).toBe(out)
+  })
 })

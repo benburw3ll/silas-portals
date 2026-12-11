@@ -7,11 +7,13 @@
 // dragging: Today, Tomorrow, a day, Backlog and each room. × takes a row off the list. Under the
 // rows: Add all to today, All to the Backlog, and Discard the rest, which puts the list away (its
 // photo stays kept). A row placed is todo.suggestionAdd with its number only; the list closes by
-// itself once its last row is placed or taken off. While one change to the list is on its way (a
-// press here or a dropped row), the buttons wait and no row lifts. The tips fold under one line.
+// itself once its last row is placed or taken off. A row whose title an open task already has
+// leaves the list and adds nothing (that task stays where it is): a line names it, even once the
+// list has closed, until the next photo's list shows. While one change to the list is on its way (a press here or a dropped row), the
+// buttons wait and no row lifts. The tips fold under one line.
 import { useAction, useQuery } from '@silas/sdk/react'
 import { Button, Num } from '@silas/ui'
-import { useState, type CSSProperties, type ReactElement } from 'react'
+import { useEffect, useState, type CSSProperties, type ReactElement } from 'react'
 import {
   board,
   days,
@@ -25,7 +27,7 @@ import {
   type Room,
   type SuggestedTask,
 } from '../contract.ts'
-import { ROOM_ZONE, useDrag, useDropZone } from './drag.tsx'
+import { alreadySaid, ROOM_ZONE, useDrag, useDropZone } from './drag.tsx'
 import { areaColor } from './palette.ts'
 import { messageOf } from './panel-shared.tsx'
 import { PhotoThumb } from './room-photos.tsx'
@@ -46,7 +48,7 @@ import {
   secondary,
   stack,
 } from './styles.ts'
-import { addDays } from './time.ts'
+import { addDays, pickedDay } from './time.ts'
 
 /** Where a placed row goes, as todo.suggestionAdd takes it: no day is today. */
 interface Where {
@@ -69,15 +71,35 @@ const foot: CSSProperties = { ...buttons, gap: 6, minHeight: 30 }
 /** The rooms in the owner's order. */
 const inOrder = (rooms: readonly Room[]) => [...rooms].sort((x, y) => x.sort - y.sort)
 
-/** The open photo's list as a loose list; nothing at all while there is none. */
+/**
+ * The open photo's list as a loose list. While there is none, nothing at all, or only the line
+ * its last placing left (rows already on the list), since that closed it. A line about another
+ * list goes once a new photo's list shows: it never names the last list's rows under the next.
+ */
 export function LooseList({ b }: { b: Board }) {
   const q = useQuery(suggestion, {}, { refreshOn: [updated] })
+  const drag = useDrag()
+  const said = drag?.said ?? null
+  const say = drag?.say
   const list = q.data?.suggestion ?? null
-  if (list === null) return null
-  return <Loose key={list.id} list={list} b={b} />
+  const stale = list !== null && said !== null && said.list !== list.id
+  useEffect(() => {
+    if (stale) say?.(null)
+  }, [stale, say])
+  if (list === null) return said === null ? null : <Said line={said.line} />
+  return <Loose key={list.id} list={list} b={b} said={said?.list === list.id ? said.line : null} />
 }
 
-function Loose({ list, b }: { list: PhotoAdvice; b: Board }) {
+/** Rows a placing left untouched, because an open task already had their titles. */
+function Said({ line }: { line: string }) {
+  return (
+    <p role="status" style={secondary}>
+      {line}
+    </p>
+  )
+}
+
+function Loose({ list, b, said }: { list: PhotoAdvice; b: Board; said: string | null }) {
   const drag = useDrag()
   const [tips, setTips] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -87,22 +109,31 @@ function Loose({ list, b }: { list: PhotoAdvice; b: Board }) {
   const busy = adding.isPending || editing.isPending || drag?.busy === true
   const rooms = inOrder(b.rooms)
   const n = list.tasks.length
+  const fresh = () => {
+    setError(null)
+    drag?.say(null)
+  }
   const failed = {
     onError: (err: unknown) => {
       setError(messageOf(err))
     },
   }
-  /** Places rows (all that are left without `only`) where the owner put them. */
+  /**
+   * Places rows (all that are left without `only`) where the owner put them. The answer is read
+   * even once the list has closed (its last rows placed), so rows an open task already had are
+   * named, never gone without a word.
+   */
   const place = (where: Where, only?: number) => {
-    setError(null)
-    adding.mutate(
-      { id: list.id, ...(only === undefined ? {} : { only: [only] }), ...where },
-      failed,
-    )
+    fresh()
+    adding
+      .mutateAsync({ id: list.id, ...(only === undefined ? {} : { only: [only] }), ...where })
+      .then((out) => {
+        drag?.say(alreadySaid(list.id, out.already))
+      }, failed.onError)
   }
   /** Takes a row off the list; the last one puts the list away with it. */
   const takeOff = (row: number) => {
-    setError(null)
+    fresh()
     editing.mutate({ id: list.id, drop: [row], ...(n === 1 ? { discard: true } : {}) }, failed)
   }
   // While a row of this list is held: the rooms' chips take the buttons' place, so nothing under
@@ -211,7 +242,7 @@ function Loose({ list, b }: { list: PhotoAdvice; b: Board }) {
             disabled={busy}
             title="Puts this list away. The photo stays kept."
             onClick={() => {
-              setError(null)
+              fresh()
               editing.mutate({ id: list.id, discard: true }, failed)
             }}
           >
@@ -224,6 +255,7 @@ function Loose({ list, b }: { list: PhotoAdvice; b: Board }) {
           {`Drag a row onto ${rooms.length > 0 ? 'a day, the Backlog or a room' : 'a day or the Backlog'}, or place it from its ⋯. Only what you move is kept.`}
         </p>
       )}
+      {said !== null && <Said line={said} />}
       {error !== null && (
         <p role="alert" style={alertLine}>
           {error}
@@ -357,8 +389,8 @@ function LooseLine(props: {
               min={b.day}
               disabled={busy}
               onChange={(e) => {
-                const day = e.currentTarget.value
-                if (/^\d{4}-\d{2}-\d{2}$/.test(day)) props.onPlace({ day })
+                const day = pickedDay(e.currentTarget.value, b.day)
+                if (day !== null) props.onPlace({ day })
               }}
               style={{ ...field, padding: '2px 6px', fontSize: 12, colorScheme: 'dark' }}
             />

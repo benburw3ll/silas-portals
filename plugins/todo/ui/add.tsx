@@ -16,20 +16,27 @@ import { addDays, dateWords, dayName } from './time.ts'
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /**
- * "#Example Area" for a category whose name has spaces: the shared parser reads a tag as one word,
- * so a known name is joined first ("#Example-Area", which areaKey matches to it). Longest first.
+ * A known category's tag in the line, cut out: "#Example Area", "#Area & More" or "#3D Prints" is
+ * that category whole, though the shared parser's tag (one word: a letter, then letters, digits,
+ * "_" and "-") would read only part of it, or none. Longest name first; null when no known name is
+ * tagged, and the shared parser reads the line's tag ("#home-office" still finds "Home Office").
  */
-export function joinAreaTags(line: string, areas: readonly Pick<Area, 'name'>[]): string {
-  let out = line
-  const spaced = areas
+function knownAreaTag(
+  line: string,
+  areas: readonly Pick<Area, 'name'>[],
+): { name: string; rest: string } | null {
+  const names = areas
     .map((a) => a.name.trim())
-    .filter((name) => /\s/.test(name))
+    .filter((name) => name !== '')
     .sort((x, y) => y.length - x.length)
-  for (const name of spaced) {
+  for (const name of names) {
     const words = name.split(/\s+/).map(escape).join('\\s+')
-    out = out.replace(new RegExp(`#${words}(?=\\s|$)`, 'iu'), `#${name.split(/\s+/).join('-')}`)
+    const m = new RegExp(`(^|\\s)#${words}(?=\\s|$)`, 'iu').exec(line)
+    if (m !== null) {
+      return { name, rest: `${line.slice(0, m.index)} ${line.slice(m.index + m[0].length)}` }
+    }
   }
-  return out
+  return null
 }
 
 /**
@@ -38,7 +45,9 @@ export function joinAreaTags(line: string, areas: readonly Pick<Area, 'name'>[])
  * is left out, as the server's default.
  */
 export function addInput(text: string, b: Pick<Board, 'day' | 'areas'>, dayInView: string) {
-  const parsed = parseQuickAdd(joinAreaTags(text, b.areas))
+  const tagged = knownAreaTag(text, b.areas)
+  // One category a line: once a known one is cut, another "#word" is the title's ("ask #Bob").
+  const parsed = parseQuickAdd(tagged?.rest ?? text, { tag: tagged === null })
   if (parsed === null) return null
   const target =
     parsed.when === null ? (dayInView > b.day ? dayInView : b.day) : whenToDay(parsed.when, b.day)
@@ -46,10 +55,11 @@ export function addInput(text: string, b: Pick<Board, 'day' | 'areas'>, dayInVie
     parsed.area === null
       ? undefined
       : b.areas.find((a) => areaKey(a.name) === areaKey(parsed.area ?? ''))
+  const area = tagged?.name ?? (parsed.area === null ? null : (known?.name ?? parsed.area))
   return {
     title: parsed.title,
     ...(parsed.minutes === null ? {} : { minutes: parsed.minutes }),
-    ...(parsed.area === null ? {} : { area: known?.name ?? parsed.area }),
+    ...(area === null ? {} : { area }),
     ...(target === b.day ? {} : { day: target }),
   }
 }

@@ -4,6 +4,7 @@
 // and dry run show before Save, Change saves with `replaces`, and a starting point saves nothing
 // by itself. Synthetic rooms, lights, sensors, events and rules only.
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { AutomationSpec } from '@silas/sdk'
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
@@ -302,6 +303,53 @@ describe('the rule builder', () => {
         },
       ])
     })
+  })
+
+  it('opens a rule saved from an untouched new panel in Change, not as made another way', async () => {
+    const first = show()
+    const den = await openDen()
+    fireEvent.click(within(den).getByRole('button', { name: 'New rule for Den' }))
+    const panel = within(den).getByRole('group', { name: 'New rule for Den' })
+    await within(panel).findByText('A synthetic summary')
+    fireEvent.click(within(panel).getByRole('button', { name: 'Save' }))
+    await waitFor(() => {
+      expect(first.sent('saveOwn')).toHaveLength(1)
+    })
+    const [saved] = first.sent('saveOwn')
+    cleanup()
+    client?.close()
+    // As core keeps it: its defaults filled in.
+    const kept = { ...SUNSET, title: saved?.title ?? '', spec: AutomationSpec.parse(saved?.spec) }
+    show([kept])
+    const again = await screen.findByRole('region', { name: 'Den' })
+    fireEvent.click(await within(again).findByRole('button', { name: kept.title }))
+    fireEvent.click(within(again).getByRole('button', { name: 'Change' }))
+    within(again).getByRole('group', { name: `Change ${kept.title}` })
+    expect(within(again).queryByText(/Made another way/)).toBeNull()
+  })
+
+  it('shows an offset and a length its menus do not list as themselves', async () => {
+    const off = (on: boolean) => ({ call: 'hue.apply', input: { kind: 'room', id: '1', on } })
+    const odd = {
+      ...SUNSET,
+      title: 'Sunset −20 min → on for 45 min',
+      spec: {
+        trigger: { sun: 'sunset', offsetMinutes: -20 },
+        conditions: [],
+        actions: [SUNSET.spec.actions[0], { wait: { minutes: 45 } }, off(false)],
+      },
+    }
+    show([odd])
+    const den = await screen.findByRole('region', { name: 'Den' })
+    fireEvent.click(await within(den).findByRole('button', { name: odd.title }))
+    fireEvent.click(within(den).getByRole('button', { name: 'Change' }))
+    const panel = within(den).getByRole('group', { name: `Change ${odd.title}` })
+    const chosen = (name: string) => {
+      const s = within(panel).getByRole<HTMLSelectElement>('combobox', { name })
+      return s.selectedOptions[0]?.textContent
+    }
+    expect(chosen('Before or after')).toBe('20 min before')
+    expect(chosen('Then')).toBe('Off after 45 min')
   })
 
   it('fills the parts from each starting point and saves nothing until Save', async () => {

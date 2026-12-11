@@ -56,11 +56,11 @@ In the desktop scene (#388) its orb is the `door` glyph and its glance view `sti
 
 ## The Ring client
 
-Core's own `ring-client-api` client, made once per core run from `ring.token`, with v0.1's options (cameras re-read every 5 minutes, debug off). Every call has its own time limit (the library retries unanswered requests forever), and the client is made afresh after three failed reads in a row. Its log lines go to the plugin log without tokens, emails, URLs or camera names.
+Core's own `ring-client-api` client, made once per core run from `ring.token`, with v0.1's options (cameras re-read every 5 minutes, debug off). Every call has its own time limit (the library retries unanswered requests forever), and the client is made afresh after three failed reads in a row, at once the first time; while Ring keeps failing, each next client waits 2, 4, 8 and 16 minutes, then 30 at most (#1207), and a read in that time says when it tries again. A good read or a new sign-in starts the count over. Its log lines go to the plugin log without tokens, emails, URLs or camera names.
 
 ## The token and a new sign-in
 
-- **Rotation:** Ring hands out a new refresh token with every sign-in refresh. Each one is stored at once with `ctx.secrets.rotate`, from `onRefreshTokenUpdated`.
+- **Rotation:** Ring hands out a new refresh token with every sign-in refresh. Each one is stored at once with `ctx.secrets.rotate`, from `onRefreshTokenUpdated`. A client dropped for failing is still heard (the last three): a refresh it had out that answers later is stored, unless a sign-in's or a newer client's token was stored since.
 - **Refused token:** when Ring answers the refresh with an error, `ring-client-api` drops the token and throws "Refresh token is not valid". If Ring's answer was a 4xx, the connection becomes `reauth_needed` and Ring isn't called again until a different token is stored; a 5xx or 429 counts as Ring being down. The widget offers the sign-in (`ring.signIn`): the email and password go to Ring only, Ring sends a 2FA code, the second call brings it, and only the new token is kept. The half-done sign-in waits in memory for 10 minutes; email, password and code are never logged or stored.
 
 ## Snapshots and the battery
@@ -70,7 +70,7 @@ v0.1's rule: a battery camera wakes up for every fresh snapshot, so it gets one 
 ## Differences from v0.1
 
 - **Live view is WebRTC in the widget**, straight between WebView2 and Ring, instead of ffmpeg's MJPEG in an Edge window. No ffmpeg is installed (a stub stands in for `ffmpeg-for-homebridge`).
-- **Clips are kept** as blobs after the first view, instead of a redirect to Ring every time.
+- **Clips are kept** as blobs after the first view, instead of a redirect to Ring every time. One too big for a blob (over 25 MB, by its length or while it is read) is refused unread: "That clip is too big to play here."
 - **The first camera** is the widget's, as in v0.1; the tool, the dashboard and `/ring events` list them all.
 - **The connection alert** waits for two failed reads in a row (v0.1 checked its own local server, which rarely blips; Ring's cloud does), and says when a new sign-in is needed.
 - **Times** are in the owner profile's time zone, not a fixed one.

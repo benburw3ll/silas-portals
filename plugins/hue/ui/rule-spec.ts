@@ -4,6 +4,8 @@
 // routine or a signal). A pure module: the builder renders the parts, core's
 // automations.checkOwn says what the spec would be, and only the owner's Save keeps one. A
 // starting point is parts filled in, never a rule. No AI.
+import { AutomationSpec } from '@silas/sdk'
+
 /** What a rule reaches: a room or zone, or a light, by bridge id; room "0" is every light. */
 export interface RuleTarget {
   kind: 'room' | 'light'
@@ -142,12 +144,18 @@ function triggerOf(w: When, t: RuleTarget): { trigger: Json; conditions: Json[] 
   }
 }
 
+/** Presence knows whether the owner is home. */
+const KNOWN: Json = { check: 'presence.now', path: 'known', op: 'eq', value: true }
+
 function conditionsOf(o: OnlyIf, t: RuleTarget): Json[] {
   const out: Json[] = []
   if (o.dark) out.push({ sun: 'down' })
   if (o.between !== null) out.push({ between: o.between })
   if (!fullWeek(o.days) && o.days !== null) out.push({ days: o.days })
   if (o.home !== null) out.push({ check: 'presence.now', path: 'home', op: 'eq', value: o.home })
+  // presence.now says home false while it knows nothing (no device named yet, or just deleted),
+  // so nobody home holds only once it knows.
+  if (o.home === false) out.push({ ...KNOWN })
   if (o.state !== null) {
     out.push({
       check: 'hue.isOn',
@@ -242,11 +250,81 @@ function thenIn(wait: unknown): Then | null {
   return typeof w.minutes === 'number' ? { kind: 'minutes', minutes: w.minutes } : null
 }
 
+/** A value with its objects' keys in order, so two specs compare as JSON. */
+const sorted = (v: unknown): unknown =>
+  Array.isArray(v)
+    ? v.map(sorted)
+    : typeof v === 'object' && v !== null
+      ? Object.fromEntries(
+          Object.keys(v)
+            .sort()
+            .map((k) => [k, sorted((v as Json)[k])]),
+        )
+      : v
+
+/** A spec as core keeps it (its defaults filled in), as JSON; null for one core would refuse. */
+function asKept(spec: unknown): string | null {
+  const parsed = AutomationSpec.safeParse(spec)
+  return parsed.success ? JSON.stringify(sorted(parsed.data)) : null
+}
+
+/**
+ * A rule as the builder would write it: a brightness goes through its percent, all seven days
+ * are no days, an offset of 0 is none, and a nobody home saved before the known check gets it,
+ * so Save adds it.
+ */
+function asBuilt(spec: Json): Json {
+  const actions = (Array.isArray(spec.actions) ? (spec.actions as unknown[]) : []).map((a) => {
+    const { call, input } = rec(a)
+    const i = rec(input)
+    return call === 'hue.apply' && typeof i.bri === 'number'
+      ? { ...rec(a), input: { ...i, bri: levelOf(pctOf(i.bri)) } }
+      : a
+  })
+  const conditions = Array.isArray(spec.conditions) ? (spec.conditions as unknown[]) : []
+  const presence = (c: unknown, path: string) => {
+    const r = rec(c)
+    return r.check === 'presence.now' && r.path === path
+  }
+  const known = conditions.some((c) => presence(c, 'known'))
+  // All seven days is every day, and an offset of 0 is none: the builder writes neither.
+  const everyDay = (v: unknown) => new Set(daysIn(v)).size === DAYS.length
+  const { days, offsetMinutes, ...rest } = rec(spec.trigger)
+  const trigger = {
+    ...rest,
+    ...(everyDay(days) ? {} : days === undefined ? {} : { days }),
+    ...(offsetMinutes === 0 || offsetMinutes === undefined ? {} : { offsetMinutes }),
+  }
+  return {
+    ...spec,
+    trigger,
+    conditions: conditions.flatMap((c) =>
+      everyDay(rec(c).days)
+        ? []
+        : !known && presence(c, 'home') && rec(c).value === false
+          ? [c, { ...KNOWN }]
+          : [c],
+    ),
+    actions,
+  }
+}
+
 /**
  * The parts a spec was made from, for Change; null for one the builder can't show (made by
- * asking Silas, say), which the panel then starts afresh and saves over.
+ * asking Silas, say), which the panel then starts afresh and saves over. Parts that would save
+ * as a different rule are null too: another target (a light's rule opened under every light),
+ * a step they leave out, a param, or limits of its own, since Save writes only what they hold.
  */
 export function partsOf(spec: Json, t: RuleTarget): Parts | null {
+  const parts = readParts(spec, t)
+  if (parts === null) return null
+  const again = specOf(parts, t, keyOf(spec) ?? '')
+  const kept = asKept(asBuilt(spec))
+  return kept !== null && asKept(again) === kept ? parts : null
+}
+
+/** What partsOf reads, before it checks the parts make the same rule again. */
+function readParts(spec: Json, t: RuleTarget): Parts | null {
   const trigger = rec(spec.trigger)
   const conditions = (Array.isArray(spec.conditions) ? spec.conditions : []).map(rec)
   const actions = (Array.isArray(spec.actions) ? spec.actions : []).map(rec)
@@ -278,7 +356,10 @@ export function partsOf(spec: Json, t: RuleTarget): Parts | null {
       if (typeof a !== 'string' || typeof b !== 'string') return null
       only.between = [a, b]
     } else if (Array.isArray(c.days)) only.days = daysIn(c.days)
-    else if (c.check === 'presence.now' && typeof c.value === 'boolean') only.home = c.value
+    else if (c.check === 'presence.now' && c.path === 'home' && typeof c.value === 'boolean')
+      only.home = c.value
+    // Read with nobody home, which makes it again.
+    else if (c.check === 'presence.now' && c.path === 'known') continue
     else if (c.check === 'hue.isOn' && typeof c.value === 'boolean') only.state = c.value
     else return null
   }

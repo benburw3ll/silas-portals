@@ -6,7 +6,7 @@
 // waited out." The dose shows only for a habit with a unit; a product's name never does.
 import type { PluginContext } from '@silas/sdk'
 import { and, count, eq, isNull } from 'drizzle-orm'
-import { dayStanding, perDay } from '../shared.ts'
+import { dayStanding, toThousandth } from '../shared.ts'
 import { active as tracked, daysOf, habitsByIds } from './habits.ts'
 import { entries, habits } from './schema.ts'
 
@@ -37,7 +37,8 @@ export async function dailyLine(day: string, ctx: PluginContext): Promise<string
       const [d] = await daysOf(ctx, h, day, day)
       const had = d?.had ?? 0
       const waited = d?.waited ?? 0
-      const dose = had > 0 && d?.amount != null ? `${perDay(d.amount)} ${h.amountUnit ?? ''}` : ''
+      const dose =
+        had > 0 && d?.amount != null ? `${toThousandth(d.amount)} ${h.amountUnit ?? ''}` : ''
       const said = [
         had > 0 ? `${String(had)} had` : '',
         dose,

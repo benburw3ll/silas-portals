@@ -14,17 +14,13 @@ export function clockFace(seconds: number): string {
 
 /** Where a block stands at `now`: the seconds left (rounded up, so a new block reads 15:00), or over. */
 export function blockTime(
-  session: Pick<Session, 'startedAt' | 'endsAt'>,
+  session: Pick<Session, 'endsAt'>,
   now: number,
-): { left: number; over: number; fraction: number } {
-  const start = Date.parse(session.startedAt)
-  const end = Date.parse(session.endsAt)
-  const ms = end - now
-  const span = Math.max(1, end - start)
+): { left: number; over: number } {
+  const ms = Date.parse(session.endsAt) - now
   return {
     left: ms > 0 ? Math.ceil(ms / 1000) : 0,
     over: ms > 0 ? 0 : Math.floor(-ms / 1000),
-    fraction: Math.min(1, Math.max(0, (now - start) / span)),
   }
 }
 
@@ -48,6 +44,14 @@ export function durationWords(minutes: number): string {
 
 /** "1 block", "5 blocks". */
 export const blocksWord = (n: number) => (n === 1 ? '1 block' : `${String(n)} blocks`)
+
+/**
+ * A date field's value as a day to move to, or null: only a whole day from `today` on. Typing a
+ * year, Chromium's field changes with each digit ("0002-12-25", then "0020-12-25"…), and each
+ * of those would be sent and refused as gone by.
+ */
+export const pickedDay = (value: string, today: string): string | null =>
+  /^\d{4}-\d{2}-\d{2}$/.test(value) && value >= today ? value : null
 
 /** The day `days` after a "YYYY-MM-DD" day. */
 export const addDays = (day: string, days: number) =>

@@ -156,8 +156,9 @@ function FigureField({
         }}
       />
       {unit !== null && <span style={{ ...muted, margin: 0 }}>{unit}</span>}
+      {/* A size typed must be one; a new product is saved at a size, so it needs one. */}
       <Button
-        disabled={busy || dose === null || (size.trim() !== '' && sized === null)}
+        disabled={busy || dose === null || (sized === null && (needsSize || size.trim() !== ''))}
         onClick={() => {
           if (dose !== null) onLog(dose, sized)
         }}

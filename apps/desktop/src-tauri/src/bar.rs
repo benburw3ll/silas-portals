@@ -674,8 +674,15 @@ fn asked(w: &WebviewWindow, title: &str) {
 /// pressed again closes that (#1043). Any thread.
 pub fn hotkey(app: &AppHandle) {
     let Some(w) = app.get_webview_window(BAR) else {
-        if scene::wants_prompt(app) {
-            info!("the prompt's keys: the prompt opens with the scene's windows");
+        if scene::console_up(app) {
+            if scene::wants_prompt(app) {
+                info!("the prompt's keys: the prompt opens with the scene's windows");
+            } else {
+                info!(
+                    "the prompt's keys: the prompt crashed too often; it comes back when the \
+                     scene opens again"
+                );
+            }
             return;
         }
         let app = app.clone();

@@ -5,12 +5,13 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { MockActionError, type MockCore } from '@silas/sdk/testing'
 import { describe, expect, it } from 'vitest'
-import { moveCard, moveIssue, type Moved } from '../contract.ts'
+import { moveCard, moveIssue, type BoardIssue, type Moved } from '../contract.ts'
 import {
   ALPHA,
   boardCore,
   lane,
   lanes,
+  NOW,
   openPanel,
   pane,
   pickedCard,
@@ -169,6 +170,31 @@ describe('moving a milestone', () => {
     expect(callsOf(mock, moveCard.name)).toEqual([])
     expect(lane('Everyday')).toEqual([900, 101, 102, 103])
     expect(lane('Done')).toEqual([130])
+  })
+
+  it('offers no move for an open issue under a card in Done, where it stays (WG-17)', async () => {
+    const still: BoardIssue = {
+      number: 1001,
+      title: 'Still open under a done card',
+      open: true,
+      openedAt: NOW.toISOString(),
+      waitsOnOwner: false,
+      updatedAt: NOW.toISOString(),
+    }
+    const mock = boardCore({}, [], { 130: [still] })
+    show(mock)
+    await lanes()
+    unfold('Done')
+    fireEvent.click(row(130))
+    fireEvent.click(await within(pane()).findByRole('button', { name: /^#1001 / }))
+    for (const name of ['Move the issue up', 'Move the issue down']) {
+      expect(within(pane()).getByRole('button', { name })).toHaveProperty('disabled', true)
+    }
+    expect(within(pane()).queryByRole('combobox', { name: 'Move to' })).toBeNull()
+    expect(pane().querySelector('[data-issue="1001"]')?.getAttribute('draggable')).toBe('false')
+    shift('ArrowUp')
+    await settle()
+    expect(callsOf(mock, moveIssue.name)).toEqual([])
   })
 
   it('puts the card back and shows what GitHub answered in one red line when a move fails', async () => {

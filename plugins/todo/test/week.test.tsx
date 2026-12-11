@@ -83,7 +83,11 @@ function weekCore() {
   const boardOf = (): Board => ({
     at: iso(NOW),
     day: DAY,
-    areas: [{ id: 'area-a', name: 'Example Area', color: 'jade', sort: 0, minutes: null, open: 4 }],
+    areas: [
+      { id: 'area-a', name: 'Example Area', color: 'jade', sort: 0, minutes: null, open: 4 },
+      // A category with nothing in it, for the pressed chip's empty today.
+      { id: 'area-b', name: 'Second Area', color: 'blue', sort: 1, minutes: null, open: 0 },
+    ],
     tasks: list.filter((t) => t.status === 'open' || doneOn(t) === DAY).map(view),
     rooms: [],
     running: null,
@@ -241,6 +245,16 @@ describe("To-do's full page, the week", () => {
     )
     expect(folds).toEqual(['Shopping', 'Patterns and notes', 'Done and dropped', 'Numbers'])
     expect(container.querySelector('[data-numbers]')).toBeNull()
+  })
+
+  it("says today has nothing in a pressed chip's category, not that the bench is empty (WG-22)", async () => {
+    const { container } = showPage(weekCore())
+    await screen.findByText('Thursday example')
+    const strip = within(screen.getByRole('region', { name: 'Categories' }))
+    fireEvent.click(strip.getByRole('button', { name: /Second Area/ }))
+    const today = within(dayCol(container, DAY))
+    expect(today.getByText('Nothing in this category today.')).toBeTruthy()
+    expect(today.queryByText('Nothing on the bench. Add one line to start.')).toBeNull()
   })
 
   it('steps a week back and forward, and comes back to this week', async () => {

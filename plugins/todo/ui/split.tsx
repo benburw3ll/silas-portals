@@ -2,7 +2,8 @@
 // never said, so nothing lands on the list before the owner has seen it). A panel over the body
 // with Claude's suggested steps, each one's title and minutes editable and removable, a line to
 // add another, and Confirm split, which puts them in the task's place (todo.shrink with steps).
-// Cancel, Escape or a press outside the panel leave the task as it was.
+// Cancel, Escape or a press outside the panel leave the task as it was; while "Splitting…" none
+// of them closes the panel, which stays until the split lands or shows why it didn't.
 import { Button } from '@silas/ui'
 import { useEffect, useId, useRef, useState, type CSSProperties } from 'react'
 import { MAX_BLOCK_MINUTES, MAX_SPLIT_STEPS, MAX_TITLE_CHARS, type SplitStep } from '../contract.ts'
@@ -72,20 +73,23 @@ export function SplitReview(props: {
   )
   const heading = useId()
   const first = useRef<HTMLInputElement>(null)
-  // The latest Cancel, read by the key listener, which is added once: a new one each render
-  // would pull the focus back to the first step on every change.
+  // The latest Cancel, and whether a split is on its way, read by the key listener, which is added
+  // once: a new one each render would pull the focus back to the first step on every change.
   const cancel = useRef(props.onCancel)
+  const busy = useRef(props.busy)
   useEffect(() => {
     cancel.current = props.onCancel
+    busy.current = props.busy
   })
   useEffect(() => {
     first.current?.focus()
-    // Caught first and kept: Escape closes this panel only, never the body under it too.
+    // Caught first and kept: Escape closes this panel only, never the body under it too. While
+    // "Splitting…", it closes nothing, as Cancel then can't: the split lands, or its failure shows.
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
       e.preventDefault()
       e.stopPropagation()
-      cancel.current()
+      if (!busy.current) cancel.current()
     }
     window.addEventListener('keydown', onKey, true)
     return () => {
@@ -101,7 +105,7 @@ export function SplitReview(props: {
       style={scrim}
       data-split-review=""
       onPointerDown={(e) => {
-        if (e.target === e.currentTarget) props.onCancel()
+        if (e.target === e.currentTarget && !props.busy) props.onCancel()
       }}
     >
       <div role="dialog" aria-modal="true" aria-labelledby={heading} style={panel}>

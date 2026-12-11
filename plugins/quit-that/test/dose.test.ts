@@ -17,6 +17,7 @@ import {
   settleDose,
 } from '../contract.ts'
 import { confirmDose, doseWords, expireLookups, sizeFromText, sizeWords } from '../server/dose.ts'
+import { doseToday } from '../shared.ts'
 import { quitThatPlugin } from '../server/index.ts'
 
 const T0 = new Date('2026-03-04T12:00:00.000Z')
@@ -180,5 +181,12 @@ describe('logging a product by name and size', () => {
     expect((await call(settleDose, { lookup: id, answer: 'log' }, later.ctx)).message).toBe(
       'That one expired: nothing was logged.',
     )
+  })
+})
+
+describe('doseToday', () => {
+  it('says a small dose as it is, to a thousandth, not rounded to a tenth', () => {
+    expect(doseToday({ limitBy: 'uses', amountUnit: 'g', amount: 0.04 })).toBe('0.04 g')
+    expect(doseToday({ limitBy: 'uses', amountUnit: 'mg', amount: 340 })).toBe('340 mg')
   })
 })

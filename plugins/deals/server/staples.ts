@@ -546,7 +546,28 @@ export const getItem = async (id: string, ctx: PluginContext): Promise<Item | nu
   return row === undefined ? null : toItem(row)
 }
 
-/** Starts or stops watching an item, adding it when it is new. */
+/**
+ * Cancels an item's sweep hunts not yet run (queued, or waiting for the budget): what a stopped
+ * watch or a forgotten item leaves. A statement, to await or to batch.
+ */
+export const cancelSweepHunts = (itemId: string, ctx: PluginContext) => {
+  const at = ctx.now().toISOString()
+  return ctx.db
+    .update(hunts)
+    .set({ status: 'cancelled', finishedAt: at, updatedAt: at })
+    .where(
+      and(
+        eq(hunts.itemId, itemId),
+        eq(hunts.askedVia, 'sweep'),
+        inArray(hunts.status, ['queued', 'waiting']),
+      ),
+    )
+}
+
+/**
+ * Starts or stops watching an item, adding it when it is new. Stopping cancels the item's sweep
+ * hunts not yet run, so none spends or sends "Cheaper:" for an item no longer watched.
+ */
 export const setWatch = async (
   name: string,
   fields: { price: Money | null; store: string | null; size: string | null; watch: boolean },
@@ -578,7 +599,9 @@ export const setWatch = async (
       ...set,
     })
   } else {
-    await ctx.db.update(items).set(set).where(eq(items.id, id))
+    const update = ctx.db.update(items).set(set).where(eq(items.id, id))
+    if (fields.watch) await update
+    else await ctx.db.batch([update, cancelSweepHunts(id, ctx)])
   }
   const row = await rowById(id, ctx)
   if (row === undefined) throw new Error('deals: the item went missing as it was watched')

@@ -631,7 +631,14 @@ function MoodBox() {
       { description },
       {
         onSuccess: (out) => {
-          setSaid(out.ok ? out.result : (out.error ?? out.result))
+          // A mood the bridge took only in part says which part it refused (OC-3).
+          setSaid(
+            out.ok
+              ? out.error === undefined
+                ? out.result
+                : `${out.result} ${out.error}.`
+              : (out.error ?? out.result),
+          )
         },
       },
     )

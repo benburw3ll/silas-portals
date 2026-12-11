@@ -12,13 +12,13 @@
 // carries the tally of what was done today (ui/numbers.tsx) while this week shows.
 import { useQuery } from '@silas/sdk/react'
 import { addDays, Button, Num, weekStart } from '@silas/ui'
-import { useState, type CSSProperties, type SyntheticEvent } from 'react'
+import { useContext, useState, type CSSProperties, type SyntheticEvent } from 'react'
 import { add, days, MAX_TITLE_CHARS, updated, type Board, type Task } from '../contract.ts'
 import { addInput } from './add.tsx'
 import { BacklogColumn, TodayRows } from './day.tsx'
 import { useDropZone } from './drag.tsx'
 import { useChange } from './hooks.ts'
-import { Rows, useNarrowed } from './list.tsx'
+import { AreaFilter, Rows, useNarrowed } from './list.tsx'
 import { DoneTally } from './numbers.tsx'
 import {
   alertLine,
@@ -184,6 +184,8 @@ function DayCell(props: {
   const name = `${weekday}, ${dateWords(day)}`
   const narrowed = useNarrowed(props.tasks ?? [])
   const tasks = props.tasks === undefined ? undefined : narrowed
+  // A pressed category chip: an empty today says so, as the day view's does.
+  const only = useContext(AreaFilter)
   // A task dropped on today or a day to come is planned for it; a past day takes none.
   const zone = useDropZone(past ? null : day)
   return (
@@ -212,7 +214,7 @@ function DayCell(props: {
         </span>
       </h3>
       {isToday ? (
-        <TodayRows b={b} pointed={pointed} stacked />
+        <TodayRows b={b} pointed={pointed} stacked narrowed={only !== null} />
       ) : tasks === undefined ? (
         <p style={{ ...muted, fontSize: 11 }}>{props.failed ? "Couldn't read it." : 'Loading…'}</p>
       ) : (

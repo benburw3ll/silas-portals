@@ -13,7 +13,7 @@ Keeps every photo, video and file sent to the bot, under Photos, Videos and File
 
 ## The folder
 
-Nothing leaves the data home until the owner sets the portal's own folder, once, in a terminal:
+Each new item is also copied into the profile's export folders, when the owner set any (ADR-0013), under `Files\`, as every portal's copies are; the hub's consent grid can keep the `media` class from every folder, the portal's own below too. Beyond those, nothing leaves the data home until the owner sets the portal's own folder, once, in a terminal:
 
 ```
 cli plugins folder photos "D:\Pictures\From phone"
@@ -32,7 +32,7 @@ From then on each new item is also written there as `2026-01-02 09.05.07-3fa1.jp
 ## The widget
 
 - **Three tabs at the top:** Photos, Videos and Files, each with its count; Photos is first.
-- **Photos:** a grid, newest first, 24 at a time with **Show more**; on the portal page it fills the width. A click enlarges one, with when it came, its size and caption, and **Copy** (to the clipboard, as PNG), **Save** (a download) and **Delete** (with a confirm). **Back** returns to the grid.
+- **Photos:** a grid, newest first, 24 at a time with **Show more**, up to the newest 500; on the portal page it fills the width. A click enlarges one, with when it came, its size and caption, and **Copy** (to the clipboard, as PNG), **Save** (a download) and **Delete** (with a confirm). **Back** returns to the grid.
 - **Add photo** (the Photos tab) opens a file chooser for images, the first ten of which are added; a copied image pasted with Ctrl+V while the widget has the focus, or image files dropped on it, do the same. They wait as previews with **Send to Telegram** (keeps them, then sends each to the chat), **Just keep it** and **Cancel**; one line then says what happened. An enlarged photo has **Send to Telegram** too. The desktop shell takes file drops itself, so there a drop does nothing: use the button or a paste.
 - **Videos and Files:** rows, newest first, each with its name (or its kind and day), length (a video), size and when it came. A click opens one: an MP4 plays in place; a file shows only what it is, with **Save** (a download) and **Delete**. A file's contents are never shown.
 - **Select** turns the tab's items into checkboxes; **Delete n** asks once and deletes them all.

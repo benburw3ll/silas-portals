@@ -309,12 +309,23 @@ const toDraft = (f: Found, rules: Rules): OfferDraft | null => {
   const known = rules.stores.get(key)
   const profileMin = known?.freeDeliveryMin?.currency === currency ? known.freeDeliveryMin : null
   const notesMin = amount(f.freeShipMin)
-  const { shipping, shortOfFree } = deliveryFor(items.today, amount(f.shipping), {
+  const rule = {
     min: profileMin ?? (notesMin !== null && notesMin.minor > 0 ? notesMin : null),
     fee: known?.delivery ?? null,
     memberFree: holds(rules.memberships, f.freeShipWith),
-  })
+  }
+  const { shipping, shortOfFree } = deliveryFor(items.today, amount(f.shipping), rule)
   const stack = stackOffer({ ...offer, shipping }, profile, price.minor)
+  // The next order's delivery by its own items: without a first-order discount it may clear the
+  // free-delivery minimum the first order missed.
+  const nextShipping =
+    items.repeat === null ? null : deliveryFor(items.repeat, amount(f.shipping), rule).shipping
+  const nextMinor =
+    items.repeat === null
+      ? null
+      : items.repeat.minor + (nextShipping?.currency === currency ? nextShipping.minor : 0)
+  const repeat: Money | null =
+    nextMinor === null || nextMinor === stack.today.minor ? null : { minor: nextMinor, currency }
   const coupon = text(f.coupon === null ? null : noLinks(f.coupon))
   const sure = Number.isFinite(f.confidence) ? Math.round(f.confidence) : 0
   const confidence = Math.min(Math.max(sure, 0), linked ? 100 : UNLINKED_CONFIDENCE)
@@ -332,7 +343,7 @@ const toDraft = (f: Found, rules: Rules): OfferDraft | null => {
     couponMinor: off > 0 ? off : null,
     discounts: stack.discounts,
     after: stack.after,
-    repeat: stack.repeat,
+    repeat,
     size: text(f.size),
     quality: f.quality,
     condition: f.condition,

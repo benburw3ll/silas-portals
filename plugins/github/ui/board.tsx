@@ -139,9 +139,22 @@ export function placeOf(group: Group, card: BoardCard): string {
   return at < 0 ? group.name : `${group.name} · ${String(at + 1)} of ${String(milestones.length)}`
 }
 
-/** Past its due day and not done. */
-export const pastDue = (card: BoardCard, group: Group | undefined, now: number): boolean =>
-  card.dueOn !== null && group?.lane?.done !== true && Date.parse(card.dueOn) < now
+/**
+ * A milestone's due day, "2026-03-20". GitHub keeps a due date as an instant at the start of that
+ * day in its own zone ("2026-03-20T07:00:00Z"), so the day is its UTC date, never the instant.
+ */
+export const dueDay = (dueOn: string): string =>
+  new Date(Date.parse(dueOn)).toISOString().slice(0, 10)
+
+/** "Mar 20" (or "20 Mar"): a due day in the screen's words; a day, so no zone moves it. */
+export const dueWords = (dueOn: string): string =>
+  new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(
+    Date.parse(`${dueDay(dueOn)}T12:00:00Z`),
+  )
+
+/** Past its due day and not done: the due day is over in the owner's `today` ("2026-03-21"). */
+export const pastDue = (card: BoardCard, group: Group | undefined, today: string): boolean =>
+  card.dueOn !== null && group?.lane?.done !== true && dueDay(card.dueOn) < today
 
 /**
  * A card's state, the one thing its bar, its edge, its count and its panel's bar say: every issue
@@ -149,9 +162,9 @@ export const pastDue = (card: BoardCard, group: Group | undefined, now: number):
  * started and untouched.
  */
 export type CardState = 'complete' | 'started' | 'untouched' | 'late'
-export function cardState(card: BoardCard, group: Group | undefined, now: number): CardState {
+export function cardState(card: BoardCard, group: Group | undefined, today: string): CardState {
   if (card.total > 0 && card.closed >= card.total) return 'complete'
-  if (pastDue(card, group, now)) return 'late'
+  if (pastDue(card, group, today)) return 'late'
   return card.closed > 0 ? 'started' : 'untouched'
 }
 const STATE_TONE: Record<CardState, Tone> = {
@@ -161,8 +174,8 @@ const STATE_TONE: Record<CardState, Tone> = {
   late: 'bad',
 }
 /** The tone of a card's state. */
-export const stateTone = (card: BoardCard, group: Group | undefined, now: number): Tone =>
-  STATE_TONE[cardState(card, group, now)]
+export const stateTone = (card: BoardCard, group: Group | undefined, today: string): Tone =>
+  STATE_TONE[cardState(card, group, today)]
 const toneVar = (tone: Tone) => `var(--wb-tone-${tone})`
 
 /**
@@ -358,10 +371,16 @@ export interface BoardBodyProps {
   formats: Formats
   /** The owner's "Look again": reads every board from GitHub again now. */
   look: { again: () => void; pending: boolean; error: CoreError | null }
+  /**
+   * The first look's failure while no look has worked yet ("GitHub refused the token."): the
+   * token's kind is still unknown then, and no board read runs until a look works.
+   */
+  lookError?: string | null
 }
 
 /** The Board view: its states, the repo tabs, and the picked repo's board. */
-export function BoardBody({ data, error, account, now, formats, look }: BoardBodyProps) {
+export function BoardBody(props: BoardBodyProps) {
+  const { data, error, account, now, formats, look } = props
   const ids = useId()
   const repos = data?.boards.map((b) => b.repo) ?? []
   const [repo, setRepo] = useRememberedTab(REPO_KEY, repos, repos[0] ?? '')
@@ -375,7 +394,13 @@ export function BoardBody({ data, error, account, now, formats, look }: BoardBod
     if (error !== null) return <ErrorLine error={error} />
     return <p style={muted}>Reading the boards…</p>
   }
-  if (data.access === 'unknown') return <p style={muted}>Reading the boards…</p>
+  if (data.access === 'unknown') {
+    // Not one look has worked: its failure and the steps that store a token, never "Reading…"
+    // for good.
+    const failed = props.lookError ?? null
+    if (failed !== null) return <TokenSetup need="token" words={failed} />
+    return <p style={muted}>Reading the boards…</p>
+  }
   if (data.access === 'needs-classic' || data.access === 'needs-project') {
     return <TokenSetup need={data.access} words={NEED_WORDS[data.access]} />
   }
@@ -563,7 +588,9 @@ function RepoBoard(props: {
 
   /**
    * Delete issue's Yes (#1309): the row leaves the open list at once, as a move shows, and comes
-   * back with GitHub's reason in the panel's red line when it refuses.
+   * back with GitHub's reason in the panel's red line when it refuses. Closed but still on its card
+   * (`onCard`, GitHub refused that step): the row stays gone, under Dropped once the panel reads
+   * the card again, and the red line says it still counts and how to finish.
    */
   const runDropIssue = (n: number) => {
     const plan = dropIssue(repo, open, n)
@@ -574,9 +601,10 @@ function RepoBoard(props: {
     setIssuesOver({ card: on, open: plan.issues })
     setMovingRow({ kind: 'issue', number: n })
     dropI.mutate(plan.input, {
-      onSuccess: () => {
+      onSuccess: (out) => {
         setIssuesOver(null)
         setMovingRow(null)
+        if (out.onCard === true) setPanelFailure({ card: on, words: out.line })
       },
       onError: (err) => {
         setIssuesOver(null)
@@ -666,17 +694,22 @@ function RepoBoard(props: {
     cardMovable ? stepCard(repo, board.cards, groups, card.number, dir) : null
   const cardSide = (dir: -1 | 1) =>
     cardMovable ? sideCard(repo, board.cards, groups, card.number, dir) : null
+  // An issue under a card in Done stays: the server refuses its moves (`done_lane`), so the panel
+  // offers none, and its rows don't drag. Delete issue is still there.
+  const doneCard = card !== undefined && groupOf(groups, card.number)?.lane?.done === true
   const issueMoves: IssueMoves | null =
     issueNo === null
       ? null
-      : {
-          // The findings card's bugs have no order of their own: they only move to a milestone.
-          up: findings ? null : stepIssue(repo, open, issueNo, -1),
-          down: findings ? null : stepIssue(repo, open, issueNo, 1),
-          to: (issues?.milestones ?? [])
-            .filter((m) => m.number !== milestone)
-            .map((m) => ({ number: m.number, label: milestoneLabel(m) })),
-        }
+      : doneCard
+        ? { up: null, down: null, to: [] }
+        : {
+            // The findings card's bugs have no order of their own: they only move to a milestone.
+            up: findings ? null : stepIssue(repo, open, issueNo, -1),
+            down: findings ? null : stepIssue(repo, open, issueNo, 1),
+            to: (issues?.milestones ?? [])
+              .filter((m) => m.number !== milestone)
+              .map((m) => ({ number: m.number, label: milestoneLabel(m) })),
+          }
 
   // Drag (#1248, #1305): a milestone above or below any card that can take it, in its own column
   // or another (the lane and the place in one move), or onto a column's heading or the room under
@@ -693,14 +726,14 @@ function RepoBoard(props: {
   }
   const issueOnto = (target: BoardCard): IssuePlan | null => {
     const to = target.milestone
-    if (dragging?.kind !== 'issue' || to === null || to === milestone) return null
+    if (dragging?.kind !== 'issue' || doneCard || to === null || to === milestone) return null
     if (!(issues?.milestones ?? []).some((m) => m.number === to)) return null
     return issueToMilestone(repo, open, dragging.number, to, milestone)
   }
   const laneDrop = (g: Group): CardPlan | null =>
     dragging?.kind === 'card' ? cardToLane(repo, board.cards, groups, dragging.number, g.key) : null
   const issueDrop = (target: BoardIssue, edge: Edge): IssuePlan | null => {
-    if (dragging?.kind !== 'issue' || findings) return null
+    if (dragging?.kind !== 'issue' || findings || doneCard) return null
     const at = open.findIndex((i) => i.number === target.number)
     const after = edge === 'below' ? target.number : (open[at - 1]?.number ?? null)
     return placeIssue(repo, open, dragging.number, after)
@@ -1005,6 +1038,8 @@ function Lanes(props: {
   formats: Formats
 }) {
   const { dnd } = props
+  // No day until the owner's zone is known, so no card reads late in the browser's zone.
+  const today = props.formats.known ? props.formats.key.format(props.now) : ''
   return (
     <div
       role="group"
@@ -1149,8 +1184,8 @@ function Lanes(props: {
                 <CardTile
                   key={c.number}
                   card={c}
-                  late={cardState(c, g, props.now) === 'late'}
-                  tone={stateTone(c, g, props.now)}
+                  late={cardState(c, g, today) === 'late'}
+                  tone={stateTone(c, g, today)}
                   colour={colour}
                   picked={c.number === props.picked}
                   dim={
@@ -1296,7 +1331,7 @@ function CardTile(props: {
           <span style={{ flex: 1 }} />
           {late && card.dueOn !== null && (
             <span data-late="" style={{ fontSize: 11, color: BAD, whiteSpace: 'nowrap' }}>
-              Due {props.formats.day.format(Date.parse(card.dueOn))}
+              Due {dueWords(card.dueOn)}
             </span>
           )}
           <WaitsMark on={card.waitsOnOwner} />
@@ -1775,13 +1810,14 @@ function Panel(props: {
   const summaries = useSummaries(repo, card.number, props.pending ? [] : open)
   const findings = isFindings(card)
   // Its due day shows in red only while it is the card's state: complete wins over a passed date.
-  const late = cardState(card, group, now) === 'late'
-  const tone = stateTone(card, group, now)
+  const today = formats.known ? formats.key.format(now) : ''
+  const late = cardState(card, group, today) === 'late'
+  const tone = stateTone(card, group, today)
   const caption: ReactNode[] = [group === undefined ? '' : placeOf(group, card)]
   if (late && card.dueOn !== null) {
     caption.push(
       <span style={{ color: BAD }} data-late="">
-        Past due {formats.day.format(Date.parse(card.dueOn))}
+        Past due {dueWords(card.dueOn)}
       </span>,
     )
   }
@@ -1936,6 +1972,7 @@ function Panel(props: {
                   active={props.active}
                   dim={i.number === props.moving}
                   dnd={props.dnd}
+                  draggable={group?.lane?.done !== true}
                   onPick={() => {
                     props.onPick(i.number)
                   }}
@@ -2240,6 +2277,8 @@ function IssueRow(props: {
   active: boolean
   dim: boolean
   dnd: Dnd
+  /** Whether it drags: not under a card in Done, where an issue stays. */
+  draggable: boolean
   onPick: () => void
   summary: RowSummary | null
   tools: ReactNode
@@ -2253,7 +2292,7 @@ function IssueRow(props: {
     <li
       data-issue={issue.number}
       data-moving={props.dim ? '' : undefined}
-      {...dragProps(dnd, 'issue', issue.number, true)}
+      {...dragProps(dnd, 'issue', issue.number, props.draggable)}
       onDragOver={(e) => {
         dnd.overIssue(e, issue)
       }}

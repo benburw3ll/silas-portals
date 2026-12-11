@@ -189,14 +189,20 @@ const ON_ITS_WAY: readonly Hunt['status'][] = ['queued', 'running', 'waiting']
 
 /**
  * The ask: what, what the owner pays now, and how hard to look. Once asked, one fixed line says
- * the hunt is on its way, until Hunts lists it finished. The answer's `note` is Silas's words (an
- * action's name, a budget figure frozen at the ask), so the body never shows it.
+ * the hunt is on its way, until Hunts lists it finished or newer hunts push it off Hunts. The
+ * answer's `note` is Silas's words (an action's name, a budget figure frozen at the ask), so the
+ * body never shows it.
  */
 function FindForm({ recent }: { recent: readonly Hunt[] }) {
   const run = useAction(find, { invalidates: [overview] })
   const asked = run.data?.hunt.id
-  const finished =
-    asked !== undefined && recent.some((h) => h.id === asked && !ON_ITS_WAY.includes(h.status))
+  const listed = asked === undefined ? undefined : recent.find((h) => h.id === asked)
+  const onItsWay = listed !== undefined && ON_ITS_WAY.includes(listed.status)
+  // The last ask Hunts has listed on its way: once it leaves Hunts, newer hunts pushed it off.
+  // Hunts may lag the answer by a read, so an ask not listed yet is still on its way.
+  const [seen, setSeen] = useState<string | null>(null)
+  if (onItsWay && asked !== undefined && asked !== seen) setSeen(asked)
+  const finished = asked !== undefined && (listed === undefined ? seen === asked : !onItsWay)
   // Once done, the ask is forgotten: the line never comes back when newer hunts push it off Hunts.
   const { reset } = run
   useEffect(() => {
@@ -221,6 +227,8 @@ function FindForm({ recent }: { recent: readonly Hunt[] }) {
           return
         }
         setProblem(null)
+        // A new ask: the server may answer an open hunt Hunts listed once, then lost.
+        setSeen(null)
         run.mutate(
           {
             query: q,

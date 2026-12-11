@@ -328,6 +328,15 @@ describe('the Red Light widget', () => {
     expect(screen.queryByRole('button', { name: 'All time ›' })).toBeNull()
   })
 
+  it('says why the score could not be read, and Loading… only while it is on its way', async () => {
+    show(() => {
+      throw new MockActionError('example_refused', 'The score could not be read.', 409)
+    })
+    expect(screen.getByText('Loading…')).toBeTruthy()
+    expect((await screen.findByRole('alert')).textContent).toBe('The score could not be read.')
+    expect(screen.queryByText('Loading…')).toBeNull()
+  })
+
   it('uses tokens, never inline colour values, and sets no width above the frame', () => {
     for (const file of ['index.tsx', 'rules.tsx']) {
       const source = readFileSync(join(import.meta.dirname, '../ui', file), 'utf8')
