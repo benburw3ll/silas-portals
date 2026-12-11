@@ -7,7 +7,8 @@
 // Its log text can hold peer addresses, fabric ids and, at debug, the passcode, so none of it
 // reaches core's log or stderr: the one destination drops everything below a warning, and turns
 // each warning or error into the portal's own line with the facility, the level and a count, at
-// most one a minute per facility.
+// most one a minute per facility. The level is the line's own (a warn or an error line): a field
+// named `level` beside the logger's would put the key in the JSON line twice.
 import { config } from '@matter/nodejs/config'
 import { Logger, LogLevel, type LogDestination } from '@matter/general'
 import type { PluginLogger } from '@silas/sdk'
@@ -44,11 +45,7 @@ function count(facility: string, level: LogLevel): void {
   if (target === null) return
   const now = target.now()
   if (now - seen.last < LOG_EVERY_MS) return
-  const fields = {
-    facility,
-    level: seen.level >= LogLevel.ERROR ? 'error' : 'warn',
-    count: seen.count,
-  }
+  const fields = { facility, count: seen.count }
   if (seen.level >= LogLevel.ERROR) target.log.error(fields, 'matter.js reported errors')
   else target.log.warn(fields, 'matter.js reported warnings')
   seen.count = 0

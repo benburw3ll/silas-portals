@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { AsyncEntry } from '@napi-rs/keyring'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { openDatabase, type Db } from '../src/db/client.ts'
 import { migrate } from '../src/db/migrate.ts'
 import { CORE_MIGRATIONS } from '../src/db/sources.ts'
@@ -161,6 +161,39 @@ describe('log scrubbing', () => {
     fresh.add(id)
     fresh.add(token)
     expect(fresh.scrubText(`bot${token}/send and ${id}`)).toBe('bot[secret]/send and [secret]')
+  })
+
+  it("masks a JSON secret's token, and a line written at the time beside it keeps its own time", async () => {
+    // A token kept with the time it was stored, as a rotation writes it, and a line in that
+    // same millisecond.
+    const at = new Date('2026-01-01T00:00:00.000Z')
+    const [token, device] = [randomBytes(16).toString('hex'), randomBytes(8).toString('hex')]
+    vi.useFakeTimers({ toFake: ['Date'], now: at })
+    try {
+      const value = JSON.stringify({ refreshToken: token, device, updatedAt: at.toISOString() })
+      await store.rotate('zorbulon.token', () => Promise.resolve(value))
+      const file = join(dir, 'core.log')
+      const log = createLogger({ level: 'info', file, stdout: false, scrubber })
+      log.info(`stored the rotated token ${token} for ${device}`)
+      await flushLogger(log)
+      expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject({
+        time: at.toISOString(),
+        msg: 'stored the rotated token [secret] for [secret]',
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('masks a bare secret that looks like a time, and a JSON string that only starts with one', () => {
+    const time = '2026-01-01T00:00:00.000Z'
+    const longer = `${time}/${randomBytes(8).toString('hex')}`
+    const fresh = new Scrubber()
+    fresh.add(time)
+    expect(fresh.scrubText(`"time":"${time}"`)).toBe('"time":"[secret]"')
+    const inside = new Scrubber()
+    inside.add(JSON.stringify({ session: longer, updatedAt: time }))
+    expect(inside.scrubText(`${longer} at ${time}`)).toBe(`[secret] at ${time}`)
   })
 
   it('also registers secrets that existed before the store opened', async () => {
