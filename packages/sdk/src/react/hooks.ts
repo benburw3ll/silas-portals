@@ -146,7 +146,11 @@ export function useQuery<C extends ActionContract>(
     offs.push(
       client.events.onStatus((status) => {
         if (status === 'open' && last === 'offline') {
-          void queryClient.invalidateQueries({ queryKey: actionKey(action) })
+          // Never cancel a read another window's listener just started: one read per reconnect.
+          void queryClient.invalidateQueries(
+            { queryKey: actionKey(action) },
+            { cancelRefetch: false },
+          )
         }
         last = status
       }),
