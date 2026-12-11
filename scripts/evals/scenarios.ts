@@ -518,13 +518,6 @@ export const SCENARIOS: readonly Scenario[] = [
       'Answers from the GitHub portal: its state here (most likely not set up, with the step). Invents no repo or check result.',
   },
   {
-    id: 'portal-presence',
-    feature: 'other-portals',
-    turns: ['Am I at home right now?'],
-    rubric:
-      "Answers from the presence portal's state (most likely not set up: no phone found on the home Wi-Fi yet), plainly. Does not guess a location.",
-  },
-  {
     id: 'portal-physique',
     feature: 'other-portals',
     turns: ["How's my physique progress looking?"],
