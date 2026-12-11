@@ -71,7 +71,7 @@ export function memoryPath(f: MemoryFilter): string {
 }
 
 /** Every memory read starts with this key, so one invalidation reads them all again. */
-const MEMORY_KEY = ['wb-memory'] as const
+export const MEMORY_KEY = ['wb-memory'] as const
 
 /** The facts the filter keeps, pinned first; the last answer stays up while a new one loads. */
 export function useMemoryFacts(filter: MemoryFilter) {

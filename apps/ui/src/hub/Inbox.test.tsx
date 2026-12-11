@@ -8,6 +8,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { InboxCard } from './Inbox.tsx'
+import { useMemoryFacts } from './memoryApi.ts'
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
@@ -113,5 +114,43 @@ describe('the Inbox card', () => {
     expect(screen.getByRole('button', { name: 'Approve' })).toBeTruthy()
     expect(screen.getByRole('alert').textContent).toBe('Not saved: it was already decided')
     expect(patches).toEqual([])
+  })
+
+  it('reads the Memory page’s facts again once a memory proposal is approved', async () => {
+    const memory = {
+      ...checkin,
+      kind: 'memory',
+      title: 'Remember: the den lamp is for reading',
+      change: 'Saved to memory under general.',
+      payload: { text: 'The den lamp is for reading.', portal: 'general' },
+      buttons: undefined,
+    }
+    let memoryReads = 0
+    const fetch: typeof globalThis.fetch = (input, init) => {
+      const path = new URL(input instanceof Request ? input.url : String(input)).pathname
+      if (path === '/v1/memory') {
+        memoryReads++
+        return Promise.resolve(json({ facts: [] }))
+      }
+      if (init?.method === 'POST') {
+        return Promise.resolve(json({ proposal: { ...memory, state: 'approved', reason: null } }))
+      }
+      return Promise.resolve(json({ pending: [memory], history: [] }))
+    }
+    function Facts() {
+      useMemoryFacts({})
+      return null
+    }
+    render(
+      <CoreProvider client={new CoreClient({ baseUrl: 'http://core.test', token: 't', fetch })}>
+        <Facts />
+        <InboxCard name="Silas" now={Date.parse('2030-01-02T00:00:00.000Z')} />
+      </CoreProvider>,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve' }))
+    expect(await screen.findByText(/for reading” approved\./)).toBeTruthy()
+    await waitFor(() => {
+      expect(memoryReads).toBe(2)
+    })
   })
 })

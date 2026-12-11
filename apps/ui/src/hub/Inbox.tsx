@@ -10,6 +10,7 @@ import { useState, type SyntheticEvent } from 'react'
 import { z } from 'zod'
 import { coreKey, ProposalAnswer, ProposalsView, useCoreGet, type ProposalView } from './api.ts'
 import styles from './Hub.module.css'
+import { MEMORY_KEY } from './memoryApi.ts'
 
 export const INBOX = '/v1/proposals'
 
@@ -137,6 +138,8 @@ export function InboxCard({ name, now: fixedNow }: { name: string; now?: number 
         for (const path of APPLIED_TO[p.kind] ?? []) {
           void queryClient.invalidateQueries({ queryKey: coreKey(path) })
         }
+        // A fact: the Memory page reads its facts under its own key.
+        if (p.kind === 'memory') void queryClient.invalidateQueries({ queryKey: MEMORY_KEY })
       } else {
         setNote({ ok: true, text: `${it} declined.` })
       }
