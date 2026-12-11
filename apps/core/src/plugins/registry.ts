@@ -31,10 +31,10 @@ import { CORE_EVENT_CONTRACTS } from '../events/core-events.ts'
 import { actionSchemas } from './tools.ts'
 
 /**
- * Ids for core's own names ("core.backup"), the v0.1 bridge ("legacy.<tool>") and the assistant
- * and Telegram, which are part of core (ADR-0011). A plugin's secrets are named "<id>.<name>"
- * (ADR-0016), so "anthropic" and "groq" are reserved too: core's Claude and Groq keys live under
- * them. "ai" holds core's AI settings (the caps). "masters" holds the owner's values for the
+ * Ids for core's own names ("core.backup"), the retired v0.1 bridge's ("legacy.<tool>", kept so
+ * no portal ever takes it) and the assistant and Telegram, which are part of core (ADR-0011). A
+ * plugin's secrets are named "<id>.<name>" (ADR-0016), so "anthropic" and "groq" are reserved
+ * too: core's Claude and Groq keys live under them. "ai" holds core's AI settings (the caps). "masters" holds the owner's values for the
  * portal masters (ADR-0025). "nudges" holds core's owner actions on lock nudges (ADR-0037).
  * "automations" holds core's owner actions on light rules from a portal's body (ADR-0068).
  */

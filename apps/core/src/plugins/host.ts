@@ -241,7 +241,7 @@ export type CallWatcher = (call: WatchedCall) => Promise<CallEnd | null>
 /** The endings of an action that ran, or may still be running: a write may have landed. */
 const CUT_OFF: ReadonlySet<string> = new Set(['timeout', 'aborted', 'invalid_output'])
 
-/** Actions that aren't a compiled-in plugin's: v0.1's through the bridge, and the assistant's. */
+/** Actions that aren't a compiled-in plugin's: the assistant's, and core's for nudges and rules. */
 export interface ActionSource {
   readonly actions: readonly ActionImpl[]
   action(name: string): ActionImpl | undefined
@@ -520,7 +520,7 @@ export class PluginHost {
       nudges?: () => Pick<NudgeEngine, 'startRun' | 'switchedOn' | 'endRun'> | undefined
       /** The shared timeline (#105): ctx.timeline is unavailable when not given. */
       timeline?: Pick<Timeline, 'forPlugin'>
-      /** Actions from outside the compiled-in plugins: the v0.1 bridge and the assistant. */
+      /** Actions from outside the compiled-in plugins: the assistant's, and core's own. */
       extraActions?: readonly ActionSource[]
       /** Where portals' and automations' calls are audited (#157); nowhere when not given. */
       audit?: CallAudit
