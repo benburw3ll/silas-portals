@@ -8,7 +8,16 @@ import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
 import { WidgetPageContext } from '@silas/ui'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import { createElement, type ReactElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
@@ -37,6 +46,7 @@ import {
 } from '../contract.ts'
 import { addInput } from '../ui/add.tsx'
 import Widget from '../ui/index.tsx'
+import { useSettledLength } from '../ui/wheel.tsx'
 
 const DAY = '2026-03-02'
 const TOMORROW = '2026-03-03'
@@ -995,5 +1005,32 @@ describe("today's tally and the categories strip (#1312, #1313)", () => {
     expect(strip.getByRole('combobox', { name: 'Timer length for Second Area' })).toBeTruthy()
     fireEvent.click(strip.getByRole('button', { name: 'Done' }))
     expect(container.querySelector('[data-category-editor]')).toBeNull()
+  })
+})
+
+describe('the timer wheel’s pick', () => {
+  it('follows a length set elsewhere once its own turn is saved, and keeps a turn that waits', () => {
+    vi.useFakeTimers()
+    const save = vi.fn()
+    const { result, rerender } = renderHook(({ own }) => useSettledLength(own, save), {
+      initialProps: { own: 25 },
+    })
+    act(() => {
+      result.current.turn(40)
+    })
+    act(() => {
+      vi.advanceTimersByTime(400)
+    })
+    expect(save).toHaveBeenCalledWith(40)
+    // The board comes back with the saved 40, then Silas sets 60 from elsewhere.
+    rerender({ own: 40 })
+    rerender({ own: 60 })
+    expect(result.current.pick).toBe(60)
+    // A turn not saved yet stays the pick while the board changes under it.
+    act(() => {
+      result.current.turn(45)
+    })
+    rerender({ own: 70 })
+    expect(result.current.pick).toBe(45)
   })
 })

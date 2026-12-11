@@ -202,8 +202,9 @@ const SAVE_AFTER_MS = 400
 /**
  * A task's length as the wheel turns it: the pick at once, saved by `save` once the wheel has
  * rested SAVE_AFTER_MS (one call, not one a row), or at once by `flush` (Start, and the panel
- * closing). A pick back on the saved length saves nothing. Until the owner turns it, the pick is
- * the task's length as the board has it.
+ * closing). A pick back on the saved length saves nothing. Until the owner turns it, and again
+ * once the board's length changes with no turn waiting, the pick is the task's length as the
+ * board has it.
  */
 export function useSettledLength(own: number, save: (minutes: number) => void) {
   const [turned, setTurned] = useState<number | null>(null)
@@ -229,5 +230,10 @@ export function useSettledLength(own: number, save: (minutes: number) => void) {
   )
   // A turn not saved yet when the panel closes is saved then.
   useEffect(() => flush, [flush])
+  // The board's length changed (the save came back, or Silas set it elsewhere): the pick follows
+  // it, unless a turn still waits to be saved.
+  useEffect(() => {
+    if (waiting.current === null) setTurned(null)
+  }, [own])
   return { pick: turned ?? own, turn, flush }
 }
