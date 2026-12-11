@@ -90,6 +90,9 @@ const BAD_SECRET_STEP =
 
 export { DERIVED_KEEP_MS, RAW_KEEP_MS }
 
+/** The longest gap between two looks that still counts as looking without a break. */
+const LOOK_GAP_MS = 3 * MINUTE_MS
+
 /**
  * The secrets the removed items left (#1409, ADR-0087): their keys and their sign-in's session.
  * The first state read or check after a start deletes them when held.
@@ -224,6 +227,8 @@ export function presencePlugin(options: PresenceOptions = {}) {
    * time counts from here at the earliest, so time it couldn't look is never "no sighting".
    */
   let lookingSince: number | null = null
+  /** When the check last looked: a longer gap than LOOK_GAP_MS (the hub slept) is a break. */
+  let lastLook: number | null = null
   /** The minute (of the epoch) the check last swept in: at most one sweep a minute. */
   let sweptMinute: number | null = null
   /** Whether this process has deleted the retired secrets yet. */
@@ -383,6 +388,10 @@ export function presencePlugin(options: PresenceOptions = {}) {
     if (seen.length === 0) seen = await sweepFor(ctx, devices)
     const now = ctx.now()
     const at = now.toISOString()
+    // The check runs each minute: a longer gap (the hub slept, or the job was held up) is time it
+    // couldn't look, never "no sighting".
+    if (lastLook !== null && now.getTime() - lastLook > LOOK_GAP_MS) lookingSince = null
+    lastLook = now.getTime()
     lookingSince ??= now.getTime()
     const s = await readSettings(ctx)
     const before = await currentState(ctx)
