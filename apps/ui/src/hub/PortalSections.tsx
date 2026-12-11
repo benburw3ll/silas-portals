@@ -339,7 +339,9 @@ export function MaySection(p: SectionProps) {
         <div className={page.row}>
           <span>
             Remember things about {master.name}{' '}
-            <span className={styles.muted}>Memory isn’t built yet: this applies once it is.</span>
+            <span className={styles.muted}>
+              Silas keeps facts about it and recalls them; they are on the Memory page.
+            </span>
           </span>
           <Toggle
             checked={master.memory}
