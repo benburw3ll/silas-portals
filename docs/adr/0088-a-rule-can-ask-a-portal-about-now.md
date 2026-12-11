@@ -3,6 +3,7 @@
 - Status: Accepted (2026-12-03, in the pull request that builds it)
 - Date: 2026-12-03
 - Deciders: Benny (owner: asked Silas for a rule across two portals, found he could not make it, and asked for "a system" that fixes it for other pairs of portals too; picked "Held red until done" for the light); drafted by Claude
+- Superseded in part by: [0093](0093-presence-is-decommissioned.md) (Presence's check `presence.now` in decision 9: Presence is decommissioned; the other checks stand)
 - Amends: [0068](0068-light-rules-and-signals.md) (the condition kinds an automation has, and security condition 6 for a portal body's check)
 - Builds on: [0026](0026-portals-talk-through-core.md) (portals reach each other only through core), [0036](0036-what-silas-may-sense.md) and [0077](0077-consent-by-class.md) (what may reach the AI), [0082](0082-a-ticked-save-is-the-ok.md) (the OK one automation holds)
 - Records: #1413, the first issue of O47 "Rules that ask a portal how things are now"; built in #1414 to #1419.

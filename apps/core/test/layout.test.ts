@@ -550,16 +550,14 @@ describe('/v1/layout/hotkeys (#504)', () => {
 describe('the portals’ default groups', () => {
   it('puts each shipped portal under its own heading, the owner’s choice first, an unknown one under body', () => {
     const groups = (ids: string[]) => ids.map((id) => clusterOf(id, {}))
-    expect(new Set(groups(['hue', 'ring', 'echo', 'presence', 'red-light']))).toEqual(
-      new Set(['home']),
-    )
+    expect(new Set(groups(['hue', 'ring', 'echo', 'red-light']))).toEqual(new Set(['home']))
     expect(new Set(groups(['meal', 'weight', 'whoop', 'physique', 'quit-that']))).toEqual(
       new Set(['body']),
     )
     expect(new Set(groups(['deals', 'github', 'people', 'photos', 'todo']))).toEqual(
       new Set(['mind']),
     )
-    expect(clusterOf('presence', { presence: 'body' })).toBe('body')
+    expect(clusterOf('ring', { ring: 'body' })).toBe('body')
     expect(clusterOf('zorb-jar', {})).toBe('body')
   })
 })

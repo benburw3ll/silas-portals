@@ -199,12 +199,11 @@ describe('scanFile', () => {
     }
   })
 
-  it('scans migrations, the helper and shell scripts, CI, the docs’ pages and the root configs', () => {
+  it('scans migrations, shell scripts, CI, the docs’ pages and the root configs', () => {
     for (const file of [
       'plugins/weight/migrations/0001_init/migration.sql',
       'apps/core/migrations/core/0001_init/migration.sql',
       'scripts/templates/plugin/migrations/__STAMP___init/migration.sql.tmpl',
-      'plugins/presence/helper/main.py',
       'scripts/ci/setup.sh',
       'apps/desktop/scripts/install.cmd',
       'apps/desktop/scripts/run.bat',

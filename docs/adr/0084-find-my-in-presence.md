@@ -1,6 +1,6 @@
 # 0084. Find My in Presence: the Apple sign-ins, the helper and what is kept
 
-- Status: Accepted 2026-12-02 (the owner picked "Phone and items" that day: the hub may hold Apple sign-ins and run a Python helper that ships with the app; and ADR-0036's limits stand)
+- Status: Superseded by [0093](0093-presence-is-decommissioned.md) (Presence decommissioned, 2026-12-11); before that: Accepted 2026-12-02 (the owner picked "Phone and items" that day: the hub may hold Apple sign-ins and run a Python helper that ships with the app; and ADR-0036's limits stand)
 - Date: 2026-12-02
 - Deciders: Benny (owner), drafted by Claude
 - Builds on: [0036](0036-what-silas-may-sense.md) (the senses' rules, all kept), [0077](0077-consent-by-class.md) (the class), [0004](0004-secrets.md) and [0016](0016-plugin-secrets-callbacks-blobs.md) (secrets), [0059](0059-outside-content-is-data.md) (outside text). It amends none of them.

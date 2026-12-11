@@ -1,6 +1,6 @@
 // The rule builder's parts and the automation spec they make (#1262, ADR-0068 decisions 3 to 6):
 // When (a time, the sun, this room switched, a Hue sensor, another portal's event), Only if
-// (dark, between two times, some days, someone home or nobody, this light on or off) and Do (a
+// (dark, between two times, some days, this light on or off) and Do (a
 // routine or a signal). A pure module: the builder renders the parts, core's
 // automations.checkOwn says what the spec would be, and only the owner's Save keeps one. A
 // starting point is parts filled in, never a rule. No AI.
@@ -53,8 +53,6 @@ export interface OnlyIf {
   between: [string, string] | null
   /** Some days only; null or all seven is every day. */
   days: Day[] | null
-  /** Presence: true someone home, false nobody, null either. */
-  home: boolean | null
   /** This light or room: true on, false off, null either. */
   state: boolean | null
 }
@@ -90,7 +88,6 @@ export const NO_CONDITIONS: OnlyIf = {
   dark: false,
   between: null,
   days: null,
-  home: null,
   state: null,
 }
 
@@ -144,18 +141,11 @@ function triggerOf(w: When, t: RuleTarget): { trigger: Json; conditions: Json[] 
   }
 }
 
-/** Presence knows whether the owner is home. */
-const KNOWN: Json = { check: 'presence.now', path: 'known', op: 'eq', value: true }
-
 function conditionsOf(o: OnlyIf, t: RuleTarget): Json[] {
   const out: Json[] = []
   if (o.dark) out.push({ sun: 'down' })
   if (o.between !== null) out.push({ between: o.between })
   if (!fullWeek(o.days) && o.days !== null) out.push({ days: o.days })
-  if (o.home !== null) out.push({ check: 'presence.now', path: 'home', op: 'eq', value: o.home })
-  // presence.now says home false while it knows nothing (no device named yet, or just deleted),
-  // so nobody home holds only once it knows.
-  if (o.home === false) out.push({ ...KNOWN })
   if (o.state !== null) {
     out.push({
       check: 'hue.isOn',
@@ -269,9 +259,19 @@ function asKept(spec: unknown): string | null {
 }
 
 /**
+ * A condition on the retired Presence portal's check (ADR-0088, retired by ADR-0093), which an
+ * older rule may still hold. Core reports that rule broken and never runs it; Change reads the
+ * rest of it, and only the owner's Save drops the check.
+ */
+const retired = (c: unknown): boolean => rec(c).check === 'presence.now'
+
+/** Whether a saved rule still holds a retired portal's check, which the builder says before Save. */
+export const hadRetired = (spec: Json): boolean =>
+  (Array.isArray(spec.conditions) ? spec.conditions : []).some(retired)
+
+/**
  * A rule as the builder would write it: a brightness goes through its percent, all seven days
- * are no days, an offset of 0 is none, and a nobody home saved before the known check gets it,
- * so Save adds it.
+ * are no days, an offset of 0 is none, and a retired portal's check is gone, so Save drops it.
  */
 function asBuilt(spec: Json): Json {
   const actions = (Array.isArray(spec.actions) ? (spec.actions as unknown[]) : []).map((a) => {
@@ -282,11 +282,6 @@ function asBuilt(spec: Json): Json {
       : a
   })
   const conditions = Array.isArray(spec.conditions) ? (spec.conditions as unknown[]) : []
-  const presence = (c: unknown, path: string) => {
-    const r = rec(c)
-    return r.check === 'presence.now' && r.path === path
-  }
-  const known = conditions.some((c) => presence(c, 'known'))
   // All seven days is every day, and an offset of 0 is none: the builder writes neither.
   const everyDay = (v: unknown) => new Set(daysIn(v)).size === DAYS.length
   const { days, offsetMinutes, ...rest } = rec(spec.trigger)
@@ -298,13 +293,7 @@ function asBuilt(spec: Json): Json {
   return {
     ...spec,
     trigger,
-    conditions: conditions.flatMap((c) =>
-      everyDay(rec(c).days)
-        ? []
-        : !known && presence(c, 'home') && rec(c).value === false
-          ? [c, { ...KNOWN }]
-          : [c],
-    ),
+    conditions: conditions.filter((c) => !everyDay(rec(c).days) && !retired(c)),
     actions,
   }
 }
@@ -356,10 +345,8 @@ function readParts(spec: Json, t: RuleTarget): Parts | null {
       if (typeof a !== 'string' || typeof b !== 'string') return null
       only.between = [a, b]
     } else if (Array.isArray(c.days)) only.days = daysIn(c.days)
-    else if (c.check === 'presence.now' && c.path === 'home' && typeof c.value === 'boolean')
-      only.home = c.value
-    // Read with nobody home, which makes it again.
-    else if (c.check === 'presence.now' && c.path === 'known') continue
+    // A retired portal's check: the rest still reads, and Save leaves it out.
+    else if (retired(c)) continue
     else if (c.check === 'hue.isOn' && typeof c.value === 'boolean') only.state = c.value
     else return null
   }

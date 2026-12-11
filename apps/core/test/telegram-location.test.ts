@@ -4,7 +4,6 @@
 // decision 7). Made-up coordinates near latitude 0, longitude 0.
 import { pino } from 'pino'
 import { describe, expect, it, vi } from 'vitest'
-import { presencePlugin } from '../../../plugins/presence/server/index.ts'
 import { telegramUpdates } from '../src/db/schema/core.ts'
 import type { BusEvent } from '../src/events/bus.ts'
 import type { TgMessage, TgUpdate } from '../src/telegram/client.ts'
@@ -38,11 +37,9 @@ const edit = (fields: Partial<TgMessage>): TgUpdate => ({
   },
 })
 
-const quietProbe = { look: () => Promise.resolve([]) }
-
 describe('a location shared over Telegram (#1409)', () => {
-  it('reaches no portal, with Presence on: today’s line once, nothing called or published', async () => {
-    const t = await testApp({ plugins: [presencePlugin({ probe: quietProbe })] })
+  it('reaches no portal: today’s line once, nothing called or published', async () => {
+    const t = await testApp()
     const calls = vi.spyOn(t.host, 'call')
     const lines: string[] = []
     const log = pino({ level: 'debug' }, { write: (s: string) => lines.push(s) })

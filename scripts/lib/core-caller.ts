@@ -21,7 +21,7 @@ const COMMENT = /^\s*(\/\/|\/\*\*|\*)/
 
 /** The core files that may call an internal action. Paths use git's forward slashes. */
 export const CORE_CALLER_ALLOWED: readonly RegExp[] = [
-  // None since #1409: the Telegram location's hand-off to Presence was the one, and it is gone.
+  // None since #1409, which removed the only one: the Telegram location's hand-off.
 ]
 
 /** Test files ship nowhere, so they may call as core; fixtures and helpers may not. */

@@ -118,3 +118,14 @@ The browser link and the Silas extension left the build with Amazon on 2026-12-0
    ```
 
 The link's token and what the extension last said of itself stay in the database: no command removes them, the token reaches no route, and nothing reads the rest.
+
+## What Presence left behind (ADR-0093)
+
+Presence and its Find My helper left the build on 2026-12-11. The first install of a build without it is a full one, since `findmy\` is no longer in the stage: the swap takes it out of the install folder, and `<install>.prev` keeps it until the install after. What else stays, read by nothing:
+
+- Presence's tables, switch and master values stay in the database, unread. So do its secrets, `presence.devices` and, if one is still stored, the Apple session `presence.apple-phone` (Presence deleted it when Apple ended it): `cli secrets list` names them, and no command deletes a secret yet.
+- On the PC that builds, `%LOCALAPPDATA%\silas-portals-build\findmy` holds the helper's downloads (the embeddable Python and its packages). Nothing reads it any more; delete it whenever it suits, in your own terminal:
+
+  ```powershell
+  Remove-Item "$env:LOCALAPPDATA\silas-portals-build\findmy" -Recurse -Force
+  ```

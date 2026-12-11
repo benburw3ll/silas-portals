@@ -4,7 +4,7 @@
 - Date: 2026-11-16
 - Deciders: Benny (owner: Silas should know where the owner is and what the owner is doing, so it can suggest automations and act on them); drafted by Claude from #507 and the O17 design
 - Amends: [0020](0020-data-and-database-rules.md) (the class list, rule 8) and [0024](0024-telegram-door-holds.md) (a shared location gets an answer)
-- Amended in part by: [0087](0087-presence-home-or-away.md), for Presence. Decision 2: one owner-only answer holds a device's coordinates, for the body's Map link, and nothing keeps them. Decision 3: the set-up search holds other devices' addresses in memory until it ends, and keeps none. Decisions 6 and 7: places are removed, so no sense reads a location shared on Telegram and the core-only action has no user.
+- Amended in part by: [0087](0087-presence-home-or-away.md), for Presence. Decision 2: one owner-only answer holds a device's coordinates, for the body's Map link, and nothing keeps them. Decision 3: the set-up search holds other devices' addresses in memory until it ends, and keeps none. Decisions 6 and 7: places are removed, so no sense reads a location shared on Telegram and the core-only action has no user. Presence is decommissioned ([0093](0093-presence-is-decommissioned.md), 2026-12-11): the amendments to decisions 2 and 3 end with it, decisions 6 and 7 still have no user, and the rest of this record stands for any sense to come.
 - Records: #507, the first issue of O17 "Silas's senses". The senses after it are presence (#508), places from a shared location (#509), PC activity (#510) and the lights portal's motion sensors and buttons (#511).
 
 ## Context

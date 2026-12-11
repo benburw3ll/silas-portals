@@ -17,7 +17,7 @@
 
 - The portals' data (health, the doorbell, lists, photos) and their actions (lights, writes).
 - `admin`: secrets, tokens, the AI caps and spend, Telegram, Silas's settings, rules and memory, automations, consent.
-- The owner's outside accounts: Ring, WHOOP, Apple, the Echo's pairing.
+- The owner's outside accounts: Ring, WHOOP, the Echo's pairing.
 - Device tokens, child tokens, the cookie and pairing codes; the hub staying up; the AI budget.
 
 ## Trust boundaries

@@ -1,9 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 230" width="960" height="230" role="img" aria-label="Twelve portal tiles in two rows: Lights, Doorbell, Echo, Home or away, Red light and To-do; then Scale, Meals, Habits, Recovery, Progress photos and Photos; each with its glyph and its id">
-  <title>Twelve of the portals</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 230" width="960" height="230" role="img" aria-label="Eleven portal tiles in two rows: Lights, Doorbell, Echo, Red light and To-do; then Scale, Meals, Habits, Recovery, Progress photos and Photos; each with its glyph and its id">
+  <title>Eleven of the portals</title>
   <!-- Hand-written in the console palette (docs/design/desktop-console.md sections 3 and 4). The glyphs
-       are the 24-grid silhouettes of packages/ui/src/art/glyphs.tsx; Echo, Photos and Home or away share
-       a glyph with another portal there (generic, frame, door), so this strip draws its own marks for
-       those three: a speaker ring, a stack of pictures and a house. The only colour is the Red light
+       are the 24-grid silhouettes of packages/ui/src/art/glyphs.tsx; Echo and Photos share a glyph
+       with another portal there (generic, frame), so this strip draws its own marks for those two: a
+       speaker ring and a stack of pictures. The only colour is the Red light
        tile's glyph, because red is that portal's own state word. -->
   <style>
     .n { font-family: 'Segoe UI', system-ui, sans-serif; fill: #ececf1; font-size: 12px; text-anchor: middle; }
@@ -25,7 +25,6 @@
     <symbol id="hourglass" viewBox="0 0 24 24"><g fill="currentColor"><rect x="4" y="2" width="16" height="2.5" rx="1.25"/><rect x="4" y="19.5" width="16" height="2.5" rx="1.25"/><path d="M7 5.5h10c0 3-2 5-4 6.5 2 1.5 4 3.5 4 6.5H7c0-3 2-5 4-6.5-2-1.5-4-3.5-4-6.5z"/></g></symbol>
     <!-- This strip's own marks -->
     <symbol id="speaker" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/></g><circle cx="12" cy="12" r="1.5" fill="currentColor"/></symbol>
-    <symbol id="house" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 11l8-7 8 7v9H4z"/><path d="M10 20v-6h4v6"/></g></symbol>
     <symbol id="stack" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M8 7V4h12v12h-3"/><rect x="4" y="8" width="12" height="12" rx="1.5"/></g><circle cx="8" cy="12" r="1.5" fill="currentColor"/><path d="M5 19l3.5-4 2.5 2.5 2-1.5 2 3z" fill="currentColor"/></symbol>
   </defs>
 
@@ -33,35 +32,30 @@
 
   <!-- Row 1: the house -->
   <g>
-    <rect class="tile" x="88" y="14" width="124" height="88" rx="8"/>
-    <use class="g" href="#lamp" x="138" y="24" width="24" height="24"/>
-    <text class="n" x="150" y="70">Lights</text>
-    <text class="id" x="150" y="88">HUE</text>
+    <rect class="tile" x="154" y="14" width="124" height="88" rx="8"/>
+    <use class="g" href="#lamp" x="204" y="24" width="24" height="24"/>
+    <text class="n" x="216" y="70">Lights</text>
+    <text class="id" x="216" y="88">HUE</text>
 
-    <rect class="tile" x="220" y="14" width="124" height="88" rx="8"/>
-    <use class="g" href="#door" x="270" y="24" width="24" height="24"/>
-    <text class="n" x="282" y="70">Doorbell</text>
-    <text class="id" x="282" y="88">RING</text>
+    <rect class="tile" x="286" y="14" width="124" height="88" rx="8"/>
+    <use class="g" href="#door" x="336" y="24" width="24" height="24"/>
+    <text class="n" x="348" y="70">Doorbell</text>
+    <text class="id" x="348" y="88">RING</text>
 
-    <rect class="tile" x="352" y="14" width="124" height="88" rx="8"/>
-    <use class="g" href="#speaker" x="402" y="24" width="24" height="24"/>
-    <text class="n" x="414" y="70">Echo</text>
-    <text class="id" x="414" y="88">ECHO</text>
+    <rect class="tile" x="418" y="14" width="124" height="88" rx="8"/>
+    <use class="g" href="#speaker" x="468" y="24" width="24" height="24"/>
+    <text class="n" x="480" y="70">Echo</text>
+    <text class="id" x="480" y="88">ECHO</text>
 
-    <rect class="tile" x="484" y="14" width="124" height="88" rx="8"/>
-    <use class="g" href="#house" x="534" y="24" width="24" height="24"/>
-    <text class="n" x="546" y="70">Home or away</text>
-    <text class="id" x="546" y="88">PRESENCE</text>
+    <rect class="tile" x="550" y="14" width="124" height="88" rx="8"/>
+    <use class="r" href="#bulb" x="600" y="24" width="24" height="24"/>
+    <text class="n" x="612" y="70">Red light</text>
+    <text class="id" x="612" y="88">RED-LIGHT</text>
 
-    <rect class="tile" x="616" y="14" width="124" height="88" rx="8"/>
-    <use class="r" href="#bulb" x="666" y="24" width="24" height="24"/>
-    <text class="n" x="678" y="70">Red light</text>
-    <text class="id" x="678" y="88">RED-LIGHT</text>
-
-    <rect class="tile" x="748" y="14" width="124" height="88" rx="8"/>
-    <use class="g" href="#hourglass" x="798" y="24" width="24" height="24"/>
-    <text class="n" x="810" y="70">To-do</text>
-    <text class="id" x="810" y="88">TODO</text>
+    <rect class="tile" x="682" y="14" width="124" height="88" rx="8"/>
+    <use class="g" href="#hourglass" x="732" y="24" width="24" height="24"/>
+    <text class="n" x="744" y="70">To-do</text>
+    <text class="id" x="744" y="88">TODO</text>
   </g>
 
   <!-- Row 2: the body and the mind -->
