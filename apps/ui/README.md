@@ -35,7 +35,7 @@ A window needs core's address and its own token:
 
 - **Window size:** the shell sizes and places a body's window (ADR-0069). In the console's pane and the grown console the body fills its window's width, wraps to it and scrolls inside it: its compact layout in the pane, its wide one grown (`useWidgetPage()`, at its manifest's `sizes.wide`). `fitWindowTo()` reports the body's narrowest width and its height to the shell (`widget_fit`) whenever they change; a body wider than its window scrolls sideways there and is logged, never moved out of the console. A plain body, with no place in its hash, is as wide as it wants (`#root { width: max-content }`), and its window takes its size.
 - **Shown again:** when the shell shows the scene's windows again, it dispatches `wb:shown` on the window, and `Booted` refetches every query.
-- **No moving:** a body has no pin and no drag (ADR-0039); the console places every window.
+- **Moving:** only a kept body moves: its header's lock unlocks it (`lockKept`), a press on the header drags it (`dragKept`), "Put back" returns it to the grid (`unplaceKept`), and the shell saves its place (ADR-0046); the console places every other window.
 
 Pages have another origin than core's (the app's `http://tauri.localhost`, or Vite's in dev), so core answers CORS preflights, but only for its allowed origins (the app's, plus `SILAS_DEV_ORIGINS`).
 
