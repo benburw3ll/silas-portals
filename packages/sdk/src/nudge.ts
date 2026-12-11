@@ -169,7 +169,8 @@ function stepProblem(s: NudgeStep): string | null {
  * Problems with one declared nudge (masterProblems checks its prefix and that it is listed once):
  * its name (a qualified name like an action's, so it fits an event's id and has one dot), its
  * text, its wants (a start time must be a time-of-day want), its event (one of the portal's own
- * named events, and one it declares when `events` is given), its window and its ladder.
+ * named events, and one it declares when `events` is given), its window and its ladder, whose
+ * every step comes before the window ends.
  */
 export function nudgeProblems(
   id: string,
@@ -239,6 +240,21 @@ export function nudgeProblems(
       const before = steps[i - 1]
       if (before !== undefined && s.afterMinutes < before.afterMinutes) {
         say(`step ${String(i + 1)} comes before the step above it`)
+      }
+    })
+  }
+  // Core ends a run when its window does, before any step due then: such a step never goes.
+  const end = windowOf(n)
+  const rungs = ladderOf(n)
+  const timed = typeof end === 'number' && end > 0 && minutes(end, MAX_WINDOW_MINUTES)
+  if (timed && Array.isArray(rungs)) {
+    const whose = n.ladder === undefined ? " of core's ladder (it declares none)" : ''
+    rungs.forEach((s, i) => {
+      const at = (s as { afterMinutes?: unknown }).afterMinutes
+      if (typeof at === 'number' && at >= end) {
+        say(
+          `step ${String(i + 1)}${whose} comes at ${String(at)} minutes, at or after the window (${String(end)} minutes), so it never goes`,
+        )
       }
     })
   }
