@@ -112,7 +112,7 @@ flowchart LR
 
 - SQLite through `node:sqlite` with Drizzle and per-owner SQL migrations.
 - Plugin tables are prefixed `<plugin>_`.
-- A backup runs before every migration and nightly. Times are stored in UTC, plus a `day` key in the owner's timezone.
+- Encrypted backups run hourly (kept as hourly, daily and weekly snapshots) and before every migration (`docs/backups.md`). Times are stored in UTC, plus a `day` key in the owner's timezone.
 - The database is the source of truth and, by default, the only copy (ADR-0013). Plugins export readable copies only to folders the owner sets.
 
 **Secrets** (ADR-0004)
