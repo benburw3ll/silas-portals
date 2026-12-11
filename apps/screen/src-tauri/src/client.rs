@@ -132,12 +132,16 @@ impl HubClient {
         };
         let mut res = sent.map_err(|e| HubError::Unreachable(e.to_string()))?;
         let status = res.status().as_u16();
-        let text = res.body_mut().read_to_string().unwrap_or_default();
+        let read = res.body_mut().read_to_string();
+        // A body cut off (the network, the timeout) is no answer, not an unreadable one: the
+        // owner hears the hub can't be reached, not that this app needs an update.
         if ok.contains(&status) {
-            return Ok(text);
+            return read.map_err(|e| HubError::Unreachable(e.to_string()));
         }
-        let code = serde_json::from_str::<Refusal>(&text)
+        // A refusal goes by its status, so a cut-off 401 still unpairs.
+        let code = read
             .ok()
+            .and_then(|text| serde_json::from_str::<Refusal>(&text).ok())
             .and_then(|r| r.error);
         Err(match status {
             401 => HubError::Unauthorized(code),
