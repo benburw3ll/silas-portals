@@ -11,6 +11,7 @@ import { createElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { draftRule, score, type DayMark, type Score } from '../contract.ts'
 import Widget from '../ui/index.tsx'
+import { dayOf as ruleDay } from '../ui/rules.tsx'
 
 const NOW = new Date('2026-11-19T12:00:00.000Z')
 const A = 'example-portal.goalA'
@@ -410,6 +411,8 @@ describe('the bulbs and their rules (ADR-0037, #644)', () => {
     lights: object[] | null = LIGHTS,
     draft?: () => unknown,
     lock?: object,
+    /** To-do's Daily items, as `todo.dailyItems` answers them; none answers a 404. */
+    daily?: object,
   ) {
     const posts: { name: string; body: unknown }[] = []
     // A plain line core's owner actions refuse with, while set.
@@ -420,6 +423,12 @@ describe('the bulbs and their rules (ADR-0037, #644)', () => {
       const url = new URL(input instanceof Request ? input.url : String(input))
       const name = /^\/v1\/actions\/(hue\.\w+|nudges\.\w+)$/.exec(url.pathname)?.[1]
       if (url.pathname === '/v1/nudges') return Response.json({ nudges, lock })
+      // A read, never one of core's owner actions: not noted with them.
+      if (url.pathname === '/v1/actions/todo.dailyItems') {
+        return daily === undefined
+          ? Response.json({ error: { code: 'unknown_action', message: 'no' } }, { status: 404 })
+          : Response.json({ output: daily })
+      }
       if (name !== undefined) {
         posts.push({
           name,
@@ -796,6 +805,61 @@ describe('the bulbs and their rules (ADR-0037, #644)', () => {
     })
   })
 
+  it('offers the Daily items in the bulb box, and sets a rule for one with its key and title (ADR-0094)', async () => {
+    const daily = { nudge: 'example-list.daily', choices: [{ id: 'item-a', label: 'Item A' }] }
+    const t = showRules(
+      [lock('Example Goal', ['1'])],
+      LIGHTS,
+      () => ({
+        rule: { nudge: 'example-list.daily', time: '23:00', key: 'item-a' },
+        line: 'Item A by 23:00, or Spare Bulb turns red',
+      }),
+      undefined,
+      daily,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Spare Bulb' }))
+    await waitFor(() => {
+      expect(t.view.container.querySelector('[data-goals]')?.textContent).toBe(
+        'A rule can use: Example Goal, Item A.',
+      )
+    })
+    expect(t.view.container.querySelector('[data-goals-elsewhere]')).toBeNull()
+    fireEvent.change(screen.getByLabelText('A rule for Spare Bulb'), {
+      target: { value: "if Item A isn't ticked by 11pm" },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Draft' }))
+    await screen.findByText('Item A by 23:00, or Spare Bulb turns red')
+    expect(t.mock.calls.at(-1)?.input).toMatchObject({
+      goals: [
+        { nudge: 'example-portal.goalA', goal: 'Example Goal' },
+        { nudge: 'example-list.daily', key: 'item-a', goal: 'Item A' },
+      ],
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Set rule' }))
+    await waitFor(() => {
+      expect(t.core()).toEqual([
+        {
+          name: 'nudges.setLight',
+          body: {
+            nudge: 'example-list.daily',
+            time: '23:00',
+            light: '4',
+            key: 'item-a',
+            title: 'Item A',
+          },
+        },
+      ])
+    })
+    // An item added in To-do since: the next bulb picked offers it, with no Red Light event.
+    daily.choices.push({ id: 'item-b', label: 'Item B' })
+    fireEvent.click(screen.getByRole('button', { name: 'Desk Glow' }))
+    await waitFor(() => {
+      expect(t.view.container.querySelector('[data-goals]')?.textContent).toBe(
+        'A rule can use: Example Goal, Item A, Item B.',
+      )
+    })
+  })
+
   it('draws every control as the shared Button and every field in the field style (#619)', async () => {
     const t = showRules([lock('Example Goal', ['1'])])
     fireEvent.click(await screen.findByRole('button', { name: 'Spare Bulb' }))
@@ -814,5 +878,16 @@ describe('the bulbs and their rules (ADR-0037, #644)', () => {
         (i) => i.style.borderRadius === '8px' && i.style.background === 'var(--wb-track)',
       ),
     ).toBe(true)
+  })
+})
+
+describe("a rule's day (#1478)", () => {
+  it('reads a start that is due now as today, and a later one by its calendar day', () => {
+    const now = new Date('2030-01-03T01:10:00Z')
+    // Set after its time before the day turned: its start is on the calendar day before.
+    expect(ruleDay('2030-01-02T23:00:00Z', now, 'UTC')).toBe('today')
+    expect(ruleDay('2030-01-03T23:00:00Z', now, 'UTC')).toBe('today')
+    expect(ruleDay('2030-01-04T23:00:00Z', now, 'UTC')).toBe('tomorrow')
+    expect(ruleDay(null, now, 'UTC')).toBe('')
   })
 })

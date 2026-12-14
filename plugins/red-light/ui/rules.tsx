@@ -11,7 +11,7 @@ import { useCore } from '@silas/sdk/react'
 import { Button, Num, useWidgetPage } from '@silas/ui'
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { z } from 'zod'
-import { draftRule } from '../contract.ts'
+import { draftRule, RuleGoal } from '../contract.ts'
 import { elapsedSeconds, redTime } from '../line.ts'
 
 /** What the Rules section reads of core's nudge list. */
@@ -201,6 +201,26 @@ const Rooms = z.object({
   output: z.object({ choices: z.array(z.object({ id: z.string(), label: z.string() })) }),
 })
 const Done = z.object({ output: z.unknown() })
+/**
+ * To-do's Daily items (ADR-0094): the bulb box offers each as a goal, a rule for it being a goal of
+ * `nudge` keyed by the item's id. No `nudge` (an older To-do) offers none.
+ */
+const DailyItems = z.object({
+  output: z.object({
+    choices: z.array(z.object({ id: z.string(), label: z.string() })),
+    nudge: z.string().optional(),
+  }),
+})
+
+/** A goal the bulb box offers: a nudge's own, or a Daily item's (its nudge and the item's key). */
+interface BoxGoal {
+  nudge: string
+  key?: string
+  goal: string
+  /** Its time and bulbs now, when it has a rule: a drafted new time moves its bulbs too. */
+  time: string | null
+  lights: readonly string[]
+}
 
 /** POST /v1/actions/<name> for another's action Red Light `uses`, as its widget may. */
 const callUsed = <S extends z.ZodType>(
@@ -625,8 +645,8 @@ function RuleBox({
   changed,
 }: {
   bulb: Light
-  /** The goals a rule set here can use: never an owner goal's (#1476). */
-  goals: readonly RuleNudge[]
+  /** The goals a rule set here can use: the nudges' own, and the Daily items (ADR-0094). */
+  goals: readonly BoxGoal[]
   /** The portals whose items set their own rules, by name: one quiet line says so. */
   elsewhere: readonly string[]
   /** Whether the lock still asks first: then Set rule also allows it (#673), and says so. */
@@ -641,12 +661,16 @@ function RuleBox({
   const [failed, setFailed] = useState<string | null>(null)
   const [understood, setUnderstood] = useState<{
     nudge: string
+    key?: string | undefined
     time: string
     line: string
   } | null>(null)
   const [setting, setSetting] = useState(false)
   // The goal's other bulbs move with it when the drafted time differs from the goal's own.
-  const goal = understood === null ? undefined : goals.find((g) => g.name === understood.nudge)
+  const goal =
+    understood === null
+      ? undefined
+      : goals.find((g) => g.nudge === understood.nudge && g.key === understood.key)
   const moves =
     goal !== undefined && understood !== null && goal.time !== understood.time
       ? goal.lights.length
@@ -655,8 +679,10 @@ function RuleBox({
     if (understood === null || setting) return
     setSetting(true)
     setFailed(null)
-    const { nudge, time } = understood
-    callUsed(client, 'nudges.setLight', { nudge, time, light: bulb.id }, Done).then(
+    const { nudge, key, time } = understood
+    // A Daily item's rule is a goal keyed by the item, named by its title (ADR-0094).
+    const goalOf = key === undefined ? {} : { key, title: goal?.goal ?? '' }
+    callUsed(client, 'nudges.setLight', { nudge, time, light: bulb.id, ...goalOf }, Done).then(
       () => {
         close()
         changed()
@@ -671,11 +697,16 @@ function RuleBox({
     if (busy || typed.trim() === '' || goals.length === 0) return
     setBusy(true)
     setFailed(null)
-    // Within the draft's limits: at most 20 goals, each name at most 80 characters.
+    // Within the draft's limits: at most 60 goals (the nudges' own and every Daily item), each
+    // name at most 80 characters.
     const input = {
       text: typed,
       light: bulb.id,
-      goals: goals.slice(0, 20).map((g) => ({ nudge: g.name, goal: g.goal.slice(0, 80) })),
+      goals: goals.slice(0, 60).map((g) => ({
+        nudge: g.nudge,
+        goal: g.goal.slice(0, 80),
+        ...(g.key === undefined ? {} : { key: g.key }),
+      })),
     }
     client
       .call(draftRule, input)
@@ -808,8 +839,14 @@ function elsewhereLine(portals: readonly string[]): string {
   return `Rules for ${names} items are set on the item in its portal.`
 }
 
-const dayOf = (iso: string | null, now: Date, timeZone: string | undefined) => {
+/**
+ * "today" or "tomorrow" for a rule's next start. A start at or before now is due now (#1478): a
+ * goal set after its time, between midnight and its day's turn, starts at the engine's next tick,
+ * and its start, on the calendar day before, never reads "tomorrow".
+ */
+export const dayOf = (iso: string | null, now: Date, timeZone: string | undefined) => {
   if (iso === null) return ''
+  if (Date.parse(iso) <= now.getTime()) return 'today'
   const date = new Intl.DateTimeFormat('en-CA', { timeZone })
   return date.format(new Date(iso)) === date.format(now) ? 'today' : 'tomorrow'
 }
@@ -928,14 +965,43 @@ export function Rules({
   const ring = !page && popOut !== undefined
   const bulbs = useRead('hue.lights', Lights, `${refreshKey}|${String(round)}`)
   const goals = (nudges ?? []).filter((n) => n.lockStep)
-  // An owner goal's rule (a Daily item's, #1476) is set on its item in its own portal: listed in
-  // the table and on its bulbs, never offered in the bulb box or to the draft.
-  const boxGoals = goals.filter((n) => !n.ownerGoals)
-  const elsewhere = [...new Set(goals.filter((n) => n.ownerGoals).map((n) => n.title))]
+  const [picked, setPicked] = useState<string | null>(null)
+  // The Daily items (ADR-0094): the bulb box offers each, so a rule for one is made from a bulb
+  // as from its row in To-do. An owner goal's view is never offered as a goal of its own. Read
+  // again each time a bulb is picked: To-do's list changes with no Red Light event.
+  const dailyRead = useRead('todo.dailyItems', DailyItems, `${refreshKey}|${picked ?? ''}`)
+  const daily =
+    dailyRead === null || dailyRead === 'none' || dailyRead.nudge === undefined
+      ? null
+      : { nudge: dailyRead.nudge, choices: dailyRead.choices }
+  const dailyGoals: BoxGoal[] =
+    daily === null
+      ? []
+      : daily.choices
+          .filter((c) => RuleGoal.shape.key.safeParse(c.id).success && c.label.trim() !== '')
+          .map((c) => {
+            const view = goals.find((n) => n.name === daily.nudge && n.key === c.id)
+            return {
+              nudge: daily.nudge,
+              key: c.id,
+              goal: c.label,
+              time: view?.time ?? null,
+              lights: view?.lights ?? [],
+            }
+          })
+  const boxGoals: BoxGoal[] = [
+    ...goals
+      .filter((n) => !n.ownerGoals)
+      .map((n) => ({ nudge: n.name, goal: n.goal, time: n.time, lights: n.lights })),
+    ...dailyGoals,
+  ]
+  // The portals whose items set their own rules and that the box can't offer: one quiet line.
+  const elsewhere = [
+    ...new Set(goals.filter((n) => n.ownerGoals && n.name !== daily?.nudge).map((n) => n.title)),
+  ]
   // A goal's view is never an old room rule: its Delete would switch its whole nudge off.
   const roomRules = goals.filter((n) => n.lock && n.room !== null && !n.ownerGoals)
   const rooms = useRead(roomRules.length > 0 ? 'hue.rooms' : null, Rooms, '')
-  const [picked, setPicked] = useState<string | null>(null)
   const [filter, setFilter] = useState('')
   const [quietOpen, setQuietOpen] = useState(false)
   const reload = () => {

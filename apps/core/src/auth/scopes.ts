@@ -60,8 +60,9 @@ export const DEVICE_SCOPES: readonly string[] = Object.freeze(['plugin:*', LAYOU
  * their own door. `test/screens.test.ts` reads every portal's page for the names it calls.
  */
 export const SCREEN_PAGE_READS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
-  // Red Light's lock rules: the bulbs to pick from, and an old room rule's room name.
-  ['red-light', new Set(['hue.lights', 'hue.rooms'])],
+  // Red Light's lock rules: the bulbs to pick from, an old room rule's room name, and the Daily
+  // items its bulb box can name (ADR-0094).
+  ['red-light', new Set(['hue.lights', 'hue.rooms', 'todo.dailyItems'])],
   // A Daily item's red light (ADR-0094): the bulbs to pick from and to name on its chip.
   ['todo', new Set(['hue.lights'])],
 ])

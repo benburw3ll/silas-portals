@@ -2,7 +2,14 @@
 // code here, so the widget imports it too. Names are public: once released, renaming an action
 // or event needs an alias. It counts red lights (#491) and drafts lock rules the owner types
 // (ADR-0037); its hint action went with the puzzle (#588).
-import { defineAction, defineEvent, EventId, MAX_NAME_LENGTH, QUALIFIED_NAME } from '@silas/sdk'
+import {
+  defineAction,
+  defineEvent,
+  EventId,
+  GOAL_KEY,
+  MAX_NAME_LENGTH,
+  QUALIFIED_NAME,
+} from '@silas/sdk'
 import { z } from 'zod'
 
 /** A day's bulb in a calendar week's string, for a caller that asks for a `week`. */
@@ -165,10 +172,14 @@ export const updated = defineEvent({
   payload: z.object({ at: z.iso.datetime() }),
 })
 
-/** A goal a rule can use, as the widget read it from core's nudge list: its nudge and its name. */
+/**
+ * A goal a rule can use, as the widget read it: its nudge and its name from core's nudge list, or
+ * a Daily item from To-do (ADR-0094), whose rule is an owner goal of that nudge keyed by the item.
+ */
 export const RuleGoal = z.object({
   nudge: z.string().regex(QUALIFIED_NAME).max(MAX_NAME_LENGTH),
   goal: z.string().trim().min(1).max(80),
+  key: z.string().regex(GOAL_KEY).optional(),
 })
 
 /**
@@ -185,13 +196,13 @@ export const draftRule = defineAction({
     'Reads a typed line such as "Example Goal by 10:00" as a goal and a time for the picked bulb, for the owner to set with a click; it changes nothing.',
   input: z.object({
     text: z.string().trim().min(1).max(200),
-    goals: z.array(RuleGoal).max(20),
+    goals: z.array(RuleGoal).max(60),
     /** The bulb the owner picked: a bridge light id from `hue.lights`. */
     light: z.string().regex(/^\d{1,4}$/),
   }),
   output: z.object({
     /** What was understood, or null with the plain reason in `line`. */
-    rule: z.object({ nudge: z.string(), time: z.string() }).nullable(),
+    rule: z.object({ nudge: z.string(), time: z.string(), key: z.string().optional() }).nullable(),
     line: z.string(),
   }),
   // It writes nothing now, but it spends AI: kept a write so `may` and the audit still bound it.

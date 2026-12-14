@@ -26,6 +26,8 @@ export const manifest = defineManifest({
     'nudges.setBack',
     // A read its server makes for the due view's next deadline (#740).
     'nudges.list',
+    // The bulb box's Daily items (ADR-0094): a rule there can name one, keyed by its id.
+    'todo.dailyItems',
   ],
   noNamedEvents:
     'It keeps the score of other portals’ nudges, so nothing happens in it that another portal would wait for.',

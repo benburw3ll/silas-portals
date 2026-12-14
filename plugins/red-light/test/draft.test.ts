@@ -37,7 +37,11 @@ function setup(json: () => unknown) {
   const plugin = redLightPlugin()
   const action = plugin.actions.find((a) => a.contract === draftRule)
   if (action === undefined) throw new Error('no draftRule')
-  const run = (light = '7', text = TYPED) => action.run({ text, goals: GOALS, light }, fake.ctx)
+  const run = (
+    light = '7',
+    text = TYPED,
+    goals: { nudge: string; goal: string; key?: string }[] = GOALS,
+  ) => action.run({ text, goals, light }, fake.ctx)
   return { fake, lines, run }
 }
 
@@ -101,6 +105,32 @@ describe('red-light.draftRule', () => {
       expect(out.line).toMatch(/didn't name a goal/)
       expect(t.fake.proposed).toEqual([])
     }
+  })
+
+  it('tells two Daily items of one nudge apart by their keys, and answers the key (ADR-0094)', async () => {
+    const t = setup(() => ({ nudge: 'example-list.daily:item-b', time: '23:00' }))
+    const goals = [
+      ...GOALS,
+      { nudge: 'example-list.daily', key: 'item-a', goal: 'Item A' },
+      { nudge: 'example-list.daily', key: 'item-b', goal: 'Item B' },
+    ]
+    expect(await t.run('7', 'Item B by 11pm', goals)).toEqual({
+      rule: { nudge: 'example-list.daily', time: '23:00', key: 'item-b' },
+      line: 'Item B by 23:00, or Example Lamp turns red',
+    })
+    // The model picks by one value per goal: the two items share a nudge, never a pick.
+    const content = t.fake.asked[0]?.messages[0]?.content
+    const sent = JSON.parse(typeof content === 'string' ? content : '{}') as {
+      goals: { nudge: string }[]
+    }
+    expect(sent.goals.map((g) => g.nudge)).toEqual([
+      'example-portal.goalA',
+      'example-list.daily:item-a',
+      'example-list.daily:item-b',
+    ])
+    // The nudge alone names neither item.
+    const bare = setup(() => ({ nudge: 'example-list.daily', time: '23:00' }))
+    expect(((await bare.run('7', 'Item B by 11pm', goals)) as { rule: unknown }).rule).toBeNull()
   })
 
   it('answers a cap or a missing key with a plain 409 line, and proposes nothing', async () => {

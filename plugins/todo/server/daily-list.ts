@@ -196,8 +196,9 @@ export async function removeDaily(
 /** todo.dailyItems: the items on the list as choices, in their order. */
 export async function dailyChoices(
   ctx: PluginContext,
-): Promise<{ choices: { id: string; label: string }[] }> {
-  return { choices: (await activeDaily(ctx)).map((r) => ({ id: r.id, label: r.title })) }
+): Promise<{ choices: { id: string; label: string }[]; nudge: string }> {
+  const choices = (await activeDaily(ctx)).map((r) => ({ id: r.id, label: r.title }))
+  return { choices, nudge: DAILY_NUDGE }
 }
 
 /** todo.dailyDue: whether an item is on the list, and ticked on today's Daily day. */

@@ -51,9 +51,16 @@ const SYSTEM =
   '"nudge" (a "nudge" value from goals) and "time" (HH:MM, 24-hour). If the line does not ' +
   'clearly name one goal from the list and one time, answer null for both.'
 
+/**
+ * The value the model picks a goal by: its nudge, or for a Daily item's (ADR-0094), which share
+ * one nudge, the nudge and the item's key.
+ */
+export const pickOf = (g: z.infer<typeof RuleGoal>): string =>
+  g.key === undefined ? g.nudge : `${g.nudge}:${g.key}`
+
 /** The request holds the goals' names and the line, nothing about any light or room. */
 export function draftRequest(text: string, goals: readonly z.infer<typeof RuleGoal>[]): AiRequest {
-  const lists = { goals: goals.map((g) => ({ nudge: g.nudge, goal: g.goal })) }
+  const lists = { goals: goals.map((g) => ({ nudge: pickOf(g), goal: g.goal })) }
   return {
     model: DRAFT_MODEL,
     effort: DRAFT_EFFORT,
@@ -80,7 +87,7 @@ export async function draft(
   text: string,
   goals: readonly z.infer<typeof RuleGoal>[],
   lightId: string,
-): Promise<{ rule: { nudge: string; time: string } | null; line: string }> {
+): Promise<{ rule: { nudge: string; time: string; key?: string } | null; line: string }> {
   if (goals.length === 0) {
     return { rule: null, line: 'No goal can turn a light red yet.' }
   }
@@ -106,10 +113,11 @@ export async function draft(
       err instanceof ActionError ? [err.code, ` ${err.message}`] : ['ai_failed', '']
     throw new ActionError(code, `Silas can't draft a rule right now.${why}`, 409)
   }
-  const goal = goals.find((g) => g.nudge === answer.nudge)
+  const goal = goals.find((g) => pickOf(g) === answer.nudge)
   const time = answer.time !== null && HHMM.test(answer.time) ? answer.time : undefined
   if (goal === undefined || time === undefined) return { rule: null, line: none(goals) }
   const line = `${short(goal.goal, 40)} by ${time}, or ${short(light.label, 40)} turns red`
   ctx.log.info({ nudge: goal.nudge }, 'a lock rule drafted')
-  return { rule: { nudge: goal.nudge, time }, line }
+  const key = goal.key === undefined ? {} : { key: goal.key }
+  return { rule: { nudge: goal.nudge, time, ...key }, line }
 }
