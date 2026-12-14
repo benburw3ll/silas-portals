@@ -20,10 +20,17 @@ import {
 } from '@silas/ui'
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { z } from 'zod'
-import { score, updated, type DayMark, type Outcome, type Score } from '../contract.ts'
+import {
+  score,
+  updated,
+  type DayMark,
+  type OpenRun,
+  type Outcome,
+  type Score,
+} from '../contract.ts'
 import { redTime, scoreLine } from '../line.ts'
 import { manifest } from '../manifest.ts'
-import { plainChip, quiet, Rules } from './rules.tsx'
+import { plainChip, quiet, Rules, viewOf } from './rules.tsx'
 
 /** Core's nudge list as a portal that listens to core's nudge events reads it (#145, #588). */
 const NudgeList = z.object({
@@ -43,6 +50,10 @@ const NudgeList = z.object({
       lights: z.array(z.string()).default([]),
       // Each bulb's come-back minutes (#674); left out by an older core.
       backAfter: z.record(z.string(), z.int().nullable()).default({}),
+      // An owner goal's view (ADR-0094, #1476): one per goal of an `ownerGoals` nudge, with the
+      // goal's key, its title as `goal` and its own time and bulbs; left out by an older core.
+      key: z.string().nullable().default(null),
+      ownerGoals: z.boolean().default(false),
     }),
   ),
   // Whether a lock could run now, and why not (#673); left out by an older core.
@@ -222,12 +233,21 @@ const number: CSSProperties = {
 }
 
 /** "is" for one goal, "are" for more. */
-const isAre = (names: readonly string[]) => (names.length > 1 ? 'are' : 'is')
-/** Goal names in plain words: "Goal A", "Goal A and Goal B"; "A goal" when core named none. */
-function goalsOf(names: readonly string[], nudges: readonly Nudge[] | null): string {
-  const known = names.map((name) => nudges?.find((n) => n.name === name)?.goal)
+const isAre = (runs: readonly unknown[]) => (runs.length > 1 ? 'are' : 'is')
+/**
+ * The open runs one by one (#1476): the score's `runs`, or its nudge names from a score before
+ * goals had keys.
+ */
+const openOf = (runs: readonly OpenRun[] | undefined, nudges: readonly string[]) =>
+  runs ?? nudges.map((nudge) => ({ nudge }))
+/**
+ * Goal names in plain words, each run's from core's view of its nudge and goal key (an owner
+ * goal's title for a goal's run): "Goal A", "Goal A and Goal B"; "A goal" when core named none.
+ */
+function goalsOf(runs: readonly OpenRun[], nudges: readonly Nudge[] | null): string {
+  const known = runs.map((run) => viewOf(run, nudges)?.goal)
   const words = known.filter((g): g is string => g !== undefined)
-  if (words.length === 0) return names.length > 1 ? 'Some goals' : 'A goal'
+  if (words.length === 0) return runs.length > 1 ? 'Some goals' : 'A goal'
   return words.length === 1
     ? (words[0] ?? '')
     : `${words.slice(0, -1).join(', ')} and ${words.at(-1) ?? ''}`
@@ -272,14 +292,13 @@ function Alarm({
     // A light held with no goal's run open is the owner's own rule holding it (#1418): no goal
     // is overdue, and the rule, not a goal done, lets it go.
     const byRule = !s.red.open
-    const goal = goalsOf(s.red.nudges, nudges)
+    const open = openOf(s.red.runs, s.red.nudges)
+    const goal = goalsOf(open, nudges)
     const since = Date.parse(s.red.since)
     return (
       <section aria-label="Alarm" data-alarm="red" style={card('bad')}>
         <p style={{ ...capStyle, color: 'var(--wb-tone-bad)' }}>Red since {clock.format(since)}</p>
-        <h3 style={h}>
-          {byRule ? 'A rule holds a light red' : `${goal} ${isAre(s.red.nudges)} overdue`}
-        </h3>
+        <h3 style={h}>{byRule ? 'A rule holds a light red' : `${goal} ${isAre(open)} overdue`}</h3>
         <p style={big} data-time-since="">
           <span style={pre}>for</span>
           {hms(since, now)}
@@ -291,12 +310,13 @@ function Alarm({
     )
   }
   if (s.overdue.length > 0) {
-    const goal = goalsOf(s.overdue, nudges)
+    const open = openOf(s.overdueRuns, s.overdue)
+    const goal = goalsOf(open, nudges)
     return (
       <section aria-label="Alarm" data-alarm="overdue" style={card('warn')}>
         <p style={{ ...capStyle, color: 'var(--wb-tone-warn)' }}>Overdue</p>
         <h3 style={h}>
-          {goal} {isAre(s.overdue)} overdue
+          {goal} {isAre(open)} overdue
         </h3>
         <p style={{ ...muted, color: 'var(--wb-text-secondary)' }}>
           No light is held. Ends when {goal} is done.
@@ -461,12 +481,12 @@ function Recent({
       <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: 12 }}>
         <tbody>
           {(all ? runs : runs.slice(0, RECENT_SHOWN)).map((r) => (
-            <tr key={`${r.nudge} ${r.day}`} data-run={r.outcome}>
+            <tr key={`${r.nudge} ${r.key ?? ''} ${r.day}`} data-run={r.outcome}>
               <td style={{ ...cell, ...muted, paddingLeft: 0, whiteSpace: 'nowrap' }}>
                 {dayWord(r.day, today)}
               </td>
               <td style={{ ...cell, width: '100%', overflowWrap: 'anywhere' }}>
-                {goalsOf([r.nudge], nudges)}
+                {goalsOf([r], nudges)}
               </td>
               <td style={cell}>
                 <OutcomeChip outcome={r.outcome} />
@@ -631,9 +651,19 @@ export default function Widget() {
     hourCycle: 'h23',
     timeZone: owner?.timeZone,
   })
-  // The goal the alarm names, whose rule shows as chips under it.
-  const focus =
-    s === undefined ? null : (s.red?.nudges[0] ?? s.overdue[0] ?? next?.nudge.name ?? null)
+  // The goal the alarm names (its nudge and, for an owner goal, its key), whose rule shows as
+  // chips under it.
+  const focus: OpenRun | null =
+    s === undefined
+      ? null
+      : (openOf(s.red?.runs, s.red?.nudges ?? [])[0] ??
+        openOf(s.overdueRuns, s.overdue)[0] ??
+        (next === undefined
+          ? null
+          : {
+              nudge: next.nudge.name,
+              ...(next.nudge.key === null ? {} : { key: next.nudge.key }),
+            }))
   return (
     <WidgetFrame
       family="glass"

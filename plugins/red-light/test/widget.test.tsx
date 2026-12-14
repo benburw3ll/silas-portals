@@ -337,6 +337,37 @@ describe('the Red Light widget', () => {
     expect(screen.queryByText('Loading…')).toBeNull()
   })
 
+  it('names a goal’s run by its goal’s title and a nudge’s own run by its goal (#1476)', async () => {
+    const DAILY = 'example-list.daily'
+    const goal = (title: string, key: string) => ({
+      ...nudge('example-list', title, 'Example List', null, DAILY),
+      key,
+      ownerGoals: true,
+      lockStep: true,
+      time: '22:00',
+    })
+    const red = { ...RED, nudges: [DAILY], runs: [{ nudge: DAILY, key: 'item-b' }] }
+    const recent: Score['recent'] = [
+      { day: '2026-11-19', nudge: DAILY, key: 'item-a', outcome: 'late', redSeconds: 720 },
+      { day: '2026-11-18', nudge: A, outcome: 'dodged', redSeconds: null },
+    ]
+    const own = nudge('example-portal', 'Zorb the widget', 'Example Portal')
+    const views = [own, goal('Item A', 'item-a'), goal('Item B', 'item-b')]
+    const { view } = show(() => base({ red, recent }), views)
+    await screen.findByText('Item B is overdue')
+    const alarm = view.container.querySelector('[data-alarm]')
+    expect(alarm?.textContent).toContain('Ends when Item B is done.')
+    expect(alarm?.textContent).not.toContain('Item A')
+    // Recent names the goal's run by its title, the nudge's own run by its goal.
+    const rows = [...view.container.querySelectorAll('[data-run]')].map((r) =>
+      [...r.children].map((c) => c.textContent),
+    )
+    expect(rows).toEqual([
+      ['Today', 'Item A', 'Late', 'red 12 min'],
+      ['Yesterday', 'Zorb the widget', 'Dodged', ''],
+    ])
+  })
+
   it('uses tokens, never inline colour values, and sets no width above the frame', () => {
     for (const file of ['index.tsx', 'rules.tsx']) {
       const source = readFileSync(join(import.meta.dirname, '../ui', file), 'utf8')
@@ -715,6 +746,54 @@ describe('the bulbs and their rules (ADR-0037, #644)', () => {
     await screen.findByText('<img src=y>')
     expect(screen.getAllByText('<img src=x onerror=alert(1)>').length).toBeGreaterThan(0)
     expect(t.view.container.querySelector('img')).toBeNull()
+  })
+
+  it('lists a goal’s bulb with its title and time, sends its key with Change time, and leaves owner goals out of the bulb box (#1476)', async () => {
+    const goal = {
+      ...lock('Item A', ['4'], { name: 'example-list.daily', title: 'Example List' }),
+      time: '22:00',
+      key: 'item-a',
+      ownerGoals: true,
+    }
+    const t = showRules([lock('Example Goal', ['1']), goal], LIGHTS, () => ({
+      rule: null,
+      line: 'That line didn’t name a goal and a time.',
+    }))
+    await screen.findByText('Example Lamp')
+    expect(rows(t.view)).toEqual([
+      'armed: Example Goalby 10:00Example Lamp · WorkshopArmedDelete',
+      'armed: Item Aby 22:00Spare BulbArmedDelete',
+    ])
+    // The bulb a goal holds shows its rule.
+    expect(screen.getByRole('region', { name: 'Bulbs' }).textContent).toContain('Item A · 22:00')
+    // Change time moves that goal alone: its key goes with it.
+    fireEvent.click(screen.getByRole('button', { name: 'Change time for Item A' }))
+    fireEvent.change(screen.getByLabelText('New time for Item A'), { target: { value: '21:30' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => {
+      expect(t.core()).toEqual([
+        {
+          name: 'nudges.setTime',
+          body: { nudge: 'example-list.daily', time: '21:30', key: 'item-a' },
+        },
+      ])
+    })
+    // The bulb box offers the nudge's own goal only, and says where a goal's rule is set.
+    fireEvent.click(screen.getByRole('button', { name: 'Desk Glow' }))
+    expect(t.view.container.querySelector('[data-goals]')?.textContent).toBe(
+      'A rule can use: Example Goal.',
+    )
+    expect(t.view.container.querySelector('[data-goals-elsewhere]')?.textContent).toBe(
+      'Rules for Example List items are set on the item in Example List.',
+    )
+    fireEvent.change(screen.getByLabelText('A rule for Desk Glow'), {
+      target: { value: 'Item A by 21:00' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Draft' }))
+    await screen.findByText('That line didn’t name a goal and a time.')
+    expect(t.mock.calls.at(-1)?.input).toMatchObject({
+      goals: [{ nudge: 'example-portal.goalA', goal: 'Example Goal' }],
+    })
   })
 
   it('draws every control as the shared Button and every field in the field style (#619)', async () => {

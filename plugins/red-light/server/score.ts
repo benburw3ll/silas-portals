@@ -8,6 +8,8 @@ import { redTime } from '../line.ts'
 export interface Run {
   day: string
   nudge: string
+  /** An owner goal's key (ADR-0094), '' or absent for a nudge's own run: each is a run apart. */
+  key?: string
   startedAt: string | null
   endedAt: string | null
   outcome: 'dodged' | 'fixed' | 'gave_up' | 'unlit' | null
@@ -128,7 +130,14 @@ export function recentOf(rows: readonly Run[], openFrom: string): Score['recent'
     })
     .sort((a, b) => b.r.day.localeCompare(a.r.day) || when(b.r).localeCompare(when(a.r)))
     .slice(0, RECENT_RUNS)
-    .map(({ r, outcome }) => ({ day: r.day, nudge: r.nudge, outcome, redSeconds: redOf(r) }))
+    .map(({ r, outcome }) => ({
+      day: r.day,
+      nudge: r.nudge,
+      // A goal's run carries its key, so the widget names it by its goal's title (#1476).
+      ...(r.key === undefined || r.key === '' ? {} : { key: r.key }),
+      outcome,
+      redSeconds: redOf(r),
+    }))
 }
 
 /**

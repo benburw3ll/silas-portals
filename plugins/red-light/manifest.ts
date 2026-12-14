@@ -50,7 +50,8 @@ export const manifest = defineManifest({
         {
           name: 'red_light_runs',
           kind: 'table',
-          about: 'One run per lock nudge and day: when its light went red, when it ended and how',
+          about:
+            'One run per lock nudge (or owner goal) and day: when its light went red, when it ended and how',
           granularity: 'day',
           class: 'health',
           readBy: ['red-light.score'],
