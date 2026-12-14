@@ -7,16 +7,18 @@
 // `lock.on` and the one light (the store refuses a light that has a rule and clears a leftover
 // room on a nudge that was off). Setting a rule is also the owner's OK for the lock (decision 6,
 // #673): a lock action at Ask is first moved to Auto in the lights portal's master. Anything off,
-// and it throws a plain reason, writing nothing.
+// and it throws a plain reason, writing nothing. On a nudge that holds the owner's goals (ADR-0094)
+// the rule is one goal's, by its key: the write makes the goal or adds the light to it, and sets
+// its time (and its title when given) instead of a want.
 import { ownerOf, type PluginDef } from '@silas/sdk'
 import type { MasterStore } from '../masters/masters.ts'
-import { findLockNudge, timeProblem, type LockNudge } from './lock-rules.ts'
+import { findLockNudge, HHMM, timeProblem, type LockNudge } from './lock-rules.ts'
 import type { LockWhy } from './settings.ts'
 
 /** A refusal with a plain reason; `what` says which check refused it. */
 export class LightRuleError extends Error {
-  readonly what: 'nudge' | 'time' | 'light' | 'lock'
-  constructor(what: 'nudge' | 'time' | 'light' | 'lock', message: string) {
+  readonly what: 'nudge' | 'time' | 'light' | 'lock' | 'goal'
+  constructor(what: 'nudge' | 'time' | 'light' | 'lock' | 'goal', message: string) {
     super(message)
     this.name = 'LightRuleError'
     this.what = what
@@ -29,6 +31,35 @@ export const LOCK_NEVER =
 export const LOCK_MISSING = "the lights portal can't lock a light right now"
 export const LOCK_RISKY =
   "the lights portal marks its lock as risky: make it Auto on the lights portal's page in the hub"
+
+/** A light's rule as a click or a proposal gives it; `key` and `title` only for an owner goal. */
+export interface LightRule {
+  nudge: string
+  time: string
+  light: string
+  key?: string
+  title?: string
+}
+
+/**
+ * Why `rule`'s key doesn't fit its nudge (ADR-0094), or null: a nudge that holds the owner's goals
+ * takes its rules by a goal's key, set on the item in its own portal; any other takes no key.
+ */
+export function goalProblem(
+  found: LockNudge,
+  rule: { key?: string | undefined; title?: string | undefined },
+): string | null {
+  const { nudge, plugin } = found
+  if (nudge.ownerGoals === true) {
+    return rule.key === undefined
+      ? `"${nudge.name}" holds the owner's goals: set it on the item in ${plugin.manifest.name}`
+      : null
+  }
+  if (rule.key !== undefined || rule.title !== undefined) {
+    return `"${nudge.name}" holds no goals: its rule takes no key or title`
+  }
+  return null
+}
 
 /** The settings' lock action and why it can't run now (null when it can), read as things are now. */
 export type LockState = () => Promise<{ action: string; why: LockWhy | null }>
@@ -82,11 +113,19 @@ export async function checkLightRule<L extends { id: string; kind: string }>(
     lights: () => Promise<readonly L[] | null>
     lock: LockState
   },
-  rule: { nudge: string; time: string; light: string },
+  rule: LightRule,
 ): Promise<{ found: LockNudge; light: L; lock: { action: string; why: LockWhy | null } }> {
   const found = findLockNudge(deps.plugins(), rule.nudge)
   if (typeof found === 'string') throw new LightRuleError('nudge', found)
-  const late = timeProblem(rule.time, found)
+  const misfit = goalProblem(found, rule)
+  if (misfit !== null) throw new LightRuleError('goal', misfit)
+  // A goal's time is its own (any HH:MM); any other rule's is its nudge's want.
+  const late =
+    found.nudge.ownerGoals === true
+      ? HHMM.test(rule.time)
+        ? null
+        : 'the time must be "HH:MM"'
+      : timeProblem(rule.time, found)
   if (late !== null) throw new LightRuleError('time', late)
   const lights = await deps.lights()
   if (lights === null)
@@ -107,12 +146,19 @@ export async function checkLightRule<L extends { id: string; kind: string }>(
  * sets the rule. If the rule's write then fails, the lock stays allowed: the owner's click either
  * way, and `nudges.allowLock` is the same one step.
  */
-export async function applyLightRule(
-  deps: LightRuleDeps,
-  rule: { nudge: string; time: string; light: string },
-): Promise<void> {
+export async function applyLightRule(deps: LightRuleDeps, rule: LightRule): Promise<void> {
   const { found, lock } = await checkLightRule(deps, rule)
   if (lock.why === 'ask') await allowLock(deps, lock.action)
+  if (rule.key !== undefined) {
+    // One goal's rule (ADR-0094): the store makes the goal (a new one needs its title) or adds the
+    // light, and refuses a light another rule holds, in the one write.
+    const title = rule.title === undefined ? {} : { title: rule.title }
+    const goal = { ...title, time: rule.time, addLight: rule.light }
+    await deps.masters.update(found.plugin, {
+      nudges: { [rule.nudge]: { on: true, lock: { on: true }, goals: { [rule.key]: goal } } },
+    })
+    return
+  }
   // `want` is set: timeProblem refuses a nudge without one.
   await deps.masters.update(found.plugin, {
     wants: { [found.want ?? '']: rule.time },

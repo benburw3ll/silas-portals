@@ -522,8 +522,9 @@ export const lightRulesAction = defineAction({
     "What a light's lock rule can use: the goals with a lock nudge (`nudge` is the name to pass, " +
     '`time` the goal time or null, `lights` the bulb ids it holds) and the bulbs (`id` to pass, ' +
     '`kind` "color" for one that can turn red, `rule` the nudge that holds it or null). `note` ' +
-    "says when the lights can't be listed. Read it before " +
-    `${toolName(LIGHT_RULE_ACTION)}.`,
+    "says when the lights can't be listed. A goal with a `key` is the owner's own, set on its " +
+    'item in its portal and never by ' +
+    `${toolName(LIGHT_RULE_ACTION)}. Read it before ${toolName(LIGHT_RULE_ACTION)}.`,
   input: z.object({}),
   output: z.object({
     goals: z
@@ -535,6 +536,8 @@ export const lightRulesAction = defineAction({
           time: z.string().nullable(),
           on: z.boolean(),
           lights: z.array(z.string()),
+          // ADR-0094: an owner goal's key, null for a nudge's own rule.
+          key: z.string().nullable(),
         }),
       )
       .max(MAX_GOALS),
@@ -746,7 +749,8 @@ function lightRuleActions(
     const names = new Map(lr.plugins().map((p) => [p.manifest.id, p.manifest.name]))
     const ruleOf = new Map<string, string>()
     for (const v of views) for (const l of v.lock.lights) ruleOf.set(l, v.name)
-    const goals = views
+    // A nudge's own rules first, then the owner's goals (ADR-0094), which Silas only reads.
+    const goals = [...views.filter((v) => v.key === null), ...views.filter((v) => v.key !== null)]
       .filter((v) => v.lockStep)
       .slice(0, MAX_GOALS)
       .map((v) => ({
@@ -756,6 +760,7 @@ function lightRuleActions(
         time: v.next?.time ?? null,
         on: v.on,
         lights: v.lock.lights,
+        key: v.key,
       }))
     const lights = await lr.lights()
     const bulbs = (lights ?? []).slice(0, MAX_BULBS).map((l) => ({
@@ -778,6 +783,8 @@ function lightRuleActions(
         if (err.what === 'lock') throw new ActionError('lock_not_allowed', err.message, 409)
         if (err.what === 'time') throw new ActionError('bad_time', err.message, 422)
         if (err.what === 'nudge') throw new ActionError('not_a_lock_nudge', err.message, 409)
+        // An owner goal's nudge (ADR-0094): set on its item in its own portal, never by Silas.
+        if (err.what === 'goal') throw new ActionError('bad_goal', err.message, 409)
         throw new ActionError('bad_light', err.message, 409)
       }
       throw err

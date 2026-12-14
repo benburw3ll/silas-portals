@@ -3,7 +3,8 @@
 // item's event resolves it alone; an open run expires at the turn, not at midnight, and lets go; a
 // goal already done dodges with its key, and one the portal doesn't know starts nothing. The store
 // keeps one light, one rule across every nudge's list and every goal. A synthetic portal and
-// lights portal on a fake clock, in UTC; invented ids only.
+// lights portal on a fake clock, in UTC; invented ids only. Removing a goal (#1472) ends its run
+// at once and lets its light go.
 import {
   defineAction,
   defineManifest,
@@ -22,8 +23,11 @@ import { nudges } from '../src/db/schema/core.ts'
 import { CORE_MIGRATIONS } from '../src/db/sources.ts'
 import type { BusEvent } from '../src/events/bus.ts'
 import { cleanValues, MasterSettingError, MasterStore } from '../src/masters/masters.ts'
+import { ADMIN } from '../src/auth/scopes.ts'
+import { NudgeOwnerActions } from '../src/nudges/owner-actions.ts'
 import { stepActionFits } from '../src/nudges/settings.ts'
-import { testApp, type TestApp } from './helpers.ts'
+import { ownersDoorCaller, servedBy } from '../src/plugins/host.ts'
+import { silentLogger, testApp, type TestApp } from './helpers.ts'
 import { goal, goalsPortal, LOCK_NUDGE } from './lock-fixture.ts'
 
 const NUDGE = 'zorbulon.daily'
@@ -201,6 +205,45 @@ describe('owner goals in the engine (ADR-0094)', () => {
       topic: 'core.nudgeEnded',
       payload: { key: 'item-b', day: '2030-01-02', outcome: 'expired', by: 'window' },
     })
+  })
+})
+
+describe('nudges.removeGoal (ADR-0094, #1472)', () => {
+  it('takes a goal away, ends its open run at once and lets its light go; the last one switches the nudge off', async () => {
+    const { t, seen } = await setup()
+    at('2030-01-02T23:00:00.000Z')
+    await tick(t)
+    const [a] = locks.map((l) => l.key)
+    const owner = new NudgeOwnerActions({
+      plugins: () => [zorbulon, lamp],
+      masters: t.masters,
+      lights: () => Promise.resolve([]),
+      lock: () => Promise.resolve({ action: 'zorblamp.lock', why: null }),
+      nudges: () => Promise.resolve([]),
+      engine: () => t.nudges,
+      log: silentLogger(),
+    })
+    // As the owner's door serves it: the admin token's caller.
+    const ctx = servedBy(
+      t.host.context('zorbulon', new AbortController().signal),
+      ownersDoorCaller(ADMIN),
+    )
+    const remove = (key: string) =>
+      owner.action('nudges.removeGoal')?.run({ nudge: NUDGE, key }, ctx)
+    expect(await remove('item-a')).toEqual({ nudge: NUDGE, key: 'item-a', removed: true })
+    expect(unlocks).toEqual([a])
+    expect((await runs(t)).map((r) => [r.key, r.state, r.outcome, r.endedBy])).toEqual([
+      ['item-a', 'ended', 'dismissed', 'off'],
+      ['item-b', 'open', null, null],
+    ])
+    expect(seen.at(-1)).toMatchObject({ topic: 'core.nudgeEnded', payload: { key: 'item-a' } })
+    expect(t.masters.values('zorbulon').nudges[NUDGE]).toMatchObject({ on: true })
+    expect(Object.keys(t.masters.values('zorbulon').nudges[NUDGE]?.goals ?? {})).toEqual(['item-b'])
+    // Gone already: nothing written, nothing ended.
+    expect(await remove('item-a')).toEqual({ nudge: NUDGE, key: 'item-a', removed: false })
+    expect(await remove('item-b')).toMatchObject({ removed: true })
+    expect(unlocks).toHaveLength(2)
+    expect(t.masters.values('zorbulon').nudges[NUDGE]).toMatchObject({ on: false, goals: {} })
   })
 })
 

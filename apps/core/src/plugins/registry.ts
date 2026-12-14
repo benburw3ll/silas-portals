@@ -59,15 +59,20 @@ export const RESERVED_IDS: ReadonlySet<string> = new Set([
  * only an exact (name, portal) pair matches, never a prefix, a wildcard or an alias. Growing it
  * takes an ADR, and a test pins it.
  */
+//
+// ADR-0094 adds `nudges.removeGoal` and To-do (`todo`), whose Daily items hold their own bulbs:
+// core's actions give a portal other than Red Light only its own nudges and the lights its own
+// goals hold (nudges/owner-actions.ts).
 export const PORTAL_CORE_ACTIONS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
-  ['nudges.setTime', new Set(['red-light'])],
+  ['nudges.setTime', new Set(['red-light', 'todo'])],
   ['nudges.switchOff', new Set(['red-light'])],
-  ['nudges.clearLight', new Set(['red-light'])],
-  ['nudges.setLight', new Set(['red-light'])],
-  ['nudges.allowLock', new Set(['red-light'])],
-  ['nudges.setBack', new Set(['red-light'])],
+  ['nudges.clearLight', new Set(['red-light', 'todo'])],
+  ['nudges.setLight', new Set(['red-light', 'todo'])],
+  ['nudges.allowLock', new Set(['red-light', 'todo'])],
+  ['nudges.setBack', new Set(['red-light', 'todo'])],
   // A read (#740, ADR-0037's note): the lock rules' next starts, for Red Light's due view.
-  ['nudges.list', new Set(['red-light'])],
+  ['nudges.list', new Set(['red-light', 'todo'])],
+  ['nudges.removeGoal', new Set(['red-light', 'todo'])],
   ['automations.checkOwn', new Set(['hue'])],
   ['automations.saveOwn', new Set(['hue'])],
   ['automations.switchOwn', new Set(['hue'])],
@@ -89,13 +94,13 @@ export const mayNameCoreAction = (name: string, portal: string): boolean =>
   PORTAL_CORE_ACTIONS.get(name)?.has(portal) === true
 
 /**
- * Whether `portal` may name one of the lock-rule actions (`nudges.*`) on PORTAL_CORE_ACTIONS: only
- * such a portal proposes a `nudge`. A portal paired only with `automations.*` (ADR-0068) does not.
+ * Whether `portal` may propose a `nudge` (a lock rule for the owner's Approve): one paired with
+ * `nudges.switchOff`, the lock rules' keeper's alone (Red Light). A portal paired only with
+ * `automations.*` (ADR-0068) does not, nor To-do, whose goals are set by the owner's click only
+ * (ADR-0094 decision 2).
  */
 export const onCoreAllowList = (portal: string): boolean =>
-  [...PORTAL_CORE_ACTIONS].some(
-    ([name, portals]) => ownerOf(name) === 'nudges' && portals.has(portal),
-  )
+  mayNameCoreAction('nudges.switchOff', portal)
 
 /** Telegram commands core answers itself (telegram/dispatch.ts), so no plugin may take them. */
 export const CORE_COMMANDS: ReadonlySet<string> = new Set([

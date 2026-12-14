@@ -1023,6 +1023,21 @@ export class NudgeEngine {
     }
   }
 
+  /**
+   * The owner removed an owner goal (ADR-0094, `nudges.removeGoal`): its open run ends now,
+   * `dismissed` by `off` as the next tick would end it, and its lock lets go. False with no open
+   * run, or for a nudge that holds no goals.
+   */
+  async endGoal(name: string, key: string): Promise<boolean> {
+    if (!this.#goalNudges.has(name)) return false
+    const [row] = await this.#db.orm
+      .select()
+      .from(nudges)
+      .where(and(eq(nudges.name, name), eq(nudges.key, key), eq(nudges.state, 'open')))
+    if (row === undefined) return false
+    return await this.#end(row, 'dismissed', 'off', this.#now())
+  }
+
   /** A press on a nudge's message: Done and Not today end it, Snooze pauses its ladder. */
   async press(name: string, key: string, button: string): Promise<AlertAnswer> {
     const now = this.#now()

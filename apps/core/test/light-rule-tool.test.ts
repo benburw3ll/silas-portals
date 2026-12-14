@@ -15,7 +15,14 @@ import type { LockWhy } from '../src/nudges/settings.ts'
 import { nudgeKind, ruleKind } from '../src/proposals/appliers.ts'
 import { ProposalService } from '../src/proposals/service.ts'
 import { ProposalStore } from '../src/proposals/store.ts'
-import { CODE_NUDGE, goal, LOCK_NUDGE, OTHER_NUDGE, otherGoal } from './lock-fixture.ts'
+import {
+  CODE_NUDGE,
+  goal,
+  goalsPortal,
+  LOCK_NUDGE,
+  OTHER_NUDGE,
+  otherGoal,
+} from './lock-fixture.ts'
 import { silentLogger } from './helpers.ts'
 
 const NOW = new Date('2030-01-02T08:00:00.000Z')
@@ -64,14 +71,12 @@ async function setup() {
       plugins: () => world.plugins,
       lights,
       lock,
+      // As core wires it: one view per owner goal (ADR-0094).
       nudges: () =>
-        nudgeViews({
-          db,
-          plugins: () => world.plugins,
-          masters,
-          timeZone: () => 'UTC',
-          now: () => NOW,
-        }),
+        nudgeViews(
+          { db, plugins: () => world.plugins, masters, timeZone: () => 'UTC', now: () => NOW },
+          { goals: true },
+        ),
       pending: () => proposals.pending(),
     },
   })
@@ -102,6 +107,7 @@ describe("Silas's light-rule tools", () => {
         time: null,
         on: false,
         lights: [],
+        key: null,
       },
       {
         nudge: CODE_NUDGE,
@@ -110,6 +116,7 @@ describe("Silas's light-rule tools", () => {
         time: null,
         on: false,
         lights: [],
+        key: null,
       },
       {
         nudge: OTHER_NUDGE,
@@ -118,6 +125,7 @@ describe("Silas's light-rule tools", () => {
         time: '09:00',
         on: true,
         lights: ['13'],
+        key: null,
       },
     ])
     expect(out.bulbs).toEqual([
@@ -166,7 +174,14 @@ describe("Silas's light-rule tools", () => {
   it('refuses an unknown nudge, a missing, white or ruled light, filing nothing', async () => {
     const t = await setup()
     const ok = { nudge: LOCK_NUDGE, time: '10:00', light: '11' }
+    // A nudge that holds the owner's goals (ADR-0094): set on the item in its portal, never here.
+    t.world.plugins = [
+      goal,
+      otherGoal,
+      goalsPortal('zorbulon', { known: new Set(), done: new Set() }),
+    ]
     const cases: [object, string, number][] = [
+      [{ ...ok, nudge: 'zorbulon.daily' }, 'bad_goal', 409],
       [{ ...ok, nudge: 'zorbgoal.nope' }, 'not_a_lock_nudge', 409],
       [{ ...ok, nudge: CODE_NUDGE }, 'bad_time', 422],
       [{ ...ok, light: '99' }, 'bad_light', 409],
