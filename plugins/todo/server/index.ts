@@ -11,6 +11,8 @@
 // - review.ts looks the list over (no AI): todo.review for Silas and the body, and the weekly line.
 // - shopping.ts is the shopping list (#980): things to buy, in their own table, never tasks;
 //   prices.ts reads each line's cheapest price from Deals (#983).
+// - daily-list.ts is the Daily list (#1473): things done every day, ticked once a Daily day (it
+//   turns at 04:00), in their own tables, never tasks.
 // Everything comes from ctx; logs carry ids and counts, never titles or notes.
 import {
   ActionError,
@@ -33,6 +35,13 @@ import {
   askInsights,
   board,
   closeDay,
+  daily,
+  dailyDone,
+  dailyDue,
+  dailyItems,
+  dailyRemove,
+  dailySet,
+  dailyTick,
   days,
   done,
   extend,
@@ -99,6 +108,19 @@ import { loadBoard, loadDays, loadRooms, pickedRows, rotationState, stateView } 
 import { taskChoiceList, taskDueNow, todayNumbers } from './checks.ts'
 import { dailyLine } from './daily.ts'
 import {
+  dailyChoices,
+  dailyDueNow,
+  dailyList,
+  dailyTitles,
+  isDailyTitle,
+  removeDaily,
+  setDaily,
+  tickDaily,
+} from './daily-list.ts'
+import {
+  dailyRemoveWords,
+  dailySetWords,
+  dailyTickWords,
   forgetWords,
   removeAreaWords,
   renameRoomWords,
@@ -204,7 +226,10 @@ export default definePlugin({
   manifest,
   // Nothing to connect: an empty home is ready (#206).
   status: () => READY,
-  knows: { dailyLine, nudgeText },
+  knows: {
+    dailyLine,
+    nudgeText,
+  },
   glance,
   actions: [
     // Reads
@@ -333,6 +358,22 @@ export default definePlugin({
     ),
     implement(shopLookUp, async (_input, ctx) => await lookUpPrices(ctx)),
 
+    // The Daily list (#1473): never tasks
+    implement(daily, async (_input, ctx) => await dailyList(ctx)),
+    implement(
+      dailyTick,
+      async ({ item, done: ticked }, ctx) => await tickDaily(ctx, item, ticked),
+      dailyTickWords,
+    ),
+    implement(
+      dailySet,
+      async ({ item, title }, ctx) => await setDaily(ctx, item, title),
+      dailySetWords,
+    ),
+    implement(dailyRemove, async ({ item }, ctx) => await removeDaily(ctx, item), dailyRemoveWords),
+    implement(dailyItems, async (_input, ctx) => await dailyChoices(ctx)),
+    implement(dailyDue, async ({ item }, ctx) => await dailyDueNow(ctx, item)),
+
     // Areas
     implement(setArea, async (input, ctx) => await saveArea(ctx, input), setAreaWords),
     implement(
@@ -419,7 +460,7 @@ export default definePlugin({
     implement(shrink, async ({ id, steps }, ctx) => await shrinkTask(ctx, id, steps)),
     implement(askInsights, async (_input, ctx) => await askForInsights(ctx)),
   ],
-  events: [updated, added, taskDone, timerStarted, timeUp, timerEnded, itemBought],
+  events: [updated, added, taskDone, timerStarted, timeUp, timerEnded, itemBought, dailyDone],
   alerts: [timeUpAlert, nextUpAlert, listReviewAlert],
   listeners: [
     defineListener({
@@ -459,10 +500,12 @@ export default definePlugin({
     }),
   ],
   commands: [todoCommand],
-  // A message naming one of the owner's areas or rooms gets To-do's tools (#140).
+  // A message naming one of the owner's areas, rooms or Daily items gets To-do's tools (#140):
+  // "did Item A" ticks a Daily item (#1473).
   terms: async (ctx) => [
     ...(await allAreas(ctx)).map((a) => a.name),
     ...(await allRooms(ctx)).map((r) => r.name),
+    ...(await dailyTitles(ctx)),
   ],
   migrations: new URL('../migrations/', import.meta.url),
 })
@@ -478,6 +521,13 @@ async function taskIdOf(
     throw new ActionError('bad_request', 'Say which task: its id or its title.', 400)
   }
   const row = await openTaskByTitle(ctx, title)
+  if (row === undefined && (await isDailyTitle(ctx, title))) {
+    throw new ActionError(
+      'daily_item',
+      `"${title.trim()}" is on the Daily list, not a task: tick it with todo_dailyTick.`,
+      409,
+    )
+  }
   if (row === undefined) {
     throw new ActionError('not_found', `No open task called "${title.trim()}".`, 404)
   }

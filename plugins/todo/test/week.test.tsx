@@ -109,6 +109,7 @@ function weekCore() {
       roomQuietDays: 14,
       muted: [],
     },
+    daily: { day: DAY, items: [] },
   })
   const dayList = (day: string): Task[] => {
     if (day < DAY) return list.filter((t) => t.status === 'done' && doneOn(t) === day).map(view)

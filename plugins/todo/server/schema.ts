@@ -4,7 +4,7 @@
 // row in todo_room_photos (ADR-0057). After a change, run
 // `pnpm --filter @silas/plugin-todo db:generate --name <what-changed>` and commit the new folder
 // under migrations/. Never edit a migration that has been merged.
-import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 /** The owner's areas: a name and a colour key from AREA_COLORS. */
 export const areas = sqliteTable('todo_areas', {
@@ -224,6 +224,43 @@ export const shopping = sqliteTable(
     boughtAt: text('bought_at'),
   },
   (t) => [index('todo_shopping_status').on(t.status)],
+)
+
+/**
+ * The Daily list (#1473): the few things the owner does every day, never tasks (no day, area,
+ * timer or rotation). Removing an item keeps its row (`removed_at`), so a light rule keyed on its
+ * id and its old ticks still resolve.
+ */
+export const daily = sqliteTable('todo_daily', {
+  /** A UUIDv7: a light rule's key (core's owner goals, #1475). */
+  id: text('id').primaryKey(),
+  /** 1 to 80 characters. */
+  title: text('title').notNull(),
+  /** Its place on the list, from 0. */
+  sort: integer('sort').notNull(),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+  /** When it was taken off the list; null while it is on it. */
+  removedAt: text('removed_at'),
+})
+
+/**
+ * One row per Daily item ticked on a Daily day. A Daily day turns at 04:00 on the owner's clock
+ * (DAILY_TURNS_AT), so a tick at 00:30 counts for the day before: `day` is that Daily day, never
+ * ctx.dayOf(). Unticking deletes the row.
+ */
+export const dailyTicks = sqliteTable(
+  'todo_daily_ticks',
+  {
+    itemId: text('item_id').notNull(),
+    /** The Daily day (YYYY-MM-DD) the tick counts for: dailyDayAt(done_at). */
+    day: text('day').notNull(),
+    doneAt: text('done_at').notNull(),
+    /** 'widget' (a press in the body), 'silas' or 'other' (a command, an automation). */
+    source: text('source').notNull(),
+    createdAt: text('created_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.itemId, t.day] }), index('todo_daily_ticks_day').on(t.day)],
 )
 
 /** The owner's timer settings: one row, id 1. Missing until the owner changes one. */

@@ -6,6 +6,7 @@ import type { PluginContext } from '@silas/sdk'
 import { eq } from 'drizzle-orm'
 import type { z } from 'zod'
 import type { setArea } from '../contract.ts'
+import { dailyTitleOf } from './daily-list.ts'
 import { notes, shopping } from './schema.ts'
 import { allRooms, findArea, findRoomIn, taskById } from './store.ts'
 
@@ -61,6 +62,32 @@ export const shopRemoveWords = {
   ) => {
     const name = await lineName(ctx, input)
     return name === null ? null : `Take ${name} off the shopping list`
+  },
+}
+
+export const dailyTickWords = {
+  describe: async ({ item, done }: { item: string; done: boolean }, ctx: PluginContext) => {
+    const title = await dailyTitleOf(ctx, item)
+    if (title === null) return null
+    return done ? `Tick ${title} done today` : `Untick ${title} for today`
+  },
+}
+
+export const dailySetWords = {
+  describe: async (
+    { item, title }: { item?: string | undefined; title: string },
+    ctx: PluginContext,
+  ) => {
+    if (item === undefined) return `Add ${title.trim()} to the Daily list`
+    const old = await dailyTitleOf(ctx, item)
+    return old === null ? null : `Rename ${old} to ${title.trim()} on the Daily list`
+  },
+}
+
+export const dailyRemoveWords = {
+  describe: async ({ item }: { item: string }, ctx: PluginContext) => {
+    const title = await dailyTitleOf(ctx, item)
+    return title === null ? null : `Take ${title} off the Daily list`
   },
 }
 

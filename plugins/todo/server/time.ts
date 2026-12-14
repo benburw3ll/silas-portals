@@ -1,8 +1,36 @@
 // Days and clock times for To-do: owner days are "YYYY-MM-DD" strings (ctx.dayOf()), so day maths
 // is date maths in UTC, which no clock change can skew. Clock times are shown in the owner's zone.
-import { WEEKDAYS, type Weekday } from '../contract.ts'
+import { DAILY_TURNS_AT, WEEKDAYS, type Weekday } from '../contract.ts'
+
+export { DAILY_TURNS_AT }
 
 const DAY_MS = 86_400_000
+
+/**
+ * The Daily day at `at` (#1473): the owner's calendar day, or the day before until DAILY_TURNS_AT
+ * on the owner's clock. Read from the local time, not by taking four hours off: on a day the
+ * clocks change, four hours back from 04:00 is 23:00 or 01:00, and the day would turn an hour
+ * late or early. Core turns the `todo.daily` nudge's day by the same rule (its `dayTurnsAt`).
+ */
+export function dailyDayAt(at: Date, timeZone: string): string {
+  const parts = new Map(
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    })
+      .formatToParts(at)
+      .map((p) => [p.type, p.value]),
+  )
+  const day = `${parts.get('year') ?? ''}-${parts.get('month') ?? ''}-${parts.get('day') ?? ''}`
+  const local = `${parts.get('hour') ?? ''}:${parts.get('minute') ?? ''}`
+  // "HH:MM" on a 24-hour clock sorts as text.
+  return local < DAILY_TURNS_AT ? addDays(day, -1) : day
+}
 
 /** The owner day `n` days after `day` (before it, for a negative `n`). */
 export function addDays(day: string, n: number): string {

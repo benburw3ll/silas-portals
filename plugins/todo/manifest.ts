@@ -12,7 +12,8 @@ export const manifest = defineManifest({
   // Words besides the name that mean this portal; the owner's area names come from `terms`.
   // Never a word another portal owns.
   // "going to start ..." and "done" are how the owner opens and closes an untimed block by chat.
-  // "shopping list" brings the shopping list's tools (#1388).
+  // "shopping list" brings the shopping list's tools (#1388). "daily" and "routine" bring the Daily
+  // list's (#1473); its items' titles come from `terms`, so "did Item A" finds To-do too.
   keywords: [
     'list',
     'task',
@@ -32,6 +33,8 @@ export const manifest = defineManifest({
     'done',
     'finished',
     'shopping list',
+    'daily',
+    'routine',
   ],
   // The light automations (server/automations.ts, shipped off) set a room through the lights
   // portal when a block or a break starts, and list its rooms for their room setting.
@@ -73,6 +76,7 @@ export const manifest = defineManifest({
         "The rooms of the owner's home, each task's room, and the rooms with nothing done lately",
         'Photos of the rooms, each kept with its room and the day it was taken',
         "The list being worked out from a room's photo, before anything is added",
+        'The Daily list: a few things done every day, apart from the tasks, ticked once a Daily day (it turns at 04:00)',
       ],
       // The data catalog (#106): the list, its timers, notes and shopping are general; the kept
       // room photos are pictures: media.
@@ -204,6 +208,30 @@ export const manifest = defineManifest({
           ],
         },
         {
+          name: 'todo_daily',
+          kind: 'table',
+          about: 'The Daily list: things done every day, apart from the tasks; kept when taken off',
+          granularity: 'latest',
+          class: 'general',
+          readBy: [
+            'todo.board',
+            'todo.daily',
+            'todo.dailyTick',
+            'todo.dailySet',
+            'todo.dailyRemove',
+            'todo.dailyItems',
+            'todo.dailyDue',
+          ],
+        },
+        {
+          name: 'todo_daily_ticks',
+          kind: 'table',
+          about: 'Each Daily item ticked on a Daily day (it turns at 04:00), and when',
+          granularity: 'day',
+          class: 'general',
+          readBy: ['todo.board', 'todo.daily', 'todo.dailyTick', 'todo.dailyDue'],
+        },
+        {
           name: 'todo_suggestions',
           kind: 'table',
           about:
@@ -263,6 +291,7 @@ export const manifest = defineManifest({
       'todo.forget': 'ask',
       'todo.shopRemove': 'ask',
       'todo.shopLookUp': 'ask',
+      'todo.dailyRemove': 'ask',
     },
     learns: { memory: true, outcomes: ['todo.timeUpCue', 'todo.quietRoom'] },
   }),
