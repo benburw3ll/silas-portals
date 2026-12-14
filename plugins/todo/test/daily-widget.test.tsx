@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
 // Daily at the top of To-do's List view (#1474) against a mock core: its place under the add line
 // and above today's list with its count, ticking and unticking, the fold once all are ticked,
-// adding, renaming and removing an item. Synthetic data only.
+// adding, renaming and removing an item; and a row's red light (#1475): Set calls core's
+// nudges.setLight with the item's id as the key, the chip comes from nudges.list (To-do's own
+// nudge only), Change time, Back after, Remove light and Allow call their actions, and removing an
+// item with a rule removes its goal first. Synthetic data only.
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
-import { MockCore } from '@silas/sdk/testing'
+import { MockActionError, MockCore } from '@silas/sdk/testing'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createElement } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -74,6 +77,32 @@ const item = (id: string, title: string, done = false): DailyItem => ({
   doneAt: done ? iso(NOW - 3_600_000) : null,
 })
 
+/** A lock rule as core's nudges.list answers it. */
+const rule = (name: string, key: string | null, lights: string[], over: object = {}) => ({
+  name,
+  goal: 'Item A',
+  time: '23:00',
+  nextStart: iso(NOW + 3_600_000),
+  on: true,
+  key,
+  lights,
+  ...over,
+})
+const bulb = (id: string, label: string, kind = 'color') => ({
+  id,
+  label,
+  room: null,
+  kind,
+  reachable: true,
+  locked: false,
+})
+const LIGHTS = [
+  bulb('1', 'Example Lamp'),
+  bulb('2', 'Second Lamp'),
+  bulb('3', 'Shelf Strip'),
+  bulb('4', 'Plain Bulb', 'dimmable'),
+]
+
 let client: CoreClient | undefined
 afterEach(() => {
   cleanup()
@@ -82,10 +111,16 @@ afterEach(() => {
 
 /**
  * The widget on a mock core whose Daily list changes as the body ticks, adds, renames and
- * removes.
+ * removes; core's nudges.* and the lights portal's list answered as routes, every call noted in
+ * one order.
  */
-function show(items: DailyItem[]) {
+function show(
+  items: DailyItem[],
+  opts: { rules?: object[]; lock?: object | null; refuse?: string } = {},
+) {
   let list = [...items]
+  let rules = opts.rules ?? []
+  const order: string[] = []
   const core = new MockCore()
     .handle(board, () => boardOf())
     .handle(daily, () => ({
@@ -105,14 +140,36 @@ function show(items: DailyItem[]) {
       return { id: id ?? 'new', title }
     })
     .handle(dailyRemove, ({ item: id }) => {
+      order.push('todo.dailyRemove')
       list = list.filter((i) => i.id !== id)
       return { id, removed: true }
     })
+  core.route('POST', '/v1/actions/nudges.list', () => ({
+    output: { rules, lock: opts.lock ?? null },
+  }))
+  core.route('POST', '/v1/actions/hue.lights', () => ({ output: { choices: LIGHTS } }))
+  for (const name of ['setLight', 'setTime', 'clearLight', 'setBack', 'allowLock', 'removeGoal']) {
+    core.route('POST', `/v1/actions/nudges.${name}`, (body) => {
+      order.push(`nudges.${name}`)
+      if (name === 'setLight' && opts.refuse !== undefined) {
+        throw new MockActionError('refused', opts.refuse, 409)
+      }
+      if (name === 'setLight') {
+        const b = body as { key: string; light: string; time: string; title: string }
+        rules = [...rules, rule('todo.daily', b.key, [b.light], { time: b.time, goal: b.title })]
+      }
+      if (name === 'removeGoal') rules = []
+      return { output: {} }
+    })
+  }
   client = core.client({ plugin: 'todo' })
   render(createElement(CoreProvider, { client, children: createElement(Widget) }))
+  /** The bodies core's own actions were called with, by name. */
+  const sent = (name: string) =>
+    core.requests.filter((r) => r.path === `/v1/actions/${name}`).map((r) => r.body)
   const callsOf = (action: string) =>
     core.calls.filter((c) => c.action === action).map((c) => c.input)
-  return { core, callsOf }
+  return { core, order, sent, callsOf }
 }
 
 const section = () => screen.findByRole('region', { name: 'Daily' })
@@ -209,5 +266,112 @@ describe('Daily at the top of the List view (#1474)', () => {
       { item: 'n0', title: 'Item C' },
     ])
     expect(t.callsOf('todo.dailyRemove')).toEqual([{ item: 'n1' }])
+  })
+})
+
+describe("a Daily item's red light (#1475)", () => {
+  it('sets one with nudges.setLight keyed by the item, then shows its chip; another portal’s rule never shows', async () => {
+    const t = show([item('a', 'Item A'), item('b', 'Item B')], {
+      rules: [
+        // Another portal's goal with the same key, and an unkeyed rule: neither shows here.
+        rule('example-portal.goal', 'a', ['3']),
+        rule('weight.weighIn', null, ['2']),
+      ],
+      lock: { ready: false, why: 'ask' },
+    })
+    const daily = await section()
+    const row = rowOf(daily, 'a')
+    expect(row.querySelector('[data-light-chip]')).toBeNull()
+    fireEvent.click(within(row).getByRole('button', { name: 'More for Item A' }))
+    fireEvent.click(within(row).getByRole('button', { name: 'Red light' }))
+    // Colour bulbs only; one another rule holds shows taken.
+    const bulbs = await within(row).findByRole('group', { name: 'Bulb' })
+    expect(
+      within(bulbs)
+        .getAllByRole('button')
+        .map((b) => b.textContent),
+    ).toEqual(['Example Lamp', 'Second Lamp · taken', 'Shelf Strip · taken'])
+    expect(within(bulbs).getByRole('button', { name: 'Second Lamp · taken' })).toHaveProperty(
+      'disabled',
+      true,
+    )
+    within(row).getByText(/lets the lights portal hold a light red without asking/)
+    const set = within(row).getByRole('button', { name: 'Set' })
+    expect(set).toHaveProperty('disabled', true)
+    fireEvent.change(within(row).getByLabelText('Time for Item A'), { target: { value: '23:00' } })
+    fireEvent.click(within(bulbs).getByRole('button', { name: 'Example Lamp' }))
+    fireEvent.click(set)
+    await waitFor(() => {
+      expect(t.sent('nudges.setLight')).toEqual([
+        { nudge: 'todo.daily', key: 'a', title: 'Item A', time: '23:00', light: '1' },
+      ])
+    })
+    const chip = await within(row).findByRole('button', { name: 'Red light for Item A' })
+    expect(chip.textContent).toBe('by 23:00 · Example Lamp')
+    expect(rowOf(daily, 'b').querySelector('[data-light-chip]')).toBeNull()
+  })
+
+  it("shows core's line when it refuses Set", async () => {
+    show([item('a', 'Item A')], { refuse: 'Example Lamp already has a rule.' })
+    const row = rowOf(await section(), 'a')
+    fireEvent.click(within(row).getByRole('button', { name: 'More for Item A' }))
+    fireEvent.click(within(row).getByRole('button', { name: 'Red light' }))
+    fireEvent.change(within(row).getByLabelText('Time for Item A'), { target: { value: '23:00' } })
+    fireEvent.click(await within(row).findByRole('button', { name: 'Example Lamp' }))
+    fireEvent.click(within(row).getByRole('button', { name: 'Set' }))
+    expect((await within(row).findByRole('alert')).textContent).toBe(
+      'Example Lamp already has a rule.',
+    )
+  })
+
+  it('changes the time, the come-back time and removes the light by their actions, and Allow allows the lock', async () => {
+    const t = show([item('a', 'Item A')], {
+      rules: [rule('todo.daily', 'a', ['1'], { backAfter: {} })],
+      lock: { ready: false, why: 'ask' },
+    })
+    const daily = await section()
+    const row = rowOf(daily, 'a')
+    fireEvent.click(await within(row).findByRole('button', { name: 'Red light for Item A' }))
+    within(row).getByText('· back after 5 min')
+
+    fireEvent.click(within(row).getByRole('button', { name: 'Change time for Item A' }))
+    fireEvent.change(within(row).getByLabelText('New time for Item A'), {
+      target: { value: '22:30' },
+    })
+    fireEvent.click(within(row).getByRole('button', { name: 'Save' }))
+    await waitFor(() => {
+      expect(t.sent('nudges.setTime')).toEqual([{ nudge: 'todo.daily', time: '22:30', key: 'a' }])
+    })
+
+    fireEvent.click(within(row).getByRole('button', { name: 'Back after, for Example Lamp' }))
+    fireEvent.click(within(row).getByRole('button', { name: '15 min' }))
+    await waitFor(() => {
+      expect(t.sent('nudges.setBack')).toEqual([{ light: '1', minutes: 15 }])
+    })
+
+    fireEvent.click(within(row).getByRole('button', { name: 'Remove light Example Lamp' }))
+    await waitFor(() => {
+      expect(t.sent('nudges.clearLight')).toEqual([{ light: '1' }])
+    })
+
+    // The lock still asks first: the Allow line, and Allow calls nudges.allowLock.
+    fireEvent.click(within(daily).getByRole('button', { name: 'Allow' }))
+    await waitFor(() => {
+      expect(t.sent('nudges.allowLock')).toEqual([{}])
+    })
+  })
+
+  it('removes the goal before the item when an item with a rule is removed', async () => {
+    const t = show([item('a', 'Item A')], { rules: [rule('todo.daily', 'a', ['1'])] })
+    const row = rowOf(await section(), 'a')
+    await within(row).findByRole('button', { name: 'Red light for Item A' })
+    fireEvent.click(within(row).getByRole('button', { name: 'More for Item A' }))
+    fireEvent.click(within(row).getByRole('button', { name: 'Remove' }))
+    within(row).getByText(/Its red light goes too/)
+    fireEvent.click(within(row).getByRole('button', { name: 'Remove' }))
+    await waitFor(() => {
+      expect(t.order).toEqual(['nudges.removeGoal', 'todo.dailyRemove'])
+    })
+    expect(t.sent('nudges.removeGoal')).toEqual([{ nudge: 'todo.daily', key: 'a' }])
   })
 })

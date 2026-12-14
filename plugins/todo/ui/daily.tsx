@@ -1,9 +1,9 @@
 // Daily (#1474): the every-day list at the top of To-do's List view, under the add line and above
 // today's list. A heading with how many are done ("2 of 3 done"), a row per item in its order (a
-// tick box and the title),
+// tick box, the title and, for an item with a red light, its quiet chip, ui/daily-light.tsx),
 // then "+ Daily item". Once every item is ticked it folds to one line, "Daily · all 3 done", which
 // opens on a click; a new Daily day (it turns at 04:00) opens it again. With no items only
-// "+ Daily item" shows. A row's ⋯: Rename in place and Remove, which asks once
+// "+ Daily item" shows. A row's ⋯: Rename in place, Red light (#1475) and Remove, which asks once
 // in the row.
 //
 // It reads todo.daily on mount, on every todo.updated and every five minutes (the 04:00 turn
@@ -16,6 +16,15 @@ import { Button, Num, useFocusRing } from '@silas/ui'
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { z } from 'zod'
 import { updated } from '../contract.ts'
+import {
+  DAILY_NUDGE,
+  DailyLockLine,
+  LightChip,
+  RedLightPanel,
+  useDailyRules,
+  useRemoveGoal,
+  type DailyRules,
+} from './daily-light.tsx'
 import { CheckGlyph } from './glyphs.tsx'
 import {
   alertLine,
@@ -197,26 +206,31 @@ function Rename(props: {
   )
 }
 
-/** What a row has open under it: its moves or the remove question. */
-type Open = null | 'moves' | 'remove'
+/** What a row has open under it: its moves, the remove question, or its red light. */
+type Open = null | 'moves' | 'remove' | 'light'
 
 /**
- * One Daily item: its tick box (todo.dailyTick, done false to untick), the title, and ⋯ with
- * Rename and Remove.
+ * One Daily item: its tick box (todo.dailyTick, done false to untick), the title, the chip of its
+ * red light, and ⋯ with Rename, Red light and Remove.
  */
-function DailyRow({ item }: { item: DailyItem }) {
+function DailyRow({ item, rules }: { item: DailyItem; rules: DailyRules }) {
   const ticking = useDailyChange(dailyTick)
   const renaming = useDailyChange(dailySet)
   const removing = useDailyChange(dailyRemove)
+  const goalRemoving = useRemoveGoal()
   const [open, setOpen] = useState<Open>(null)
   const [naming, setNaming] = useState(false)
   const ring = useFocusRing()
-  const busy = ticking.isPending || removing.isPending
-  const failed = ticking.error ?? renaming.error ?? removing.error
+  const lit = rules.mine.has(item.id)
+  const busy = ticking.isPending || removing.isPending || goalRemoving.isPending
+  const failed = ticking.error ?? renaming.error ?? removing.error ?? goalRemoving.error
   const toggle = (what: Open) => {
+    if (what === 'light') rules.wantLights()
     setOpen(open === what ? null : what)
   }
   const remove = async () => {
+    // An item with a red light lets go of its goal first (its bulb with it), then leaves.
+    if (lit) await goalRemoving.mutateAsync({ nudge: DAILY_NUDGE, key: item.id })
     await removing.mutateAsync({ item: item.id })
   }
   return (
@@ -271,6 +285,14 @@ function DailyRow({ item }: { item: DailyItem }) {
           <Failed error={failed} />
         </span>
         <span style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
+          <LightChip
+            item={item}
+            rules={rules}
+            open={open === 'light'}
+            onToggle={() => {
+              toggle('light')
+            }}
+          />
           <Button
             style={{ ...quiet, ...iconButton }}
             aria-label={`More for ${item.title}`}
@@ -298,6 +320,14 @@ function DailyRow({ item }: { item: DailyItem }) {
           <Button
             style={quiet}
             onClick={() => {
+              toggle('light')
+            }}
+          >
+            Red light
+          </Button>
+          <Button
+            style={quiet}
+            onClick={() => {
               setOpen('remove')
             }}
           >
@@ -307,7 +337,7 @@ function DailyRow({ item }: { item: DailyItem }) {
       )}
       {open === 'remove' && (
         <div style={under} data-asking="">
-          <span style={secondary}>Remove it from Daily?</span>
+          <span style={secondary}>Remove it from Daily?{lit && ' Its red light goes too.'}</span>
           <Button
             disabled={busy}
             onClick={() => {
@@ -326,6 +356,15 @@ function DailyRow({ item }: { item: DailyItem }) {
             Keep it
           </Button>
         </div>
+      )}
+      {open === 'light' && (
+        <RedLightPanel
+          item={item}
+          rules={rules}
+          onDone={() => {
+            setOpen(null)
+          }}
+        />
       )}
     </li>
   )
@@ -407,6 +446,7 @@ function AddDaily() {
  */
 export function DailySection() {
   const q = useDaily()
+  const rules = useDailyRules()
   // The Daily day the owner opened the folded section on: the next day folds again only once all
   // of its items are ticked.
   const [openedOn, setOpenedOn] = useState<string | null>(null)
@@ -484,10 +524,11 @@ export function DailySection() {
           )}
         </h2>
       )}
+      <DailyLockLine rules={rules} />
       {total > 0 && (
         <ul style={plainList}>
           {d.items.map((item) => (
-            <DailyRow key={item.id} item={item} />
+            <DailyRow key={item.id} item={item} rules={rules} />
           ))}
         </ul>
       )}

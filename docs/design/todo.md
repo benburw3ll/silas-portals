@@ -164,8 +164,9 @@ A room (ADR-0055 point 8, #1097) is where a task is, beside its category: the ca
 
 - **A Daily day** turns at 04:00, not midnight: a tick at 00:30 counts for the night before. A new Daily day starts with every item unticked; nothing is written when it turns.
 - **The section:** "Daily" with how many are done ("2 of 3 done"), a row per item in the owner's order (a tick box and the title; ticking again unticks), then **+ Daily item**, which opens one field (Enter adds, Escape closes). With no items only **+ Daily item** shows. Once every item is ticked the section folds to one line, "Daily · all 3 done", which opens on a click; a new Daily day opens it again.
-- **A row's ⋯:** **Rename** in place and **Remove**, which asks once in the row.
-- **Words and colour:** "Daily" and "done"; never "late", "overdue", "missed" or a streak, and nothing counts what wasn't done. No red in the body.
+- **A row's ⋯:** **Rename** in place, **Red light** and **Remove**, which asks once in the row.
+- **The red light** (#1475, ADR-0094): if the item isn't ticked by its time, a colour bulb turns red and stays red until it is, and Red Light counts it. **Red light** opens in place a time and the colour bulbs (one another rule holds shows taken); **Set** is the owner's press, and nothing turns red before it. A set item shows a quiet chip, "by 23:00 · Example Lamp", which opens **Change time**, each bulb's **Back after** and **Remove light**. While the lights portal's lock still asks first, one amber line says so with **Allow**. Removing an item with a red light removes its rule first. The rule is core's (an owner goal of To-do's `todo.daily` nudge, keyed by the item's id), changed only from a click; another portal's rule never shows in Daily.
+- **Words and colour:** "Daily" and "done"; never "late", "overdue", "missed" or a streak, and nothing counts what wasn't done. No red in the body: the chip is quiet and the lock line amber at most; the red is the bulb's.
 - **The console card** adds "2 of 3 daily" to its line while the list has items.
 
 ## 14. Changing this
