@@ -30,6 +30,7 @@ import {
   RedLightPanel,
   useDailyRules,
   useRemoveGoal,
+  useRetitleGoal,
   type DailyRules,
 } from './daily-light.tsx'
 import { CheckGlyph } from './glyphs.tsx'
@@ -181,12 +182,14 @@ function DailyRow({ item, rules }: { item: DailyItem; rules: DailyRules }) {
   const renaming = useDailyChange(dailySet)
   const removing = useDailyChange(dailyRemove)
   const goalRemoving = useRemoveGoal()
+  const retitling = useRetitleGoal()
   const [open, setOpen] = useState<Open>(null)
   const [naming, setNaming] = useState(false)
   const ring = useFocusRing()
   const lit = rules.mine.has(item.id)
   const busy = ticking.isPending || removing.isPending || goalRemoving.isPending
-  const failed = ticking.error ?? renaming.error ?? removing.error ?? goalRemoving.error
+  const failed =
+    ticking.error ?? renaming.error ?? retitling.error ?? removing.error ?? goalRemoving.error
   const toggle = (what: Open) => {
     if (what === 'light') rules.wantLights()
     setOpen(open === what ? null : what)
@@ -217,16 +220,22 @@ function DailyRow({ item, rules }: { item: DailyItem; rules: DailyRules }) {
           {naming ? (
             <Rename
               item={item}
-              busy={renaming.isPending}
+              busy={renaming.isPending || retitling.isPending}
               onSave={(title) => {
-                renaming.mutate(
-                  { item: item.id, title },
-                  {
-                    onSuccess: () => {
-                      setNaming(false)
-                    },
-                  },
-                )
+                void (async () => {
+                  await renaming.mutateAsync({ item: item.id, title })
+                  // A goal keeps the item's name, so Red Light's alarm names it as it is now.
+                  const goal = rules.mine.get(item.id)
+                  if (goal?.time != null) {
+                    await retitling.mutateAsync({
+                      nudge: DAILY_NUDGE,
+                      key: item.id,
+                      time: goal.time,
+                      title,
+                    })
+                  }
+                  setNaming(false)
+                })().catch(() => undefined)
               }}
               onCancel={() => {
                 setNaming(false)

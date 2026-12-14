@@ -232,7 +232,6 @@ export default definePlugin({
     dailyLine,
     nudgeText,
     // core's todo.daily nudge asks whether the item its goal is keyed on is done that day (#1475).
-    // @ts-expect-error O48: lane 1 adds ownerGoals/dayTurnsAt/goalMet to the SDK
     goalMet: dailyGoalMet,
   },
   glance,

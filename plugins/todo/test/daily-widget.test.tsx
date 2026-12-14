@@ -374,4 +374,21 @@ describe("a Daily item's red light (#1475)", () => {
     })
     expect(t.sent('nudges.removeGoal')).toEqual([{ nudge: 'todo.daily', key: 'a' }])
   })
+
+  it('renames the goal with the item, at its own time, so Red Light names it as it is now', async () => {
+    const t = show([item('a', 'Item A')], { rules: [rule('todo.daily', 'a', ['1'])] })
+    const daily = await section()
+    await within(rowOf(daily, 'a')).findByRole('button', { name: 'Red light for Item A' })
+    fireEvent.click(within(daily).getByRole('button', { name: 'More for Item A' }))
+    fireEvent.click(within(daily).getByRole('button', { name: 'Rename' }))
+    const name = within(daily).getByRole('textbox', { name: 'New name for Item A' })
+    fireEvent.change(name, { target: { value: 'Item Z' } })
+    fireEvent.keyDown(name, { key: 'Enter' })
+    await waitFor(() => {
+      expect(t.sent('nudges.setTime')).toEqual([
+        { nudge: 'todo.daily', key: 'a', time: '23:00', title: 'Item Z' },
+      ])
+    })
+    expect(t.callsOf('todo.dailySet')).toEqual([{ item: 'a', title: 'Item Z' }])
+  })
 })

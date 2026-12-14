@@ -66,8 +66,13 @@ const setLight = defineAction({
 })
 const setTime = defineAction({
   name: 'nudges.setTime',
-  description: "Moves one goal's time.",
-  input: z.object({ nudge: z.string(), time: z.string(), key: z.string() }),
+  description: "Moves one goal's time, and renames it when a title is given.",
+  input: z.object({
+    nudge: z.string(),
+    time: z.string(),
+    key: z.string(),
+    title: z.string().optional(),
+  }),
   output: z.unknown(),
   mutates: true,
 })
@@ -225,6 +230,11 @@ export function useDailyRules(): DailyRules {
       setWanted(true)
     },
   }
+}
+
+/** Renames an item's goal with the item (`nudges.setTime` at its own time, with the title). */
+export function useRetitleGoal() {
+  return useRuleChange(setTime)
 }
 
 /** Removes an item's goal (`nudges.removeGoal`): its bulb lets go, before the item goes. */

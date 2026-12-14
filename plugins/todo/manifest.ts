@@ -310,7 +310,6 @@ export const manifest = defineManifest({
           'Holds a bulb red from the time the owner set on a Daily item until the item is ticked.',
         // Never sent: the ladder holds a light only.
         text: 'A Daily item is not done yet.',
-        // @ts-expect-error O48: lane 1 adds ownerGoals/dayTurnsAt/goalMet to the SDK
         ownerGoals: true,
         dayTurnsAt: DAILY_TURNS_AT,
         ladder: [{ kind: 'lock', afterMinutes: 0 }],
