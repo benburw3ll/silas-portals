@@ -113,6 +113,28 @@ describe('masterProblems on nudges', () => {
     expect(problems({ window: 'later' as never })).toMatch(/untilDayEnd/)
   })
 
+  it('refuses ownerGoals with a startAt or without a lock step, and a dayTurnsAt past 06:00 (ADR-0094)', () => {
+    const problems = (n: Partial<MasterNudge>) =>
+      masterProblems('zorbulon', master([{ ...lockNudge, ...n }]), own).join('\n')
+    const base: MasterNudge = {
+      name: lockNudge.name,
+      title: lockNudge.title,
+      description: lockNudge.description,
+      text: lockNudge.text,
+      ladder: [{ kind: 'lock', afterMinutes: 0 }],
+    }
+    const goals = (n: Partial<MasterNudge>) =>
+      masterProblems('zorbulon', master([{ ...base, ownerGoals: true, ...n }]), own).join('\n')
+    expect(goals({ dayTurnsAt: '04:00' })).toBe('')
+    expect(problems({ ownerGoals: true })).toMatch(/it takes no startAt/)
+    const message = { kind: 'message' as const, afterMinutes: 0 }
+    expect(goals({ ladder: [message] })).toMatch(/needs a lock step/)
+    for (const dayTurnsAt of ['06:01', '4:00', '23:00', 'late']) {
+      expect(problems({ dayTurnsAt }), dayTurnsAt).toMatch(/dayTurnsAt is "HH:MM" from "00:00"/)
+    }
+    expect(problems({ dayTurnsAt: '06:00' })).toBe('')
+  })
+
   it('refuses a step that comes at or after the window, since core ends the run first', () => {
     const problems = (n: MasterNudge) => masterProblems('zorbulon', master([n]), own).join('\n')
     const plain: MasterNudge = {
@@ -187,6 +209,7 @@ describe("the owner's lock and room for a nudge", () => {
           share: null,
           lock: { on: false, room: null, lights: [], backAfter: {} },
           saying: null,
+          goals: {},
         },
       },
     })
@@ -314,7 +337,11 @@ describe("core's nudge events", () => {
       expect(e.retain).toBe(false)
       const fields = Object.keys((e.payload as z.ZodObject).shape)
       expect(fields).toEqual(expect.arrayContaining(['nudge', 'portal', 'day', 'lock', 'at']))
-      expect(fields.filter((f) => /text|key|room/.test(f))).toEqual([])
+      expect(fields.filter((f) => /text|room/.test(f))).toEqual([])
+      // An owner goal's key only (ADR-0094): an id, and left out for every other run.
+      const shape = (e.payload as z.ZodObject).shape as Record<string, z.ZodType>
+      expect(shape.key?.safeParse(undefined).success).toBe(true)
+      expect(shape.key?.safeParse('a note, with words').success).toBe(false)
     }
     const ended = contracts[1]?.payload.safeParse({
       nudge: 'zorbulon.ready',

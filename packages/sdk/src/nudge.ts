@@ -54,6 +54,39 @@ export interface MasterNudge {
    * and ignored.
    */
   quietHours?: { from: string; to: string }
+  /**
+   * ADR-0094: a lock nudge whose runs come from the owner's goals, one run per goal key and day,
+   * each at its goal's time and holding its goal's lights; no `startAt`. A goal exists only after
+   * the owner's click (`nudges.setLight` with a key), never by a default. The master's
+   * `knows.goalMet` says whether a goal is done on a day.
+   */
+  ownerGoals?: true
+  /**
+   * "HH:MM" from "00:00" to "06:00" (default "00:00"): the local time this nudge's runs' day turns
+   * (ADR-0094). It sets a run's day, `untilDayEnd` and a lock's latest end: with "04:00", a run
+   * started at 23:00 lasts until 04:00 the next morning, and a time before "04:00" belongs to the
+   * night that ends the day.
+   */
+  dayTurnsAt?: string
+}
+
+/** The most goals one `ownerGoals` nudge holds (ADR-0094). */
+export const MAX_OWNER_GOALS = 20
+/** The longest title an owner goal may have (ADR-0094). */
+export const MAX_GOAL_TITLE_CHARS = 80
+/** A goal's key: EventId-compatible, so it can ride on core.nudge* events (ADR-0094). */
+export const GOAL_KEY = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
+/** The latest a nudge's day may turn (ADR-0094). */
+export const MAX_DAY_TURN = '06:00'
+
+/**
+ * A nudge's `dayTurnsAt` as minutes after midnight: 0 when it gives none, or one the manifest
+ * checks would refuse.
+ */
+export function dayTurnMinutes(n: Pick<MasterNudge, 'dayTurnsAt'>): number {
+  const at = n.dayTurnsAt
+  if (typeof at !== 'string' || !/^0\d:[0-5]\d$/.test(at) || at > MAX_DAY_TURN) return 0
+  return Number(at.slice(0, 2)) * 60 + Number(at.slice(3, 5))
 }
 
 /** The longest key a start may give (`ctx.nudges.start`, #525). */
@@ -260,6 +293,20 @@ export function nudgeProblems(
   }
   if (n.share !== undefined && !(typeof n.share === 'number' && n.share >= 0 && n.share <= 1)) {
     say('the share is from 0 to 1')
+  }
+  // ADR-0094: the owner's goals start each run, at each goal's own time, and hold its lights.
+  if (n.ownerGoals !== undefined) {
+    // A plain-JS manifest may say false: only true is a value.
+    if ((n.ownerGoals as unknown) !== true) say('ownerGoals is true or left out')
+    if (n.startAt !== undefined) say("ownerGoals starts at each goal's time: it takes no startAt")
+    const rungs: unknown = ladderOf(n)
+    const locks = Array.isArray(rungs) && rungs.some((s) => (s as NudgeStep).kind === 'lock')
+    if (!locks) say("ownerGoals holds each goal's lights: its ladder needs a lock step")
+  }
+  if (n.dayTurnsAt !== undefined) {
+    const at = n.dayTurnsAt
+    const fits = typeof at === 'string' && /^0\d:[0-5]\d$/.test(at) && at <= MAX_DAY_TURN
+    if (!fits) say(`dayTurnsAt is "HH:MM" from "00:00" to "${MAX_DAY_TURN}"`)
   }
   return problems
 }

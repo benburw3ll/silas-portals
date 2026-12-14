@@ -130,6 +130,8 @@ describe('a lock nudge’s lights', () => {
       share: null,
       lock: { on: true, room: '7', lights: [], backAfter: {} },
       saying: null,
+      // No owner goals in a home saved before them (ADR-0094).
+      goals: {},
     })
   })
 })

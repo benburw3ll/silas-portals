@@ -42,6 +42,7 @@ import {
 } from './helpers.ts'
 import {
   goal,
+  goalsPortal,
   LOCK_NUDGE,
   OTHER_NUDGE,
   otherGoal,
@@ -86,6 +87,7 @@ const lamp = definePlugin({
 async function setup(
   lights: () => Promise<typeof LIGHTS | null> = () => Promise.resolve(LIGHTS),
   lock: { why: LockWhy | null } = { why: null },
+  extra: PluginDef[] = [],
 ) {
   const db = openDatabase(':memory:')
   await migrate(db.sqlite, [CORE_MIGRATIONS])
@@ -97,7 +99,7 @@ async function setup(
       return Promise.resolve()
     },
   } as unknown as CallAudit
-  const registry = new PluginRegistry([goal, scorePortal(), lamp])
+  const registry = new PluginRegistry([goal, scorePortal(), lamp, ...extra])
   const host = new PluginHost(registry, {
     bus: new EventBus(silentLogger()),
     log: silentLogger(),
@@ -116,9 +118,12 @@ async function setup(
         lights,
         // The lock's state as the test sets it; the write itself is the real one.
         lock: () => Promise.resolve({ action: 'zorblamp.lock', why: lock.why }),
-        // The same next start as GET /v1/nudges, in a UTC day.
+        // The same next start as GET /v1/nudges, in a UTC day, one per owner goal (ADR-0094).
         nudges: () =>
-          nudgeViews({ db, plugins: () => registry.plugins, masters, timeZone: () => 'UTC' }),
+          nudgeViews(
+            { db, plugins: () => registry.plugins, masters, timeZone: () => 'UTC' },
+            { goals: true },
+          ),
         log: silentLogger(),
       }),
     ],
@@ -458,7 +463,7 @@ describe('nudges.setTime and nudges.switchOff in the host', () => {
 })
 
 describe('nudges.list (#740)', () => {
-  it("answers Red Light's own code the lock rules only, five fields each, as a read", () =>
+  it("answers Red Light's own code the lock rules only, eight fields each, and the lock, as a read", () =>
     at('2026-11-19T08:00:00.000Z', async () => {
       const t = await setup()
       // A bulb's rule, a room's rule on the lock nudge its code starts (no time), and the plain
@@ -475,6 +480,8 @@ describe('nudges.list (#740)', () => {
       })
       const rows = t.rows.length
       const code = t.host.context('red-light', new AbortController().signal)
+      const own = { key: null, lights: ['11'], backAfter: { '11': 5 } }
+      const room = { key: null, lights: [], backAfter: {} }
       expect(await code.call('nudges.list', {})).toEqual({
         rules: [
           {
@@ -483,9 +490,18 @@ describe('nudges.list (#740)', () => {
             time: '10:00',
             nextStart: '2026-11-19T10:00:00.000Z',
             on: true,
+            ...own,
           },
-          { name: CODE_NUDGE, goal: 'Example From Code', time: null, nextStart: null, on: true },
+          {
+            name: CODE_NUDGE,
+            goal: 'Example From Code',
+            time: null,
+            nextStart: null,
+            on: true,
+            ...room,
+          },
         ],
+        lock: { ready: true, why: null },
       })
       // Its window reads it too; a read that succeeds leaves no audit row.
       expect(await t.host.call('nudges.list', {}, { caller: door })).toMatchObject({ ok: true })
@@ -537,6 +553,123 @@ describe('nudges.list (#740)', () => {
   })
 })
 
+describe('owner goals from a portal’s window (ADR-0094)', () => {
+  const DAILY = 'todo.daily'
+  const TODO_USES = [
+    'nudges.setLight',
+    'nudges.setTime',
+    'nudges.clearLight',
+    'nudges.setBack',
+    'nudges.allowLock',
+    'nudges.list',
+    'nudges.removeGoal',
+  ]
+  /** A synthetic portal with To-do's id, whose `todo.daily` holds the owner's goals. */
+  const todo = goalsPortal('todo', { known: new Set(), done: new Set() }, TODO_USES)
+  const todoDoor = ownersDoorCaller('todo')
+
+  it('sets, moves, renames and lists a goal by its key, with its lights and minutes', () =>
+    at('2026-11-19T08:00:00.000Z', async () => {
+      const t = await setup(undefined, undefined, [todo])
+      const call = (name: string, input: object, caller = todoDoor) =>
+        t.host.call(name, input, { caller })
+      const a = { nudge: DAILY, time: '23:00', light: '11', key: 'item-a', title: 'Item A' }
+      expect(await call('nudges.setLight', a)).toEqual({
+        ok: true,
+        output: { nudge: DAILY, time: '23:00', light: '11', key: 'item-a' },
+      })
+      const b = { nudge: DAILY, time: '22:00', light: '12', key: 'item-b', title: 'Item B' }
+      expect(await call('nudges.setLight', b)).toMatchObject({ ok: true })
+      // No key on a goals nudge, a key on a plain lock nudge, a new goal with no title: refused.
+      const tries: [string, object, string][] = [
+        ['nudges.setLight', { nudge: DAILY, time: '23:00', light: '12' }, 'bad_goal'],
+        ['nudges.setLight', { ...b, key: 'item-c', title: undefined }, 'refused'],
+        ['nudges.setTime', { nudge: DAILY, time: '21:00', key: 'item-gone' }, 'no_rule'],
+      ]
+      for (const [name, input, error] of tries) {
+        expect(await call(name, input), JSON.stringify(input)).toMatchObject({ ok: false, error })
+      }
+      const keyed = { nudge: LOCK_NUDGE, time: '10:00', light: '12', key: 'item-b' }
+      expect(await call('nudges.setLight', keyed, door)).toMatchObject({ error: 'bad_goal' })
+      // A title without a key is refused; with one, it renames that goal and moves only it.
+      const titled = { nudge: LOCK_NUDGE, time: '10:00', title: 'Item X' }
+      expect(await call('nudges.setTime', titled, door)).toMatchObject({ error: 'bad_goal' })
+      const move = { nudge: DAILY, time: '21:30', key: 'item-a', title: 'Item A2' }
+      expect(await call('nudges.setTime', move)).toEqual({
+        ok: true,
+        output: { nudge: DAILY, time: '21:30', key: 'item-a' },
+      })
+      expect(await call('nudges.setBack', { light: '11', minutes: 30 })).toMatchObject({ ok: true })
+      // To-do's own code lists its own rules only, each goal with its key, lights and minutes.
+      const code = t.host.context('todo', new AbortController().signal)
+      expect(await code.call('nudges.list', {})).toEqual({
+        rules: [
+          {
+            name: DAILY,
+            goal: 'Item A2',
+            time: '21:30',
+            nextStart: '2026-11-19T21:30:00.000Z',
+            on: true,
+            key: 'item-a',
+            lights: ['11'],
+            backAfter: { '11': 30 },
+          },
+          {
+            name: DAILY,
+            goal: 'Item B',
+            time: '22:00',
+            nextStart: '2026-11-19T22:00:00.000Z',
+            on: true,
+            key: 'item-b',
+            lights: ['12'],
+            backAfter: { '12': 5 },
+          },
+        ],
+        lock: { ready: true, why: null },
+      })
+      t.db.close()
+    }))
+
+  it('refuses To-do another portal’s nudge and a light another rule holds, audited, writing nothing', async () => {
+    const t = await setup(undefined, undefined, [todo])
+    const rule = { nudge: LOCK_NUDGE, time: '10:00', light: '12' }
+    expect(await t.host.call('nudges.setLight', rule, { caller: door })).toMatchObject({ ok: true })
+    // Another portal's goal holds light 13, in a master whose portal isn't running.
+    const other = goalsPortal('zorbulon', { known: new Set(), done: new Set() })
+    const z = { 'item-z': { title: 'Item Z', time: '20:00', addLight: '13' } }
+    await t.masters.update(other, { nudges: { 'zorbulon.daily': { on: true, goals: z } } })
+    const before = JSON.stringify(t.masters.values('zorbgoal'))
+    const tries: [string, object][] = [
+      ['nudges.setLight', { ...rule, light: '11' }],
+      ['nudges.setTime', { nudge: LOCK_NUDGE, time: '11:00' }],
+      ['nudges.removeGoal', { nudge: LOCK_NUDGE, key: 'item-a' }],
+      ['nudges.setLight', { nudge: DAILY, time: '23:00', light: '12', key: 'item-a', title: 'A' }],
+      ['nudges.setLight', { nudge: DAILY, time: '23:00', light: '13', key: 'item-a', title: 'A' }],
+      ['nudges.clearLight', { light: '12' }],
+      ['nudges.clearLight', { light: '13' }],
+      ['nudges.setBack', { light: '12', minutes: 30 }],
+      ['nudges.switchOff', { nudge: DAILY }],
+    ]
+    for (const [name, input] of tries) {
+      const outcome = await t.host.call(name, input, { caller: todoDoor })
+      expect(outcome, name).toMatchObject({ ok: false, error: 'not_allowed' })
+    }
+    expect(t.rows.slice(1).map((r) => [r.callerId, r.action, r.outcome])).toEqual(
+      tries.map(([name]) => ['todo', name, 'not_allowed']),
+    )
+    await t.masters.refresh()
+    expect(JSON.stringify(t.masters.values('zorbgoal'))).toBe(before)
+    expect(t.masters.values('todo').nudges).toEqual({})
+    expect(t.masters.values('zorbulon').nudges['zorbulon.daily']?.goals).toMatchObject({
+      'item-z': { lights: ['13'] },
+    })
+    // Its list leaves out the other portal's rule.
+    const code = t.host.context('todo', new AbortController().signal)
+    expect(await code.call('nudges.list', {})).toMatchObject({ rules: [] })
+    t.db.close()
+  })
+})
+
 describe('the allow-list', () => {
   const portal = (id: string, uses: string[]): PluginDef =>
     definePlugin({
@@ -550,18 +683,21 @@ describe('the allow-list', () => {
       }),
     })
 
-  // Thirteen since #1262 (`automations.eventsFor`, a read); twelve since #740: `nudges.list`, a read for Red Light's due view (ADR-0037's note), the one
-  // pair its portal's own code may call too.
-  it('is these thirteen pairs, and grows only with an ADR (ADR-0037, ADR-0068)', () => {
+  // Fourteen actions since ADR-0094 (`nudges.removeGoal`, and To-do beside Red Light on every
+  // `nudges.*` but `switchOff`); thirteen since #1262 (`automations.eventsFor`, a read); twelve
+  // since #740: `nudges.list`, a read for Red Light's due view (ADR-0037's note), the one pair
+  // its portal's own code may call too.
+  it('is these pairs, and grows only with an ADR (ADR-0037, ADR-0068, ADR-0094)', () => {
     expect([...PORTAL_CODE_READS]).toEqual(['nudges.list'])
     expect([...PORTAL_CORE_ACTIONS].map(([n, p]) => [n, [...p]])).toEqual([
-      ['nudges.setTime', ['red-light']],
+      ['nudges.setTime', ['red-light', 'todo']],
       ['nudges.switchOff', ['red-light']],
-      ['nudges.clearLight', ['red-light']],
-      ['nudges.setLight', ['red-light']],
-      ['nudges.allowLock', ['red-light']],
-      ['nudges.setBack', ['red-light']],
-      ['nudges.list', ['red-light']],
+      ['nudges.clearLight', ['red-light', 'todo']],
+      ['nudges.setLight', ['red-light', 'todo']],
+      ['nudges.allowLock', ['red-light', 'todo']],
+      ['nudges.setBack', ['red-light', 'todo']],
+      ['nudges.list', ['red-light', 'todo']],
+      ['nudges.removeGoal', ['red-light', 'todo']],
       ['automations.checkOwn', ['hue']],
       ['automations.saveOwn', ['hue']],
       ['automations.switchOwn', ['hue']],

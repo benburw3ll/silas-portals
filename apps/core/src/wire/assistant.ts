@@ -285,16 +285,20 @@ export function wireAssistant(
       plugins: () => registry.plugins,
       lights: lights.lights,
       lock: lights.lock,
+      // One view per owner goal (ADR-0094): Silas reads them, and sets none.
       nudges: () =>
-        nudgeViews({
-          db,
-          plugins: () => registry.plugins,
-          masters: {
-            refresh: () => masters.refresh(),
-            values: (id) => masters.values(id),
+        nudgeViews(
+          {
+            db,
+            plugins: () => registry.plugins,
+            masters: {
+              refresh: () => masters.refresh(),
+              values: (id) => masters.values(id),
+            },
+            timeZone,
           },
-          timeZone,
-        }),
+          { goals: true },
+        ),
       pending: () => proposals.pending(),
     },
   })

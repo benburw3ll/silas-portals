@@ -201,10 +201,11 @@ describe('To-do’s everyday tools (ADR-0085, #1176)', () => {
       'remove',
       'shopAdd',
       'shopBought',
+      // A Daily item ticked by telling Silas (#1473); `resume` stopped being everyday for it.
+      'dailyTick',
       'start',
       'stop',
       'pause',
-      'resume',
     ])
     const load = everyPortalLoad(PLUGINS)
     const line = load.portals.find((p) => p.key === 'todo')

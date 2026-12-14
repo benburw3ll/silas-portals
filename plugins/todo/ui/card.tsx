@@ -3,7 +3,8 @@
 // tasks were done today, as the one large figure, "of N" beside it when anything is planned, and
 // a thin line under it filled by done of planned. Right: what is on now with its countdown, else
 // the Backlog task that has waited longest with how long (as the `line` and `now` views say it),
-// else the next pick with its length, or that today is clear; under it, how many wait in the
+// else the next pick with its length, or that today is clear; under it, how many of the Daily
+// items are done while the list has any ("2 of 3 daily", #1474) and how many wait in the
 // Backlog. No state colour but amber for time's up (the block waits on the owner): the list never
 // goes bad, and the tile has no button of its own (the whole tile opens the portal).
 import { useConnection } from '@silas/sdk/react'
@@ -50,6 +51,14 @@ export function cardNow(b: Board, now: number): CardNow {
   }
   const title = b.counts.todayPlanned > 0 ? 'All clear for today' : 'Nothing on today'
   return { title, detail: '', waits: false }
+}
+
+/** "2 of 3 daily" while the Daily list has items (the board's `daily`, #1474); null with none. */
+export function dailyWords(b: Board): string | null {
+  const items = b.daily.items
+  if (items.length === 0) return null
+  const done = items.filter((i) => i.done).length
+  return `${String(done)} of ${String(items.length)} daily`
 }
 
 /** How much of today's list is done, 0 to 1; nothing planned is nothing to fill. */
@@ -102,7 +111,11 @@ export function OverviewCard() {
   const c = b.counts
   const on = cardNow(b, now)
   const waiting = c.backlog === 0 ? null : `${String(c.backlog)} in the Backlog`
-  const under = [on.detail === '' ? null : on.detail, waiting].filter((w) => w !== null)
+  // Daily before the Backlog: it is today's, and the line ends in an ellipsis where it runs out.
+  const rest = [dailyWords(b), waiting].filter((w) => w !== null).join(' · ')
+  const under = [on.detail === '' ? null : on.detail, rest === '' ? null : rest].filter(
+    (w) => w !== null,
+  )
   return (
     <div data-todo-card="" role="group" aria-label="To-do at a glance" style={card}>
       <div
@@ -148,14 +161,14 @@ export function OverviewCard() {
           {on.title}
         </span>
         {under.length > 0 && (
-          <span style={small}>
+          <span style={small} title={under.join(' · ')}>
             {on.detail !== '' && (
               <span data-now-detail="" style={on.waits ? warnText : steady}>
                 {on.detail}
               </span>
             )}
-            {on.detail !== '' && waiting !== null && ' · '}
-            {waiting}
+            {on.detail !== '' && rest !== '' && ' · '}
+            {rest}
           </span>
         )}
       </div>

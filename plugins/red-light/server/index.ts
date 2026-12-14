@@ -14,7 +14,7 @@ import {
 } from '@silas/sdk'
 import { and, eq, gte, isNotNull, isNull } from 'drizzle-orm'
 import { z } from 'zod'
-import { draftRule, score, updated, type Score } from '../contract.ts'
+import { draftRule, score, updated, type OpenRun, type Score } from '../contract.ts'
 import { draft, Lights } from './draft.ts'
 import { scoreLine } from '../line.ts'
 import { manifest } from '../manifest.ts'
@@ -41,6 +41,11 @@ export const HELD_WAIT_MS = 400
 const Nudge = z.object({
   nudge: EventId,
   portal: EventId,
+  /**
+   * An owner goal's key (ADR-0094): each goal of an `ownerGoals` nudge runs apart. Absent or null
+   * for a nudge's own run, and from a core before goals; stored as ''.
+   */
+  key: EventId.nullish(),
   day: z.iso.date(),
   lock: z.boolean(),
   at: z.iso.datetime(),
@@ -102,7 +107,7 @@ export function redLightPlugin() {
   /** Lock runs started within a day and not yet ended. */
   const openRuns = async (ctx: PluginContext) =>
     ctx.db
-      .select({ nudge: runs.nudge, startedAt: runs.startedAt })
+      .select({ nudge: runs.nudge, key: runs.key, startedAt: runs.startedAt })
       .from(runs)
       .where(
         and(isNull(runs.outcome), isNotNull(runs.startedAt), gte(runs.startedAt, openFromOf(ctx))),
@@ -187,9 +192,18 @@ export function redLightPlugin() {
    * a red light (a lock step that didn't run, say). Read from the lights portal only when the open
    * runs or the lock events would say red.
    */
-  const redNow = async (ctx: PluginContext): Promise<Pick<Score, 'red' | 'overdue'>> => {
+  const redNow = async (
+    ctx: PluginContext,
+  ): Promise<Pick<Score, 'red' | 'overdue' | 'overdueRuns'>> => {
     const open = await openRuns(ctx)
     const nudges = [...new Set(open.map((r) => r.nudge))]
+    // Each open run by nudge and goal key (#1476): two goals of one nudge are two runs; a run
+    // left open from the day before is the same goal, named once.
+    const byRun = new Map<string, OpenRun>()
+    for (const { nudge, key } of open) {
+      byRun.set(`${nudge} ${key}`, key === '' ? { nudge } : { nudge, key })
+    }
+    const named = [...byRun.values()]
     // A lock older than a day is a lost "back" event, like a lost end: it no longer counts.
     const cutoff = openFromOf(ctx)
     const runStarts = open.map((r) => r.startedAt ?? '').sort()
@@ -197,12 +211,12 @@ export function redLightPlugin() {
       ? [...locked.values()].filter((since) => since >= cutoff).sort()
       : runStarts
     const since = starts[0] ?? runStarts[0]
-    if (since === undefined) return { red: null, overdue: [] }
+    if (since === undefined) return { red: null, overdue: [], overdueRuns: [] }
     // The lights portal's word wins; without it, the lock events (or the open runs) stand in.
     const red = (await heldNow(ctx)) ?? starts.length > 0
     return red
-      ? { red: { since, open: open.length > 0, nudges }, overdue: [] }
-      : { red: null, overdue: nudges }
+      ? { red: { since, open: open.length > 0, nudges, runs: named }, overdue: [], overdueRuns: [] }
+      : { red: null, overdue: nudges, overdueRuns: named }
   }
 
   /** The score: the rolling 7 days always, and a calendar week's numbers only for a `week`. */
@@ -299,6 +313,7 @@ export function redLightPlugin() {
             .values({
               day: e.day,
               nudge: e.nudge,
+              key: e.key ?? '',
               portal: e.portal,
               outcome: 'dodged',
               endedAt: e.at,
@@ -321,6 +336,7 @@ export function redLightPlugin() {
             .values({
               day: e.day,
               nudge: e.nudge,
+              key: e.key ?? '',
               portal: e.portal,
               startedAt: e.at,
               createdAt: now,
@@ -351,13 +367,14 @@ export function redLightPlugin() {
             .values({
               day: e.day,
               nudge: e.nudge,
+              key: e.key ?? '',
               portal: e.portal,
               startedAt,
               createdAt: now,
               ...closed,
             })
             .onConflictDoUpdate({
-              target: [runs.nudge, runs.day],
+              target: [runs.nudge, runs.key, runs.day],
               set: closed,
               setWhere: isNull(runs.outcome),
             })

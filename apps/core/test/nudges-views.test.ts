@@ -8,6 +8,7 @@ import { nudges, settings } from '../src/db/schema/core.ts'
 import { stepActionFits } from '../src/nudges/settings.ts'
 import { formatNudge, listNudges, switchNudge } from '../src/ops/nudges.ts'
 import { examplePlugin, tempHome, testApp, testConfig } from './helpers.ts'
+import { goalsPortal } from './lock-fixture.ts'
 
 const clock = new Date('2030-01-02T09:00:00.000Z')
 
@@ -99,6 +100,8 @@ describe('/v1/nudges', () => {
           room: 'room-1',
           lights: ['bulb-1'],
           backAfter: { 'bulb-1': 5 },
+          key: null,
+          ownerGoals: false,
         },
       ],
       // No lights portal runs here: the lock action reads as Never, by its owner's id.
@@ -109,6 +112,56 @@ describe('/v1/nudges', () => {
     expect((await t.call('GET', '/v1/nudges', { token: other })).status).toBe(403)
     const settings = { token: await token('zorbscore'), body: { daily: 1 } }
     expect((await t.call('PATCH', '/v1/nudges/settings', settings)).status).toBe(403)
+  })
+
+  it('gives each owner goal its own glance entry by its key, and the hub one row per nudge (ADR-0094)', async () => {
+    const goals = goalsPortal('zorbulon', { known: new Set(), done: new Set() })
+    const t = await testApp({ plugins: [goals, scorer], nudges: true, now: () => clock })
+    await t.masters.update(goals, {
+      nudges: {
+        'zorbulon.daily': {
+          on: true,
+          lock: { on: true },
+          goals: {
+            'item-b': { title: 'Item B', time: '02:00', addLight: 'bulb-b' },
+            'item-a': { title: 'Item A', time: '23:00', addLight: 'bulb-a' },
+          },
+        },
+      },
+    })
+    const token = (await t.tokens.create('widget:zorbscore', ['plugin:zorbscore'])).token
+    const glance = (await (await t.call('GET', '/v1/nudges', { token })).json()) as {
+      nudges: { name: string }[]
+    }
+    const entry = { name: 'zorbulon.daily', lock: true, lockStep: true, room: null }
+    // 02:00 is before the 04:00 turn: the night that ends the day, so after 23:00.
+    expect(glance.nudges.filter((n) => n.name === 'zorbulon.daily')).toMatchObject([
+      {
+        ...entry,
+        goal: 'Item A',
+        time: '23:00',
+        nextStart: '2030-01-02T23:00:00.000Z',
+        lights: ['bulb-a'],
+        backAfter: { 'bulb-a': 5 },
+        key: 'item-a',
+        ownerGoals: true,
+      },
+      {
+        ...entry,
+        goal: 'Item B',
+        time: '02:00',
+        nextStart: '2030-01-03T02:00:00.000Z',
+        lights: ['bulb-b'],
+        key: 'item-b',
+        ownerGoals: true,
+      },
+    ])
+    const admin = (await (await t.call('GET', '/v1/nudges', { token: t.admin })).json()) as {
+      nudges: { name: string }[]
+    }
+    expect(admin.nudges.filter((n) => n.name === 'zorbulon.daily')).toMatchObject([
+      { key: null, ownerGoals: true, title: 'An item a day', next: null },
+    ])
   })
 
   it('says whether a lock could run now, and why not: Ask, Never or ready at Auto (#673)', async () => {
@@ -160,6 +213,8 @@ describe('/v1/nudges', () => {
         // 08:30 has passed, but its window (to the day's end) is open and it hasn't run: today.
         next: { day: '2030-01-02', time: '08:30' },
         nextStart: '2030-01-02T08:30:00.000Z',
+        key: null,
+        ownerGoals: false,
       },
     ])
     // Once it has run today: tomorrow.

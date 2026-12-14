@@ -33,6 +33,16 @@ export type DayMark = z.infer<typeof DayMark>
 
 const Counts = z.object({ dodged: Count, late: Count, failed: Count })
 
+/**
+ * The key of an owner goal's run (ADR-0094: an `ownerGoals` nudge, such as To-do's Daily items,
+ * runs once per goal, each with its key). Absent for a nudge's own run, which has none.
+ */
+const GoalKey = EventId.optional()
+
+/** An open run: its nudge and, for a goal's run, the goal's key, to name it by core's view. */
+export const OpenRun = z.object({ nudge: EventId, key: GoalKey })
+export type OpenRun = z.infer<typeof OpenRun>
+
 /** A calendar week's numbers and the older all-time names: only for a caller that sends `week`. */
 const WeekScore = z.object({
   /** The week's Monday, in the owner's days. */
@@ -73,14 +83,16 @@ export const Score = z.object({
   /** The last 14 days, oldest first, ending today. */
   days: z.array(z.object({ day: z.iso.date(), mark: DayMark })).length(14),
   /**
-   * The newest ended runs, newest first, whatever the period: the day, the goal's nudge, how it
-   * went and how long the light was red (null for a dodge, and for a run whose end was lost).
+   * The newest ended runs, newest first, whatever the period: the day, the goal's nudge (and its
+   * goal's key for an owner goal's run), how it went and how long the light was red (null for a
+   * dodge, and for a run whose end was lost).
    */
   recent: z
     .array(
       z.object({
         day: z.iso.date(),
         nudge: EventId,
+        key: GoalKey,
         outcome: Outcome,
         redSeconds: Count.nullable(),
       }),
@@ -105,13 +117,15 @@ export const Score = z.object({
   /**
    * Now: whether a light is red, since when, whether a lock run is open, and the open runs'
    * nudge names, so the widget can name each goal. A light held with no run open (`open: false`,
-   * no nudges) is the owner's own rule holding it (#1418), never a goal overdue.
+   * no nudges) is the owner's own rule holding it (#1418), never a goal overdue. `runs` names
+   * each open run by its nudge and goal key (#1476): two goals of one nudge are two runs.
    */
   red: z
     .object({
       since: z.iso.datetime(),
       open: z.boolean(),
       nudges: z.array(EventId),
+      runs: z.array(OpenRun).optional(),
     })
     .nullable(),
   /**
@@ -119,6 +133,8 @@ export const Score = z.object({
    * lock holding a light, shown as overdue, never as a red light. [] while a light is red.
    */
   overdue: z.array(EventId),
+  /** The same open runs one by one, by nudge and goal key (#1476). [] while a light is red. */
+  overdueRuns: z.array(OpenRun).optional(),
   at: z.iso.datetime(),
   /** Present only when the caller sent `week`: the calendar week's numbers, as before. */
   ...WeekScore.partial().shape,

@@ -17,7 +17,9 @@ import { elapsedSeconds, redTime } from '../line.ts'
 /** What the Rules section reads of core's nudge list. */
 export interface RuleNudge {
   name: string
+  /** The portal's name. */
   title: string
+  /** The goal: the nudge's own, or an owner goal's title (ADR-0094). */
   goal: string
   lock: boolean
   lockStep: boolean
@@ -28,7 +30,20 @@ export interface RuleNudge {
   /** Each bulb's come-back minutes, or null for never ({} from an older core: then 5). */
   backAfter?: Readonly<Record<string, number | null>>
   nextStart: string | null
+  /** An owner goal's key (#1476): one view per goal of an `ownerGoals` nudge; null for the rest. */
+  key: string | null
+  /** A goal's view: its rule is set on the item in its own portal, never from the bulb box. */
+  ownerGoals: boolean
 }
+
+/**
+ * Core's view of a run, matched on its nudge and goal key (#1476): a goal's run by its goal's
+ * view, a nudge's own run (no key) by the nudge's.
+ */
+export const viewOf = <N extends RuleNudge>(
+  run: { nudge: string; key?: string | undefined },
+  nudges: readonly N[] | null,
+): N | undefined => nudges?.find((n) => n.name === run.nudge && n.key === (run.key ?? null))
 
 /** The choices a bulb's "Back after" opens (#674): minutes, or null for never. */
 const BACK_CHOICES: readonly [string, number | null][] = [
@@ -502,7 +517,9 @@ function RuleRow({
           {bulbs > 1 && <span style={text}>Moves all {bulbs} bulbs of this goal.</span>}
           <Button
             onClick={() => {
-              run('nudges.setTime', { nudge: n.name, time }, () => {
+              // A goal's time is its own: the key says which goal of the nudge (#1476).
+              const body = { nudge: n.name, time, ...(n.key === null ? {} : { key: n.key }) }
+              run('nudges.setTime', body, () => {
                 setEditing(false)
               })
             }}
@@ -602,12 +619,16 @@ function RoomRuleRow({ n, room, changed }: { n: RuleNudge; room: string; changed
 function RuleBox({
   bulb,
   goals,
+  elsewhere,
   asks,
   close,
   changed,
 }: {
   bulb: Light
+  /** The goals a rule set here can use: never an owner goal's (#1476). */
   goals: readonly RuleNudge[]
+  /** The portals whose items set their own rules, by name: one quiet line says so. */
+  elsewhere: readonly string[]
   /** Whether the lock still asks first: then Set rule also allows it (#673), and says so. */
   asks: boolean
   close: () => void
@@ -759,6 +780,11 @@ function RuleBox({
         </p>
       )}
       {goals.length === 0 && <p style={muted}>No goal can turn a light red yet.</p>}
+      {understood === null && elsewhere.length > 0 && (
+        <p style={{ ...muted, overflowWrap: 'anywhere' }} data-goals-elsewhere="">
+          {elsewhereLine(elsewhere)}
+        </p>
+      )}
       {failed !== null && (
         <p role="alert" style={muted} data-draft="none">
           {failed}
@@ -770,6 +796,17 @@ function RuleBox({
 
 /** The most goals the rule box names in its hint. */
 const MAX_NAMED = 6
+
+/**
+ * The box's quiet line for the owner goals it leaves out (#1476), by their portals' names: "Rules
+ * for To-do items are set on the item in To-do."
+ */
+function elsewhereLine(portals: readonly string[]): string {
+  const [first = '', ...rest] = portals
+  if (rest.length === 0) return `Rules for ${first} items are set on the item in ${first}.`
+  const names = `${[first, ...rest.slice(0, -1)].join(', ')} or ${rest.at(-1) ?? ''}`
+  return `Rules for ${names} items are set on the item in its portal.`
+}
 
 const dayOf = (iso: string | null, now: Date, timeZone: string | undefined) => {
   if (iso === null) return ''
@@ -873,8 +910,11 @@ export function Rules({
   /** Changes when Red Light's score is read again (on `red-light.updated`), to read the bulbs. */
   refreshKey: string
   redSince: string | null
-  /** The goal the alarm names (its nudge), whose rule shows as three chips under it; or none. */
-  focus: string | null
+  /**
+   * The goal the alarm names (its nudge, and an owner goal's key), whose rule shows as three
+   * chips under it; or none.
+   */
+  focus: { nudge: string; key?: string | undefined } | null
   now: Date
   timeZone: string | undefined
   /** The body is wide (the console's pane, the hub page): the table on one line a rule. */
@@ -888,7 +928,12 @@ export function Rules({
   const ring = !page && popOut !== undefined
   const bulbs = useRead('hue.lights', Lights, `${refreshKey}|${String(round)}`)
   const goals = (nudges ?? []).filter((n) => n.lockStep)
-  const roomRules = goals.filter((n) => n.lock && n.room !== null)
+  // An owner goal's rule (a Daily item's, #1476) is set on its item in its own portal: listed in
+  // the table and on its bulbs, never offered in the bulb box or to the draft.
+  const boxGoals = goals.filter((n) => !n.ownerGoals)
+  const elsewhere = [...new Set(goals.filter((n) => n.ownerGoals).map((n) => n.title))]
+  // A goal's view is never an old room rule: its Delete would switch its whole nudge off.
+  const roomRules = goals.filter((n) => n.lock && n.room !== null && !n.ownerGoals)
   const rooms = useRead(roomRules.length > 0 ? 'hue.rooms' : null, Rooms, '')
   const [picked, setPicked] = useState<string | null>(null)
   const [filter, setFilter] = useState('')
@@ -932,7 +977,7 @@ export function Rules({
   const ruled = groups.reduce((sum, g) => sum + g.rows.length, 0)
 
   // The alarm's rule, drawn from the rule itself: the goal, its deadline, the bulbs it holds.
-  const focused = focus === null ? undefined : goals.find((n) => n.name === focus)
+  const focused = focus === null ? undefined : viewOf(focus, goals)
   const chips =
     focused === undefined ? null : (
       <p data-rule-chips="" aria-label="Its rule" style={{ ...line, margin: 0 }}>
@@ -1117,7 +1162,8 @@ export function Rules({
                     // cursor in its field, and never keeps the first bulb's drafted line.
                     key={pickedBulb.id}
                     bulb={pickedBulb}
-                    goals={goals}
+                    goals={boxGoals}
+                    elsewhere={elsewhere}
                     asks={lock?.why === 'ask'}
                     close={() => {
                       setPicked(null)

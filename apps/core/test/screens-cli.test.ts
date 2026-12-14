@@ -128,7 +128,18 @@ describe('cli devices pair --portals (#75)', () => {
     }
     const extras = formatPairCode(made).find((l) => l.startsWith('And, for'))
     expect(extras).toMatch(/hue\.lights, hue\.rooms, nudges\.allowLock/)
-    expect(pageExtras(['plugin:todo', 'layout'])).toEqual([])
+    // A Daily item's red light (#1475): the bulbs, and core's own goal actions.
+    expect(pageExtras(['plugin:todo', 'layout'])).toEqual([
+      'hue.lights',
+      'nudges.allowLock',
+      'nudges.clearLight',
+      'nudges.list',
+      'nudges.removeGoal',
+      'nudges.setBack',
+      'nudges.setLight',
+      'nudges.setTime',
+    ])
+    expect(pageExtras(['plugin:weight', 'layout'])).toEqual([])
     expect(pageExtras(['plugin:*', 'layout'])).toEqual([])
   })
 })

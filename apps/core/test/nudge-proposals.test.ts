@@ -184,6 +184,7 @@ describe('a nudge proposal', () => {
           share: null,
           lock: { on: true, room: null, lights: ['11'], backAfter: { '11': 5 } },
           saying: null,
+          goals: {},
         },
       },
     })
@@ -210,6 +211,7 @@ describe('a nudge proposal', () => {
       share: 0.5,
       lock: { on: true, room: '7', lights: [], backAfter: {} },
       saying: null,
+      goals: {},
     })
     t.db.close()
   })

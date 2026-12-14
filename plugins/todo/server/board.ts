@@ -4,6 +4,7 @@
 import type { PluginContext } from '@silas/sdk'
 import { MAX_DAYS_READ, type Board, type Days, type RoomList, type Settings } from '../contract.ts'
 import { boardCounts } from './counts.ts'
+import { boardDaily } from './daily-list.ts'
 import { topFinding } from './patterns.ts'
 import { roomList } from './rooms.ts'
 import { ANYWHERE, blockMinutesFor, isCarried, onToday, pickNext } from './rotation.ts'
@@ -217,6 +218,8 @@ export async function loadBoard(
       doneToday: g.done.length,
     }),
     settings: state.settings,
+    // Its own tables (#1473): nothing above reads them, so no item is a task, a pick or a count.
+    daily: await boardDaily(ctx),
   }
 }
 

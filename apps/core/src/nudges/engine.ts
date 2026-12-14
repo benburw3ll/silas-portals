@@ -16,7 +16,9 @@
 // cleared only when it answered; each tick retries every owed unlock, whatever the switches say.
 // A clean shutdown ends nothing: the rows stay, and the next core's job picks them up.
 import {
+  dayTurnMinutes,
   defineAlert,
+  GOAL_KEY,
   hasLockStep,
   isCheckIn,
   ladderOf,
@@ -38,9 +40,16 @@ import type { EventBus } from '../events/bus.ts'
 import { freshCause, type Cause } from '../events/cause.ts'
 import { NUDGE_DODGED, NUDGE_ENDED, NUDGE_STARTED } from '../events/core-events.ts'
 import type { Logger } from '../log.ts'
-import { hook, nudgeOff, wantsOf, type MasterStore, type NudgeValues } from '../masters/masters.ts'
+import {
+  goalOf,
+  hook,
+  nudgeOff,
+  wantsOf,
+  type MasterStore,
+  type NudgeValues,
+} from '../masters/masters.ts'
 import type { PluginHost } from '../plugins/host.ts'
-import { dayKey, inTimeRange } from '../time.ts'
+import { dayKey, inTimeRange, minuteOfDay, turnedDayKey } from '../time.ts'
 import type { NudgeSettings, NudgeSettingsStore } from './settings.ts'
 import { backAfterFor, NudgeSteps, recordedLights } from './steps.ts'
 import { NudgeTracking, type Tx } from './tracking.ts'
@@ -156,6 +165,11 @@ export class NudgeEngine {
   readonly #now: () => Date
   readonly #steps: NudgeSteps
   readonly #tracking: NudgeTracking
+  /**
+   * The owner-goals nudges (ADR-0094) seen since core started, kept when their portal goes off:
+   * only their runs' keys (a goal's id) go out on the nudge events.
+   */
+  readonly #goalNudges = new Set<string>()
   #unsubscribe: (() => void) | null = null
   #ticking = false
 
@@ -187,6 +201,7 @@ export class NudgeEngine {
     this.#now = deps.now ?? (() => new Date())
     this.#steps = new NudgeSteps({ host: deps.host, alerts: deps.alerts, log: this.#log })
     this.#tracking = new NudgeTracking({ timeZone: deps.timeZone })
+    this.#declared()
   }
 
   /** `core.auditTrim`: the tracked runs (#146) past their 400 days go. */
@@ -213,11 +228,36 @@ export class NudgeEngine {
   #declared(): Map<string, Declared> {
     const all = declaredNudges(this.#plugins())
     for (const name of all.keys()) if (!this.#defs.has(name)) all.delete(name)
+    for (const [name, d] of all) if (d.nudge.ownerGoals === true) this.#goalNudges.add(name)
     return all
   }
 
   #values(d: Declared): NudgeValues {
     return this.#masters.values(d.plugin.manifest.id).nudges[d.nudge.name] ?? nudgeOff()
+  }
+
+  /** The nudge's own day at `at`, turned at its `dayTurnsAt` (ADR-0094): the owner day by default. */
+  #dayOf(nudge: MasterNudge, at: Date): string {
+    return turnedDayKey(at, this.#timeZone(), dayTurnMinutes(nudge))
+  }
+
+  /**
+   * The values a run's lock reads (ADR-0094): an owner goal's run holds its goal's lights and their
+   * minutes, and no room; any other run its nudge's own lock. A goal that is gone holds nothing.
+   */
+  #lockValues(d: Declared | undefined, values: NudgeValues, key: string): NudgeValues {
+    if (d?.nudge.ownerGoals !== true) return values
+    const goal = goalOf(values, key)
+    const lights = goal?.lights ?? []
+    return {
+      ...values,
+      lock: { ...values.lock, room: null, lights, backAfter: goal?.backAfter ?? {} },
+    }
+  }
+
+  /** The key a nudge event carries: an owner goal's run's key (its goal's id), else none. */
+  #eventKey(row: Pick<Row, 'name' | 'key'>): { key?: string } {
+    return this.#goalNudges.has(row.name) && GOAL_KEY.test(row.key) ? { key: row.key } : {}
   }
 
   /** Whether a running portal declares this nudge and the owner has it on (#525: a dry run). */
@@ -314,18 +354,75 @@ export class NudgeEngine {
     return answer
   }
 
+  /**
+   * Whether an owner goal is done on the nudge's day (ADR-0094): the portal's `goalMet`, or not yet
+   * when it has none. A late or failed hook answers null, so the goal waits for the next tick.
+   */
+  /**
+   * Whether the portal says an open goal's item is gone (its `goalMet` answered null itself). A
+   * hook that fails or is late also comes back null from `hook()`, so the portal's own null is
+   * turned into true inside it: only the portal's answer ends a run, never a slow one.
+   */
+  async #itemGone(d: Declared, key: string, day: string): Promise<boolean> {
+    const goalMet = d.plugin.knows?.goalMet
+    if (goalMet === undefined) return false
+    const gone = await hook(this.#host, this.#log, d.plugin.manifest.id, 'goalMet', async (ctx) => {
+      const answer = await goalMet({ nudge: d.nudge.name, key }, day, ctx)
+      return answer === null
+    })
+    return gone === true
+  }
+
+  async #goalMet(d: Declared, key: string, day: string): Promise<boolean | null> {
+    const goalMet = d.plugin.knows?.goalMet
+    if (goalMet === undefined) return false
+    return await hook(this.#host, this.#log, d.plugin.manifest.id, 'goalMet', (ctx) =>
+      goalMet({ nudge: d.nudge.name, key }, day, ctx),
+    )
+  }
+
   async #startDue(declared: Map<string, Declared>, s: NudgeSettings, now: Date): Promise<void> {
-    const day = dayKey(now, this.#timeZone())
     for (const d of declared.values()) {
       const { nudge } = d
       const values = this.#values(d)
-      if (!values.on || nudge.startAt === undefined) continue
+      if (!values.on) continue
+      if (nudge.ownerGoals === true) {
+        await this.#startGoals(d, values, s, now)
+        continue
+      }
+      if (nudge.startAt === undefined) continue
+      const day = this.#dayOf(nudge, now)
       const portal = d.plugin.manifest.id
       const wants = wantsOf(d.plugin.manifest.master, this.#masters.values(portal))
       const want = wants[nudge.startAt.want]
       if (typeof want !== 'string' || !this.#inStartWindow(want, nudge, now)) continue
       if ((await this.#seen(nudge.name, day, day)) !== null) continue
       await this.#begin(d, values, day, day, s, now, 'time')
+    }
+  }
+
+  /**
+   * An owner-goals nudge's starts (ADR-0094): each goal whose time has come within the nudge's own
+   * day (a time before its `dayTurnsAt` is the night that ends that day) and that has no run that
+   * day begins, keyed by the goal's key, through the one insert path: dodged when `goalMet` says
+   * done, nothing when it says the portal has no such item.
+   */
+  async #startGoals(d: Declared, values: NudgeValues, s: NudgeSettings, now: Date): Promise<void> {
+    const tz = this.#timeZone()
+    const turn = dayTurnMinutes(d.nudge)
+    const day = turnedDayKey(now, tz, turn)
+    // Minutes into the nudge's own day, which starts at its turn.
+    const into = (m: number): number => (m - turn + 24 * 60) % (24 * 60)
+    const at = into(minuteOfDay(now, tz))
+    const window = windowOf(d.nudge)
+    const keys = Object.keys(values.goals).sort()
+    for (const key of keys) {
+      const goal = goalOf(values, key)
+      if (goal === undefined) continue
+      const start = into(minutesOf(goal.time))
+      if (at < start || (window !== 'untilDayEnd' && at >= start + window)) continue
+      if ((await this.#seen(d.nudge.name, key, day)) !== null) continue
+      await this.#begin(d, values, key, day, s, now, 'time')
     }
   }
 
@@ -361,13 +458,18 @@ export class NudgeEngine {
       this.#log.warn({ portal: by.portal, owner }, "a portal tried to start another portal's nudge")
       throw new Error(`"${by.portal}" can't start "${name}": it is the "${owner}" portal's nudge.`)
     }
+    if (d.nudge.ownerGoals === true) {
+      // Its runs come from the owner's goals, each at its own time (ADR-0094), never a start.
+      this.#log.info({ nudge: name, ...who }, "nudge start: its runs come from the owner's goals")
+      return { started: false, reason: 'unknown' }
+    }
     await this.#masters.refresh()
     const values = this.#values(d)
     let answer: NudgeStartAnswer
     if (!values.on) answer = { started: false, reason: 'off' }
     else {
       const now = this.#now()
-      const day = dayKey(now, this.#timeZone())
+      const day = this.#dayOf(d.nudge, now)
       const s = await this.#settings.get()
       answer =
         (await this.#seen(name, key, day)) ??
@@ -440,9 +542,13 @@ export class NudgeEngine {
   ): Promise<NudgeStartAnswer | null> {
     const { nudge } = d
     const portal = d.plugin.manifest.id
-    const want = nudge.startAt?.want ?? nudge.resolveOn?.want
+    // An owner goal's run (ADR-0094) asks its goal, and stays out of the budget: it sends no
+    // message, the owner's click made it, and a nudge holds at most MAX_OWNER_GOALS.
+    const goal = nudge.ownerGoals === true
+    const want = goal ? undefined : (nudge.startAt?.want ?? nudge.resolveOn?.want)
     let met: boolean | null = false
-    if (want !== undefined) {
+    if (goal) met = await this.#goalMet(d, key, day)
+    else if (want !== undefined) {
       const wants = wantsOf(d.plugin.manifest.master, this.#masters.values(portal))
       met = await this.#met(d, want, wants[want], day)
     }
@@ -464,12 +570,13 @@ export class NudgeEngine {
       const run = this.#insert({ ...base, state: 'ended', outcome: 'dodged', at: now, held: null })
       if (run === undefined) return await taken()
       this.#log.info({ nudge: nudge.name }, 'nudge dodged: its want was already met')
-      const payload = { nudge: nudge.name, portal, day, lock: locks, at: now }
+      const keyed = this.#eventKey({ name: nudge.name, key })
+      const payload = { nudge: nudge.name, portal, day, lock: locks, ...keyed, at: now }
       this.#publish(NUDGE_DODGED.topic, payload, from === 'time' ? undefined : from)
       return { started: false, reason: 'dodged' }
     }
     let held: Hold | null = null
-    const over = await this.#overBudget(d, values, s, day)
+    const over = goal ? null : await this.#overBudget(d, values, s, day)
     if (over !== null) {
       this.#log.debug({ nudge: nudge.name, budget: over }, 'nudge held back by the budget')
       held = 'budget'
@@ -573,11 +680,13 @@ export class NudgeEngine {
       .from(nudges)
       .where(and(eq(nudges.day, day), or(eq(nudges.counted, true), eq(nudges.state, 'open'))))
       .orderBy(nudges.id)
-    const used: Spent[] = runs.filter((r) => r.counted)
+    // An owner goal's run (ADR-0094) takes no place in the budget, so it holds no nudge back.
+    const spending = runs.filter((r) => !this.#goalNudges.has(r.name))
+    const used: Spent[] = spending.filter((r) => r.counted)
     // An open run not yet counted holds a place only when it fits itself, in the order they came
     // in (#525): a run the budget holds back never holds another back, however many there are.
     const declared = this.#declared()
-    for (const r of runs) {
+    for (const r of spending) {
       if (r.counted || (before !== undefined && r.id >= before)) continue
       const other = declared.get(r.name)
       const share = other === undefined ? null : this.#shareOf(other, this.#values(other))
@@ -593,7 +702,8 @@ export class NudgeEngine {
 
   /** One open nudge on a tick: its end paths first, then a lock to send again, then its steps. */
   async #check(row: Row, d: Declared | undefined, s: NudgeSettings, now: Date): Promise<void> {
-    const values = d === undefined ? nudgeOff() : this.#values(d)
+    // An owner goal's run reads its goal's lights (ADR-0094); any other its nudge's own lock.
+    const values = this.#lockValues(d, d === undefined ? nudgeOff() : this.#values(d), row.key)
     // A light whose rule was deleted while the run held it ends the run (ADR-0037 decision 7), as
     // does a room rule deleted while the nudge still drives lights (`nudges.switchOff` keeps it
     // on then): a light added since, or the list reordered, ends nothing.
@@ -601,20 +711,30 @@ export class NudgeEngine {
       row.lockOpen &&
       ((row.lockRoom !== null && values.lock.room !== row.lockRoom) ||
         recordedLights(row.lockLights).some((l) => !values.lock.lights.includes(l)))
-    if (d === undefined || !values.on || (row.locks && !values.lock.on) || lightGone) {
+    // An owner goal removed while its run is open ends it as a switch does (ADR-0094), and so does
+    // a goal whose item its portal no longer has (removed by Silas, or from a row that never read
+    // its rule): the bulb lets go then, never at the day's turn with nothing left to tick.
+    const goalGone =
+      d?.nudge.ownerGoals === true &&
+      (goalOf(values, row.key) === undefined ||
+        (row.lockOpen && (await this.#itemGone(d, row.key, row.day))))
+    if (d === undefined || !values.on || (row.locks && !values.lock.on) || lightGone || goalGone) {
       await this.#end(row, 'dismissed', 'off', now)
       return
     }
-    // `untilDayEnd` runs to the end of the nudge's own day (ADR-0066), and an open lock never
-    // outlives that day, whatever the window. A run a portal or an automation started (#525: its
-    // key isn't its day) and not yet counted waits for the budget; one whose first step fell due
-    // on its day and never went ends with that day. A timed run goes on as before.
-    const tz = this.#timeZone()
-    const dayOver = dayKey(now, tz) !== row.day
-    const waiting = row.key !== row.day && !row.counted
+    // `untilDayEnd` runs to the end of the nudge's own day (ADR-0066; turned at its `dayTurnsAt`,
+    // ADR-0094), and an open lock never outlives that day, whatever the window. A run a portal or
+    // an automation started (#525: its key isn't its day) and not yet counted waits for the
+    // budget; one whose first step fell due on its day and never went ends with that day. A timed
+    // run goes on as before.
+    const dayOver = this.#dayOf(d.nudge, now) !== row.day
+    const waiting = row.key !== row.day && !row.counted && d.nudge.ownerGoals !== true
     const firstDue = waiting && row.dueAt !== null && Date.parse(row.dueAt) <= now.getTime()
     const heldAllDay =
-      dayOver && firstDue && row.dueAt !== null && dayKey(new Date(row.dueAt), tz) === row.day
+      dayOver &&
+      firstDue &&
+      row.dueAt !== null &&
+      this.#dayOf(d.nudge, new Date(row.dueAt)) === row.day
     const window = windowOf(d.nudge)
     const over =
       window === 'untilDayEnd'
@@ -711,7 +831,8 @@ export class NudgeEngine {
     if (written === undefined) return null
     if (!row.counted) {
       const { name: nudge, portal, day } = row
-      this.#publish(NUDGE_STARTED.topic, { nudge, portal, day, lock: row.locks, at: now })
+      const keyed = this.#eventKey(row)
+      this.#publish(NUDGE_STARTED.topic, { nudge, portal, day, lock: row.locks, ...keyed, at: now })
     }
     if (step === undefined) return written
     // Whether the step went, for tracking (#146): a message sent, a cue or a lock answered.
@@ -891,6 +1012,7 @@ export class NudgeEngine {
         portal,
         day,
         lock,
+        ...this.#eventKey(row),
         outcome,
         by,
         seconds,
@@ -919,6 +1041,21 @@ export class NudgeEngine {
         { behavior: 'immediate' },
       )
     }
+  }
+
+  /**
+   * The owner removed an owner goal (ADR-0094, `nudges.removeGoal`): its open run ends now,
+   * `dismissed` by `off` as the next tick would end it, and its lock lets go. False with no open
+   * run, or for a nudge that holds no goals.
+   */
+  async endGoal(name: string, key: string): Promise<boolean> {
+    if (!this.#goalNudges.has(name)) return false
+    const [row] = await this.#db.orm
+      .select()
+      .from(nudges)
+      .where(and(eq(nudges.name, name), eq(nudges.key, key), eq(nudges.state, 'open')))
+    if (row === undefined) return false
+    return await this.#end(row, 'dismissed', 'off', this.#now())
   }
 
   /** A press on a nudge's message: Done and Not today end it, Snooze pauses its ladder. */

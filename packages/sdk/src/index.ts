@@ -258,12 +258,17 @@ export {
   type PortalMaster,
 } from './master.ts'
 export {
+  dayTurnMinutes,
   DEFAULT_LADDER,
   DEFAULT_WINDOW_MINUTES,
+  GOAL_KEY,
   hasLockStep,
   ladderOf,
+  MAX_DAY_TURN,
+  MAX_GOAL_TITLE_CHARS,
   MAX_LADDER_STEPS,
   MAX_NUDGE_KEY_CHARS,
+  MAX_OWNER_GOALS,
   MAX_NUDGE_TEXT_CHARS,
   MAX_WINDOW_MINUTES,
   nudgeProblems,

@@ -12,23 +12,43 @@
 // the nudge's name, never a room, a light or a time. Beside them one read, `nudges.list` (#740):
 // the lock rules' goals, times and next starts, which Red Light's own server code may call too
 // (PORTAL_CODE_READS); a read that succeeds is not audited.
+//
+// Owner goals (ADR-0094): on a nudge that holds them, `setLight` and `setTime` take a goal's
+// `key`, and `removeGoal` takes one away and ends its open run. Red Light, the lock rules' keeper,
+// and the admin token reach every lock rule; any other paired portal (To-do) only its own nudges
+// and the lights its own goals hold, or none: anything else is refused `not_allowed`, which the
+// host audits. Logs hold nudge names and key lengths, never a title, a key or a light.
 import {
   ActionError,
   defineAction,
   implement,
   MAX_NAME_LENGTH,
+  ownerOf,
   QUALIFIED_NAME,
   type ActionImpl,
+  type PluginContext,
   type PluginDef,
 } from '@silas/sdk'
 import { z } from 'zod'
+import { ADMIN } from '../auth/scopes.ts'
 import type { NudgeView } from '../http/routes/nudges.ts'
 import type { Logger } from '../log.ts'
-import { BackMinutes, LightId, MasterSettingError, type MasterStore } from '../masters/masters.ts'
-import type { ActionSource } from '../plugins/host.ts'
+import {
+  BackMinutes,
+  GoalKey,
+  GoalTitle,
+  goalOf,
+  LightId,
+  MasterScopeError,
+  MasterSettingError,
+  nudgeOff,
+  type MasterStore,
+} from '../masters/masters.ts'
+import { callerOf, type ActionSource } from '../plugins/host.ts'
 import {
   allowLock as allowLockWrite,
   applyLightRule,
+  goalProblem,
   LightRuleError,
   lockRefusal,
   type LockState,
@@ -42,6 +62,13 @@ export const SET_LIGHT = 'nudges.setLight'
 export const ALLOW_LOCK = 'nudges.allowLock'
 export const SET_BACK = 'nudges.setBack'
 export const LIST = 'nudges.list'
+export const REMOVE_GOAL = 'nudges.removeGoal'
+
+/**
+ * The portal that keeps the lock rules (ADR-0037): with the admin token, it reaches every lock rule
+ * (ADR-0094 decision 8), and it alone files a `nudge` proposal from a portal.
+ */
+export const LOCK_RULES_PORTAL = 'red-light'
 
 const NudgeName = z.string().regex(QUALIFIED_NAME).max(MAX_NAME_LENGTH)
 
@@ -56,15 +83,26 @@ const LockRule = z.strictObject({
   time: z.string().nullable(),
   nextStart: z.iso.datetime().nullable(),
   on: z.boolean(),
+  // ADR-0094: an owner goal's key (null for a nudge's own rule), and the lights the rule holds
+  // with their come-back minutes.
+  key: z.string().nullable(),
+  lights: z.array(z.string()),
+  backAfter: z.record(z.string(), z.int().nullable()),
+})
+
+/** Whether a lock could run now, and why not: the readiness GET /v1/nudges gives (#673). */
+const LockReady = z.strictObject({
+  ready: z.boolean(),
+  why: z.enum(['ask', 'never', 'missing']).nullable(),
 })
 
 const list = defineAction({
   name: LIST,
   label: 'List the lock rules',
   description:
-    "The lock rules (a lock nudge that holds a light or a room): each one's nudge, goal, time, next start and switch, nothing else.",
+    "The lock rules (a lock nudge that holds a light or a room, or an owner goal): each one's nudge, goal, time, next start, switch, key and lights, and whether a lock can run now; nothing else.",
   input: z.strictObject({}),
-  output: z.object({ rules: z.array(LockRule) }),
+  output: z.object({ rules: z.array(LockRule), lock: LockReady.nullable() }),
   mutates: false,
   tool: false,
   automatable: false,
@@ -75,8 +113,14 @@ const setTime = defineAction({
   label: "Change a lock rule's time",
   description:
     "Moves the goal time a lock nudge starts at (its portal's time-of-day want) to another HH:MM.",
-  input: z.strictObject({ nudge: NudgeName, time: z.string().regex(HHMM) }),
-  output: z.object({ nudge: z.string(), time: z.string() }),
+  input: z.strictObject({
+    nudge: NudgeName,
+    time: z.string().regex(HHMM),
+    // ADR-0094: one owner goal's time, and its new title with it.
+    key: GoalKey.optional(),
+    title: GoalTitle.optional(),
+  }),
+  output: z.object({ nudge: z.string(), time: z.string(), key: z.string().optional() }),
   mutates: true,
   tool: false,
   automatable: false,
@@ -111,8 +155,20 @@ const setLight = defineAction({
   label: "Set a light's lock rule",
   description:
     'Makes one colour light turn red when a lock nudge fires: sets the goal time, switches the nudge and its lock on, and adds the light, after checking each value again.',
-  input: z.strictObject({ nudge: NudgeName, time: z.string().regex(HHMM), light: LightId }),
-  output: z.object({ nudge: z.string(), time: z.string(), light: z.string() }),
+  input: z.strictObject({
+    nudge: NudgeName,
+    time: z.string().regex(HHMM),
+    light: LightId,
+    // ADR-0094: the owner goal the light is for; a new goal needs its title.
+    key: GoalKey.optional(),
+    title: GoalTitle.optional(),
+  }),
+  output: z.object({
+    nudge: z.string(),
+    time: z.string(),
+    light: z.string(),
+    key: z.string().optional(),
+  }),
   mutates: true,
   tool: false,
   automatable: false,
@@ -142,19 +198,58 @@ const setBack = defineAction({
   automatable: false,
 })
 
+const removeGoal = defineAction({
+  name: REMOVE_GOAL,
+  label: "Delete an owner goal's rule",
+  description:
+    "Takes one owner goal off the lock nudge that holds it (ADR-0094), with its lights' rules; its open run ends and lets its lights go. The nudge switches off with no goal left.",
+  input: z.strictObject({ nudge: NudgeName, key: GoalKey }),
+  output: z.object({ nudge: z.string(), key: z.string(), removed: z.boolean() }),
+  mutates: true,
+  tool: false,
+  automatable: false,
+})
+
+/** The refusal for a rule outside the calling portal's own (ADR-0094 decision 8). */
+const notOwn = (what: string): ActionError =>
+  new ActionError('not_allowed', `${what} isn't one of this portal's own rules`, 409)
+
+/**
+ * Whose lock rules a call may touch (ADR-0094 decision 8): null (every portal's) for the admin
+ * token and Red Light, the paired portal's id for any other, whose window reaches only its own
+ * nudges and the lights its own goals hold. A call no caller made reaches nothing: the host
+ * refused it already, and this refuses again in case one reaches the action another way.
+ */
+function scopeOf(ctx: PluginContext, name: string): string | null {
+  const caller = callerOf(ctx)
+  if (caller === undefined) {
+    throw new ActionError(
+      'not_allowed',
+      `"${name}" is the owner's, from a portal's own window.`,
+      409,
+    )
+  }
+  return caller.id === ADMIN || caller.id === LOCK_RULES_PORTAL ? null : caller.id
+}
+
 export class NudgeOwnerActions implements ActionSource {
   readonly actions: readonly ActionImpl[]
 
   constructor(deps: {
     /** The portals running now. */
     plugins: () => readonly PluginDef[]
-    masters: Pick<MasterStore, 'update' | 'clearLight' | 'setBack'>
+    masters: Pick<MasterStore, 'update' | 'clearLight' | 'setBack' | 'holderOf'>
     /** The lights portal's lights now, each with what it can show, or null when it can't list them. */
     lights: () => Promise<readonly { id: string; kind: string }[] | null>
     /** The settings' lock action and why it can't run now (null when it can). */
     lock: LockState
-    /** Every running portal's nudges with their next start, as GET /v1/nudges (`nudgeViews`). */
+    /**
+     * Every running portal's nudges with their next start, as GET /v1/nudges gives a portal
+     * (`nudgeViews` with `goals`: one view per owner goal).
+     */
     nudges: () => Promise<readonly NudgeView[]>
+    /** The nudge engine, read at call time: a removed goal's open run ends at once (ADR-0094). */
+    engine?: () => { endGoal: (name: string, key: string) => Promise<boolean> } | undefined
     log: Logger
   }) {
     const log = deps.log.child({ component: 'nudges' })
@@ -163,9 +258,36 @@ export class NudgeOwnerActions implements ActionSource {
       if (typeof found === 'string') throw new ActionError('not_a_lock_nudge', found, 409)
       return found
     }
+    /** The nudge, after the caller's scope: a portal other than Red Light names only its own. */
+    const ownNudge = (scope: string | null, name: string): LockNudge => {
+      if (scope !== null && ownerOf(name) !== scope) throw notOwn(`"${name}"`)
+      return lockNudge(name)
+    }
+    /** A key's length for the log, never the key (an item's id). */
+    const keyed = (key: string | undefined) => (key === undefined ? {} : { keyLength: key.length })
     this.actions = [
-      implement(setTime, async ({ nudge, time }) => {
-        const found = lockNudge(nudge)
+      implement(setTime, async ({ nudge, time, key, title }, ctx) => {
+        const found = ownNudge(scopeOf(ctx, SET_TIME), nudge)
+        const misfit = goalProblem(found, { key, title })
+        if (misfit !== null) throw new ActionError('bad_goal', misfit, 409)
+        if (key !== undefined) {
+          // One owner goal's time, and its title with it (a renamed item): never a new goal.
+          const named = title === undefined ? {} : { title }
+          try {
+            await deps.masters.update(found.plugin, (now) => {
+              if (goalOf(now.nudges[nudge] ?? nudgeOff(), key) === undefined) {
+                throw new MasterSettingError('that goal has no rule')
+              }
+              return { nudges: { [nudge]: { goals: { [key]: { ...named, time } } } } }
+            })
+          } catch (err) {
+            if (err instanceof MasterSettingError)
+              throw new ActionError('no_rule', err.message, 409)
+            throw err
+          }
+          log.info({ nudge, ...keyed(key) }, "an owner goal's time changed")
+          return { nudge, time, key }
+        }
         const problem = timeProblem(time, found)
         if (problem !== null) throw new ActionError('bad_time', problem, 422)
         // timeProblem refuses a nudge with no want, so `want` is set here.
@@ -173,8 +295,11 @@ export class NudgeOwnerActions implements ActionSource {
         log.info({ nudge }, "a lock rule's time changed")
         return { nudge, time }
       }),
-      implement(switchOff, async ({ nudge }) => {
-        const found = lockNudge(nudge)
+      implement(switchOff, async ({ nudge }, ctx) => {
+        const found = ownNudge(scopeOf(ctx, SWITCH_OFF), nudge)
+        // A nudge that holds the owner's goals has no room, and is switched by its goals.
+        const misfit = goalProblem(found, {})
+        if (misfit !== null) throw new ActionError('bad_goal', misfit, 409)
         // Computed from the values inside the write's transaction: off only with no light left.
         const after = await deps.masters.update(found.plugin, (now) => ({
           nudges: {
@@ -188,33 +313,55 @@ export class NudgeOwnerActions implements ActionSource {
         log.info({ nudge, on }, "a lock rule's room deleted")
         return { nudge, on }
       }),
-      implement(clearLight, async ({ light }) => {
-        const found = await deps.masters.clearLight(light)
+      implement(clearLight, async ({ light }, ctx) => {
+        const scope = scopeOf(ctx, CLEAR_LIGHT)
+        let found
+        try {
+          found = await deps.masters.clearLight(light, undefined, scope ?? undefined)
+        } catch (err) {
+          if (err instanceof MasterScopeError) throw notOwn('that light')
+          throw err
+        }
         if (found === null) {
           log.info('a light with no rule: nothing cleared')
           return { light, cleared: false }
         }
-        log.info({ nudge: found.nudge }, "a light's lock rule deleted")
+        log.info({ nudge: found.nudge, ...keyed(found.key) }, "a light's lock rule deleted")
         return { light, cleared: true }
       }),
-      implement(setLight, async ({ nudge, time, light }) => {
+      implement(setLight, async ({ nudge, time, light, key, title }, ctx) => {
+        const scope = scopeOf(ctx, SET_LIGHT)
+        if (scope !== null) {
+          if (ownerOf(nudge) !== scope) throw notOwn(`"${nudge}"`)
+          // A light another portal's rule holds, or a rule that is none of its own goals, is
+          // never its to move; one of its own goals' lights the store refuses as it does today.
+          const holder = await deps.masters.holderOf(light)
+          const own = holder?.key !== undefined && ownerOf(holder.nudge) === scope
+          if (holder !== null && !own) throw notOwn('that light')
+        }
+        const goal = {
+          ...(key === undefined ? {} : { key }),
+          ...(title === undefined ? {} : { title }),
+        }
         try {
-          await applyLightRule(deps, { nudge, time, light })
+          await applyLightRule(deps, { nudge, time, light, ...goal })
         } catch (err) {
           if (err instanceof LightRuleError) {
             if (err.what === 'lock') throw new ActionError('lock_not_allowed', err.message, 409)
             if (err.what === 'time') throw new ActionError('bad_time', err.message, 422)
             if (err.what === 'nudge') throw new ActionError('not_a_lock_nudge', err.message, 409)
+            if (err.what === 'goal') throw new ActionError('bad_goal', err.message, 409)
             throw new ActionError('bad_light', err.message, 409)
           }
-          // The store's refusals (a light that has a rule, a full lock) are plain lines too.
+          // The store's refusals (a light that has a rule, a full lock, a new goal with no
+          // title) are plain lines too.
           if (err instanceof MasterSettingError) {
             throw new ActionError('refused', err.message, 409)
           }
           throw err
         }
-        log.info({ nudge }, "a light's lock rule set")
-        return { nudge, time, light }
+        log.info({ nudge, ...keyed(key) }, "a light's lock rule set")
+        return key === undefined ? { nudge, time, light } : { nudge, time, light, key }
       }),
       implement(allowLock, async () => {
         const { action, why } = await deps.lock()
@@ -232,24 +379,58 @@ export class NudgeOwnerActions implements ActionSource {
         log.info("the lights portal's lock allowed")
         return { allowed: true as const }
       }),
-      implement(setBack, async ({ light, minutes }) => {
-        const found = await deps.masters.setBack(light, minutes)
+      implement(setBack, async ({ light, minutes }, ctx) => {
+        const scope = scopeOf(ctx, SET_BACK)
+        let found
+        try {
+          found = await deps.masters.setBack(light, minutes, undefined, scope ?? undefined)
+        } catch (err) {
+          if (err instanceof MasterScopeError) throw notOwn('that light')
+          throw err
+        }
         if (found === null) throw new ActionError('no_rule', 'that light has no rule', 409)
-        log.info({ nudge: found.nudge }, "a bulb's come-back time set")
+        log.info({ nudge: found.nudge, ...keyed(found.key) }, "a bulb's come-back time set")
         return { light, minutes }
       }),
+      implement(removeGoal, async ({ nudge, key }, ctx) => {
+        const found = ownNudge(scopeOf(ctx, REMOVE_GOAL), nudge)
+        if (found.nudge.ownerGoals !== true) {
+          throw new ActionError('bad_goal', `"${nudge}" holds no goals`, 409)
+        }
+        // Read inside the write's transaction: a goal already gone writes nothing.
+        const seen = { removed: false }
+        await deps.masters.update(found.plugin, (now) => {
+          seen.removed = goalOf(now.nudges[nudge] ?? nudgeOff(), key) !== undefined
+          return seen.removed ? { nudges: { [nudge]: { goals: { [key]: { remove: true } } } } } : {}
+        })
+        // Its open run ends now and lets its lights go; the next tick would end it too.
+        const ended = (await deps.engine?.()?.endGoal(nudge, key)) ?? false
+        log.info({ nudge, ...keyed(key), removed: seen.removed, ended }, 'an owner goal removed')
+        return { nudge, key, removed: seen.removed }
+      }),
       // A read: no log line, since a glance view asks it every few seconds.
-      implement(list, async () => ({
-        rules: (await deps.nudges())
+      implement(list, async (_input, ctx) => {
+        const scope = scopeOf(ctx, LIST)
+        const rules = (await deps.nudges())
           .filter((v) => v.lockStep && (v.lock.lights.length > 0 || v.lock.room !== null))
+          .filter((v) => scope === null || v.portal === scope)
           .map((v) => ({
             name: v.name,
             goal: v.title,
             time: v.next?.time ?? null,
             nextStart: v.nextStart,
             on: v.on && v.lock.on,
-          })),
-      })),
+            key: v.key,
+            lights: v.lock.lights,
+            backAfter: v.lock.backAfter,
+          }))
+        // The readiness GET /v1/nudges gives, for a portal whose token can't read that view.
+        const lock = await deps.lock().then(
+          ({ why }) => ({ ready: why === null, why }),
+          () => null,
+        )
+        return { rules, lock }
+      }),
     ]
   }
 

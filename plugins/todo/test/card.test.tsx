@@ -13,7 +13,7 @@ import type { z } from 'zod'
 import { board, Board, type Session, type Task } from '../contract.ts'
 import { lineGlance, nowGlance } from '../glance.ts'
 import { manifest } from '../manifest.ts'
-import { cardNow, doneShare } from '../ui/card.tsx'
+import { cardNow, dailyWords, doneShare } from '../ui/card.tsx'
 import { cards } from '../ui/index.tsx'
 
 const DAY = '2026-03-02'
@@ -216,6 +216,24 @@ describe("To-do's console card", () => {
       }),
     )
     expect(cardNow(closed, 0)).toEqual({ title: 'Done for today', detail: '', waits: false })
+  })
+
+  it('says how many Daily items are done while the list has any (#1474)', () => {
+    const parsed = Board.parse(boardOf(COUNTS))
+    expect(dailyWords(parsed)).toBeNull()
+    // The board's daily, as the To-do server sends it (O48).
+    const daily = {
+      day: DAY,
+      items: [
+        { id: 'a', title: 'Item A', done: true },
+        { id: 'b', title: 'Item B', done: true },
+        { id: 'c', title: 'Item C', done: false },
+      ],
+    }
+    const withDaily = { ...parsed, daily }
+    expect(dailyWords(withDaily)).toBe('2 of 3 daily')
+    const none = { ...parsed, daily: { day: DAY, items: [] } }
+    expect(dailyWords(none)).toBeNull()
   })
 
   it('is the first view To-do declares, by the name the hub shows', () => {

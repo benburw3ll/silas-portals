@@ -304,6 +304,46 @@ export const Finding = z.object({
 })
 export type Finding = z.infer<typeof Finding>
 
+/** The most items the Daily list holds (#1473). */
+export const MAX_DAILY_ITEMS = 30
+/** The longest Daily item title: as long as a light rule's goal title in core. */
+export const MAX_DAILY_TITLE_CHARS = 80
+/**
+ * The local time a Daily day turns (#1473): a tick at 00:30 counts for the day before. The nudge
+ * `todo.daily` turns its day at the same time (its `dayTurnsAt`), so both sides agree.
+ */
+export const DAILY_TURNS_AT = '04:00'
+
+/** A Daily item on its Daily day. */
+export const DailyItem = z.object({
+  id: z.string(),
+  title: z.string(),
+  /** Ticked on this Daily day. */
+  done: z.boolean(),
+  /** When it was ticked; null while it is not. */
+  doneAt: z.iso.datetime().nullable(),
+})
+export type DailyItem = z.infer<typeof DailyItem>
+
+/** The Daily list on today's Daily day (todo.daily). */
+export const Daily = z.object({
+  /** The Daily day, YYYY-MM-DD: before 04:00 on the owner's clock, the day before. */
+  day: z.iso.date(),
+  items: z.array(DailyItem).max(MAX_DAILY_ITEMS),
+  done: z.int().min(0),
+  total: z.int().min(0),
+})
+export type Daily = z.infer<typeof Daily>
+
+/** The Daily list as the board carries it (#1473): the body's section and the card read it. */
+export const BoardDaily = z.object({
+  day: z.iso.date(),
+  items: z
+    .array(z.object({ id: z.string(), title: z.string(), done: z.boolean() }))
+    .max(MAX_DAILY_ITEMS),
+})
+export type BoardDaily = z.infer<typeof BoardDaily>
+
 export const Board = z.object({
   at: z.iso.datetime(),
   day: z.iso.date(),
@@ -347,6 +387,12 @@ export const Board = z.object({
     oldestBacklogDays: z.int().min(0).nullable(),
   }),
   settings: Settings,
+  /**
+   * The Daily list on today's Daily day (#1473), active items in their order: never in `tasks`,
+   * `next`, `today` or `counts`. Every board the server sends has it; a board built without it
+   * (an older test's) reads an empty list.
+   */
+  daily: BoardDaily.default({ day: '1970-01-01', items: [] }),
 })
 export type Board = z.infer<typeof Board>
 
@@ -647,7 +693,7 @@ export const board = defineAction({
   everyday: true,
   label: 'Show the list',
   description:
-    "The owner's whole to-do list: areas with their colours, every open task with the day it is planned for (day null is the Backlog; carried true is one left unchecked from an earlier day), the tasks done today, the running timer, what to do next and today's blocks. Call it when the owner asks about their whole list or what they did today; for one day or the week, call todo_days.",
+    "The owner's whole to-do list: areas with their colours, every open task with the day it is planned for (day null is the Backlog; carried true is one left unchecked from an earlier day), the tasks done today, the running timer, what to do next, today's blocks and the Daily list (daily: the things done every day, each with done for today's Daily day; never tasks). Call it when the owner asks about their whole list or what they did today; for one day or the week, call todo_days.",
   input: z.object({}),
   output: Board,
 })
@@ -912,7 +958,7 @@ export const done = defineAction({
   everyday: true,
   label: 'Mark done',
   description:
-    'Marks a task done, by id or by its title (and ends its timer if one runs). A repeating chore comes back after its interval, or on the next of its weekdays. Returns the task and, for a repeat, its next one.',
+    "Marks a task done, by id or by its title (and ends its timer if one runs). A repeating chore comes back after its interval, or on the next of its weekdays. Returns the task and, for a repeat, its next one. An item of the Daily list (todo_board's daily) is not a task: tick it with todo_dailyTick, never this.",
   input: z.object({
     id: taskId.optional(),
     title: z
@@ -1172,7 +1218,6 @@ export const pause = defineAction({
 
 export const resume = defineAction({
   name: 'todo.resume',
-  everyday: true,
   label: 'Resume the timer',
   description:
     'Resumes a paused timer ("resume", "unpause", "back to it") with the time it had left. Never todo_start for that: it would begin a new block. Returns the block.',
@@ -1363,6 +1408,105 @@ export const shopLookUp = defineAction({
   // the owner started there, so Silas calls deals.findMany itself, which asks first.
   tool: false,
   automatable: false,
+})
+
+// ---------------------------------------------------------------------------------------------
+// The Daily list (#1473): things done every day, kept apart from the tasks (no day, area, timer,
+// rotation or count), each ticked once a Daily day. A Daily day turns at 04:00 on the owner's
+// clock (DAILY_TURNS_AT).
+
+const dailyRef = z
+  .string()
+  .min(1)
+  .max(MAX_DAILY_TITLE_CHARS)
+  .describe(
+    'The Daily item, by its id (todo_board\'s daily, or todo_daily) or its title ("Item A").',
+  )
+
+export const daily = defineAction({
+  name: 'todo.daily',
+  label: 'Show the Daily list',
+  description:
+    "The owner's Daily list: the few things they do every day, apart from the tasks, each with whether it is ticked on today's Daily day (it turns at 04:00, so a tick after midnight counts for the night before), and how many are done. todo_board carries the same list as daily. Daily items are never tasks: tick one with todo_dailyTick.",
+  input: z.object({}),
+  output: Daily,
+})
+
+export const dailyTick = defineAction({
+  name: 'todo.dailyTick',
+  everyday: true,
+  label: 'Tick a Daily item',
+  description:
+    'Ticks an item of the Daily list done for today\'s Daily day, by id or title: "did Item A", "Item A done". done false unticks it. A Daily day turns at 04:00, so a tick after midnight counts for the day before. Ticking it twice is ticking once. A Daily item is not a task: never todo_done for it. Returns the item, the Daily day and whether it is now done.',
+  input: z.object({
+    item: dailyRef,
+    done: z.boolean().default(true).describe("false unticks it for today's Daily day."),
+  }),
+  output: z.object({ id: z.string(), title: z.string(), day: z.iso.date(), done: z.boolean() }),
+  mutates: true,
+})
+
+export const dailySet = defineAction({
+  name: 'todo.dailySet',
+  label: 'Add or rename a Daily item',
+  description:
+    'Adds an item to the Daily list, the few things the owner does every day ("add Item A to my daily list"), or with item renames that one. Not for tasks (todo_add) or things to buy (todo_shopAdd). A title already on the list, in any case or spacing, adds nothing: that item comes back with already true, so say it is already there. At most 30 items. Returns the item.',
+  input: z.object({
+    item: dailyRef
+      .optional()
+      .describe('The item to rename, by its id or title; leave it out to add one.'),
+    title: z
+      .string()
+      .min(1)
+      .max(MAX_DAILY_TITLE_CHARS)
+      .describe('What to do every day, in a few words.'),
+  }),
+  output: z.object({
+    id: z.string(),
+    title: z.string(),
+    already: z
+      .literal(true)
+      .optional()
+      .describe('Present when an item already had this title: nothing was added.'),
+  }),
+  mutates: true,
+})
+
+export const dailyRemove = defineAction({
+  name: 'todo.dailyRemove',
+  label: 'Take off the Daily list',
+  description:
+    'Takes an item off the Daily list, by id or title. Its past ticks stay. Returns its id and whether it was taken off: false when it was off already.',
+  input: z.object({ item: dailyRef }),
+  output: z.object({ id: z.string(), removed: z.boolean() }),
+  mutates: true,
+  risk: 'delete',
+})
+
+/** The Daily items as choices, for an automation's item setting. */
+export const dailyItems = defineAction({
+  name: 'todo.dailyItems',
+  label: 'List the Daily items',
+  description:
+    "The owner's Daily items as choices, for an automation's item setting: one per item on the list, in its order.",
+  input: z.object({}),
+  output: z.object({
+    // An id in an automation's choice pattern: an item's id is a UUID.
+    choices: z.array(z.object({ id: EventId, label: z.string() })).max(MAX_DAILY_ITEMS),
+  }),
+  tool: false,
+})
+
+/** One Daily item, now: for a rule such as "hold the light until Item A is done". */
+export const dailyDue = defineAction({
+  name: 'todo.dailyDue',
+  label: 'A Daily item today',
+  description:
+    "Whether one Daily item (by its id from todo.dailyItems) is done on today's Daily day, for an automation's check. known: the item is on the Daily list. done: it is ticked on today's Daily day (which turns at 04:00). An item it doesn't know answers both false, never an error. What ends it: the event todo.dailyDone whose itemId is the item's.",
+  input: z.object({ item: dailyRef }),
+  output: z.object({ known: z.boolean(), done: z.boolean() }),
+  tool: false,
+  check: true,
 })
 
 // ---------------------------------------------------------------------------------------------
@@ -1621,7 +1765,8 @@ export const askInsights = defineAction({
 /** For the portal's own widget: something changed, so read the board again. */
 export const updated = defineEvent({
   topic: 'todo.updated',
-  description: 'Sent when the list, the areas or the timer change, or the shopping list.',
+  description:
+    'Sent when the list, the areas or the timer change, or the shopping list or the Daily list.',
   payload: z.object({ at: z.iso.datetime() }),
 })
 
@@ -1638,6 +1783,19 @@ export const itemBought = defineEvent({
     quantity: z.int().min(1).max(MAX_SHOP_QUANTITY),
     at: z.iso.datetime(),
   }),
+  retain: false,
+})
+
+/**
+ * A Daily item ticked done (#1473), once per tick. Its title is not here: a named event holds ids,
+ * dates and times only (ADR-0026), so a listener reads it from todo.daily by its id. The Daily
+ * nudge's light rules end on it (#1475).
+ */
+export const dailyDone = defineEvent({
+  topic: 'todo.dailyDone',
+  description:
+    'Sent when a Daily item is ticked done, with its id and the Daily day it counts for; todo.daily has its title.',
+  payload: z.object({ itemId: EventId, day: z.iso.date(), at: z.iso.datetime() }),
   retain: false,
 })
 

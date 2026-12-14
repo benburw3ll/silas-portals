@@ -264,6 +264,8 @@ describe("the owner's saying and the say action", () => {
       startsAtGoal: false,
       next: null,
       nextStart: null,
+      key: null,
+      ownerGoals: false,
     }
     expect(formatNudge(view)).toBe('zorbulon.water=on  voice (saying chosen)  (Water)')
     expect(formatNudge({ ...view, saying: null })).toBe('zorbulon.water=on  voice (off)  (Water)')

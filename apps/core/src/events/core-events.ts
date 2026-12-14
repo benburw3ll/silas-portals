@@ -59,7 +59,9 @@ export const GLANCE_CHANGED = defineEvent({
 /**
  * A nudge's three events (#145, ADR-0033), for tracking (#146) and a portal that keeps a score.
  * The nudge's and its portal's names, the nudge's own day and whether its lock was on (its ladder
- * has a lock step and the owner switched the lock on): never its text, its key or a room. Not
+ * has a lock step and the owner switched the lock on): never its text or a room. A run's key only
+ * for an owner goal's run (ADR-0094), whose key is the goal's id (GOAL_KEY, an EventId), so a
+ * score keeps each goal apart; any other run's key may hold anything and never goes out. Not
  * retained: each is news.
  */
 const nudgeFields = {
@@ -67,6 +69,7 @@ const nudgeFields = {
   portal: EventId,
   day: z.iso.date(),
   lock: z.boolean(),
+  key: EventId.optional(),
 }
 
 export const NUDGE_STARTED = defineEvent({

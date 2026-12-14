@@ -138,20 +138,26 @@ export function wireAutomations(
     plugins: () => registry.plugins,
     masters: {
       update: (plugin, patch) => masters.update(plugin, patch),
-      clearLight: (light) => masters.clearLight(light),
-      setBack: (light, minutes) => masters.setBack(light, minutes),
+      clearLight: (light, at, only) => masters.clearLight(light, at, only),
+      setBack: (light, minutes, at, only) => masters.setBack(light, minutes, at, only),
+      holderOf: (light) => masters.holderOf(light),
     },
     // The same read the approval makes.
     lights: lights.lights,
     lock,
-    // `nudges.list` (#740): the same next start as GET /v1/nudges.
+    // `nudges.list` (#740): the same next start as GET /v1/nudges, one per owner goal (ADR-0094).
     nudges: () =>
-      nudgeViews({
-        db,
-        plugins: () => registry.plugins,
-        masters: { refresh: () => masters.refresh(), values: (id) => masters.values(id) },
-        timeZone,
-      }),
+      nudgeViews(
+        {
+          db,
+          plugins: () => registry.plugins,
+          masters: { refresh: () => masters.refresh(), values: (id) => masters.values(id) },
+          timeZone,
+        },
+        { goals: true },
+      ),
+    // A removed goal's open run ends at once (ADR-0094); the engine is made below.
+    engine: deps.nudges,
     log,
   })
   // The engine is made by `engines` below, after the host: read at call time.

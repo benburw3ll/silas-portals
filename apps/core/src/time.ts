@@ -21,7 +21,7 @@ export function dayKey(at: Date, timeZone: string): string {
 const clocks = new Map<string, Intl.DateTimeFormat>()
 
 /** Minutes since midnight of `at` in `timeZone`. */
-function minuteOfDay(at: Date, timeZone: string): number {
+export function minuteOfDay(at: Date, timeZone: string): number {
   let format = clocks.get(timeZone)
   if (format === undefined) {
     format = new Intl.DateTimeFormat('en-GB', {
@@ -86,6 +86,17 @@ export function addDays(day: string, n: number): string {
   const at = new Date(`${day}T12:00:00Z`)
   at.setUTCDate(at.getUTCDate() + n)
   return at.toISOString().slice(0, 10)
+}
+
+/**
+ * The day of `at` in `timeZone` for a day that turns `turn` minutes after midnight (a nudge's
+ * `dayTurnsAt`, ADR-0094): the calendar day, or the day before while the local clock reads
+ * earlier than the turn. Read from the local clock, never by taking the minutes off, so on a day
+ * the clocks change it still turns at the local time.
+ */
+export function turnedDayKey(at: Date, timeZone: string, turn: number): string {
+  const day = dayKey(at, timeZone)
+  return turn > 0 && minuteOfDay(at, timeZone) < turn ? addDays(day, -1) : day
 }
 
 /** A real calendar day written YYYY-MM-DD. */

@@ -1,4 +1,5 @@
 import { defineManifest, defineMaster, SDK_API_VERSION } from '@silas/sdk'
+import { DAILY_TURNS_AT } from './contract.ts'
 
 export const manifest = defineManifest({
   id: 'todo',
@@ -12,7 +13,8 @@ export const manifest = defineManifest({
   // Words besides the name that mean this portal; the owner's area names come from `terms`.
   // Never a word another portal owns.
   // "going to start ..." and "done" are how the owner opens and closes an untimed block by chat.
-  // "shopping list" brings the shopping list's tools (#1388).
+  // "shopping list" brings the shopping list's tools (#1388). "daily" and "routine" bring the Daily
+  // list's (#1473); its items' titles come from `terms`, so "did Item A" finds To-do too.
   keywords: [
     'list',
     'task',
@@ -32,13 +34,32 @@ export const manifest = defineManifest({
     'done',
     'finished',
     'shopping list',
+    'daily',
+    'routine',
   ],
   // The light automations (server/automations.ts, shipped off) set a room through the lights
   // portal when a block or a break starts, and list its rooms for their room setting.
   // The shopping list (#983) reads its prices from Deals and asks Deals to look up the rest; a
   // Deals look-up that ends makes the list read its prices again. Nothing of Amazon's since
   // ADR-0091: no basket, no order ticks a line.
-  uses: ['hue.apply', 'hue.rooms', 'deals.compare', 'deals.findMany'],
+  // A Daily item's red light (#1475, ADR-0094): the body lists the colour bulbs (hue.lights) and
+  // sets, moves, clears and removes the owner's goals of the todo.daily nudge through core's owner
+  // actions, only from the owner's clicks; it reads the goals back with nudges.list. It never
+  // locks a light itself.
+  uses: [
+    'hue.apply',
+    'hue.rooms',
+    'hue.lights',
+    'deals.compare',
+    'deals.findMany',
+    'nudges.setLight',
+    'nudges.setTime',
+    'nudges.clearLight',
+    'nudges.setBack',
+    'nudges.allowLock',
+    'nudges.list',
+    'nudges.removeGoal',
+  ],
   listens: ['deals.huntDone'],
   // Its face in the desktop scene (#388): `card` is the widget's own card (ADR-0032), the four
   // numbers drawn by ui/index.tsx's `cards.card`, and comes first of the views it declares;
@@ -53,9 +74,9 @@ export const manifest = defineManifest({
       { id: 'now', label: 'Now', shape: 'due', empty: 'Add a task in To-do' },
     ],
   },
-  // The portal master (ADR-0025): no goals; two nudges, both shipped off: the light cue at a
-  // timer's end, and a message naming a room left alone (#1097); reads auto, writes ask until the
-  // owner says otherwise.
+  // The portal master (ADR-0025): no goals; three nudges, all shipped off: the light cue at a
+  // timer's end, a message naming a room left alone (#1097), and a Daily item's deadline, whose
+  // goals are the owner's alone (#1475); reads auto, writes ask until the owner says otherwise.
   master: defineMaster({
     knows: {
       catalog: [
@@ -73,6 +94,7 @@ export const manifest = defineManifest({
         "The rooms of the owner's home, each task's room, and the rooms with nothing done lately",
         'Photos of the rooms, each kept with its room and the day it was taken',
         "The list being worked out from a room's photo, before anything is added",
+        'The Daily list: a few things done every day, apart from the tasks, ticked once a Daily day (it turns at 04:00)',
       ],
       // The data catalog (#106): the list, its timers, notes and shopping are general; the kept
       // room photos are pictures: media.
@@ -204,6 +226,30 @@ export const manifest = defineManifest({
           ],
         },
         {
+          name: 'todo_daily',
+          kind: 'table',
+          about: 'The Daily list: things done every day, apart from the tasks; kept when taken off',
+          granularity: 'latest',
+          class: 'general',
+          readBy: [
+            'todo.board',
+            'todo.daily',
+            'todo.dailyTick',
+            'todo.dailySet',
+            'todo.dailyRemove',
+            'todo.dailyItems',
+            'todo.dailyDue',
+          ],
+        },
+        {
+          name: 'todo_daily_ticks',
+          kind: 'table',
+          about: 'Each Daily item ticked on a Daily day (it turns at 04:00), and when',
+          granularity: 'day',
+          class: 'general',
+          readBy: ['todo.board', 'todo.daily', 'todo.dailyTick', 'todo.dailyDue'],
+        },
+        {
           name: 'todo_suggestions',
           kind: 'table',
           about:
@@ -252,6 +298,24 @@ export const manifest = defineManifest({
         ladder: [{ kind: 'message', afterMinutes: 0 }],
         resolveOn: { topic: 'todo.taskDone', key: 'roomId' },
       },
+      // A Daily item's red light (#1475, ADR-0094): one run per goal the owner sets on an item
+      // (its key is the item's id), started at the goal's time unless goalMet says the item is
+      // done that Daily day. It holds the goal's bulb red until todo.dailyDone names the item, or
+      // lets go when the Daily day turns at 04:00. To-do ships no goal: nothing turns red until
+      // the owner presses Set on a row.
+      {
+        name: 'todo.daily',
+        title: "A Daily item's deadline",
+        description:
+          'Holds a bulb red from the time the owner set on a Daily item until the item is ticked.',
+        // Never sent: the ladder holds a light only.
+        text: 'A Daily item is not done yet.',
+        ownerGoals: true,
+        dayTurnsAt: DAILY_TURNS_AT,
+        ladder: [{ kind: 'lock', afterMinutes: 0 }],
+        window: 'untilDayEnd',
+        resolveOn: { topic: 'todo.dailyDone', key: 'itemId' },
+      },
     ],
     // Reads are auto and writes ask, the defaults; the deletes are listed to say so.
     may: {
@@ -263,7 +327,8 @@ export const manifest = defineManifest({
       'todo.forget': 'ask',
       'todo.shopRemove': 'ask',
       'todo.shopLookUp': 'ask',
+      'todo.dailyRemove': 'ask',
     },
-    learns: { memory: true, outcomes: ['todo.timeUpCue', 'todo.quietRoom'] },
+    learns: { memory: true, outcomes: ['todo.timeUpCue', 'todo.quietRoom', 'todo.daily'] },
   }),
 })
