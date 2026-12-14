@@ -140,6 +140,7 @@ describe('the Daily list', () => {
     const item = await run(dailySet, { title: 'Item A' }, at(0).ctx)
     expect(await run(dailyItems, {}, at(0).ctx)).toEqual({
       choices: [{ id: item.id, label: 'Item A' }],
+      nudge: 'todo.daily',
     })
     expect(await run(dailyDue, { item: item.id }, at(1).ctx)).toEqual({ known: true, done: false })
     await run(dailyTick, { item: item.id }, at(2).ctx)

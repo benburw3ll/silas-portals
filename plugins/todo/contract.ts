@@ -1488,11 +1488,16 @@ export const dailyItems = defineAction({
   name: 'todo.dailyItems',
   label: 'List the Daily items',
   description:
-    "The owner's Daily items as choices, for an automation's item setting: one per item on the list, in its order.",
+    "The owner's Daily items as choices, for an automation's item setting and Red Light's bulb box: one per item on the list, in its order, with the lock nudge whose goals are keyed by their ids.",
   input: z.object({}),
   output: z.object({
     // An id in an automation's choice pattern: an item's id is a UUID.
     choices: z.array(z.object({ id: EventId, label: z.string() })).max(MAX_DAILY_ITEMS),
+    /**
+     * The lock nudge an item's red light is a goal of (ADR-0094), its key the item's id: Red
+     * Light's bulb box sets one with it, so it never spells another portal's nudge (#1475).
+     */
+    nudge: z.string(),
   }),
   tool: false,
 })
