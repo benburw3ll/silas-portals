@@ -13,7 +13,7 @@ import { Button, Num } from '@silas/ui'
 import { useState, type CSSProperties } from 'react'
 import { z } from 'zod'
 import { updated } from '../contract.ts'
-import type { DailyItem } from './daily.tsx'
+import type { DailyItem } from '../contract.ts'
 import { alertLine, buttons, chip, ellipsis, field, muted, quiet, secondary } from './styles.ts'
 
 /** The nudge a Daily item's red light belongs to: To-do's own (its manifest, #1475). */

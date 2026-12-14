@@ -13,7 +13,7 @@ import { createElement } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { z } from 'zod'
 import { board, type Board, type Task } from '../contract.ts'
-import { daily, dailyRemove, dailySet, dailyTick, type DailyItem } from '../ui/daily.tsx'
+import { daily, dailyRemove, dailySet, dailyTick, type DailyItem } from '../contract.ts'
 import Widget from '../ui/index.tsx'
 
 const DAY = '2026-03-02'

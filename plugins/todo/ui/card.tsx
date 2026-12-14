@@ -53,12 +53,9 @@ export function cardNow(b: Board, now: number): CardNow {
   return { title, detail: '', waits: false }
 }
 
-/** O48: the board with its Daily list; once contract.ts's Board has `daily`, read b.daily. */
-type WithDaily = Board & { daily?: { items: readonly { done: boolean }[] } }
-
 /** "2 of 3 daily" while the Daily list has items (the board's `daily`, #1474); null with none. */
-export function dailyWords(b: WithDaily): string | null {
-  const items = b.daily?.items ?? []
+export function dailyWords(b: Board): string | null {
+  const items = b.daily.items
   if (items.length === 0) return null
   const done = items.filter((i) => i.done).length
   return `${String(done)} of ${String(items.length)} daily`

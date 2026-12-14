@@ -10,12 +10,19 @@
 // writes nothing, so nothing announces it); the card reads the board's `daily`. Nothing here
 // sends or reminds, nothing counts what wasn't done, and nothing is red (docs/design/todo.md,
 // section 13).
-import { defineAction, type ActionContract } from '@silas/sdk'
+import type { ActionContract } from '@silas/sdk'
 import { useAction, useQuery } from '@silas/sdk/react'
 import { Button, Num, useFocusRing } from '@silas/ui'
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
-import { z } from 'zod'
-import { updated } from '../contract.ts'
+import {
+  daily,
+  dailyRemove,
+  dailySet,
+  dailyTick,
+  MAX_DAILY_TITLE_CHARS,
+  updated,
+  type DailyItem,
+} from '../contract.ts'
 import {
   DAILY_NUDGE,
   DailyLockLine,
@@ -41,52 +48,8 @@ import {
 } from './styles.ts'
 
 // ---------------------------------------------------------------------------------------------
-// O48: To-do's Daily actions, as the shared contract states them, until contract.ts exports them
-// (todo.daily, todo.dailyTick, todo.dailySet, todo.dailyRemove). Swap these for those exports.
-
-/** A Daily item's longest title (the contract's 1 to 80). */
-export const DAILY_TITLE_CHARS = 80
-
-const DailyItem = z.object({
-  id: z.string(),
-  title: z.string(),
-  done: z.boolean(),
-  doneAt: z.string().nullable(),
-})
-export type DailyItem = z.infer<typeof DailyItem>
-
-export const daily = defineAction({
-  name: 'todo.daily',
-  description: "The Daily list: today's Daily day, each item and whether it is done.",
-  input: z.object({}),
-  output: z.object({
-    day: z.string(),
-    items: z.array(DailyItem),
-    done: z.int(),
-    total: z.int(),
-  }),
-})
-export const dailyTick = defineAction({
-  name: 'todo.dailyTick',
-  description: 'Ticks a Daily item done for its Daily day; done false unticks it.',
-  input: z.object({ item: z.string(), done: z.boolean().optional() }),
-  output: z.object({ id: z.string(), title: z.string(), day: z.string(), done: z.boolean() }),
-  mutates: true,
-})
-export const dailySet = defineAction({
-  name: 'todo.dailySet',
-  description: 'Adds a Daily item, or renames one by its id.',
-  input: z.object({ item: z.string().optional(), title: z.string() }),
-  output: z.object({ id: z.string(), title: z.string(), already: z.literal(true).optional() }),
-  mutates: true,
-})
-export const dailyRemove = defineAction({
-  name: 'todo.dailyRemove',
-  description: 'Takes an item off the Daily list.',
-  input: z.object({ item: z.string() }),
-  output: z.object({ id: z.string(), removed: z.boolean() }),
-  mutates: true,
-})
+/** A Daily item's longest title. */
+export const DAILY_TITLE_CHARS = MAX_DAILY_TITLE_CHARS
 
 // ---------------------------------------------------------------------------------------------
 
