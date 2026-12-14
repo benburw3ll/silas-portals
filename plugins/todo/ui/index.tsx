@@ -3,7 +3,8 @@
 // switched in its header and kept while the body is open (not a setting): List and Rooms.
 //
 // List, from the top: one add line with Photo to list beside Add (ui/photo.tsx: the step, tied to
-// no room), the photo's loose list while one is open (ui/loose.tsx), the timer strip while a timer
+// no room), Daily (ui/daily.tsx: the every-day items, folded once all are ticked), the photo's
+// loose list while one is open (ui/loose.tsx), the timer strip while a timer
 // runs, the categories as a strip of chips that narrows the lists (ui/areas.tsx), then the day
 // (‹ and › step one day at a time) and the Backlog, two columns from 520 px (the console's pane is
 // 656) and one below; a row, or a loose row, drags onto them (ui/drag.tsx). Under them, folded and
@@ -31,6 +32,7 @@ import { manifest } from '../manifest.ts'
 import { AddLine } from './add.tsx'
 import { CategoryStrip } from './areas.tsx'
 import { OverviewCard } from './card.tsx'
+import { DailySection } from './daily.tsx'
 import { BacklogColumn, DayColumn } from './day.tsx'
 import { DragProvider } from './drag.tsx'
 import { useBoard, useShopping, useWidth } from './hooks.ts'
@@ -167,6 +169,7 @@ function Body(props: {
           }}
         />
       )}
+      <DailySection />
       <LooseList b={b} />
       {strip}
       {categories}
