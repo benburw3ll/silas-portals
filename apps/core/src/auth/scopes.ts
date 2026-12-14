@@ -62,6 +62,8 @@ export const DEVICE_SCOPES: readonly string[] = Object.freeze(['plugin:*', LAYOU
 export const SCREEN_PAGE_READS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   // Red Light's lock rules: the bulbs to pick from, and an old room rule's room name.
   ['red-light', new Set(['hue.lights', 'hue.rooms'])],
+  // A Daily item's red light (ADR-0094): the bulbs to pick from and to name on its chip.
+  ['todo', new Set(['hue.lights'])],
 ])
 
 /**
