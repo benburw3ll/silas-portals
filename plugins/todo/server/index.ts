@@ -12,7 +12,8 @@
 // - shopping.ts is the shopping list (#980): things to buy, in their own table, never tasks;
 //   prices.ts reads each line's cheapest price from Deals (#983).
 // - daily-list.ts is the Daily list (#1473): things done every day, ticked once a Daily day (it
-//   turns at 04:00), in their own tables, never tasks.
+//   turns at 04:00), in their own tables, never tasks; its goalMet answers the todo.daily nudge,
+//   whose goals (the owner's light rules) are its items (#1475).
 // Everything comes from ctx; logs carry ids and counts, never titles or notes.
 import {
   ActionError,
@@ -110,6 +111,7 @@ import { dailyLine } from './daily.ts'
 import {
   dailyChoices,
   dailyDueNow,
+  dailyGoalMet,
   dailyList,
   dailyTitles,
   isDailyTitle,
@@ -229,6 +231,9 @@ export default definePlugin({
   knows: {
     dailyLine,
     nudgeText,
+    // core's todo.daily nudge asks whether the item its goal is keyed on is done that day (#1475).
+    // @ts-expect-error O48: lane 1 adds ownerGoals/dayTurnsAt/goalMet to the SDK
+    goalMet: dailyGoalMet,
   },
   glance,
   actions: [

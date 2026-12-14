@@ -3,7 +3,8 @@
 // next, the rotation, the counts, patterns, the review, the history, the insights or the timer. A
 // tick is kept by Daily day (dailyDayAt: it turns at 04:00, so a tick at 00:30 counts for the
 // night before). Every change emits todo.updated; a tick emits todo.dailyDone (ids and dates
-// only). Logs carry ids and counts, never a title. No AI.
+// only). `goalMet` answers core's `todo.daily` nudge, whose goals are the items (#1475). Logs
+// carry ids and counts, never a title. No AI.
 import { ActionError, type PluginContext, type StartedBy, uuidv7 } from '@silas/sdk'
 import { and, asc, count, eq, isNull } from 'drizzle-orm'
 import { dailyDone, MAX_DAILY_ITEMS, type BoardDaily, type Daily } from '../contract.ts'
@@ -12,6 +13,9 @@ import { changed } from './store.ts'
 import { dailyDayAt } from './time.ts'
 
 export type DailyRow = typeof daily.$inferSelect
+
+/** The nudge whose goals are the Daily items, one per item id (#1475). */
+export const DAILY_NUDGE = 'todo.daily'
 
 /** How a tick is recorded: a press in the body, Silas, or anything else. */
 const SOURCES: Record<StartedBy, string> = { owner: 'widget', silas: 'silas', other: 'other' }
@@ -204,6 +208,23 @@ export async function dailyDueNow(
   const row = findIn(await activeDaily(ctx), ref)
   if (row === undefined) return { known: false, done: false }
   return { known: true, done: (await tickOf(ctx, row.id, dailyToday(ctx))) !== undefined }
+}
+
+/**
+ * The portal master's `goalMet` for core's `todo.daily` nudge (#1475): whether the item the goal
+ * is keyed on was ticked on `day`, the nudge's own day (it turns at 04:00, as a Daily day does).
+ * Null for another nudge, and for an item taken off the list or never on it: no run starts.
+ */
+export async function dailyGoalMet(
+  goal: { nudge: string; key: string },
+  day: string,
+  ctx: PluginContext,
+): Promise<boolean | null> {
+  if (goal.nudge !== DAILY_NUDGE) return null
+  const [row] = await ctx.db.select().from(daily).where(eq(daily.id, goal.key))
+  // Taken off the list, or never on it.
+  if (row?.removedAt !== null) return null
+  return (await tickOf(ctx, row.id, day)) !== undefined
 }
 
 /** The titles on the list: words that bring To-do's tools to "did Item A" (#140). */

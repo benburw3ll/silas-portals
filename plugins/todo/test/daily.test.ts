@@ -1,6 +1,7 @@
 // The Daily list on the server (#1473): add, rename, tick, untick and remove, a Daily day that
 // turns at 04:00, the automation's check, items kept out of everything the tasks feed, and the
-// words that bring To-do's tools. Fake clock, synthetic data only.
+// words that bring To-do's tools; and the red light's nudge and goalMet (#1475). Fake clock,
+// synthetic data only.
 import type { ActionContract, PluginDb } from '@silas/sdk'
 import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
@@ -185,5 +186,57 @@ describe('the Daily list', () => {
     })
     await run(dailyRemove, { item: item.id }, at(2).ctx)
     expect(await plugin.terms?.(at(2).ctx)).not.toContain('Item A')
+  })
+})
+
+describe("a Daily item's red light (#1475)", () => {
+  it("declares the todo.daily nudge: the owner's goals, a 04:00 day, the item as the key", () => {
+    const nudge = manifest.master?.nudges?.find((n) => n.name === 'todo.daily')
+    expect(nudge).toMatchObject({
+      ownerGoals: true,
+      dayTurnsAt: '04:00',
+      ladder: [{ kind: 'lock', afterMinutes: 0 }],
+      window: 'untilDayEnd',
+      resolveOn: { topic: 'todo.dailyDone', key: 'itemId' },
+    })
+    expect(nudge).not.toHaveProperty('startAt')
+    expect(manifest.master?.learns?.outcomes).toContain('todo.daily')
+    expect(manifest.uses).toEqual(
+      expect.arrayContaining([
+        'hue.lights',
+        'nudges.setLight',
+        'nudges.setTime',
+        'nudges.clearLight',
+        'nudges.setBack',
+        'nudges.allowLock',
+        'nudges.list',
+        'nudges.removeGoal',
+      ]),
+    )
+  })
+
+  it('answers goalMet true, false and null for a ticked, an open and a removed item', async () => {
+    const ticked = await run(dailySet, { title: 'Item A' }, at(0).ctx)
+    const open = await run(dailySet, { title: 'Item B' }, at(0).ctx)
+    const removed = await run(dailySet, { title: 'Item C' }, at(0).ctx)
+    // Tuesday 00:30 still counts for Monday's Daily day.
+    await run(dailyTick, { item: ticked.id }, at(TUESDAY_0030).ctx)
+    await run(dailyRemove, { item: removed.id }, at(1).ctx)
+    // Cast: the hook's type is the SDK's (ADR-0094).
+    const knows = plugin.knows as unknown as {
+      goalMet: (
+        goal: { nudge: string; key: string },
+        day: string,
+        ctx: ReturnType<typeof at>['ctx'],
+      ) => Promise<boolean | null>
+    }
+    const met = (key: string, day: string, nudge = 'todo.daily') =>
+      knows.goalMet({ nudge, key }, day, at(TUESDAY_0400).ctx)
+    expect(await met(ticked.id, '2026-03-02')).toBe(true)
+    expect(await met(ticked.id, '2026-03-03')).toBe(false)
+    expect(await met(open.id, '2026-03-02')).toBe(false)
+    expect(await met(removed.id, '2026-03-02')).toBeNull()
+    expect(await met('example-unknown-item', '2026-03-02')).toBeNull()
+    expect(await met(ticked.id, '2026-03-02', 'todo.quietRoom')).toBeNull()
   })
 })
