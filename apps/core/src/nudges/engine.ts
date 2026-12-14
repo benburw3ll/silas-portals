@@ -358,6 +358,21 @@ export class NudgeEngine {
    * Whether an owner goal is done on the nudge's day (ADR-0094): the portal's `goalMet`, or not yet
    * when it has none. A late or failed hook answers null, so the goal waits for the next tick.
    */
+  /**
+   * Whether the portal says an open goal's item is gone (its `goalMet` answered null itself). A
+   * hook that fails or is late also comes back null from `hook()`, so the portal's own null is
+   * turned into true inside it: only the portal's answer ends a run, never a slow one.
+   */
+  async #itemGone(d: Declared, key: string, day: string): Promise<boolean> {
+    const goalMet = d.plugin.knows?.goalMet
+    if (goalMet === undefined) return false
+    const gone = await hook(this.#host, this.#log, d.plugin.manifest.id, 'goalMet', async (ctx) => {
+      const answer = await goalMet({ nudge: d.nudge.name, key }, day, ctx)
+      return answer === null
+    })
+    return gone === true
+  }
+
   async #goalMet(d: Declared, key: string, day: string): Promise<boolean | null> {
     const goalMet = d.plugin.knows?.goalMet
     if (goalMet === undefined) return false
@@ -696,8 +711,13 @@ export class NudgeEngine {
       row.lockOpen &&
       ((row.lockRoom !== null && values.lock.room !== row.lockRoom) ||
         recordedLights(row.lockLights).some((l) => !values.lock.lights.includes(l)))
-    // An owner goal removed while its run is open ends it as a switch does (ADR-0094).
-    const goalGone = d?.nudge.ownerGoals === true && goalOf(values, row.key) === undefined
+    // An owner goal removed while its run is open ends it as a switch does (ADR-0094), and so does
+    // a goal whose item its portal no longer has (removed by Silas, or from a row that never read
+    // its rule): the bulb lets go then, never at the day's turn with nothing left to tick.
+    const goalGone =
+      d?.nudge.ownerGoals === true &&
+      (goalOf(values, row.key) === undefined ||
+        (row.lockOpen && (await this.#itemGone(d, row.key, row.day))))
     if (d === undefined || !values.on || (row.locks && !values.lock.on) || lightGone || goalGone) {
       await this.#end(row, 'dismissed', 'off', now)
       return

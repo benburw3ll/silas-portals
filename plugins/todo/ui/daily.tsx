@@ -185,6 +185,8 @@ function DailyRow({ item, rules }: { item: DailyItem; rules: DailyRules }) {
   const retitling = useRetitleGoal()
   const [open, setOpen] = useState<Open>(null)
   const [naming, setNaming] = useState(false)
+  // Unticked while it has a red light: a run its tick ended stays ended (ADR-0094), so say so.
+  const [unticked, setUnticked] = useState(false)
   const ring = useFocusRing()
   const lit = rules.mine.has(item.id)
   const busy = ticking.isPending || removing.isPending || goalRemoving.isPending
@@ -195,8 +197,11 @@ function DailyRow({ item, rules }: { item: DailyItem; rules: DailyRules }) {
     setOpen(open === what ? null : what)
   }
   const remove = async () => {
-    // An item with a red light lets go of its goal first (its bulb with it), then leaves.
+    // An item with a red light lets go of its goal first (its bulb with it), then leaves. Asked
+    // too while the rules haven't been read, so no goal outlives its item; there, a goal that
+    // isn't there (or a refusal) never keeps the item.
     if (lit) await goalRemoving.mutateAsync({ nudge: DAILY_NUDGE, key: item.id })
+    else await goalRemoving.mutateAsync({ nudge: DAILY_NUDGE, key: item.id }).catch(() => undefined)
     await removing.mutateAsync({ item: item.id })
   }
   return (
@@ -211,7 +216,15 @@ function DailyRow({ item, rules }: { item: DailyItem; rules: DailyRules }) {
           style={{ ...checkHit, ...ring.ring }}
           {...ring.focus}
           onClick={() => {
-            ticking.mutate({ item: item.id, done: !item.done })
+            const undo = item.done
+            ticking.mutate(
+              { item: item.id, done: !item.done },
+              {
+                onSuccess: () => {
+                  setUnticked(undo && lit)
+                },
+              },
+            )
           }}
         >
           <span style={box(item.done)}>{item.done && <CheckGlyph size={11} />}</span>
@@ -278,6 +291,11 @@ function DailyRow({ item, rules }: { item: DailyItem; rules: DailyRules }) {
           </Button>
         </span>
       </div>
+      {unticked && (
+        <p data-unticked="" style={{ ...secondary, margin: 0, padding: '0 0 8px 36px' }}>
+          If its light already let go tonight, it stays off until tomorrow.
+        </p>
+      )}
       {open === 'moves' && (
         <div style={under}>
           <Button

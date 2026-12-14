@@ -208,6 +208,24 @@ describe('owner goals in the engine (ADR-0094)', () => {
   })
 })
 
+describe('an open goal whose item is gone (ADR-0094)', () => {
+  it('ends at the next tick and lets its bulb go, while the other goal holds', async () => {
+    const { t } = await setup()
+    at('2030-01-02T23:00:00.000Z')
+    await tick(t)
+    const [a] = locks.map((l) => l.key)
+    // The portal took the item away without its goal (Silas's remove): goalMet answers null.
+    state.known.delete('item-a')
+    at('2030-01-02T23:05:00.000Z')
+    await tick(t)
+    expect((await runs(t)).map((r) => [r.key, r.state, r.outcome, r.endedBy])).toEqual([
+      ['item-a', 'ended', 'dismissed', 'off'],
+      ['item-b', 'open', null, null],
+    ])
+    expect(unlocks).toEqual([a])
+  })
+})
+
 describe('nudges.removeGoal (ADR-0094, #1472)', () => {
   it('takes a goal away, ends its open run at once and lets its light go; the last one switches the nudge off', async () => {
     const { t, seen } = await setup()

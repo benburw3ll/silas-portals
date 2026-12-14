@@ -375,6 +375,25 @@ describe("a Daily item's red light (#1475)", () => {
     expect(t.sent('nudges.removeGoal')).toEqual([{ nudge: 'todo.daily', key: 'a' }])
   })
 
+  it('says once that an untick never brings back a light that let go; Remove clears a goal it never read', async () => {
+    const t = show([item('a', 'Item A', true), item('b', 'Item B')], {
+      rules: [rule('todo.daily', 'a', ['1'])],
+    })
+    const daily = await section()
+    await within(rowOf(daily, 'a')).findByRole('button', { name: 'Red light for Item A' })
+    fireEvent.click(within(daily).getByRole('checkbox', { name: 'Done: Item A' }))
+    await within(rowOf(daily, 'a')).findByText(/stays off until tomorrow/)
+    // An item with no rule read: Remove still asks core to drop its goal, then removes it.
+    const row = rowOf(daily, 'b')
+    fireEvent.click(within(row).getByRole('button', { name: 'More for Item B' }))
+    fireEvent.click(within(row).getByRole('button', { name: 'Remove' }))
+    fireEvent.click(within(row).getByRole('button', { name: 'Remove' }))
+    await waitFor(() => {
+      expect(t.order).toEqual(['nudges.removeGoal', 'todo.dailyRemove'])
+    })
+    expect(t.sent('nudges.removeGoal')).toEqual([{ nudge: 'todo.daily', key: 'b' }])
+  })
+
   it('renames the goal with the item, at its own time, so Red Light names it as it is now', async () => {
     const t = show([item('a', 'Item A')], { rules: [rule('todo.daily', 'a', ['1'])] })
     const daily = await section()
