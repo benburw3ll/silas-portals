@@ -158,9 +158,9 @@ What each portal keeps, one entry per table (#106, [ADR-0020](adr/0020-data-and-
 
 ## Red Light (`red-light`)
 
-| Name             | Kind  | About                                                                          | Unit | Granularity | Class  | Read by           |
-| ---------------- | ----- | ------------------------------------------------------------------------------ | ---- | ----------- | ------ | ----------------- |
-| `red_light_runs` | table | One run per lock nudge and day: when its light went red, when it ended and how |      | day         | health | `red-light.score` |
+| Name             | Kind  | About                                                                                          | Unit | Granularity | Class  | Read by           |
+| ---------------- | ----- | ---------------------------------------------------------------------------------------------- | ---- | ----------- | ------ | ----------------- |
+| `red_light_runs` | table | One run per lock nudge (or owner goal) and day: when its light went red, when it ended and how |      | day         | health | `red-light.score` |
 
 ## Ring (`ring`)
 
