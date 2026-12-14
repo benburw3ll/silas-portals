@@ -11,11 +11,14 @@ import {
   defaultMay,
   describedAs,
   EventId,
+  GOAL_KEY,
   hasLockStep,
   isCheckIn,
   ladderOf,
   MASTER_HOOK_TIMEOUT_MS,
   MAX_DAILY_LINE_CHARS,
+  MAX_GOAL_TITLE_CHARS,
+  MAX_OWNER_GOALS,
   MAY_LEVELS,
   wantKind,
   type MasterNudge,
@@ -30,6 +33,7 @@ import { abortable } from '../abort.ts'
 import type { Db } from '../db/client.ts'
 import { settings } from '../db/schema/core.ts'
 import type { Logger } from '../log.ts'
+import { HHMM } from '../nudges/lock-rules.ts'
 import type { PluginHost } from '../plugins/host.ts'
 import { mayNameCoreAction } from '../plugins/registry.ts'
 import { dayName } from '../time.ts'
@@ -89,6 +93,22 @@ export interface NudgeValues {
     backAfter: Record<string, number | null>
   }
   saying: string | null
+  /**
+   * The owner's goals of an `ownerGoals` nudge (ADR-0094), by key (GOAL_KEY, the portal's item
+   * id): each its title, its time ("HH:MM"), the lights it holds red and their come-back minutes,
+   * as `lock` keeps them. At most MAX_OWNER_GOALS; a goal always holds at least one light (one left
+   * with none is removed). Its lights count in "one light, one rule" beside every `lock.lights`.
+   * `{}` for any other nudge, and for a home saved before goals.
+   */
+  goals: Record<string, OwnerGoal>
+}
+
+/** One owner goal of an `ownerGoals` nudge (ADR-0094). */
+export interface OwnerGoal {
+  title: string
+  time: string
+  lights: string[]
+  backAfter: Record<string, number | null>
 }
 
 /** The most lights one lock nudge's list holds (ADR-0037 decision 6). */
@@ -123,7 +143,50 @@ export const nudgeOff = (): NudgeValues => ({
   share: null,
   lock: { on: false, room: null, lights: [], backAfter: {} },
   saying: null,
+  goals: {},
 })
+
+/** A goal's key as the owner's click gives it (ADR-0094): the portal's item id, never a title. */
+export const GoalKey = z.string().regex(GOAL_KEY)
+/** A goal's title: one line of 1 to MAX_GOAL_TITLE_CHARS characters. */
+export const GoalTitle = z
+  .string()
+  .trim()
+  .min(1)
+  .max(MAX_GOAL_TITLE_CHARS)
+  .regex(/^[^\r\n]*$/)
+
+/** A nudge's goal by its key, its own entries only ("constructor" is a key, not a method). */
+export const goalOf = (n: NudgeValues, key: string): OwnerGoal | undefined =>
+  Object.hasOwn(n.goals, key) ? n.goals[key] : undefined
+
+/** Every light a nudge holds: its own list and each of its goals'. */
+export const heldLights = (n: NudgeValues): string[] => [
+  ...n.lock.lights,
+  ...Object.values(n.goals).flatMap((g) => g.lights),
+]
+
+/** Saved goals, cleaned: well-formed ones only, each with a light, at most MAX_OWNER_GOALS. */
+function cleanGoals(raw: unknown): Record<string, OwnerGoal> {
+  const out: Record<string, OwnerGoal> = {}
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return out
+  for (const [key, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (Object.keys(out).length >= MAX_OWNER_GOALS) break
+    if (!GOAL_KEY.test(key) || typeof v !== 'object' || v === null) continue
+    const g = v as Record<string, unknown>
+    const title = GoalTitle.safeParse(g.title)
+    const lights = cleanLights(g.lights)
+    if (!title.success || typeof g.time !== 'string' || !HHMM.test(g.time)) continue
+    if (lights.length === 0) continue
+    out[key] = {
+      title: title.data,
+      time: g.time,
+      lights,
+      backAfter: backAfterOf(lights, g.backAfter),
+    }
+  }
+  return out
+}
 
 /** Whether a nudge's ladder has a voice step (#495), so the owner can pick it a saying. */
 export const hasVoiceStep = (n: Pick<MasterNudge, 'ladder'>): boolean =>
@@ -180,6 +243,7 @@ export function cleanValues(raw: unknown): MasterValues {
         backAfter: backAfterOf(lights, lock.backAfter),
       },
       saying: saying.success ? saying.data : null,
+      goals: cleanGoals(n.goals),
     }
   }
   return { wants: s.data.wants, may, nudges, memory: s.data.memory }
@@ -238,6 +302,35 @@ export class MasterSettingError extends Error {
   override name = 'MasterSettingError'
 }
 
+/**
+ * A light a portal's window may not touch (ADR-0094): another portal's rule holds it, or a rule
+ * that is none of the portal's own goals. Nothing was written.
+ */
+export class MasterScopeError extends Error {
+  override name = 'MasterScopeError'
+}
+
+/** Who holds a light: a nudge's own list (`key` absent) or one of its goals. */
+export interface LightHolder {
+  portal: string
+  nudge: string
+  key?: string
+}
+
+/** Every holder of `light` in one portal's stored values: nudges' lists, then goals. */
+function holdersIn(portal: string, values: MasterValues, light: string): LightHolder[] {
+  return Object.entries(values.nudges).flatMap(([nudge, n]) => [
+    ...(n.lock.lights.includes(light) ? [{ portal, nudge }] : []),
+    ...Object.entries(n.goals)
+      .filter(([, g]) => g.lights.includes(light))
+      .map(([key]) => ({ portal, nudge, key })),
+  ])
+}
+
+/** Whether a holder is one of `portal`'s own goals: its nudge is the portal's, and it is a goal. */
+const ownGoal = (h: LightHolder, portal: string): boolean =>
+  h.key !== undefined && h.portal === portal && h.nudge.startsWith(`${portal}.`)
+
 /** A change from the hub or `cli masters set`. `null` takes an owner's value back out. */
 export const MasterPatch = z.strictObject({
   wants: z.record(z.string(), z.union([z.number(), z.boolean(), z.string(), z.null()])).optional(),
@@ -264,6 +357,22 @@ export const MasterPatch = z.strictObject({
           })
           .optional(),
         saying: SayingRef.nullable().optional(),
+        // The owner's goals of an `ownerGoals` nudge (ADR-0094), one key at a time: a new goal
+        // needs its title, its time and a light; one left with no light, or `remove`d, is gone.
+        // Lights go on and off one at a time, as `lock`'s do.
+        goals: z
+          .record(
+            GoalKey,
+            z.strictObject({
+              title: GoalTitle.optional(),
+              time: z.string().regex(HHMM).optional(),
+              addLight: LightId.optional(),
+              removeLight: LightId.optional(),
+              setBack: z.strictObject({ light: LightId, minutes: BackMinutes }).optional(),
+              remove: z.literal(true).optional(),
+            }),
+          )
+          .optional(),
       }),
     )
     .optional(),
@@ -400,17 +509,32 @@ export class MasterStore {
   }
 
   /**
-   * Takes one light off the list of the nudge that holds it, in whichever stored master that is
-   * (its portal on, off or gone: a bulb is never stuck with a rule nothing can delete), and
-   * switches that nudge off when its list and room are then both empty, in one transaction that
-   * finds and writes it (ADR-0037 decision 2). Answers the portal and nudge, or null when no
-   * nudge holds the light (nothing written).
+   * Who holds a light now, read from every stored master (its portal on, off or gone): a nudge's
+   * own list, or one of its goals (ADR-0094). Null when nothing holds it.
    */
-  clearLight(light: string, at = new Date()): Promise<{ portal: string; nudge: string } | null> {
-    return Promise.resolve().then(() => this.#clearLight(light, at))
+  async holderOf(light: string): Promise<LightHolder | null> {
+    if (this.#db === null) return null
+    const rows = await this.#db.orm
+      .select({ key: settings.key, value: settings.value })
+      .from(settings)
+      .where(eq(settings.owner, OWNER))
+    return rows.flatMap((r) => holdersIn(r.key, cleanValues(r.value), light))[0] ?? null
   }
 
-  #clearLight(light: string, at: Date): { portal: string; nudge: string } | null {
+  /**
+   * Takes one light off the list of the nudge that holds it, or off the goal that holds it
+   * (ADR-0094), in whichever stored master that is (its portal on, off or gone: a bulb is never
+   * stuck with a rule nothing can delete), in one transaction that finds and writes it (ADR-0037
+   * decision 2). A nudge whose list and room are then both empty and that has no goal left is
+   * switched off; a goal left with no light is removed. With `only`, every holder must be one of
+   * that portal's goals, else a MasterScopeError and nothing written. Answers the holder, or null
+   * when nothing holds the light (nothing written).
+   */
+  clearLight(light: string, at = new Date(), only?: string): Promise<LightHolder | null> {
+    return Promise.resolve().then(() => this.#clearLight(light, at, only))
+  }
+
+  #clearLight(light: string, at: Date, only: string | undefined): LightHolder | null {
     const db = this.#db
     if (db === null) throw new Error('masters are not stored in this core')
     const done = db.orm.transaction(
@@ -420,57 +544,75 @@ export class MasterStore {
           .from(settings)
           .where(eq(settings.owner, OWNER))
           .all()
+          .map((r) => ({ key: r.key, values: cleanValues(r.value) }))
+        const holders = rows.flatMap((r) => holdersIn(r.key, r.values, light))
+        if (only !== undefined && holders.some((h) => !ownGoal(h, only))) {
+          throw new MasterScopeError("that light's rule isn't one of this portal's goals")
+        }
         // Every holder, though the store keeps one: a clash a hand edit left is cleared too.
-        let found: { portal: string; nudge: string } | null = null
         const written: [string, MasterValues][] = []
-        for (const row of rows) {
-          const values = cleanValues(row.value)
+        for (const { key, values } of rows) {
           let next: MasterValues | null = null
           for (const [name, n] of Object.entries(values.nudges)) {
-            if (!n.lock.lights.includes(light)) continue
+            if (!heldLights(n).includes(light)) continue
             const lights = n.lock.lights.filter((l) => l !== light)
-            const on = lights.length === 0 && n.lock.room === null ? false : n.on
-            next = next ?? { ...values, nudges: { ...values.nudges } }
-            // Its come-back minutes go with it (decision 9).
+            // Its come-back minutes go with it (decision 9); a goal left with no light goes.
+            const goals: Record<string, OwnerGoal> = {}
+            for (const [k, g] of Object.entries(n.goals)) {
+              const kept = g.lights.filter((l) => l !== light)
+              if (kept.length > 0)
+                goals[k] = { ...g, lights: kept, backAfter: backAfterOf(kept, g.backAfter) }
+            }
+            const none =
+              lights.length === 0 && n.lock.room === null && Object.keys(goals).length === 0
             const backAfter = backAfterOf(lights, n.lock.backAfter)
-            next.nudges[name] = { ...n, on, lock: { ...n.lock, lights, backAfter } }
-            found = found ?? { portal: row.key, nudge: name }
+            next = next ?? { ...values, nudges: { ...values.nudges } }
+            next.nudges[name] = {
+              ...n,
+              on: none ? false : n.on,
+              lock: { ...n.lock, lights, backAfter },
+              goals,
+            }
           }
           if (next === null) continue
           tx.update(settings)
             .set({ value: next, updatedAt: at.toISOString() })
-            .where(and(eq(settings.owner, OWNER), eq(settings.key, row.key)))
+            .where(and(eq(settings.owner, OWNER), eq(settings.key, key)))
             .run()
-          written.push([row.key, next])
+          written.push([key, next])
         }
-        return found === null ? null : { ...found, written }
+        const [found] = holders
+        return found === undefined ? null : { found, written }
       },
       { behavior: 'immediate' },
     )
     if (done === null) return null
     for (const [key, next] of done.written) this.#values.set(key, next)
-    return { portal: done.portal, nudge: done.nudge }
+    return done.found
   }
 
   /**
-   * Sets one bulb's come-back minutes (ADR-0037 decision 9) on the nudge whose list holds it, in
-   * whichever stored master that is, in one transaction that finds and writes it: that one entry
-   * and nothing else. Answers the portal and nudge, or null when no nudge holds the light (nothing
-   * written).
+   * Sets one bulb's come-back minutes (ADR-0037 decision 9) on the nudge or the goal (ADR-0094)
+   * whose list holds it, in whichever stored master that is, in one transaction that finds and
+   * writes it: that one entry and nothing else. With `only`, the holder must be one of that
+   * portal's goals, else a MasterScopeError and nothing written. Answers the holder, or null when
+   * nothing holds the light (nothing written).
    */
   setBack(
     light: string,
     minutes: number | null,
     at = new Date(),
-  ): Promise<{ portal: string; nudge: string } | null> {
-    return Promise.resolve().then(() => this.#setBack(light, BackMinutes.parse(minutes), at))
+    only?: string,
+  ): Promise<LightHolder | null> {
+    return Promise.resolve().then(() => this.#setBack(light, BackMinutes.parse(minutes), at, only))
   }
 
   #setBack(
     light: string,
     minutes: number | null,
     at: Date,
-  ): { portal: string; nudge: string } | null {
+    only: string | undefined,
+  ): LightHolder | null {
     const db = this.#db
     if (db === null) throw new Error('masters are not stored in this core')
     const done = db.orm.transaction(
@@ -482,34 +624,40 @@ export class MasterStore {
           .all()
         for (const row of rows) {
           const values = cleanValues(row.value)
-          const name = Object.keys(values.nudges).find((k) =>
-            values.nudges[k]?.lock.lights.includes(light),
-          )
-          const n = name === undefined ? undefined : values.nudges[name]
-          if (name === undefined || n === undefined) continue
+          const [holder] = holdersIn(row.key, values, light)
+          const n = holder === undefined ? undefined : values.nudges[holder.nudge]
+          if (holder === undefined || n === undefined) continue
+          if (only !== undefined && !ownGoal(holder, only)) {
+            throw new MasterScopeError("that light's rule isn't one of this portal's goals")
+          }
+          const goal = holder.key === undefined ? undefined : goalOf(n, holder.key)
+          const changed: NudgeValues =
+            holder.key === undefined || goal === undefined
+              ? { ...n, lock: { ...n.lock, backAfter: { ...n.lock.backAfter, [light]: minutes } } }
+              : {
+                  ...n,
+                  goals: {
+                    ...n.goals,
+                    [holder.key]: { ...goal, backAfter: { ...goal.backAfter, [light]: minutes } },
+                  },
+                }
           const next: MasterValues = {
             ...values,
-            nudges: {
-              ...values.nudges,
-              [name]: {
-                ...n,
-                lock: { ...n.lock, backAfter: { ...n.lock.backAfter, [light]: minutes } },
-              },
-            },
+            nudges: { ...values.nudges, [holder.nudge]: changed },
           }
           tx.update(settings)
             .set({ value: next, updatedAt: at.toISOString() })
             .where(and(eq(settings.owner, OWNER), eq(settings.key, row.key)))
             .run()
-          return { portal: row.key, nudge: name, next }
+          return { holder, next }
         }
         return null
       },
       { behavior: 'immediate' },
     )
     if (done === null) return null
-    this.#values.set(done.portal, done.next)
-    return { portal: done.portal, nudge: done.nudge }
+    this.#values.set(done.holder.portal, done.next)
+    return done.holder
   }
 
   #update(
@@ -617,6 +765,14 @@ function patched(
     if (change.saying !== undefined && (isCheckIn(nudge) || !hasVoiceStep(nudge))) {
       throw new MasterSettingError(`"${name}" has no voice step`)
     }
+    const owned = !isCheckIn(nudge) && nudge.ownerGoals === true
+    if (change.goals !== undefined && !owned) {
+      throw new MasterSettingError(`"${name}" holds no owner goals`)
+    }
+    // An owner-goals nudge holds lights by its goals only (ADR-0094): no room, no list of its own.
+    if (owned && ((change.lock?.room ?? null) !== null || change.lock?.addLight !== undefined)) {
+      throw new MasterSettingError(`"${name}" holds its lights by its goals`)
+    }
     const was = next.nudges[name] ?? nudgeOff()
     const add = change.lock?.addLight
     // A room left on a nudge that is off as this write lands is a deleted rule's leftover: a
@@ -651,11 +807,16 @@ function patched(
       }
       backAfter[back.light] = back.minutes
     }
+    const goals = patchedGoals(name, was.goals, change.goals ?? {})
+    // Taking off its last goal switches an owner-goals nudge off, as a list's last light does.
+    const hadGoals = Object.keys(was.goals).length > 0
+    if (owned && hadGoals && Object.keys(goals).length === 0 && change.on === undefined) on = false
     next.nudges[name] = {
       on,
       share: change.share === undefined ? was.share : change.share,
       lock: { on: change.lock?.on ?? was.lock.on, room, lights, backAfter },
       saying: change.saying === undefined ? was.saying : change.saying,
+      goals,
     }
   }
   if (patch.memory !== undefined) next.memory = patch.memory
@@ -663,31 +824,90 @@ function patched(
 }
 
 /**
- * Refuses a change that puts a light on a nudge's list while another nudge, in this master or in
- * `others` (every other master's values as they are in the transaction), holds it. Only lights a
- * nudge gains are checked, so a write that adds none never fails here (a clash a hand edit left in
- * a row doesn't stop every later change).
+ * A nudge's goals with `changes` applied, one key at a time (ADR-0094): `remove` takes a goal
+ * out; a new goal needs its title and its time; lights go on and off one at a time, each keeping
+ * its come-back minutes (a light just added gets the default); a goal left with no light is gone.
+ */
+function patchedGoals(
+  name: string,
+  was: Record<string, OwnerGoal>,
+  changes: NonNullable<NonNullable<MasterPatch['nudges']>[string]['goals']>,
+): Record<string, OwnerGoal> {
+  const goals = new Map(Object.entries(was))
+  for (const [key, c] of Object.entries(changes)) {
+    if (c.remove === true) {
+      goals.delete(key)
+      continue
+    }
+    const old = goals.get(key)
+    const incomplete = c.title === undefined || c.time === undefined || c.addLight === undefined
+    if (old === undefined && incomplete) {
+      throw new MasterSettingError('a new goal needs its title, its time and a light')
+    }
+    if (old === undefined && goals.size >= MAX_OWNER_GOALS) {
+      throw new MasterSettingError(`"${name}" has ${String(MAX_OWNER_GOALS)} goals already`)
+    }
+    let lights = old?.lights ?? []
+    if (c.addLight !== undefined && !lights.includes(c.addLight)) {
+      if (lights.length >= MAX_LOCK_LIGHTS) {
+        throw new MasterSettingError(`that goal has ${String(MAX_LOCK_LIGHTS)} lights already`)
+      }
+      lights = [...lights, c.addLight]
+    }
+    if (c.removeLight !== undefined) lights = lights.filter((l) => l !== c.removeLight)
+    const backAfter = backAfterOf(lights, old?.backAfter)
+    if (c.setBack !== undefined) {
+      if (!lights.includes(c.setBack.light)) {
+        throw new MasterSettingError('that goal has no rule for that light')
+      }
+      backAfter[c.setBack.light] = c.setBack.minutes
+    }
+    if (lights.length === 0) {
+      goals.delete(key)
+      continue
+    }
+    goals.set(key, {
+      title: c.title ?? old?.title ?? '',
+      time: c.time ?? old?.time ?? '',
+      lights,
+      backAfter,
+    })
+  }
+  return Object.fromEntries(goals)
+}
+
+/**
+ * Refuses a change that puts a light on a nudge's list, or on one of its goals' (ADR-0094), while
+ * another holder, in this master or in `others` (every other master's values as they are in the
+ * transaction), holds it. Only lights a holder gains are checked, so a write that adds none never
+ * fails here (a clash a hand edit left in a row doesn't stop every later change).
  */
 function lightClash(
   before: MasterValues,
   after: MasterValues,
   others: readonly MasterValues[],
 ): void {
-  // Who holds each light: every other master's nudges, and this master's after the change.
+  // Who holds each light: every other master's nudges and goals, and this master's after the change.
   const holders = new Map<string, number>()
   const count = (values: MasterValues): void => {
     for (const n of Object.values(values.nudges)) {
-      for (const l of n.lock.lights) holders.set(l, (holders.get(l) ?? 0) + 1)
+      for (const l of heldLights(n)) holders.set(l, (holders.get(l) ?? 0) + 1)
     }
   }
   for (const values of others) count(values)
   count(after)
-  for (const [name, n] of Object.entries(after.nudges)) {
-    const had = new Set(before.nudges[name]?.lock.lights ?? [])
-    for (const l of n.lock.lights) {
-      if (!had.has(l) && (holders.get(l) ?? 0) > 1) {
+  const gained = (had: readonly string[], now: readonly string[]): void => {
+    for (const l of now) {
+      if (!had.includes(l) && (holders.get(l) ?? 0) > 1) {
         throw new MasterSettingError('that light already has a rule')
       }
+    }
+  }
+  for (const [name, n] of Object.entries(after.nudges)) {
+    const was = before.nudges[name]
+    gained(was?.lock.lights ?? [], n.lock.lights)
+    for (const [key, g] of Object.entries(n.goals)) {
+      gained((was === undefined ? undefined : goalOf(was, key))?.lights ?? [], g.lights)
     }
   }
 }

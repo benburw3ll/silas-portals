@@ -134,6 +134,18 @@ export interface PortalKnows {
     ctx: PluginContext,
   ) => Promise<boolean | null> | boolean | null
   /**
+   * Whether one of the owner's goals of an `ownerGoals` nudge (ADR-0094) is done on `day`, the
+   * nudge's own day (YYYY-MM-DD, turned at its `dayTurnsAt`): true when done (a dodge at the goal's
+   * time, or the run resolves), false when not yet (its run starts), null when the portal has no
+   * such item (no run starts). `goal.key` is the goal's key, the portal's own item id. Core asks
+   * it at each goal's time; without it a goal reads as not yet done.
+   */
+  goalMet?: (
+    goal: { nudge: string; key: string },
+    day: string,
+    ctx: PluginContext,
+  ) => Promise<boolean | null> | boolean | null
+  /**
    * Whether the owner used the portal on `day` (#513): any entry, check or log the portal keeps
    * for that day, from its own tables. Core asks it only for a master with `learns.quiet`, to
    * notice a portal used most days that has gone quiet.

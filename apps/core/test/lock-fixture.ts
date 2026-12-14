@@ -2,9 +2,11 @@
 // stand-in for the lights portal's rooms, and a portal on the allow-list. Invented names only.
 import {
   defineAction,
+  defineEvent,
   defineManifest,
   defineMaster,
   definePlugin,
+  EventId,
   implement,
   SDK_API_VERSION,
   type PluginDef,
@@ -116,6 +118,52 @@ export const lights: PluginDef = definePlugin({
     ),
   ],
 })
+
+/** An owner goal's item done (ADR-0094): its id, its day and when. */
+const itemDone = (id: string) =>
+  defineEvent({
+    topic: `${id}.itemDone`,
+    description: 'An item was done.',
+    payload: z.object({ itemId: EventId, day: z.iso.date(), at: z.iso.datetime() }),
+    retain: false,
+  })
+
+/**
+ * Owner goals (ADR-0094): a portal whose one lock nudge `<id>.daily` holds the owner's goals, its
+ * day turning at 04:00, each run resolved by its item's event. `goalMet` reads `done` ("<key>/
+ * <day>") for the keys in `known`, and null for any other. `uses` names core's actions.
+ */
+export function goalsPortal(
+  id: string,
+  state: { known: Set<string>; done: Set<string> },
+  uses: string[] = [],
+): PluginDef {
+  return definePlugin({
+    manifest: manifest(id, {
+      ...(uses.length === 0 ? {} : { uses }),
+      master: defineMaster({
+        nudges: [
+          {
+            name: `${id}.daily`,
+            title: 'An item a day',
+            description: 'Holds its bulbs red until the item is done.',
+            text: 'An item is due.',
+            ownerGoals: true,
+            dayTurnsAt: '04:00',
+            ladder: [{ kind: 'lock', afterMinutes: 0 }],
+            window: 'untilDayEnd',
+            resolveOn: { topic: `${id}.itemDone`, key: 'itemId' },
+          },
+        ],
+      }),
+    }),
+    events: [itemDone(id)],
+    knows: {
+      dailyLine: () => null,
+      goalMet: ({ key }, day) => (state.known.has(key) ? state.done.has(`${key}/${day}`) : null),
+    },
+  })
+}
 
 /**
  * A portal with the allow-listed id, naming the six actions and the read (#740); `uses` can be
