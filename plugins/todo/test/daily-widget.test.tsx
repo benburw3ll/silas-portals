@@ -130,9 +130,9 @@ function show(
       total: list.length,
     }))
     .handle(dailyTick, ({ item: id, done }) => {
-      list = list.map((i) => (i.id === id ? { ...i, done: done ?? true } : i))
+      list = list.map((i) => (i.id === id ? { ...i, done } : i))
       const it = list.find((i) => i.id === id) ?? item(id, 'Item')
-      return { id, title: it.title, day: DAY, done: done ?? true }
+      return { id, title: it.title, day: DAY, done }
     })
     .handle(dailySet, ({ item: id, title }) => {
       if (id === undefined) list = [...list, item(`n${String(list.length)}`, title)]
