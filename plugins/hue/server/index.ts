@@ -99,6 +99,7 @@ import { LIGHT_ID, lightPut, roomLightIds, sendPaced, type Put } from './send.ts
 import { createSignals } from './signal.ts'
 import { createRoomTimers } from './timers.ts'
 import { createThemes, themePuts } from './themes.ts'
+import { backfill, roomMoment } from './timeline.ts'
 
 /** A sensor's bridge id, as the v1 API numbers them. */
 const SENSOR_ID = /^\d{1,4}$/
@@ -327,16 +328,21 @@ export function huePlugin(opts: HueOptions = {}) {
         // A room's timer warning (#1240) is over too: the next time on, it starts afresh.
         await ctx.alerts.resolve(autoOff, id)
         // Only the read that removed the row says so: a refresh racing the poll sends nothing.
-        if (gone.length > 0)
+        // The same goes on the shared timeline (#1402), by the room's id.
+        if (gone.length > 0) {
           ctx.emit(roomSwitched, { roomId: id, type: g.type, on: false, at: now })
+          await roomMoment(ctx, id, false, now)
+        }
       } else if (row === undefined) {
         const added = await ctx.db
           .insert(onSince)
           .values({ room: id, name: g.name, since: now, type: g.type })
           .onConflictDoNothing()
           .returning({ room: onSince.room })
-        if (added.length > 0)
+        if (added.length > 0) {
           ctx.emit(roomSwitched, { roomId: id, type: g.type, on: true, at: now })
+          await roomMoment(ctx, id, true, now)
+        }
       } else if (row.name !== g.name || row.type !== g.type) {
         await ctx.db.update(onSince).set({ name: g.name, type: g.type }).where(eq(onSince.room, id))
       }
@@ -588,8 +594,11 @@ export function huePlugin(opts: HueOptions = {}) {
           .returning({ type: onSince.type })
         // The poll finds no row once it's gone, so the off is said here, as the poll would.
         const type = gone[0]?.type
-        if (type === 'Room' || type === 'Zone')
-          ctx.emit(roomSwitched, { roomId: key, type, on: false, at: ctx.now().toISOString() })
+        if (type === 'Room' || type === 'Zone') {
+          const at = ctx.now().toISOString()
+          ctx.emit(roomSwitched, { roomId: key, type, on: false, at })
+          await roomMoment(ctx, key, false, at)
+        }
         return { text: `✅ ${name} turned off.`, resolve: true }
       }
       if (button === 'keep') {
@@ -620,6 +629,9 @@ export function huePlugin(opts: HueOptions = {}) {
   return definePlugin({
     manifest,
     knows: { dailyLine },
+    // The shared timeline (#1402, timeline.ts): rooms on and off by id, written as they happen;
+    // Hue keeps no history, so its backfill has nothing to rebuild.
+    timeline: { backfill },
     // The rail's line (#1272): how many lights are on, from the poll's last read (glance.ts).
     glance: hueGlance(dailyLine, () => last),
     // Needs setup without a usable bridge secret; failing while the last read failed (#206).
