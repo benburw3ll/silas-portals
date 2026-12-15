@@ -144,8 +144,8 @@ const withAi = (t: TestApp, ai: AiService | null) =>
     timeZone: () => t.profile.timeZone(),
     notices: t.notices,
     proposals: t.proposals,
+    // The app's own report answers the buttons: a kind is registered once.
     confirms: {
-      ...t.confirms,
       on: () => undefined,
       question: t.confirms.question.bind(t.confirms),
       buttons: t.confirms.buttons.bind(t.confirms),
@@ -388,6 +388,9 @@ describe('what an item may say', () => {
 
   it('passes the notice’s own numbers and refuses new ones, sums and causes', () => {
     expect(faithful('After more glow your hum runs 64 percent, against 51%.', notice)).toBe(true)
+    const once = { ...notice, text: 'It went out 25 times, and you acted on it once.' }
+    expect(faithful('You acted on 1 of 25.', once)).toBe(true)
+    expect(faithful('You acted on 2 of 25.', once)).toBe(false)
     for (const text of [
       'Your hum is 13 points higher after glow.',
       'Your hum is nearly twice as high after glow.',

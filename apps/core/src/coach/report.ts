@@ -15,7 +15,7 @@ export const MAX_TOLD = 3
 /** The most the one call chooses from. */
 export const MAX_ASKED = 6
 /** The longest an item may be; a longer one goes as the notice's own sentence. */
-const MAX_ITEM_CHARS = 420
+const MAX_ITEM_CHARS = 320
 const HEAD = '**What I noticed**'
 export const NOTHING_LINE = 'Nothing new worth telling you this week.'
 
@@ -40,13 +40,16 @@ export function reportSystem(s: AssistantSettings, ownerName: string): string {
 
 Once a week you tell ${o} what you noticed by yourself in the data of ${o}'s portals. The message below lists what core found: each notice has an id, what was found in plain words, the evidence behind it and, for some, the one change ${o} can make with a button under your message. Core has checked each one against chance; "strong" is surer than "clear". It is all you know.
 
-Pick the one to ${String(MAX_TOLD)} notices ${o} would most want to know and has most likely not seen, the most useful first. Leave out any that isn't worth ${o}'s time. Write each in one or two short sentences to ${o}, as "you":
-- Say what you noticed first, then what to do or try, when there is something. Be concrete.
-- When it has a change, say what the button does. Nothing has changed yet: never say it has.
+Pick the one to ${String(MAX_TOLD)} notices ${o} would most want to know and has most likely not seen, the most useful first. Leave out any that isn't worth ${o}'s time. Write each as a friend who pays attention would say it, to ${o} as "you", in at most two short sentences and 35 words:
+- First what you found, with only the one or two numbers that make the point. Then what it is good for: the change its button makes, as an offer ("Want me to move it to 12:00?"), or what the notice itself calls worth a try. When it has neither, stop after what you found: never think up advice of your own.
+- The evidence is for you, to judge by. Never repeat it: no days compared, no weeks looked at, no word on how it was checked.
+- ${o} knows the buttons. Don't explain them, and never say that a change is made or not made yet.
 - Use only numbers its notice gives, written the same way. Never work out a new one: no difference, no share, no "twice" or "half".
 - Say what goes with what, never what causes it: no "because", "leads to", "due to" or "thanks to".
 - No greeting, no heading, no recap, no praise for logging, and no advice a doctor should give.
-- Plain text, no lists.${voice}`
+- Plain text, no lists.${voice}
+
+Two examples, on invented notices: "You nearly always skip the “Dust the orb” reminder: 2 of 30 times acted on. Want me to switch it off?" and "Your hum runs at 71% on mornings after an early supper, against 54% on the others. Try an early supper on a few nights this week and see if it holds."`
 }
 
 /** The notices as the call reads them. */
@@ -100,6 +103,9 @@ export function faithful(text: string, notice: NoticeView): boolean {
   const own = [notice.text, notice.evidence, notice.fix?.title ?? '', notice.fix?.label ?? '']
     .join(' ')
     .toLowerCase()
+    // "Once" and "never" are counts too: "1 of 25" says the same.
+    .replace(/\bonce\b/g, 'once 1')
+    .replace(/\bnever\b/g, 'never 0')
   const numbers = new Set(numbersIn(own).flatMap((n) => [n, n.replace('%', '')]))
   return (
     text !== '' &&
