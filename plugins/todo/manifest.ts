@@ -108,6 +108,7 @@ export const manifest = defineManifest({
           granularity: 'day',
           class: 'general',
           readBy: [],
+          notice: { label: 'tasks finished', role: 'both', better: 'higher' },
         },
         {
           name: 'todo_tasks',

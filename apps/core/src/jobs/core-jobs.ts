@@ -36,7 +36,9 @@ export function coreJobs(deps: {
   trust?: { trim(): Promise<number> }
   /** The quiet check (#513): one question for a portal gone quiet; no job without it. */
   quiet?: { run(at: Date, signal?: AbortSignal): Promise<unknown> }
-  /** The weekly brief (#147): sent at the owner's day and time once they turn it on. */
+  /** What Silas notices (ADR-0095): looks once a night; no job without it. */
+  notices?: { run(at: Date, signal?: AbortSignal): Promise<unknown> }
+  /** The weekly report (#147): sent at the owner's day and time once they turn it on. */
   coach?: { tick(at: Date, signal?: AbortSignal): Promise<unknown> }
   /** The clock a caught-up run reads (#1078); the real one unless a test says. */
   now?: () => Date
@@ -83,15 +85,43 @@ export function coreJobs(deps: {
     ...proposalJobs(deps.proposals, deps.log),
     ...nudgeJobs(deps.nudges),
     ...quietJobs(deps.quiet, deps.now ?? (() => new Date())),
+    ...noticeJobs(deps.notices, deps.now ?? (() => new Date())),
     ...coachJobs(deps.coach, deps.now ?? (() => new Date())),
   ]
 }
 
 /**
- * The weekly brief (#147): its day and time are the owner's setting, read at each run, so the job
+ * What Silas notices (ADR-0095): once a night, after the daily summary's second run has closed
+ * every portal's day, core looks through the timeline, the goals and the reminders, and keeps what
+ * passes the bar. A night missed runs once at the next start and looks from then. No AI, and
+ * nothing is sent: the weekly report tells it, or the owner asks.
+ */
+function noticeJobs(
+  notices: { run(at: Date, signal?: AbortSignal): Promise<unknown> } | undefined,
+  now: () => Date,
+): ScheduledJob[] {
+  if (notices === undefined) return []
+  return [
+    {
+      name: 'core.notices',
+      description:
+        'Looks through the portals’ days for what is worth telling: things that go together, ' +
+        'habits that stopped, reminders that do not work. Keeps it for the weekly report.',
+      schedule: '40 5 * * *',
+      catchUp: true,
+      timeoutMs: 5 * 60_000,
+      run: async (signal) => {
+        await notices.run(now(), signal)
+      },
+    },
+  ]
+}
+
+/**
+ * The weekly report (#147): its day and time are the owner's setting, read at each run, so the job
  * looks every minute and sends once a week when they have come. Quiet, no catch-up: a week's
- * brief found more than two hours late is skipped, and what was sent is kept, so a restart
- * never repeats it. Nothing at all while the brief is off.
+ * report found more than two hours late is skipped, and what was sent is kept, so a restart
+ * never repeats it. Nothing at all while the report is off.
  */
 function coachJobs(
   coach: { tick(at: Date, signal?: AbortSignal): Promise<unknown> } | undefined,
@@ -102,7 +132,7 @@ function coachJobs(
     {
       name: 'core.coach',
       description:
-        "Sends Silas's weekly brief at the day and time the owner set, if the brief is on.",
+        "Sends Silas's weekly report at the day and time the owner set, if the report is on.",
       schedule: '* * * * *',
       catchUp: false,
       // Its one AI call may take a while; a run still going skips the next minute.

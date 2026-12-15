@@ -50,6 +50,7 @@ export const manifest = defineManifest({
           granularity: 'day',
           class: 'health',
           readBy: [],
+          notice: { label: 'recovery', role: 'outcome', part: 'morning', better: 'higher' },
         },
         {
           name: 'whoop.strain',
@@ -59,6 +60,7 @@ export const manifest = defineManifest({
           granularity: 'day',
           class: 'health',
           readBy: [],
+          notice: { label: 'strain', role: 'lever' },
         },
         {
           name: 'whoop.sleep',
@@ -68,6 +70,7 @@ export const manifest = defineManifest({
           granularity: 'day',
           class: 'health',
           readBy: [],
+          notice: { label: 'sleep', role: 'both', part: 'morning', better: 'higher' },
         },
         {
           name: 'whoop.sleep_performance',

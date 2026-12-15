@@ -81,6 +81,7 @@ export const manifest = defineManifest({
           granularity: 'day',
           class: 'health',
           readBy: [],
+          notice: { label: 'foods ticked', role: 'both', better: 'higher', of: 'meal.items_due' },
         },
         {
           name: 'meal.perfect',
@@ -99,6 +100,7 @@ export const manifest = defineManifest({
           granularity: 'day',
           class: 'health',
           readBy: [],
+          notice: { label: 'fail days', role: 'lever', better: 'lower', flag: true },
         },
         {
           name: 'meal.day_ended',

@@ -170,11 +170,13 @@ export {
   DATA_UNITS,
   dataEntryProblems,
   MAX_DATA_ABOUT_CHARS,
+  MAX_NOTICE_LABEL_CHARS,
   mostSensitiveClass,
   type DataClass,
   type DataEntry,
   type DataGranularity,
   type DataKind,
+  type DataNotice,
   type DataUnit,
 } from './data-catalog.ts'
 export {

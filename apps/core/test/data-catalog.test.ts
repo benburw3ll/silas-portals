@@ -77,6 +77,7 @@ describe("core's entries", () => {
     expect(perRow.sort()).toEqual([
       'daily_summary',
       'memory_facts',
+      'notices',
       'timeline_events',
       'timeline_metrics',
     ])

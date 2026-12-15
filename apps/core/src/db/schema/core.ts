@@ -682,6 +682,39 @@ export const nudgeOutcomes = sqliteTable(
 )
 
 /**
+ * What Silas noticed by himself (ADR-0095): one row per thing, by its key, from the night it first
+ * passed the bar (notices/find.ts). Ids, kinds, owner days and numbers only: its words are made
+ * when it is read, so no habit's or reminder's name is here. A row stays when the thing no longer
+ * holds (`gone`), so what the owner was told, and what they answered, is remembered.
+ */
+export const notices = sqliteTable(
+  'notices',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    key: text('key').notNull(),
+    /** One of NOTICE_KINDS (notices/find.ts). */
+    kind: text('kind').notNull(),
+    strength: text('strength', { enum: ['clear', 'strong'] }).notNull(),
+    score: real('score').notNull(),
+    /** The kind's numbers (`Facts`). */
+    facts: text('facts', { mode: 'json' }).notNull(),
+    /** The owner days it has held: the first night of this stretch, and the last. */
+    first: text('first').notNull(),
+    last: text('last').notNull(),
+    /** The owner day it no longer held; null while it does. */
+    gone: text('gone'),
+    /** When the weekly report last told it. */
+    toldAt: text('told_at'),
+    /** The owner's answer, and when. */
+    answer: text('answer', { enum: ['not-useful'] }),
+    answeredAt: text('answered_at'),
+    /** The proposal its fix was filed as, last. */
+    proposal: integer('proposal'),
+  },
+  (t) => [uniqueIndex('notices_key').on(t.key)],
+)
+
+/**
  * The owner's findings about the app (#505): a line saved from the finding hotkey or Telegram,
  * with the hotkey's capture of the Silas Portals windows as a PNG in core's own blob folder
  * (`blobs\core\`, which every backup carries). Kept until the owner deletes one; written outside

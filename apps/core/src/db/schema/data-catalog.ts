@@ -188,6 +188,15 @@ export const CORE_DATA: readonly CoreDataEntry[] = [
     readBy: ['assistant.nudgeStats'],
   },
   {
+    name: 'notices',
+    kind: 'table',
+    about: 'What Silas noticed by himself: ids, kinds and numbers, and what the owner answered',
+    granularity: 'latest',
+    class: 'health',
+    perRow: true,
+    readBy: ['assistant.noticed'],
+  },
+  {
     name: 'findings',
     kind: 'table',
     about: "The owner's findings about the app, each with a capture of its windows",

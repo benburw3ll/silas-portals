@@ -122,6 +122,7 @@ export const manifest = defineManifest({
           granularity: 'moment',
           class: 'health',
           readBy: [],
+          notice: { label: 'progress check-ins', rhythm: true },
         },
       ],
     },
