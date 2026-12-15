@@ -143,7 +143,7 @@ function withReport<T>(
       db,
       mark: new BriefMark(db),
       ai: secrets === null ? null : createAiService({ config, db, secrets, profile, log, consent }),
-      settings: () => store.get(),
+      settings: store,
       ownerName: () => profile.get().name,
       timeZone,
       notices,

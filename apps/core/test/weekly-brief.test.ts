@@ -17,6 +17,7 @@ import { FakeAiClient } from '../src/ai/fake-client.ts'
 import { AiService } from '../src/ai/service.ts'
 import { DESKTOP_CHAT } from '../src/assistant/actions.ts'
 import { ChatMemory } from '../src/assistant/memory.ts'
+import { AssistantStore } from '../src/assistant/store.ts'
 import { BRIEF_ASK, BRIEF_MAX_TOKENS, BriefMark, WeeklyBrief } from '../src/coach/brief.ts'
 import { faithful, NOTHING_LINE } from '../src/coach/report.ts'
 import { aiUsage, nudgeOutcomes } from '../src/db/schema/core.ts'
@@ -139,7 +140,7 @@ const withAi = (t: TestApp, ai: AiService | null) =>
     db: t.db,
     mark: new BriefMark(t.db),
     ai,
-    settings: () => t.assistant.store.get(),
+    settings: t.assistant.store,
     ownerName: () => t.profile.get().name,
     timeZone: () => t.profile.timeZone(),
     notices: t.notices,
@@ -224,6 +225,18 @@ describe('the weekly report (#147)', () => {
     vi.setSystemTime(at('2030-01-20T19:59:00Z'))
     expect(await again.tick(at('2030-01-20T19:59:00Z'))).toBe('sent')
     expect(reports(t)).toHaveLength(2)
+  })
+
+  it('a switch set beside a running core (`cli coach`) counts, and its next change keeps it', async () => {
+    const t = await skipping()
+    const beside = await AssistantStore.open(t.db, silentLogger(), () => '2030-01-06')
+    await beside.update({ brief: { on: false } }, at('2030-01-06T17:59:00Z'))
+    expect(await t.brief.tick(SUNDAY_1800)).toBe('off')
+    await beside.update({ brief: { on: true } }, at('2030-01-06T18:01:00Z'))
+    // The running core saves something else before its next look.
+    const next = await t.assistant.store.update({ name: 'Zorb' })
+    expect([next.name, next.brief.on]).toEqual(['Zorb', true])
+    expect(await t.brief.tick(at('2030-01-06T18:02:00Z'))).toBe('sent')
   })
 
   it('a week with nothing to tell is one line, with no AI call and no buttons', async () => {

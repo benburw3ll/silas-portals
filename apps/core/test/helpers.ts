@@ -694,7 +694,7 @@ export async function testApp(
     db,
     mark: new BriefMark(db),
     ai,
-    settings: () => assistantStore.get(),
+    settings: assistantStore,
     ownerName: () => profile.get().name,
     timeZone,
     notices,

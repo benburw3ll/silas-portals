@@ -22,6 +22,7 @@ import { z } from 'zod'
 import type { AiService } from '../ai/service.ts'
 import type { ChatMemory } from '../assistant/memory.ts'
 import { BRIEF_DAYS, type AssistantSettings } from '../assistant/settings.ts'
+import type { AssistantStore } from '../assistant/store.ts'
 import type { ConfirmService } from '../confirm/service.ts'
 import type { Db } from '../db/client.ts'
 import { settings } from '../db/schema/core.ts'
@@ -164,7 +165,7 @@ export interface WeeklyBriefDeps {
   mark: BriefMark
   /** Core's AI service; null where none can be made (no master key): plain sentences go. */
   ai: Pick<AiService, 'askJson'> | null
-  settings: () => AssistantSettings
+  settings: Pick<AssistantStore, 'get' | 'refresh'>
   ownerName: () => string
   timeZone: () => string
   /** What Silas noticed (ADR-0095). */
@@ -235,7 +236,9 @@ export class WeeklyBrief {
    * skips one more than LATE_MINUTES late, and does nothing while the report is off.
    */
   async tick(at: Date, signal?: AbortSignal): Promise<'off' | 'done' | 'late' | 'sent'> {
-    const brief = this.#d.settings().brief
+    // The switch may have been set beside this core (`cli coach on`).
+    await this.#d.settings.refresh()
+    const { brief } = this.#d.settings.get()
     if (!brief.on) return 'off'
     const { slot, lateMin } = dueSlot(brief, at, this.#d.timeZone())
     const mark = await this.#d.mark.get()
@@ -256,7 +259,7 @@ export class WeeklyBrief {
     const drafted = await this.#draft(at, chat !== null, signal)
     const report = await this.#report(drafted, at, chat !== null)
     const text = drafted.nothing ?? reportWords(report.items)
-    const turns = this.#d.settings().limits.memoryTurns
+    const turns = this.#d.settings.get().limits.memoryTurns
     let telegram = false
     if (chat !== null && this.#d.telegram !== null) {
       telegram = await deliver(
@@ -361,7 +364,7 @@ export class WeeklyBrief {
     })
     const ai = this.#d.ai
     if (ai === null) return plain('ai_not_configured')
-    const s = this.#d.settings()
+    const s = this.#d.settings.get()
     try {
       const { output } = await ai.askJson(
         BRIEF_CALLER,
