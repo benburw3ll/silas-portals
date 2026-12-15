@@ -403,7 +403,7 @@ export function wireAssistant(
       db,
       mark: briefMark,
       ai: deps.ai,
-      settings: () => assistantStore.get(),
+      settings: assistantStore,
       ownerName: () => profile.get().name,
       timeZone,
       notices,

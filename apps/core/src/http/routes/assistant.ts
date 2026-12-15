@@ -13,7 +13,10 @@ export function assistantRoutes(assistant: Assistant): Hono<{ Variables: AuthVar
   const r = new Hono<{ Variables: AuthVariables }>()
   r.use(requireScope(ADMIN))
 
-  r.get('/', async (c) => c.json(await assistant.view()))
+  r.get('/', async (c) => {
+    await assistant.store.refresh()
+    return c.json(await assistant.view())
+  })
 
   r.patch('/', async (c) => {
     let body: unknown

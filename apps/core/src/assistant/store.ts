@@ -1,5 +1,7 @@
 // The assistant's settings, kept as one row in `settings` (owner "assistant", key "settings") and
-// cached in memory. Until they are first saved, the defaults apply. Adding and switching rules
+// cached in memory. Another program may save them too (`cli coach on` beside a running core), so
+// every write starts from the row as it is now, and `refresh()` reads it again. Until they are
+// first saved, the defaults apply. Adding and switching rules
 // follows v0.1's addRule() and setRule(), so the assistant_rules tool behaves as bot_rules did.
 // Writes take turns, so one change's read and save never interleave with another's.
 import { ActionError, squash } from '@silas/sdk'
@@ -24,6 +26,15 @@ const ROW = { owner: 'assistant', key: 'settings' } as const
 
 type Saved = { settings: AssistantSettings; updatedAt: string } | null
 
+async function read(db: Db, today: string): Promise<Saved> {
+  const [row] = await db.orm
+    .select()
+    .from(settings)
+    .where(and(eq(settings.owner, ROW.owner), eq(settings.key, ROW.key)))
+  if (row === undefined) return null
+  return { settings: cleanSettings(row.value, today), updatedAt: row.updatedAt }
+}
+
 export class AssistantStore {
   readonly #db: Db
   readonly #log: Logger
@@ -40,15 +51,12 @@ export class AssistantStore {
   }
 
   static async open(db: Db, log: Logger, today: () => string): Promise<AssistantStore> {
-    const [row] = await db.orm
-      .select()
-      .from(settings)
-      .where(and(eq(settings.owner, ROW.owner), eq(settings.key, ROW.key)))
-    const saved =
-      row === undefined
-        ? null
-        : { settings: cleanSettings(row.value, today()), updatedAt: row.updatedAt }
-    return new AssistantStore(db, log, today, saved)
+    return new AssistantStore(db, log, today, await read(db, today()))
+  }
+
+  /** Takes in what another program saved meanwhile. */
+  refresh(): Promise<void> {
+    return this.#inTurn(() => Promise.resolve())
   }
 
   get(): AssistantSettings {
@@ -61,12 +69,16 @@ export class AssistantStore {
   }
 
   /**
-   * Runs `fn` after every write before it. A change reads the settings, then saves the whole of
-   * them: two at once (one reply that adds two rules) would both start from the same settings,
-   * and the second save would undo the first.
+   * Runs `fn` after every write before it, on the settings as they are saved now. A change reads
+   * the settings, then saves the whole of them: two at once (one reply that adds two rules) would
+   * both start from the same settings, and the second save would undo the first.
    */
   #inTurn<T>(fn: () => Promise<T>): Promise<T> {
-    const run = this.#turn.then(fn, fn)
+    const fresh = async () => {
+      this.#saved = await read(this.#db, this.#today())
+      return await fn()
+    }
+    const run = this.#turn.then(fresh, fresh)
     this.#turn = run.catch(() => undefined)
     return run
   }
