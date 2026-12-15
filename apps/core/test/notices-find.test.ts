@@ -98,6 +98,17 @@ describe('a link', () => {
         }),
       ).map((f) => f.kind)
     expect([of(1), of(-1)]).toEqual([[], ['link']])
+    // The same day, where either could be the lever: whichever portal comes first.
+    const same = days(120, (i) => 6 * (fizz[i] ?? 0) + 4 * normal(next))
+    const both = [
+      signal('blip', 'hum', series(same), { role: 'both' }),
+      signal('zorb', 'fizz', series(fizz), { role: 'both', better: 'lower' }),
+    ]
+    expect(find(ask({ signals: both }))).toEqual([])
+    expect(find(ask({ signals: both.toReversed() }))).toEqual([])
+    // Were it good for the owner, it would be told.
+    const good = both.map((s) => ({ ...s, better: 'higher' as const }))
+    expect(find(ask({ signals: good })).map((f) => f.kind)).toEqual(['link'])
   })
 
   it('is not two things that only drift together, or that both change at weekends', () => {

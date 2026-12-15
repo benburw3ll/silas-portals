@@ -252,6 +252,8 @@ function links(signals: readonly Signal[]): Found[] {
   return asked.flatMap(({ lever, outcome, lag, r }, i): Found[] => {
     if (holds[i] !== true || !r.halves || Math.abs(r.rho) < RHO_STEPS[1] || !plain(r)) return []
     if (tempts(lever, outcome, r.rho)) return []
+    // Of two things done the same day, which one is the lever is only the portals' order.
+    if (lag === 0 && outcome.role === 'both' && tempts(outcome, lever, r.rho)) return []
     const strong = Math.abs(r.rho) >= RHO_STEPS[2]
     return [
       {
