@@ -72,6 +72,8 @@ interface Kind {
   cancelled: ((payload: unknown, chat: number, id: number) => Promise<unknown>) | null
   /** Whether a press made while core was away still counts, instead of being asked again. */
   late: boolean
+  /** Whether its message holds other questions too: only its own answer may replace the text. */
+  shared: boolean
 }
 
 /** A question as the hub lists it (#290): a title and its change in one line. */
@@ -155,6 +157,11 @@ export class ConfirmService {
        * kind whose buttons do the same thing whenever they are pressed.
        */
       late?: boolean
+      /**
+       * Its message holds other questions too (#110), so a press that has expired or went wrong is
+       * answered in a message of its own, and the questions stand.
+       */
+      shared?: boolean
     } = {},
   ) {
     this.#kinds.set(kind, {
@@ -165,6 +172,7 @@ export class ConfirmService {
       cancelled: opts.cancelled ?? null,
       mine: opts.mine ?? null,
       late: opts.late === true,
+      shared: opts.shared === true,
     })
   }
 
@@ -359,8 +367,10 @@ export class ConfirmService {
       said = "⚠️ Something went wrong. The details are in core's log."
     }
     this.#log.info({ ...fields, ok, ms: Math.round(performance.now() - t0) }, 'question answered')
-    if (typeof said === 'string') await this.#edit(chat, message, said)
-    else await this.#edit(chat, message, said.html, said.buttons)
+    if (typeof said === 'string') {
+      if (!ok && kind.shared) await deliver(this.#client, chat, { text: said }, this.#log)
+      else await this.#edit(chat, message, said)
+    } else await this.#edit(chat, message, said.html, said.buttons)
   }
 
   /** A kind's cancel callback, on a row this press claimed. A failure is logged, never thrown. */
@@ -402,6 +412,10 @@ export class ConfirmService {
       return
     }
     this.#log.info({ id, found: row !== undefined }, 'a question expired')
+    if (row !== undefined && this.#kinds.get(row.kind)?.shared === true) {
+      await deliver(this.#client, chat, { text: EXPIRED_LINE }, this.#log)
+      return
+    }
     await this.#edit(chat, message, EXPIRED_LINE)
   }
 

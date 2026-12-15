@@ -70,7 +70,7 @@ A tool's `may` comes from the portal master (`mayOf()` in `masters/masters.ts`).
 Some changes are held: Claude gets "held" and why.
 
 - **A late message** (Telegram, over 5 minutes old): every change waits for a Run button.
-- **A turn Silas starts on his own:** its `ask` changes wait for Run. The weekly report (#147, section 8) is the only message Silas starts today, and it has no tools: one `AiService.ask()` call, so nothing runs and nothing is held.
+- **A turn Silas starts on his own:** its `ask` changes wait for Run. The weekly report (#147, section 8) is the only message Silas starts today, and it has no tools: one `AiService.askJson()` call, so nothing runs and nothing is held.
 - **A turn that plans:** every change waits on the list.
 - **A turn that read text the owner didn't type** (a voice note, a quote, a photo, an outside service's result; `assistant/outside.ts`): every change waits for Run, and the next ten minutes' typed messages run only what they name (ADR-0059, ADR-0061). No call gets through: ADR-0080's one exception went with Amazon (ADR-0091).
 - **A plain Telegram message:** its first change runs, and up to 20 of the same kind (ADR-0062); a risky one only when named; any other waits on a list.

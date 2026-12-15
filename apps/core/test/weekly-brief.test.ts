@@ -164,8 +164,8 @@ const on = (t: TestApp, name: string) => t.masters.values('zorb').nudges[name]?.
 interface Keyboard {
   inline_keyboard: { text: string; callback_data?: string }[][]
 }
-/** Presses the button `text` under the last report, and returns the message as edited. */
-async function tap(t: TestApp, text: string, late = false) {
+/** Presses the button `text` under the last report. */
+async function pressOn(t: TestApp, text: string, late = false) {
   const last = t.fakeTelegram.calls.findLast(
     (c) => c.method === 'sendMessage' || c.method === 'editMessage',
   )
@@ -174,6 +174,10 @@ async function tap(t: TestApp, text: string, late = false) {
   if (button?.callback_data === undefined) throw new Error(`no button ${text}`)
   const message = { message_id: 1, date: 0, chat: { id: CHAT, type: 'private' as const } }
   await t.confirms.press(CHAT, message, button.callback_data, press(), late)
+}
+/** The same, and the message as it was edited. */
+async function tap(t: TestApp, text: string, late = false) {
+  await pressOn(t, text, late)
   const edited = t.fakeTelegram.calls.findLast((c) => c.method === 'editMessage')
   if (edited?.method !== 'editMessage') throw new Error('nothing was edited')
   const body = edited.body as { text: string; reply_markup?: Keyboard }
@@ -361,6 +365,39 @@ describe('the buttons under it (#305)', () => {
     expect(await t.proposals.pending()).toEqual([])
   })
 
+  it('makes the change its button names, even when the usual time has moved since', async () => {
+    const t = await home()
+    await reminder(t, 'zorb.polish', 20, 18)
+    await t.brief.send(SUNDAY_1800)
+    // Acted on an hour later since: the notice now says 15:30, and its first proposal has run out.
+    await t.db.orm.update(nudgeOutcomes).set({ seconds: 330 * 60 })
+    vi.setSystemTime(at('2030-01-15T18:00:00Z'))
+    await t.notices.run(new Date())
+    const [now] = await t.notices.tellable(new Date())
+    expect(now?.fix).toMatchObject({ kind: 'goal', to: '15:30' })
+    expect((await tap(t, 'Move it to 14:30')).text).toContain('✅ Moved to 14:30.')
+    expect(t.masters.values('zorb').wants.polishBy).toBe('14:30')
+  })
+
+  it('says so when the inbox made the change first', async () => {
+    const t = await skipping()
+    await t.brief.send(SUNDAY_1800)
+    const [waiting] = await t.proposals.pending()
+    await t.proposals.approve(waiting?.id ?? 0, 'hub')
+    expect((await tap(t, 'Switch it off')).text).toContain('Already done.')
+    expect(on(t, 'zorb.feed')).toBe(false)
+  })
+
+  it('an expired press gets a line of its own, and the report stays', async () => {
+    const t = await skipping()
+    await t.brief.send(SUNDAY_1800)
+    vi.setSystemTime(at('2030-02-05T18:00:00Z'))
+    await pressOn(t, 'Switch it off')
+    expect(t.fakeTelegram.calls.filter((c) => c.method === 'editMessage')).toEqual([])
+    expect(t.fakeTelegram.delivered.at(-1)?.text).toBe('That has expired.')
+    expect(on(t, 'zorb.feed')).toBe(true)
+  })
+
   it('a goal the owner changed meanwhile stays as they set it', async () => {
     const t = await home()
     await reminder(t, 'zorb.polish', 20, 18)
@@ -391,6 +428,11 @@ describe('what an item may say', () => {
     const once = { ...notice, text: 'It went out 25 times, and you acted on it once.' }
     expect(faithful('You acted on 1 of 25.', once)).toBe(true)
     expect(faithful('You acted on 2 of 25.', once)).toBe(false)
+    // Advice and offers are core's: refused unless the notice has one.
+    const tip = { ...notice, text: `${notice.text} Worth a try: a few days with more glow.` }
+    const say = 'Your hum runs 64% after more glow. Try a few days with more glow.'
+    expect([faithful(say, tip), faithful(say, notice)]).toEqual([true, false])
+    expect(faithful('Your hum runs 64% after more glow. Want me to log it?', tip)).toBe(false)
     for (const text of [
       'Your hum is 13 points higher after glow.',
       'Your hum is nearly twice as high after glow.',

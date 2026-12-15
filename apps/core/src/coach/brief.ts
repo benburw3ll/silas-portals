@@ -27,7 +27,8 @@ import type { Db } from '../db/client.ts'
 import { settings } from '../db/schema/core.ts'
 import type { Logger } from '../log.ts'
 import type { Notices, NoticeView } from '../notices/service.ts'
-import type { Fix } from '../notices/words.ts'
+import { Fix } from '../notices/words.ts'
+import { GoalPayload } from '../proposals/kinds.ts'
 import { ProposalError, type ProposalService } from '../proposals/service.ts'
 import type { DecidedWhere } from '../proposals/store.ts'
 import type { Button, TelegramClient } from '../telegram/client.ts'
@@ -154,7 +155,8 @@ const FIX = 'fix'
 const SKIP = 'skip'
 /** The buttons work until the notice could be told again. */
 const QUESTION_TTL_MS = 28 * 24 * 60 * 60_000
-const Payload = z.object({ report: z.string(), notice: z.int() })
+/** `fix`: the change its button names, so a press makes that one, whatever was found since. */
+const Payload = z.object({ report: z.string(), notice: z.int(), fix: Fix.nullable() })
 const SKIPPED = 'OK, not useful. I won’t bring it up again.'
 
 export interface WeeklyBriefDeps {
@@ -167,7 +169,7 @@ export interface WeeklyBriefDeps {
   timeZone: () => string
   /** What Silas noticed (ADR-0095). */
   notices: Pick<Notices, 'run' | 'tellable' | 'missing' | 'view' | 'answer' | 'store'>
-  proposals: Pick<ProposalService, 'propose' | 'approve' | 'reject' | 'get'>
+  proposals: Pick<ProposalService, 'propose' | 'approve' | 'reject' | 'get' | 'expireDue'>
   /** Core's questions: each notice's buttons. */
   confirms: Pick<ConfirmService, 'on' | 'question' | 'buttons'>
   memory: Pick<ChatMemory, 'remember'>
@@ -210,9 +212,9 @@ export class WeeklyBrief {
     deps.confirms.on(
       QUESTION,
       async (payload, button) => {
-        const { report, notice } = Payload.parse(payload)
+        const { report, notice, fix } = Payload.parse(payload)
         const done =
-          button === FIX ? await this.#fixed(notice) : await this.#skipped(notice, 'telegram')
+          button === FIX ? await this.#fixed(notice, fix) : await this.#skipped(notice, 'telegram')
         const now = this.#reports.settle(report, notice, done, this.#now())
         // A report no longer kept: the answer alone.
         if (now === null) return esc(done)
@@ -222,8 +224,9 @@ export class WeeklyBrief {
         { id: FIX, text: 'Change it' },
         { id: SKIP, text: 'Not useful' },
       ],
-      // Both do the same thing whenever they are pressed, so a late press counts.
-      { ttlMs: QUESTION_TTL_MS, late: true },
+      // Both do the same thing whenever they are pressed, so a late press counts; and the
+      // message holds the other notices, so a press that can't be answered leaves it as it is.
+      { ttlMs: QUESTION_TTL_MS, late: true, shared: true },
     )
   }
 
@@ -401,7 +404,13 @@ export class WeeklyBrief {
     for (const { notice, text } of drafted.items) {
       const filed = notice.fix === null ? null : await this.#file(notice, notice.fix)
       const question = toTelegram
-        ? (await this.#d.confirms.question(QUESTION, { report: id, notice: notice.id })).id
+        ? (
+            await this.#d.confirms.question(QUESTION, {
+              report: id,
+              notice: notice.id,
+              fix: filed === null ? null : notice.fix,
+            } satisfies z.input<typeof Payload>)
+          ).id
         : null
       const fix = filed === null ? null : (notice.fix?.label ?? null)
       // A change that can't be made has no button, so its words may not name one.
@@ -420,8 +429,13 @@ export class WeeklyBrief {
    */
   async #file(notice: NoticeView, fix: Fix): Promise<number | null> {
     if (notice.proposal !== null) {
+      // One whose time is up waits no more, swept yet or not: it never stands in a new one's way.
+      await this.#d.proposals.expireDue()
       const old = await this.#d.proposals.get(notice.proposal)
-      if (old?.state === 'pending' && Date.parse(old.expires) > this.#now().getTime()) return old.id
+      const same =
+        fix.kind === 'reminder' ||
+        (old !== undefined && GoalPayload.parse(JSON.parse(old.payload)).value === fix.to)
+      if (same && old?.state === 'pending') return old.id
     }
     try {
       const row = await this.#d.proposals.propose(
@@ -454,15 +468,23 @@ export class WeeklyBrief {
     }
   }
 
-  /** The press on a fix: approves its proposal, filed again when it has run out meanwhile. */
-  async #fixed(id: number): Promise<string> {
+  /**
+   * The press on a fix: approves the proposal of the very change its button named, filed again when
+   * it has run out meanwhile.
+   */
+  async #fixed(id: number, fix: Fix | null): Promise<string> {
     const notice = await this.#d.notices.view(id)
-    if (notice?.fix == null) return 'Nothing to change any more.'
-    const filed = await this.#file(notice, notice.fix)
-    if (filed === null) return 'Not changed: it isn’t as it was when I wrote this.'
+    if (notice === null || fix === null) return 'Nothing to change any more.'
+    const filed = await this.#file(notice, fix)
+    if (filed === null) {
+      const old = notice.proposal === null ? null : await this.#d.proposals.get(notice.proposal)
+      // Made from the inbox meanwhile.
+      if (old?.state === 'approved') return 'Already done.'
+      return 'Not changed: it isn’t as it was when I wrote this.'
+    }
     const row = await this.#d.proposals.approve(filed, 'telegram')
     if (row.state !== 'approved') return `Not changed: ${row.reason ?? 'it could not be made'}.`
-    return notice.fix.kind === 'goal' ? `✅ Moved to ${notice.fix.to}.` : '✅ Switched off.'
+    return fix.kind === 'goal' ? `✅ Moved to ${fix.to}.` : '✅ Switched off.'
   }
 
   async #skipped(id: number, where: DecidedWhere): Promise<string> {

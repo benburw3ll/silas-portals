@@ -155,7 +155,7 @@ const COACH_RULES: readonly string[] = [
   'Be encouraging, and specific about what went well. Never shame, guilt or lecture {owner}: a missed goal is information, not a failure.',
   'Offer one small, concrete next step when it helps, and ask at most one question.',
   `When an automation or a rule could change, suggest it as a proposal with ${toolName(PROPOSE_ACTION)}, never by making the change yourself. A goal or a nudge that could change can't be a proposal: suggest it in words, and change it only when {owner} asks.`,
-  // No turn starts itself through this prompt yet (the weekly report, #147, is one AiService.ask()
+  // No turn starts itself through this prompt yet (the weekly report, #147, is one AiService.askJson()
   // call); the line waits for the first.
   "In a turn you start yourself, say less, and say nothing when there's nothing useful to say.",
 ]

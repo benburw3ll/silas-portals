@@ -3,6 +3,7 @@
 // goes with what, never what causes it, and only numbers the notice holds. The names come from the
 // portals when it is read (service.ts), so none is stored.
 import type { DataNotice, DataUnit } from '@silas/sdk'
+import { z } from 'zod'
 import { HISTORY_DAYS, REMINDER_DAYS, type Facts, type Ref } from './find.ts'
 
 /** A daily series as the owner knows it. */
@@ -24,25 +25,27 @@ export interface Names {
 }
 
 /** A change that would help, which the owner makes with one press (#305). */
-export type Fix =
-  | {
-      kind: 'reminder'
-      portal: string
-      nudge: string
-      name: string
-      label: string
-      title: string
-    }
-  | {
-      kind: 'goal'
-      portal: string
-      want: string
-      was: string
-      to: string
-      goal: string
-      label: string
-      title: string
-    }
+export const Fix = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('reminder'),
+    portal: z.string(),
+    nudge: z.string(),
+    name: z.string(),
+    label: z.string(),
+    title: z.string(),
+  }),
+  z.object({
+    kind: z.literal('goal'),
+    portal: z.string(),
+    want: z.string(),
+    was: z.string(),
+    to: z.string(),
+    goal: z.string(),
+    label: z.string(),
+    title: z.string(),
+  }),
+])
+export type Fix = z.output<typeof Fix>
 
 export interface Worded {
   /** One or two plain sentences. */

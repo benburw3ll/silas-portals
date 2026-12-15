@@ -86,6 +86,10 @@ const SUMS =
 const CAUSES =
   /\b(?:because|causes?|caused|causing|leads? to|leading to|led to|due to|thanks to|results? in|resulted in|as a result|makes? you|made you|the reason)\b/i
 
+/** Advice, which only core gives (ADR-0095), and an offer, which needs a button to make it. */
+const ADVICE = /\b(?:try|trying|aim for|consider|you (?:could|should|might))\b/i
+const OFFER = /\b(?:want me to|shall i|should i|i can|i could)\b/i
+
 /** Every number in a text: "14:30", "64%", "7.5", and number words as digits. */
 function numbersIn(text: string): string[] {
   const plain = text
@@ -97,7 +101,8 @@ function numbersIn(text: string): string[] {
 
 /**
  * Whether an item says only what its notice does: a fit length, every number one of the notice's
- * own (a percentage may lose its sign, never gain one), no sum in words and no cause.
+ * own (a percentage may lose its sign, never gain one), no sum in words, no cause, and no advice
+ * or offer its notice doesn't give.
  */
 export function faithful(text: string, notice: NoticeView): boolean {
   const own = [notice.text, notice.evidence, notice.fix?.title ?? '', notice.fix?.label ?? '']
@@ -111,6 +116,8 @@ export function faithful(text: string, notice: NoticeView): boolean {
     text !== '' &&
     text.length <= MAX_ITEM_CHARS &&
     !CAUSES.test(text) &&
+    (notice.fix !== null || !OFFER.test(text)) &&
+    (notice.fix !== null || own.includes('worth a try') || !ADVICE.test(text)) &&
     numbersIn(text).every((n) => numbers.has(n)) &&
     (text.match(SUMS) ?? []).every((w) => own.includes(w.toLowerCase()))
   )
