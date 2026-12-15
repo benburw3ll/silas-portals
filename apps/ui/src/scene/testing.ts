@@ -45,7 +45,7 @@ export interface SceneCoreOptions {
   /** A line view of the portal's own under another id, by portal (#703): core lists no free
    * `line` for it and answers that path 404, as for the example's `today`. */
   lineViews?: Record<string, string>
-  /** Whether a weekly brief waits unread (#147), as core's scene answer says; asked at each read. */
+  /** Whether a weekly report waits unread (#147), as core's scene answer says; asked at each read. */
   brief?: () => boolean
   /** The portal each sits under as a tab (ADR-0068 decision 7), by id. */
   tabOf?: Record<string, string>

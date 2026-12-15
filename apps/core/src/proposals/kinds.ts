@@ -17,10 +17,19 @@ import { MEMORY_CLASSES, MEMORY_RULES } from '../memory/fact.ts'
 import { HHMM } from '../nudges/lock-rules.ts'
 
 /**
- * The kinds v1 has, `nudge` (ADR-0037), `checkin` (#513, core's quiet check), `may` (#515) and
- * `memory` (#151); the table is open for `goal`.
+ * The kinds v1 has, `nudge` (ADR-0037), `checkin` (#513, core's quiet check), `may` (#515),
+ * `memory` (#151), and the two fixes of what Silas noticed (#305): `goal` and `reminder`.
  */
-export const PROPOSAL_KINDS = ['automation', 'rule', 'nudge', 'checkin', 'may', 'memory'] as const
+export const PROPOSAL_KINDS = [
+  'automation',
+  'rule',
+  'nudge',
+  'checkin',
+  'may',
+  'memory',
+  'goal',
+  'reminder',
+] as const
 
 /**
  * A memory fact (#151): its line, cleaned as the store cleans it, the portal it is filed under
@@ -65,6 +74,31 @@ export const MayPayload = z.strictObject({
   to: z.literal('auto'),
 })
 export type MayPayload = z.output<typeof MayPayload>
+
+/** A goal's value as the owner sets it: a time, a number, a switch or a word. */
+const GoalValue = z.union([z.string().min(1).max(200), z.number(), z.boolean()])
+/** What a fix is called in the change line: the portal's own words for it. */
+const Words = z
+  .string()
+  .transform((s) => squash(s))
+  .pipe(z.string().min(1).max(200))
+
+/**
+ * Give one of a portal's goals another value (#305): the portal, its want, the new value and the
+ * one it had when this was filed, so a goal the owner moved since is left alone.
+ */
+export const GoalPayload = z.strictObject({
+  portal: z.string().regex(PLUGIN_ID).max(MAX_NAME_LENGTH),
+  want: z.string().min(1).max(MAX_NAME_LENGTH),
+  value: GoalValue,
+  was: GoalValue,
+  goal: Words,
+})
+export type GoalPayload = z.output<typeof GoalPayload>
+
+/** Switch one reminder off (#305): only ever off, and only that one. */
+export const ReminderPayload = z.strictObject({ nudge: NudgeName, reminder: Words })
+export type ReminderPayload = z.output<typeof ReminderPayload>
 
 /** A rule: one line, cleaned as the rules store cleans it, so the stored text is what applies. */
 export const RulePayload = z.strictObject({

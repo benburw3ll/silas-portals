@@ -12,7 +12,7 @@
 // plan. It is the desktop chat only: never Telegram's or the hub's turns, and never another
 // chat's plan. GET /plan/progress (#1070) is this scope's other read: while a plan turn runs, the
 // names of the portals its tools are in, and nothing else of the turn. GET /brief (#147) is the
-// last weekly brief in that same chat and whether it is unread; POST /brief/read marks it read.
+// last weekly report in that same chat and whether it is unread; POST /brief/read marks it read.
 // None of them reads a portal's data by itself or changes a setting. There is no route that
 // asks Silas and lets a write run at once (#504's /ask is gone): from this scope every change
 // waits for the owner's Save.
@@ -114,7 +114,7 @@ export function commandRoutes(deps: {
   /** The desktop chat's own turns, and forgetting them (ADR-0050); no other chat is asked for. */
   assistant: Pick<Assistant, 'thread' | 'reset' | 'planTurn'>
   log: Logger
-  /** The weekly brief's mark (#147); without it, no brief is ever unread. */
+  /** The weekly report's mark (#147); without it, no brief is ever unread. */
   brief?: Pick<BriefMark, 'get' | 'read'>
 }): Hono<{ Variables: AuthVariables }> {
   const { commands, host, plans, assistant, brief } = deps
@@ -209,7 +209,7 @@ export function commandRoutes(deps: {
     return c.json({ cleared: true, cancelled })
   })
 
-  // The weekly brief (#147): the last one Silas sent to the desktop chat, and whether the chat
+  // The weekly report (#147): the last one Silas sent to the desktop chat, and whether the chat
   // has been opened since. The row reads it, and adds it to a thread it read before it came.
   r.get('/brief', async (c) => {
     const mark = await brief?.get()

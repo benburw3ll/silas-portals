@@ -20,6 +20,7 @@ import type { HueBridge } from './bridge.ts'
 import type { Locks } from './lock.ts'
 import type { Groups } from './model.ts'
 import { onSince, roomTimers } from './schema.ts'
+import { roomMoment } from './timeline.ts'
 
 /** The warning when hue.setRoomTimer is given none, while the timer is longer than it. */
 const DEFAULT_WARN = 10
@@ -78,7 +79,9 @@ export function createRoomTimers(deps: TimerDeps) {
     // The poll finds no row once it's gone, so the off is said here, as the poll would.
     const type = gone[0]?.type
     if (type === 'Room' || type === 'Zone') {
-      ctx.emit(roomSwitched, { roomId: row.room, type, on: false, at: ctx.now().toISOString() })
+      const at = ctx.now().toISOString()
+      ctx.emit(roomSwitched, { roomId: row.room, type, on: false, at })
+      await roomMoment(ctx, row.room, false, at)
     }
     return true
   }

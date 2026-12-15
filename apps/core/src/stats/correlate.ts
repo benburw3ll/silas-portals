@@ -11,6 +11,7 @@ import {
   daily,
   dayNumber,
   MAX_LAG,
+  pearson,
   ranks,
   RHO_STEPS,
   round,
@@ -33,25 +34,6 @@ export interface CorrelateResult extends StatCommon {
   rho: number | null
   /** `together`: higher A goes with higher B; `opposite`: with lower B; `none` below the check. */
   direction: 'together' | 'opposite' | 'none'
-}
-
-/** The Pearson correlation of two equal-length lists, or null when either never varies. */
-function pearson(xs: readonly number[], ys: readonly number[]): number | null {
-  const n = xs.length
-  const mx = xs.reduce((s, x) => s + x, 0) / n
-  const my = ys.reduce((s, y) => s + y, 0) / n
-  let sxy = 0
-  let sxx = 0
-  let syy = 0
-  for (let i = 0; i < n; i++) {
-    const dx = (xs[i] ?? 0) - mx
-    const dy = (ys[i] ?? 0) - my
-    sxy += dx * dy
-    sxx += dx * dx
-    syy += dy * dy
-  }
-  if (sxx === 0 || syy === 0) return null
-  return Math.max(-1, Math.min(1, sxy / Math.sqrt(sxx * syy)))
 }
 
 /** `window` keeps A's days; B's paired days may run up to `lag` days past it. */

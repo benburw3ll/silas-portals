@@ -134,6 +134,7 @@ export const manifest = defineManifest({
           granularity: 'day',
           class: 'health',
           readBy: [],
+          notice: { label: 'uses', role: 'both', better: 'lower' },
         },
         {
           name: 'quit-that.waits',

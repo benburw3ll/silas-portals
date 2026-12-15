@@ -152,6 +152,17 @@ export interface PortalKnows {
    */
   active?: (day: string, ctx: PluginContext) => Promise<boolean> | boolean
   /**
+   * The owner's name for a timeline subject of the portal's (ADR-0095), such as a habit's name
+   * for its id: `entry` is the catalog entry ("<id>.<name>"). Null for one it no longer knows,
+   * and then Silas says nothing about it. Core asks it only to word a notice, keeps no answer and
+   * logs none.
+   */
+  subjectLabel?: (
+    entry: string,
+    subject: string,
+    ctx: PluginContext,
+  ) => Promise<string | null> | string | null
+  /**
    * The text of one of the master's nudges at the moment its message step is sent (#780): a
    * string to send it (light Markdown; core cuts a longer one than MAX_NUDGE_TEXT_CHARS at a line
    * end), `''` when there is nothing to say now (the step is skipped and the ladder goes on), or

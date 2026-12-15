@@ -127,7 +127,7 @@ describe("a Run's answer says what happened (#1333)", () => {
         '✅ Keep a note',
       ].join('\n'),
     )
-    expect(text.startsWith('▶ Ran what was held:')).toBe(true)
+    expect(text).toMatch(/^▶ Ran what was held:/)
   })
 })
 

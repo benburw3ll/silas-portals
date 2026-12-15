@@ -4,7 +4,7 @@
 // the saved one. The owner finds the page too busy, so it opens on a band of four tiles (Voice,
 // Rules, Days, Prompt) and "Try it", and shows one section at a time: a tile, or one of the quiet
 // buttons under "Try it", opens its section below; another swaps it, the same one closes it.
-// What Silas sends on Telegram (nudges, the quiet check, the weekly brief) is on the Alerts page,
+// What Silas sends on Telegram (nudges, the quiet check, the weekly report) is on the Alerts page,
 // and the "About me" switch on Memory, beside its text (#1440): each thing in one place.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AI_EFFORTS, AI_MODELS } from '@silas/sdk'

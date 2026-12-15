@@ -185,7 +185,14 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
 
   return definePlugin({
     manifest,
-    knows: { dailyLine, active: usedOn, emptyLines: EMPTY_LINES },
+    // `subjectLabel` names a tracked habit for a notice (ADR-0095); an archived one has none.
+    knows: {
+      dailyLine,
+      active: usedOn,
+      emptyLines: EMPTY_LINES,
+      subjectLabel: async (_entry, subject, ctx) =>
+        (await active(ctx)).find((h) => h.id === subject)?.name ?? null,
+    },
     // The shared timeline (#105, ADR-0086): each habit's days and moments, by id, from its tables.
     timeline: { backfill },
     // Nothing to connect: it works on an empty home (#206).

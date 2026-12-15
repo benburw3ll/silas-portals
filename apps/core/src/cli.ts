@@ -24,7 +24,7 @@ import {
   showDelivery,
 } from './ops/alerts.ts'
 import { automationsCommand } from './ops/automations.ts'
-import { briefRun, quietCommand } from './ops/coach.ts'
+import { briefPreview, briefRun, noticesList, quietCommand, reportSwitch } from './ops/coach.ts'
 import { exportFindings, formatFinding, listFindings } from './ops/findings.ts'
 import { exportMemory, forgetMemory, parseForgetArgs as parseMemoryForget } from './ops/memory.ts'
 import {
@@ -186,9 +186,14 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
                                        day replacing its rows. Safe while core runs.
   coach quiet [on|off]                 The quiet check (off by default): with it on, a portal
                                        used most days that goes quiet gets one question.
-  coach run                            Send Silas's weekly brief now, whatever its day, time
-                                       or switch, to try it on a dev home: Telegram and the
-                                       desktop chat. One AI call, or the free template.
+  coach on [--day sun] [--at 18:00]    Switch the weekly report on, at a day and a time.
+  coach off                            Switch the weekly report off.
+  coach preview                        Print the weekly report as it would go now. Sends and
+                                       files nothing. One AI call, or plain sentences.
+  coach run                            Send the weekly report now, whatever its day, time or
+                                       switch: Telegram and the desktop chat. One AI call,
+                                       or plain sentences.
+  coach notices                        What Silas noticed by himself, looked for now. No AI.
   ai caps                              The home's AI caps: daily, monthly, total, per caller
                                        and the warning percent.
   ai caps set <cap>=<value>...         Change them: daily=, monthly=, total= (or total=none),
@@ -638,9 +643,17 @@ async function run(args: readonly string[]): Promise<number> {
     return 0
   }
 
-  if (command === 'coach' && sub === 'run' && rest.length === 0) {
-    console.log(await briefRun(config))
+  if (command === 'coach' && (sub === 'on' || sub === 'off')) {
+    console.log(await reportSwitch(config, sub === 'on', rest))
     return 0
+  }
+
+  if (command === 'coach' && rest.length === 0) {
+    const show = { run: briefRun, preview: briefPreview, notices: noticesList }[sub ?? '']
+    if (show !== undefined) {
+      console.log(await show(config))
+      return 0
+    }
   }
 
   if (command === 'ai' && sub === 'caps' && rest.length === 0) {

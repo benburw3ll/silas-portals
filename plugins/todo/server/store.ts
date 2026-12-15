@@ -24,6 +24,7 @@ import { blockMinutesFor } from './rotation.ts'
 import { areas, days, rooms, sessions, tasks } from './schema.ts'
 import { getSettings } from './settings.ts'
 import { addDays, nextWeekday, weekdaysOf, weekdaysToText } from './time.ts'
+import { dayOfTime, keepDays } from './timeline.ts'
 
 export type AreaRow = typeof areas.$inferSelect
 export type TaskRow = typeof tasks.$inferSelect
@@ -718,6 +719,8 @@ export async function completeTask(
   if (repeat !== null) ctx.emit(added, { taskId: repeat.id, areaId: repeat.areaId, at })
   ctx.log.info({ task: saved.id, repeat: repeat !== null }, 'task done')
   changed(ctx)
+  // The day's count on the shared timeline (#105): never fails the done.
+  await keepDays(ctx, [dayOfTime(ctx, at)])
   return { task: saved, repeat }
 }
 
@@ -739,12 +742,15 @@ export async function reopenTask(ctx: PluginContext, id: string): Promise<TaskRo
   // The owner just touched it: one whose day has passed comes back on today, not carried; any
   // other keeps its day, or the Backlog.
   const today = ctx.dayOf()
-  return await save(ctx, id, {
+  const saved = await save(ctx, id, {
     status: 'open',
     doneAt: null,
     droppedAt: null,
     ...(row.day !== null && row.day < today ? { day: today } : {}),
   })
+  // A done task put back lowers the day it was done on (#105).
+  if (row.status === 'done') await keepDays(ctx, [dayOfTime(ctx, row.doneAt)])
+  return saved
 }
 
 /**
@@ -823,8 +829,16 @@ export async function dropTask(ctx: PluginContext, id: string): Promise<boolean>
       .from(tasks)
       .where(and(eq(tasks.id, id), eq(tasks.status, 'dropped'), gt(tasks.droppedAt, since)))
     if (again !== undefined) return true
-    const gone = await ctx.db.delete(tasks).where(eq(tasks.id, id)).returning({ id: tasks.id })
+    const gone = await ctx.db
+      .delete(tasks)
+      .where(eq(tasks.id, id))
+      .returning({ id: tasks.id, doneAt: tasks.doneAt })
     if (gone.length === 0) return false
+    // A done task deleted from the history lowers the day it was done on (#105).
+    await keepDays(
+      ctx,
+      gone.map((r) => dayOfTime(ctx, r.doneAt)),
+    )
   }
   ctx.log.info({ task: id, kept: dropped.length > 0 }, 'task dropped')
   changed(ctx)

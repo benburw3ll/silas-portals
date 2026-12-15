@@ -49,8 +49,27 @@ export const manifest = defineManifest({
   master: defineMaster({
     // The data catalog (#106): ids, times and the lights' own states, all general. Silas's tools
     // read the bridge live, so they name the rooms on, the nearest stored view of the lights.
+    // On the shared timeline (#105, #1402): each room or zone on and off, by its id only.
     knows: {
       data: [
+        {
+          name: 'hue.room_on',
+          kind: 'event',
+          about: 'A room or zone seen turning on, at that poll, by its id',
+          unit: 'count',
+          granularity: 'moment',
+          class: 'general',
+          readBy: [],
+        },
+        {
+          name: 'hue.room_off',
+          kind: 'event',
+          about: 'A room or zone turning off, when a poll saw it or Hue turned it off, by its id',
+          unit: 'count',
+          granularity: 'moment',
+          class: 'general',
+          readBy: [],
+        },
         {
           name: 'hue_onsince',
           kind: 'table',

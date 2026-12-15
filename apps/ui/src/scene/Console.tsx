@@ -9,7 +9,7 @@
 // portal's glyph and name, with no value, dot or key; a portal under another as a tab shares its
 // row, red while that tab is (tabs.ts, ADR-0068 decision 7). The status chip, while it counts
 // portals, opens a list of them with their reasons (chip.tsx). While all is clear, the ticker
-// names an unread weekly brief (#147), and its press opens the chat; the chip stays as it is.
+// names an unread weekly report (#147), and its press opens the chat; the chip stays as it is.
 import { KeepGlyph, LineText, Num } from '@silas/ui'
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { chipLabel, chipListTitle, ChipListPanel, useChipList } from './chip.tsx'
@@ -257,7 +257,7 @@ export function Console({
     rows[to]?.focus()
   }
   const { count } = status
-  // "Next: " goes before the next due item while all is clear; never before the weekly brief.
+  // "Next: " goes before the next due item while all is clear; never before the weekly report.
   const lead = status.level === 'clear' && status.brief !== true ? 'Next: ' : ''
   /** "T+ 00:01:30" since an overdue time, "T− 01:30:00" to the next; '' with nothing to count. */
   const counted =
@@ -383,7 +383,7 @@ export function Console({
             />
           )}
           {status.brief === true ? (
-            // The weekly brief (#147): its press gives the prompt the keyboard, which opens the
+            // The weekly report (#147): its press gives the prompt the keyboard, which opens the
             // chat with the brief in it. The brief's coming alone never opens it.
             <button
               type="button"

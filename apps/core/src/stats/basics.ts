@@ -175,6 +175,25 @@ export function ranks(xs: readonly number[]): number[] {
   return out
 }
 
+/** The Pearson correlation of two equal-length lists, or null when either never varies. */
+export function pearson(xs: readonly number[], ys: readonly number[]): number | null {
+  const n = xs.length
+  const mx = xs.reduce((s, x) => s + x, 0) / n
+  const my = ys.reduce((s, y) => s + y, 0) / n
+  let sxy = 0
+  let sxx = 0
+  let syy = 0
+  for (let i = 0; i < n; i++) {
+    const dx = (xs[i] ?? 0) - mx
+    const dy = (ys[i] ?? 0) - my
+    sxy += dx * dy
+    sxx += dx * dx
+    syy += dy * dy
+  }
+  if (sxx === 0 || syy === 0) return null
+  return Math.max(-1, Math.min(1, sxy / Math.sqrt(sxx * syy)))
+}
+
 /** The sizes of the groups of equal values (groups of one left out). */
 export function tieGroups(xs: readonly number[]): number[] {
   const counts = new Map<number, number>()

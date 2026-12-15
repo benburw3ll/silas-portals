@@ -1,0 +1,34 @@
+.list {
+  display: grid;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: grid;
+  gap: 6px;
+}
+
+.row[data-off] .text {
+  color: var(--wb-text-muted);
+}
+
+.text {
+  margin: 0;
+}
+
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 6px 12px;
+}
+
+/* The evidence takes the room there is, so the button keeps its place when the fold opens. */
+.why {
+  flex: 1 1 180px;
+  color: var(--wb-text-secondary);
+  font-size: 12px;
+}

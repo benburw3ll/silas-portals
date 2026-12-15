@@ -3,7 +3,8 @@
 // next, the rotation, the counts, patterns, the review, the history, the insights or the timer. A
 // tick is kept by Daily day (dailyDayAt: it turns at 04:00, so a tick at 00:30 counts for the
 // night before). Every change emits todo.updated; a tick emits todo.dailyDone (ids and dates
-// only). `goalMet` answers core's `todo.daily` nudge, whose goals are the items (#1475). Logs
+// only), and a tick or an untick rewrites its Daily day's `done` count on the shared timeline, as
+// the daily line counts it (timeline.ts). `goalMet` answers core's `todo.daily` nudge, whose goals are the items (#1475). Logs
 // carry ids and counts, never a title. No AI.
 import { ActionError, type PluginContext, type StartedBy, uuidv7 } from '@silas/sdk'
 import { and, asc, count, eq, isNull } from 'drizzle-orm'
@@ -11,6 +12,7 @@ import { dailyDone, MAX_DAILY_ITEMS, type BoardDaily, type Daily } from '../cont
 import { daily, dailyTicks } from './schema.ts'
 import { changed } from './store.ts'
 import { dailyDayAt } from './time.ts'
+import { keepDays } from './timeline.ts'
 
 export type DailyRow = typeof daily.$inferSelect
 
@@ -109,6 +111,8 @@ export async function tickDaily(
       ctx.emit(dailyDone, { itemId: row.id, day, at })
       ctx.log.info({ item: row.id, day }, 'daily item ticked')
       changed(ctx)
+      // The Daily day's count on the shared timeline (#105): never fails the tick.
+      await keepDays(ctx, [day])
     }
   } else {
     const gone = await ctx.db
@@ -118,6 +122,7 @@ export async function tickDaily(
     if (gone.length > 0) {
       ctx.log.info({ item: row.id, day }, 'daily item unticked')
       changed(ctx)
+      await keepDays(ctx, [day])
     }
   }
   return { id: row.id, title: row.title, day, done }

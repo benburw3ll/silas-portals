@@ -230,6 +230,7 @@ describe('the tool loop', () => {
       'assistant_setTiles',
       // Reading back the days (#1000): offered whatever portals a message touches.
       'assistant_days',
+      'assistant_noticed',
       // The timeline's query tools (#107): whole, since the turn sends no search to defer them to.
       'assistant_timeline',
       'assistant_trend',

@@ -70,7 +70,7 @@ function fakeCore(removed: string[] = []) {
   ].map((a) => ({ ...a, removed: removed.includes(a.name) }))
   let delivery: Record<string, unknown> = { perHour: null, expiryMinutes: 30 }
   const alertPatches: { name: string; body: unknown }[] = []
-  // The weekly brief, as the assistant's settings hold it (#147); off until the owner turns it on.
+  // The weekly report, as the assistant's settings hold it (#147); off until the owner turns it on.
   let brief = { on: false, day: 'sun', at: '18:00' }
   const briefPatches: unknown[] = []
   const deliveryPatches: unknown[] = []
@@ -286,10 +286,10 @@ describe('the Alerts page', () => {
     expect(screen.queryByText('Removed (1)')).toBeNull()
   })
 
-  it('holds the nudges, the quiet check and the weekly brief, under the lists and above the limits (#1440)', async () => {
+  it('holds the nudges, the quiet check and the weekly report, under the lists and above the limits (#1440)', async () => {
     show()
     const silas = await screen.findByRole('region', { name: 'From Silas' })
-    for (const name of ['Nudges, for every portal', 'Weekly brief', 'A portal gone quiet']) {
+    for (const name of ['Nudges, for every portal', 'Weekly report', 'A portal gone quiet']) {
       expect(within(silas).getByRole('region', { name })).toBeTruthy()
     }
     const lists = await screen.findByRole('region', { name: 'From portals' })
@@ -302,9 +302,9 @@ describe('the Alerts page', () => {
     ).toBeTruthy()
   })
 
-  it('turns the weekly brief on at a day and time, off until then, saving each change at once (#147, #1440)', async () => {
+  it('turns the weekly report on at a day and time, off until then, saving each change at once (#147, #1440)', async () => {
     const core = show()
-    const card = await screen.findByRole('region', { name: 'Weekly brief' })
+    const card = await screen.findByRole('region', { name: 'Weekly report' })
     const toggle = await within(card).findByRole('switch', { name: BRIEF_SWITCH })
     expect(toggle.getAttribute('aria-checked')).toBe('false')
     expect(within(card).getByLabelText<HTMLSelectElement>('Day').value).toBe('sun')
@@ -332,7 +332,7 @@ describe('the Alerts page', () => {
 
   it('saves the brief’s time once it is left, not at each digit typed on the way', async () => {
     const core = show()
-    const card = await screen.findByRole('region', { name: 'Weekly brief' })
+    const card = await screen.findByRole('region', { name: 'Weekly report' })
     const time = await within(card).findByLabelText<HTMLInputElement>('Time')
     // The hour typed a digit at a time: the field holds 01:00 on the way to 11:00.
     fireEvent.change(time, { target: { value: '01:00' } })

@@ -41,7 +41,7 @@ export interface HttpDeps {
   host: PluginHost
   daily: DailySummary
   engines: Pick<Engines, 'automations'>
-  silas: Pick<Silas, 'assistant' | 'plans'>
+  silas: Pick<Silas, 'assistant' | 'plans' | 'brief' | 'notices'>
   tg: Pick<TelegramWiring, 'commands' | 'telegram'>
   scheduler: Scheduler
 }
@@ -110,6 +110,7 @@ export async function wireHttp(base: CoreBase, deps: HttpDeps): Promise<HttpWiri
     automations: deps.engines.automations,
     proposals: deps.brain.proposals,
     quiet: new QuietSwitch(db),
+    noticed: { notices: deps.silas.notices, report: deps.silas.brief },
     brief: deps.brain.briefMark,
     confirms: deps.brain.confirms,
     findings: deps.brain.findings,

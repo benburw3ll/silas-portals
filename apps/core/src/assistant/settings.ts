@@ -43,14 +43,14 @@ export const COACH_TONES = ['gentle', 'steady', 'direct'] as const
 export type CoachTone = (typeof COACH_TONES)[number]
 export const DEFAULT_TONE: CoachTone = 'gentle'
 
-/** The days the weekly brief can go on (#147), Monday first. */
+/** The days the weekly report can go on (#147), Monday first. */
 export const BRIEF_DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const
 export type BriefDay = (typeof BRIEF_DAYS)[number]
 /** A clock time, "HH:MM" on a 24-hour clock, in the owner's zone. */
 export const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/
 
 /**
- * The weekly brief (#147): the one turn Silas starts himself, once a week at the owner's day and
+ * The weekly report (#147): the one turn Silas starts himself, once a week at the owner's day and
  * time. Off until the owner turns it on in the hub; Sunday evening until they pick another time.
  */
 export const DEFAULT_BRIEF: { on: boolean; day: BriefDay; at: string } = {
@@ -66,7 +66,7 @@ export interface AssistantSettings {
   voice: string
   /** The coach's tone, picked from fixed ones so none can turn shaming. */
   coach: { tone: CoachTone }
-  /** The weekly brief: whether Silas sends it, and on which day and at what time (#147). */
+  /** The weekly report: whether Silas sends it, and on which day and at what time (#147). */
   brief: { on: boolean; day: BriefDay; at: string }
   rules: Rule[]
   /** Action names switched off for the assistant; only `false` is ever stored. */

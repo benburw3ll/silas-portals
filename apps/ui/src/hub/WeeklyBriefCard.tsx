@@ -1,4 +1,4 @@
-// The weekly brief's card (#147), on the Alerts page since #1440: what Silas sends on Telegram
+// The weekly report's card (#147), on the Alerts page since #1440: what Silas sends on Telegram
 // lives in one place. The one message Silas sends without being asked, off until the owner turns
 // it on here, at the day and time set here. Each change saves at once (the time when it is left),
 // as the rest of the Alerts page does: PATCH /v1/assistant takes the brief field by field.
@@ -21,8 +21,8 @@ const BriefSetting = z.object({
   }),
 })
 
-/** The weekly brief's switch, its own name and the words beside it (#147). */
-export const BRIEF_SWITCH = 'Send a weekly brief'
+/** The weekly report's switch, its own name and the words beside it (#147). */
+export const BRIEF_SWITCH = 'Send a weekly report'
 const DAY_NAME: Record<BriefDay, string> = {
   mon: 'Monday',
   tue: 'Tuesday',
@@ -55,7 +55,7 @@ export function WeeklyBriefCard() {
   })
   const brief = view.data
   return (
-    <Card title="Weekly brief">
+    <Card title="Weekly report">
       <LoadLine read={view} />
       {brief !== undefined && (
         <>
@@ -103,10 +103,10 @@ export function WeeklyBriefCard() {
           )}
           <p className={styles.muted}>
             Once a week at this day and time (your time zone), Silas sends one message to Telegram
-            and the desktop chat: the week against your goals, the nudges, what waits for your OK,
-            and next week&apos;s goals. One AI call, counted against your caps; with a cap reached
-            or no Claude key, a plain summary with no AI. Skipped when the PC was off more than 2
-            hours past the time.
+            and the desktop chat: at most three things he noticed by himself that you haven&apos;t
+            heard yet, each with a button when there is a change to make. Nothing new is one line.
+            One AI call, counted against your caps; with a cap reached or no Claude key, the same in
+            plain sentences. Skipped when the PC was off more than 2 hours past the time.
           </p>
         </>
       )}

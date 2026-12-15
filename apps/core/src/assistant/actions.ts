@@ -26,6 +26,7 @@ import type { ProposalRow } from '../proposals/store.ts'
 import { toolName } from '../plugins/tools.ts'
 import type { Assistant } from './assistant.ts'
 import { daysTool, type DaysReads } from './days.ts'
+import { noticedTool, type NoticedReads } from './noticed.ts'
 import { queryTools, type QueryTools } from './query.ts'
 import { desktopActions, type DesktopTools } from './desktop.ts'
 import { TURN_STOPS } from './loop.ts'
@@ -858,6 +859,8 @@ export class AssistantActions implements ActionSource {
     desktop?: DesktopTools
     /** The daily summary (#1000): with it, Silas reads back every portal's days. */
     days?: DaysReads
+    /** What Silas noticed (ADR-0095): with it, Silas reads it back. */
+    noticed?: NoticedReads
     /** Silas's memory (#152): with it, Silas lists, adds and asks to forget facts. */
     memory?: MemoryTools
     /** The shared timeline (#107): with it, Silas reads it and works out trends and links. */
@@ -959,6 +962,7 @@ export class AssistantActions implements ActionSource {
     const autos = deps.automations === undefined ? [] : [automationsTool(deps.automations)]
     const desktop = deps.desktop === undefined ? [] : desktopActions(deps.desktop)
     const days = deps.days === undefined ? [] : [daysTool(deps.days)]
+    const noticed = deps.noticed === undefined ? [] : [noticedTool(deps.noticed)]
     const memory = deps.memory === undefined ? [] : [memoryTool(deps.memory)]
     const queries = deps.timeline === undefined ? [] : queryTools(deps.timeline)
     this.#actions = new Map<string, ActionImpl>(
@@ -975,6 +979,7 @@ export class AssistantActions implements ActionSource {
         ...autos,
         ...desktop,
         ...days,
+        ...noticed,
         ...queries,
       ].map((a) => [a.contract.name, a]),
     )

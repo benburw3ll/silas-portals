@@ -244,6 +244,7 @@ async function wireAll(base: CoreBase, compiled: readonly PluginDef[]) {
     proposals,
     trust: silas.trust,
     alerts,
+    notices: silas.notices,
     coach: silas.brief,
   })
   return {

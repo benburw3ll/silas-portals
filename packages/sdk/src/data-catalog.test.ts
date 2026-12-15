@@ -64,6 +64,43 @@ describe('the data catalog (#106)', () => {
     ])
   })
 
+  it('takes a notice on a metric or a moment, and names what does not fit (ADR-0095)', () => {
+    const metric = (over: Partial<DataEntry> = {}) =>
+      entry({ name: 'zorbulon.glow', kind: 'metric', unit: 'count', ...over })
+    const whole = metric({ name: 'zorbulon.glow_due' })
+    expect(
+      problems([
+        whole,
+        metric({ notice: { label: 'glow', role: 'both', better: 'higher', of: whole.name } }),
+        metric({ name: 'zorbulon.blip', kind: 'event', notice: { label: 'blips', rhythm: true } }),
+      ]),
+    ).toEqual([])
+    const found = problems([
+      entry({ notice: { label: 'moods', rhythm: true } }),
+      metric({ notice: { label: '2 many', role: 'lever' } }),
+      metric({ name: 'zorbulon.a', notice: { label: 'a' } }),
+      metric({ name: 'zorbulon.b', notice: { label: 'b', role: 'lever', of: 'zorbulon.gone' } }),
+      metric({ name: 'zorbulon.c', kind: 'event', notice: { label: 'c', role: 'outcome' } }),
+    ])
+    const at = (name: string, problem: string) => `master "knows.data" entry "${name}" ${problem}`
+    expect(found).toEqual([
+      at('zorbulon_moods', 'is a table: only a metric or an event has a "notice"'),
+      at(
+        'zorbulon.glow',
+        'needs a "notice.label" of one line with no digits, 40 characters at most',
+      ),
+      at('zorbulon.a', 'has a "notice" that says nothing: give it a role, better or rhythm'),
+      at(
+        'zorbulon.b',
+        'is a share ("notice.of") of "zorbulon.gone", not another of its daily metrics',
+      ),
+      at(
+        'zorbulon.c',
+        'has a "notice" with a role, better, of or flag, which only a daily metric can have',
+      ),
+    ])
+  })
+
   it('finds the most sensitive class of a list, in the classes order', () => {
     expect(mostSensitiveClass([])).toBeNull()
     const of = (...cs: DataEntry['class'][]) =>

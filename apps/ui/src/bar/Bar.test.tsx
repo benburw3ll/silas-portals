@@ -54,7 +54,7 @@ interface Mock {
   cancel?: () => Response | Promise<Response>
   /** What a command's run answers, instead of the glowing reply; one that waits, too. */
   command?: () => Response | Promise<Response>
-  /** The last weekly brief (#147); none by default. Its read marks it read here. */
+  /** The last weekly report (#147); none by default. Its read marks it read here. */
   brief?: { unread: boolean; at: string | null; text: string | null }
   /** What the brief's mark answers instead, a failure that marks nothing; undefined to mark it. */
   briefRead?: () => Response | undefined
@@ -1241,7 +1241,7 @@ describe('the chat above the prompt (#1001)', () => {
   })
 })
 
-describe('the weekly brief in the chat (#147)', () => {
+describe('the weekly report in the chat (#147)', () => {
   const BRIEF = 'A zorbulon week, in brief.'
   const turn = { who: 'owner', at: '2030-01-05T10:00:00.000Z', text: 'The blorp glowed.' }
   const articles = () =>
@@ -1252,7 +1252,7 @@ describe('the weekly brief in the chat (#147)', () => {
     fireEvent(window, new FocusEvent('focus'))
   }
 
-  it('says "Chat · weekly brief" while unread, opens the chat when the window gets the keyboard, and marks it read', async () => {
+  it('says "Chat · weekly report" while unread, opens the chat when the window gets the keyboard, and marks it read', async () => {
     const brief = { unread: true, at: '2030-01-06T18:00:00.000Z', text: BRIEF }
     const t = show({ chat: { turns: [turn], plan: null }, brief })
     await screen.findByRole('button', { name: BRIEF_LABEL })

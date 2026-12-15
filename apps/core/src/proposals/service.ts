@@ -99,6 +99,11 @@ export interface ProposalKindDef {
   /** Only core files it (a job of its own), never Silas's tools or a portal (#513). */
   coreOnly?: boolean
   /**
+   * Why a checked payload can't be made as things are now, in plain words, or null (#305). Asked
+   * when it is filed; the applier asks again on Approve.
+   */
+  check?: (payload: unknown) => string | null
+  /**
    * Left out of Silas's daily count (#671): a kind Silas files only for what the owner asked,
    * through a checked tool. The pending limits still hold.
    */
@@ -195,7 +200,15 @@ export class ProposalService {
    * pending duplicate, none the owner declined before (a kind with `declinedKey`), and `replaces`
    * naming a pending one, which it supersedes.
    */
-  async propose(input: ProposeInput, where: EventWhere): Promise<ProposalRow> {
+  async propose(
+    input: ProposeInput,
+    where: EventWhere,
+    /**
+     * `quiet`: no door is told it was made (#305), because the message that files it carries its
+     * button. It waits in the inbox like any other.
+     */
+    opts: { quiet?: boolean } = {},
+  ): Promise<ProposalRow> {
     const parsed = this.parse(input.kind, input.payload)
     const payload = canonicalJson(parsed)
     // The owner's own edit in a door may say what they declined before; a source may not.
@@ -212,6 +225,8 @@ export class ProposalService {
         `kind: core takes a "${input.kind}" proposal only from a portal allowed to make one`,
       ])
     }
+    const no = this.#kinds.get(input.kind)?.check?.(parsed) ?? null
+    if (no !== null) throw new ProposalError('invalid_proposal', [no])
     const title = squash(input.title)
     const why = squash(input.why)
     const problems: string[] = []
@@ -302,7 +317,7 @@ export class ProposalService {
       const old = await this.#store.get(replaces)
       if (old !== undefined) await this.#tell('decided', old)
     }
-    await this.#tell('created', row)
+    if (opts.quiet !== true) await this.#tell('created', row)
     return row
   }
 

@@ -45,7 +45,7 @@ Nobody but the owner can do these. They are done once, not per build; a tick car
 
 **Known limits of v1:**
 
-- Silas does not talk first beyond the nudges the owner switched on (O14). The weekly brief (#147) waits on the owner's go, and long-term memory is v1.1.
+- Silas does not talk first beyond the nudges the owner switched on (O14). The weekly report (#147) waits on the owner's go, and long-term memory is v1.1.
 - The low-budget mode, spend by feature and MCP wait on the owner's word (O3).
 - The hub does not come back after a restart until someone logs in (#77).
 - The Mac, the phone's dashboard, themes and the relay are later.

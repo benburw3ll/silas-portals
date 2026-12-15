@@ -49,6 +49,7 @@ export const manifest = defineManifest({
           granularity: 'moment',
           class: 'health',
           readBy: [],
+          notice: { label: 'weigh-ins', rhythm: true },
         },
         {
           name: 'weight_entries',

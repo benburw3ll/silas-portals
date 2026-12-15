@@ -34,6 +34,7 @@ import { memoryClassDefault } from '../data-catalog/read.ts'
 import { FindingsStore } from '../findings/store.ts'
 import { nudgeViews } from '../http/routes/nudges.ts'
 import { publishScene, scenePortals } from '../layout/scene.ts'
+import { Notices } from '../notices/service.ts'
 import { NudgeStatsReader } from '../nudges/stats.ts'
 import { BlobService } from '../plugins/blobs.ts'
 import type { PluginHost } from '../plugins/host.ts'
@@ -44,9 +45,11 @@ import { MemoryStore } from '../memory/store.ts'
 import {
   automationKind,
   checkinKind,
+  goalKind,
   mayKind,
   memoryKind,
   nudgeKind,
+  reminderKind,
   ruleKind,
 } from '../proposals/appliers.ts'
 import { ProposalService } from '../proposals/service.ts'
@@ -67,8 +70,10 @@ export interface Silas {
   /** The record of every turn (ADR-0065). */
   turns: TurnHistory
   assistant: Assistant
-  /** The weekly brief (#147): the one turn Silas starts himself, ticked by core.coach. */
+  /** The weekly report (#147, #110): the one turn Silas starts himself, ticked by core.coach. */
   brief: WeeklyBrief
+  /** What Silas notices (ADR-0095), looked for nightly by core.notices. */
+  notices: Notices
 }
 
 export interface AssistantWiring {
@@ -84,7 +89,7 @@ export interface AssistantWiring {
   portalMemory: (portal: string) => PluginMemory
   /** Silas's own actions, which the host runs beside the portals'. */
   actions: AssistantActions
-  /** The weekly brief's mark (#147): the week sent and the desktop's unread flag. */
+  /** The weekly report's mark (#147): the week sent and the desktop's unread flag. */
   briefMark: BriefMark
   /** The inbox's kinds and its sweep, then the trust count, the plans and the assistant. */
   finish: (made: {
@@ -203,7 +208,7 @@ export function wireAssistant(
     },
     log,
   })
-  // The weekly brief's mark (#147): a change of its unread flag publishes the scene again, so the
+  // The weekly report's mark (#147): a change of its unread flag publishes the scene again, so the
   // strip's ticker and the chat's row read it at once.
   const briefMark = new BriefMark(db, () => {
     void layout
@@ -215,8 +220,20 @@ export function wireAssistant(
         log.warn({ err: err instanceof Error ? err.name : 'unknown' }, 'scene not published')
       })
   })
+  // What Silas notices by himself (ADR-0095): the nightly look, his tool, the report and the hub.
+  const notices = new Notices({
+    db,
+    timeline: deps.timeline,
+    host: deps.host,
+    masters,
+    plugins: () => registry.plugins,
+    daily: deps.daily,
+    timeZone,
+    log,
+  })
   const actions = new AssistantActions({
     store: assistantStore,
+    noticed: { notices, log },
     assistant: deps.assistant,
     proposals,
     desktop,
@@ -316,6 +333,9 @@ export function wireAssistant(
     proposals.register('checkin', checkinKind({ plugins: () => registry.plugins, masters }))
     // A memory fact (#151): Approve saves it through the store's checks.
     proposals.register('memory', memoryKind(memory))
+    // The two fixes of what Silas noticed (#305): a goal's new value, a reminder switched off.
+    proposals.register('goal', goalKind({ plugins: () => registry.plugins, masters }))
+    proposals.register('reminder', reminderKind({ plugins: () => registry.plugins, masters }))
     await proposals.sweep()
     // After repeated approvals, Silas asks to do it without asking (#515): the never-list reads
     // the running portals, the owner's values and what Silas may do now.
@@ -377,8 +397,8 @@ export function wireAssistant(
       // A tool whose result carries a class the owner keeps from the AI or the turn's door (#112).
       consent,
     })
-    // The weekly brief (#147): off until the owner sets it on the hub's Assistant page. One AI
-    // call with no tools, charged as core:coach; into the Telegram chat and the desktop chat.
+    // The weekly report (#147, #110): off until the owner switches it on in the hub. One AI call
+    // with no tools, charged as core:coach; into the Telegram chat and the desktop chat.
     const brief = new WeeklyBrief({
       db,
       mark: briefMark,
@@ -386,17 +406,15 @@ export function wireAssistant(
       settings: () => assistantStore.get(),
       ownerName: () => profile.get().name,
       timeZone,
-      daily,
-      plugins: () => registry.plugins,
-      host,
-      masters,
+      notices,
       proposals,
+      confirms,
       memory: chatMemory,
       telegram: { client: telegramClient, state: () => telegramStore.get() },
       desktopChat: DESKTOP_CHAT,
       log,
     })
-    return { trust, plans, assistant, turns, brief }
+    return { trust, plans, assistant, turns, brief, notices }
   }
   return {
     confirms,

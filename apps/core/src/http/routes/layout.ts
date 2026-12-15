@@ -80,7 +80,7 @@ export function layoutRoutes(
     keptSize?: (portal: string) => KeptSize | undefined
     /** A portal's manifest `sizes`, when it declares them (ADR-0069). */
     portalSizes?: (portal: string) => PortalSizes | undefined
-    /** The weekly brief's mark (#147): whether the desktop chat has an unread brief. */
+    /** The weekly report's mark (#147): whether the desktop chat has an unread brief. */
     brief?: Pick<BriefMark, 'get'>
   },
 ): Hono<{ Variables: AuthVariables }> {
@@ -89,7 +89,7 @@ export function layoutRoutes(
   // The scene window's one read (#387, ADR-0030): its own scope or admin, before the admin gate.
   // `bar` is the command bar's keys and whether the shell could register them, for the console's
   // control to say (the owner's finding, 2026-11-20); `state` is null until the shell reports.
-  // `brief` says whether the desktop chat has a weekly brief not read yet (#147), for the ticker.
+  // `brief` says whether the desktop chat has a weekly report not read yet (#147), for the ticker.
   r.get('/scene', requireAnyScope(SCENE, LAYOUT), async (c) =>
     c.json({
       scene: await store.scene(portals()),

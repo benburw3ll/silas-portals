@@ -13,6 +13,7 @@ import { AlertDelivery, AlertsView, AlertView, coreKey, Plugins, useCoreGet } fr
 import own from './AlertsPage.module.css'
 import rows from './AutomationsPage.module.css'
 import styles from './Hub.module.css'
+import { NoticedCard } from './NoticedCard.tsx'
 import { NudgesCard } from './NudgesCard.tsx'
 import { QuietCheckCard } from './QuietCheckCard.tsx'
 import { useRefusals } from './refusals.ts'
@@ -227,11 +228,12 @@ export function AlertsPage() {
         </details>
       )}
       {/* What else Silas sends on Telegram, each under its own heading (#1440): the nudges, the
-          weekly brief and the quiet check moved here from the Silas page, unchanged. */}
+          weekly report and the quiet check moved here from the Silas page, unchanged. */}
       <section aria-label="From Silas" className={own.section}>
         <h2 className={styles.section}>From Silas</h2>
         <NudgesCard />
         <WeeklyBriefCard />
+        <NoticedCard />
         <QuietCheckCard />
       </section>
       {/* The limits for every alert, under the lists in a closed fold (#1441): the page opens on
