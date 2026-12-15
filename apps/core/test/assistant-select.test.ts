@@ -140,6 +140,7 @@ describe('lean context (#140)', () => {
       'assistant_setTiles',
       // Reading back the days (#1000): offered whatever portals a message touches.
       'assistant_days',
+      'assistant_noticed',
     ]
     for (const [i, text] of ['turn the lamp off', 'are the ligfhts on?', 'den off'].entries()) {
       const r = await ask(`named-${String(i)}`, text)
@@ -158,6 +159,7 @@ describe('lean context (#140)', () => {
       'assistant_setTiles',
       // Reading back the days (#1000): offered whatever portals a message touches.
       'assistant_days',
+      'assistant_noticed',
     ])
     // A room added later is known once the portal says it changed.
     rooms = ['Den', 'Attic']
@@ -186,6 +188,7 @@ describe('lean context (#140)', () => {
       'assistant_setTiles',
       // Reading back the days (#1000): offered whatever portals a message touches.
       'assistant_days',
+      'assistant_noticed',
     ])
     expect(follow.portalReason).toBe('recent')
     expect(routerCalls()).toBe(0)
@@ -202,6 +205,7 @@ describe('lean context (#140)', () => {
       'assistant_setTiles',
       // Reading back the days (#1000): offered whatever portals a message touches.
       'assistant_days',
+      'assistant_noticed',
     ])
     // A follow-up to a turn that left no portal has nothing to go on: every portal, on Haiku.
     at(20 * MINUTE)
@@ -237,6 +241,7 @@ describe('lean context (#140)', () => {
         'assistant_setTiles',
         // Reading back the days (#1000): offered whatever portals a message touches.
         'assistant_days',
+        'assistant_noticed',
       ])
     }
   })
@@ -278,6 +283,7 @@ describe('lean context (#140)', () => {
       'assistant_setTiles',
       // Reading back the days (#1000): offered whatever portals a message touches.
       'assistant_days',
+      'assistant_noticed',
     ])
     const router = app.fakeAi.requests.find(isRouter)
     expect(router).toMatchObject({ model: 'claude-haiku-5-5', max_tokens: ROUTER_MAX_TOKENS })
@@ -298,9 +304,9 @@ describe('lean context (#140)', () => {
       expect(failed).toMatchObject({ allPortals: true, portalReason: 'router-failed' })
       // Every portal's tool is still sent: deferred, beside the API's search tool (ADR-0058).
       const sent = (turns().at(-1)?.tools ?? []).map((t) => ('name' in t ? t.name : ''))
-      // Core's own seven (memory, #152, among them), its four query tools (#107, deferred too)
-      // and the search tool.
-      expect(sent).toHaveLength(PORTALS.length + 7 + 4 + 1)
+      // Core's own eight (memory, #152, and what Silas noticed, #1482, among them), its four query
+      // tools (#107, deferred too) and the search tool.
+      expect(sent).toHaveLength(PORTALS.length + 8 + 4 + 1)
       expect(sent.at(-1)).toBe('tool_search_tool_bm25')
     }
 

@@ -311,6 +311,7 @@ describe("Silas's propose tool (#148)", () => {
       'assistant.setTiles',
       // The days read back (#1000): a read of the daily summary.
       'assistant.days',
+      'assistant.noticed',
       // The timeline's query tools (#107): reads, no AI, nothing of the inbox's.
       'assistant.timeline',
       'assistant.trend',

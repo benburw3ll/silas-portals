@@ -59,11 +59,20 @@ import {
 import { createApp, type AppDeps } from '../src/http/app.ts'
 import { PairingCodes, screensThrottle, type ScreensThrottles } from '../src/auth/pairing.ts'
 import { QuietSwitch } from '../src/coach/quiet.ts'
-import { BriefMark } from '../src/coach/brief.ts'
+import { BriefMark, WeeklyBrief } from '../src/coach/brief.ts'
+import { DESKTOP_CHAT } from '../src/assistant/actions.ts'
+import { Notices } from '../src/notices/service.ts'
 import { memoryOn } from '../src/masters/masters.ts'
 import { portalMemory } from '../src/memory/portal.ts'
 import { MemoryStore } from '../src/memory/store.ts'
-import { automationKind, checkinKind, memoryKind, ruleKind } from '../src/proposals/appliers.ts'
+import {
+  automationKind,
+  checkinKind,
+  goalKind,
+  memoryKind,
+  reminderKind,
+  ruleKind,
+} from '../src/proposals/appliers.ts'
 import { ProposalService } from '../src/proposals/service.ts'
 import { registerRuleChange, rulePlanHooks } from '../src/assistant/rule-change.ts'
 import { registerMemoryForget } from '../src/assistant/memory-forget.ts'
@@ -260,6 +269,9 @@ export interface TestApp {
   findings: FindingsStore
   /** The proposals inbox (#148) on the test's clock: rules always, automations with the engine. */
   proposals: ProposalService
+  /** What Silas notices (ADR-0095) and his weekly report (#147), on the test's clock. */
+  notices: Notices
+  brief: WeeklyBrief
   /** Silas's memory (#151) on the test's clock, scrubbing with the secret store's scrubber. */
   memory: MemoryStore
   /** The owner's consent by class (#112), at its defaults until a test changes a cell. */
@@ -435,6 +447,18 @@ export async function testApp(
     plugins: () => registry.plugins,
     ...(opts.now === undefined ? {} : { now: opts.now }),
   })
+  // What Silas notices (ADR-0095), as core wires it: its parts are read at call time.
+  const notices: Notices = new Notices({
+    db,
+    timeline: () => timeline,
+    host: (): PluginHost => host,
+    masters,
+    plugins: () => registry.plugins,
+    daily: (): DailySummary => daily,
+    timeZone,
+    log,
+    ...(opts.now === undefined ? {} : { now: opts.now }),
+  })
   const host = new PluginHost(registry, {
     bus,
     log,
@@ -476,6 +500,7 @@ export async function testApp(
           off: () => new Map((opts.off ?? []).map((p) => [p.manifest.id, p.manifest.name])),
           log,
         },
+        noticed: { notices, log },
         ruleChanges: { confirms, log },
         // Silas's memory tool (#152), as core wires it.
         memory: { store: memory, confirms, log },
@@ -624,6 +649,8 @@ export async function testApp(
   proposals.register('rule', ruleKind(assistantStore))
   proposals.register('checkin', checkinKind({ plugins: () => registry.plugins, masters }))
   proposals.register('memory', memoryKind(memory))
+  proposals.register('goal', goalKind({ plugins: () => registry.plugins, masters }))
+  proposals.register('reminder', reminderKind({ plugins: () => registry.plugins, masters }))
   if (automations !== undefined) {
     proposals.register(
       'automation',
@@ -662,6 +689,22 @@ export async function testApp(
     memory,
     // A proposal kept off Telegram goes as a neutral line (#112), as core builds it.
     consent,
+  })
+  const brief = new WeeklyBrief({
+    db,
+    mark: new BriefMark(db),
+    ai,
+    settings: () => assistantStore.get(),
+    ownerName: () => profile.get().name,
+    timeZone,
+    notices,
+    proposals,
+    confirms,
+    memory: new ChatMemory(db),
+    telegram: { client: fakeTelegram, state: () => telegramStore.get() },
+    desktopChat: DESKTOP_CHAT,
+    log,
+    ...(opts.now === undefined ? {} : { now: opts.now }),
   })
   const pairing = new PairingCodes(db, {
     scrubber,
@@ -702,7 +745,8 @@ export async function testApp(
     ...(automations === undefined ? {} : { automations }),
     proposals,
     quiet: new QuietSwitch(db),
-    // The weekly brief's mark (#147), over the same rows a test's own BriefMark reads.
+    noticed: { notices, report: brief },
+    // The weekly report's mark (#147), over the same rows a test's own BriefMark reads.
     brief: new BriefMark(db),
     confirms,
     findings,
@@ -776,6 +820,8 @@ export async function testApp(
     ...(nudgeSettings === undefined ? {} : { nudgeSettings }),
     masters,
     proposals,
+    notices,
+    brief,
     memory,
     consent,
     confirms,

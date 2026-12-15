@@ -5,7 +5,7 @@ import { defineManifest, defineMaster, definePlugin, SDK_API_VERSION } from '@si
 import { describe, expect, it } from 'vitest'
 import type { FakeReply, FakeResponder } from '../src/ai/fake-client.ts'
 import { DAYS_LIMIT, DAYS_RESULT_CHARS } from '../src/assistant/days.ts'
-import { DAYS_ACTION, REPORT_RULE } from '../src/assistant/prompt.ts'
+import { DAYS_ACTION, DAYS_RULE } from '../src/assistant/prompt.ts'
 import { dailySummary } from '../src/db/schema/core.ts'
 import { toolName } from '../src/plugins/tools.ts'
 import { addDays } from '../src/time.ts'
@@ -204,7 +204,7 @@ describe('assistant.days (#1000)', () => {
     expect(result(1)).toContain('Glow at three.')
     // The rule that says how to write one is in the prompt while the tool is.
     expect(JSON.stringify(t.fakeAi.requests[0]?.system)).toContain(
-      REPORT_RULE.slice(0, 40).replaceAll('"', '\\"'),
+      DAYS_RULE.slice(0, 40).replaceAll('"', '\\"'),
     )
 
     // Telegram's door: the same tool, with no portal named in the message.

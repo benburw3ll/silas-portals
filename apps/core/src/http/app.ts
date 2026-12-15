@@ -39,7 +39,7 @@ import { catalogRoutes } from './routes/catalog.ts'
 import { commandRoutes } from './routes/commands.ts'
 import { CatalogService } from '../catalog/service.ts'
 import { proposalRoutes } from './routes/proposals.ts'
-import { coachRoutes } from './routes/coach.ts'
+import { coachRoutes, type NoticedRoutes } from './routes/coach.ts'
 import type { QuietSwitch } from '../coach/quiet.ts'
 import type { BriefMark } from '../coach/brief.ts'
 import { confirmRoutes } from './routes/confirms.ts'
@@ -95,7 +95,9 @@ export interface AppDeps {
   proposals?: ProposalService
   /** The quiet check's switch (#513); no route without it. */
   quiet?: Pick<QuietSwitch, 'get' | 'set'>
-  /** The weekly brief's mark (#147): the desktop chat's unread brief, for the row and the strip. */
+  /** What Silas noticed and the owner's answers (#1482), beside the quiet check's. */
+  noticed?: NoticedRoutes
+  /** The weekly report's mark (#147): the desktop chat's unread brief, for the row and the strip. */
   brief?: Pick<BriefMark, 'get' | 'read'>
   /** Core's questions (#290); without them, no /v1/confirms. */
   confirms?: ConfirmService
@@ -299,7 +301,7 @@ export function createApp(deps: AppDeps): Hono {
     v1.route('/catalog', catalogRoutes(catalog))
   }
   if (deps.proposals !== undefined) v1.route('/proposals', proposalRoutes(deps.proposals))
-  if (deps.quiet !== undefined) v1.route('/coach', coachRoutes(deps.quiet))
+  if (deps.quiet !== undefined) v1.route('/coach', coachRoutes(deps.quiet, deps.noticed))
   if (deps.confirms !== undefined) v1.route('/confirms', confirmRoutes(deps.confirms))
   if (deps.findings !== undefined) v1.route('/findings', findingRoutes(deps.findings))
   if (deps.memory !== undefined) v1.route('/memory', memoryRoutes(deps.memory))

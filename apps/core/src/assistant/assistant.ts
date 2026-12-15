@@ -1553,7 +1553,7 @@ ${result.text}`,
   /**
    * A chat as its own door shows it (ADR-0050, #1001): the questions and answers chat memory
    * still holds, oldest first, with core's notes of a plan saved or cancelled between them. What
-   * Silas no longer has in mind is not in it. A weekly brief (#147) is Silas's alone: the question
+   * Silas no longer has in mind is not in it. A weekly report (#147) is Silas's alone: the question
    * it is kept under is no one's words. No AI call.
    */
   async thread(channel: Channel, chat: string): Promise<ThreadEntry[]> {
