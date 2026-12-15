@@ -1,7 +1,9 @@
 // What Silas notices (ADR-0095), the pure rules: what is planted is found, and noise is not. Every
 // series is invented, from a seeded generator, so a run is the same each time.
+import type { DataNotice } from '@silas/sdk'
 import { describe, expect, it } from 'vitest'
 import { find, linkPairs, nearest, type FindInput, type Signal } from '../src/notices/find.ts'
+import { wordsOf } from '../src/notices/words.ts'
 import type { DayValue } from '../src/stats/basics.ts'
 import { holm, pOfT } from '../src/stats/chance.ts'
 import { link } from '../src/stats/link.ts'
@@ -79,6 +81,25 @@ describe('a link', () => {
     expect(facts.high.mean).toBeGreaterThan(facts.low.mean + 4)
   })
 
+  it('is never told when it would tempt the owner to more of what they are cutting down', () => {
+    const next = random(7)
+    const fizz = days(120, () => normal(next))
+    const hum = days(120, (i) => 6 * (i === 0 ? 0 : (fizz[i - 1] ?? 0)) + 4 * normal(next))
+    const of = (sign: 1 | -1) =>
+      find(
+        ask({
+          signals: [
+            signal('zorb', 'fizz', series(fizz), { role: 'lever', better: 'lower' }),
+            signal('blip', 'hum', series(hum.map((v) => sign * v)), {
+              role: 'outcome',
+              part: 'morning',
+            }),
+          ],
+        }),
+      ).map((f) => f.kind)
+    expect([of(1), of(-1)]).toEqual([[], ['link']])
+  })
+
   it('is not two things that only drift together, or that both change at weekends', () => {
     const next = random(11)
     const up = (by: number) => series(days(100, (i) => i * by + normal(next)))
@@ -92,7 +113,7 @@ describe('a link', () => {
   })
 
   it('comes out of pure noise in at most one home in twenty, drifting series among them', () => {
-    const homes = 80
+    const homes = 200
     const false_ = { link: 0, change: 0, weekday: 0 }
     for (let home = 0; home < homes; home++) {
       const next = random(1000 + home)
@@ -251,6 +272,48 @@ describe('a reminder (#154)', () => {
     // Dodged on most days: the time is right, and the reminder is for the others.
     const late = days(15, () => run('acted', 15_000))
     expect(facts([...late, ...days(20, () => run('dodged'))])).toEqual([])
+  })
+})
+
+describe('the words of a link', () => {
+  const ref = (entry: string) => ({ entry, subject: '' })
+  const said = (lever: DataNotice, high: number, low: number) =>
+    wordsOf(
+      {
+        kind: 'link',
+        lever: ref('zorb.lever'),
+        outcome: ref('blip.hum'),
+        lag: 1,
+        n: 90,
+        rho: 0.5,
+        high: { n: 40, mean: high },
+        low: { n: 50, mean: low },
+      },
+      {
+        series: ({ entry }) =>
+          entry === 'blip.hum'
+            ? { label: 'hum', unit: 'percent', notice: { label: 'hum', better: 'higher' } }
+            : { label: lever.label, unit: 'count', notice: lever },
+        goal: () => null,
+        nudge: () => null,
+        portal: (id) => id,
+      },
+      TO,
+    )?.text ?? ''
+
+  it('suggests only the way that is better for the owner on both sides', () => {
+    expect(said({ label: 'polishes', better: 'higher' }, 70, 50)).toBe(
+      'On mornings after more polishes than usual, your hum averaged 70%, against 50% on the ' +
+        'others. Worth a try: a few days this week with more polishes.',
+    )
+    expect(said({ label: 'fizzes', better: 'lower' }, 50, 70)).toMatch(/with fewer fizzes\.$/)
+    expect(said({ label: 'off days', better: 'lower', flag: true }, 50, 70)).toMatch(
+      /Worth a try: a week without off days\.$/,
+    )
+    // More of a good thing beside a worse morning, or a lever with no better way: the finding alone.
+    for (const lever of [{ label: 'polishes', better: 'higher' as const }, { label: 'spins' }]) {
+      expect(said(lever, 50, 70)).toMatch(/on the others\.$/)
+    }
   })
 })
 

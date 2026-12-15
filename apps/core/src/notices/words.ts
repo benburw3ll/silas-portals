@@ -71,6 +71,20 @@ export function valueWords(v: number, of: Named): string {
   return tidy(v)
 }
 
+/**
+ * What a link is worth a try for, or '' when it says nothing the owner would want: only the way its
+ * lever is already better for them, and only when that goes with a better outcome.
+ */
+function worthATry(lever: Named, outcome: Named, high: number, low: number): string {
+  const { better, flag, label: of } = { ...lever.notice, label: lever.label }
+  if (better === undefined || outcome.notice.better === undefined) return ''
+  const moreIsBetter = high > low === (outcome.notice.better === 'higher')
+  if (moreIsBetter !== (better === 'higher')) return ''
+  if (flag === true) return moreIsBetter ? '' : ` Worth a try: a week without ${of}.`
+  const less = lever.unit === 'count' ? 'fewer' : 'less'
+  return ` Worth a try: a few days this week with ${moreIsBetter ? 'more' : less} ${of}.`
+}
+
 const times = (n: number): string => (n === 0 ? 'never' : n === 1 ? 'once' : `${String(n)} times`)
 const usually = (days: number): string =>
   days <= 1 ? 'nearly every day' : `about every ${tidy(days)} days`
@@ -97,7 +111,9 @@ export function wordsOf(facts: Facts, names: Names, today: string): Worded | nul
       const on = facts.lag === 1 ? 'On mornings after' : flag ? 'On' : 'On days with'
       const when = flag ? `${on} your ${lever.label}` : `${on} more ${lever.label} than usual`
       return {
-        text: `${when}, your ${outcome.label} averaged ${high}, against ${low} on the others.`,
+        text:
+          `${when}, your ${outcome.label} averaged ${high}, against ${low} on the others.` +
+          worthATry(lever, outcome, facts.high.mean, facts.low.mean),
         evidence:
           `${String(facts.n)} days compared, from the last ${String(HISTORY_DAYS / 7)} weeks: ` +
           `${String(facts.high.n)} with more, ${String(facts.low.n)} without. It holds in both ` +

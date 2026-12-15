@@ -6,13 +6,13 @@
 /** ln Γ(x) for x > 0 (Lanczos, 1e-10 or better). */
 function lnGamma(x: number): number {
   const c = [
-    76.18009172947146, -86.50532032941677, 24.01409824083091, -1.231739572450155,
+    76.18009172947146, -86.50532032941678, 24.01409824083091, -1.231739572450155,
     0.1208650973866179e-2, -0.5395239384953e-5,
   ]
   const t = x + 5.5
   let sum = 1.000000000190015
   for (const [i, k] of c.entries()) sum += k / (x + 1 + i)
-  return (x + 0.5) * Math.log(t) - t + Math.log((2.5066282746310005 * sum) / x)
+  return (x + 0.5) * Math.log(t) - t + Math.log((2.5066282746310007 * sum) / x)
 }
 
 /** The regularized incomplete beta I_x(a, b), by Lentz's continued fraction. */

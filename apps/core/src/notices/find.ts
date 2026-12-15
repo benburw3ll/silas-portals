@@ -246,8 +246,12 @@ function links(signals: readonly Signal[]): Found[] {
   // What the owner is told is the plain averages: they must say the same as the rho.
   const plain = (r: LinkResult) =>
     Math.sign(r.high.mean - r.low.mean) === Math.sign(r.rho) && Math.min(r.high.n, r.low.n) >= 5
+  // More of what the owner is cutting down, beside a better day: never told, however sure.
+  const tempts = (lever: Signal, outcome: Signal, rho: number) =>
+    lever.better === 'lower' && outcome.better !== null && rho > 0 === (outcome.better === 'higher')
   return asked.flatMap(({ lever, outcome, lag, r }, i): Found[] => {
     if (holds[i] !== true || !r.halves || Math.abs(r.rho) < RHO_STEPS[1] || !plain(r)) return []
+    if (tempts(lever, outcome, r.rho)) return []
     const strong = Math.abs(r.rho) >= RHO_STEPS[2]
     return [
       {

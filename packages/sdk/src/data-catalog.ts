@@ -156,7 +156,7 @@ function noticeProblems(e: Partial<DataEntry>, entries: readonly Partial<DataEnt
   if (of !== undefined) {
     const whole = entries.find((o) => o.name === of)
     if (of === e.name || whole?.kind !== 'metric' || whole.granularity !== 'day') {
-      out.push(`is a share ("notice.of") of "${String(of)}", not another of its daily metrics`)
+      out.push(`is a share ("notice.of") of "${of}", not another of its daily metrics`)
     }
   }
   if (role === undefined && better === undefined && rhythm !== true) {
