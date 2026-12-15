@@ -28,9 +28,66 @@ export const manifest = defineManifest({
   // reads are auto and writes ask, until the owner says otherwise.
   master: defineMaster({
     // The data catalog (#106): the snapshots and clips are pictures and video: media. The
-    // cameras, the events and the connection are general.
+    // cameras, the events and the connection are general, and so is their copy on the shared
+    // timeline (#105, #1402): moments and day counts by camera id, never a name or a picture.
     knows: {
       data: [
+        {
+          name: 'ring.ding',
+          kind: 'event',
+          about: 'A doorbell ring, at its time, by the camera id',
+          unit: 'count',
+          granularity: 'moment',
+          class: 'general',
+          readBy: [],
+        },
+        {
+          name: 'ring.person',
+          kind: 'event',
+          about: 'Motion where Ring saw a person, at its time, by the camera id',
+          unit: 'count',
+          granularity: 'moment',
+          class: 'general',
+          readBy: [],
+        },
+        {
+          name: 'ring.motion',
+          kind: 'event',
+          about: 'Other motion (a car, an animal), at its time, by the camera id',
+          unit: 'count',
+          granularity: 'moment',
+          class: 'general',
+          readBy: [],
+        },
+        {
+          name: 'ring.dings',
+          kind: 'metric',
+          about:
+            "A camera's doorbell rings on a day it had any event, by its id; kept past 90 days",
+          unit: 'count',
+          granularity: 'day',
+          class: 'general',
+          readBy: [],
+        },
+        {
+          name: 'ring.persons',
+          kind: 'metric',
+          about:
+            "A camera's person sightings on a day it had any event, by its id; kept past 90 days",
+          unit: 'count',
+          granularity: 'day',
+          class: 'general',
+          readBy: [],
+        },
+        {
+          name: 'ring.motions',
+          kind: 'metric',
+          about: "A camera's other motion on a day it had any event, by its id; kept past 90 days",
+          unit: 'count',
+          granularity: 'day',
+          class: 'general',
+          readBy: [],
+        },
         {
           name: 'ring_cameras',
           kind: 'table',

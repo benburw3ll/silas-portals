@@ -63,6 +63,7 @@ import {
   type SourceCamera,
   type SourceEvent,
 } from './source.ts'
+import { backfill, keepDays, KEEP_MS } from './timeline.ts'
 
 /** Events read per camera each minute. */
 const HISTORY = 30
@@ -82,8 +83,6 @@ export const EVENT_FRESH_MS = 2 * 60_000
 const STALE_MS = 90_000
 /** How long the dashboard waits for a due snapshot before answering with the one it has. */
 const DASHBOARD_WAIT_MS = 8_000
-/** Events (and their clips) older than this are dropped. */
-const KEEP_MS = 90 * 24 * 60 * 60_000
 const DAY_MS = 24 * 60 * 60_000
 
 const NO_CLIP = 'Clip not available. Recorded clips need a Ring Protect subscription.'
@@ -653,6 +652,11 @@ export function ringPlugin(opts: RingOptions = {}) {
     await setConnection(ctx, 'ok', null)
     if (eventsChanged) emit(ctx, 'events')
     if (added.length > 0) ctx.log.info({ added: added.length }, 'new Ring events')
+    // The days the new events fell on, on the shared timeline (#1402): never fails the read.
+    await keepDays(
+      ctx,
+      added.map((e) => ctx.dayOf(new Date(e.at))),
+    )
     const fresh = freshOf(ctx, added)
     announce(ctx, fresh)
     await alertNew(ctx, fresh, cams)
@@ -809,6 +813,9 @@ export function ringPlugin(opts: RingOptions = {}) {
   return definePlugin({
     manifest,
     knows: { dailyLine, emptyLines: [NO_EVENTS_LINE] },
+    // The shared timeline (#1402, server/timeline.ts): rings and motion by camera id, and their
+    // day counts, which outlive the 90 days ring_events keeps.
+    timeline: { backfill },
     // The latest still (#388), as the widget captions it, and the rail's line (#1272, line.ts):
     // from what is stored only.
     glance: async (viewId, ctx) => {

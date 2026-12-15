@@ -164,13 +164,19 @@ What each portal keeps, one entry per table (#106, [ADR-0020](adr/0020-data-and-
 
 ## Ring (`ring`)
 
-| Name             | Kind  | About                                                                            | Unit | Granularity | Class   | Read by                                                               |
-| ---------------- | ----- | -------------------------------------------------------------------------------- | ---- | ----------- | ------- | --------------------------------------------------------------------- |
-| `ring_cameras`   | table | The Ring cameras in order: name, model and battery                               |      | latest      | general | `ring.events`, `ring.snapshot`, `ring.dashboard`, `ring.takeSnapshot` |
-| `ring_events`    | table | Doorbell rings and motion events: camera, kind, detection and time, kept 90 days |      | moment      | general | `ring.events`, `ring.dashboard`                                       |
-| `ring_snapshots` | table | Each camera's latest snapshot: the stored picture and when it was taken          |      | latest      | media   | `ring.snapshot`, `ring.dashboard`, `ring.image`, `ring.takeSnapshot`  |
-| `ring_clips`     | table | Each event's recorded video clip, stored once it is fetched                      |      | moment      | media   | `ring.clip`                                                           |
-| `ring_state`     | table | The connection to Ring: its state, since when, its message and the last read     |      | latest      | general | `ring.dashboard`                                                      |
+| Name             | Kind   | About                                                                               | Unit  | Granularity | Class   | Read by                                                               |
+| ---------------- | ------ | ----------------------------------------------------------------------------------- | ----- | ----------- | ------- | --------------------------------------------------------------------- |
+| `ring.ding`      | event  | A doorbell ring, at its time, by the camera id                                      | count | moment      | general |                                                                       |
+| `ring.person`    | event  | Motion where Ring saw a person, at its time, by the camera id                       | count | moment      | general |                                                                       |
+| `ring.motion`    | event  | Other motion (a car, an animal), at its time, by the camera id                      | count | moment      | general |                                                                       |
+| `ring.dings`     | metric | A camera's doorbell rings on a day it had any event, by its id; kept past 90 days   | count | day         | general |                                                                       |
+| `ring.persons`   | metric | A camera's person sightings on a day it had any event, by its id; kept past 90 days | count | day         | general |                                                                       |
+| `ring.motions`   | metric | A camera's other motion on a day it had any event, by its id; kept past 90 days     | count | day         | general |                                                                       |
+| `ring_cameras`   | table  | The Ring cameras in order: name, model and battery                                  |       | latest      | general | `ring.events`, `ring.snapshot`, `ring.dashboard`, `ring.takeSnapshot` |
+| `ring_events`    | table  | Doorbell rings and motion events: camera, kind, detection and time, kept 90 days    |       | moment      | general | `ring.events`, `ring.dashboard`                                       |
+| `ring_snapshots` | table  | Each camera's latest snapshot: the stored picture and when it was taken             |       | latest      | media   | `ring.snapshot`, `ring.dashboard`, `ring.image`, `ring.takeSnapshot`  |
+| `ring_clips`     | table  | Each event's recorded video clip, stored once it is fetched                         |       | moment      | media   | `ring.clip`                                                           |
+| `ring_state`     | table  | The connection to Ring: its state, since when, its message and the last read        |       | latest      | general | `ring.dashboard`                                                      |
 
 ## To-do (`todo`)
 
