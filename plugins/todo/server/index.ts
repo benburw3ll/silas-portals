@@ -190,6 +190,7 @@ import {
   type TaskRow,
 } from './store.ts'
 import { todoCommand } from './telegram.ts'
+import { backfill, catchUp } from './timeline.ts'
 import {
   closeDay as closeTheDay,
   endSession,
@@ -205,6 +206,18 @@ import {
 
 /** Tasks added from a widget's or Silas's action (the bot's and a photo's say so). */
 const ACTION_SOURCE = 'widget'
+
+/**
+ * The shared timeline's quiet days (#105, timeline.ts), from the same 30-second job: once an owner
+ * day (and after a restart) the tracked days are brought up to today, so a day with nothing
+ * finished reads 0. A failed catch-up is tried again at the next tick; it never stops the timer.
+ */
+let caughtUpOn: string | null = null
+async function tickAndKeep(ctx: PluginContext): Promise<void> {
+  await tick(ctx)
+  const today = ctx.dayOf(ctx.now())
+  if (caughtUpOn !== today && (await catchUp(ctx))) caughtUpOn = today
+}
 
 const glance: GlanceHook = async (viewId, ctx) => {
   if (viewId === NOW_VIEW) return nowGlance(await loadBoard(ctx, { finding: false }), ctx.now())
@@ -234,6 +247,8 @@ export default definePlugin({
     // core's todo.daily nudge asks whether the item its goal is keyed on is done that day (#1475).
     goalMet: dailyGoalMet,
   },
+  // The shared timeline (#105, timeline.ts): each tracked day's count of things finished.
+  timeline: { backfill },
   glance,
   actions: [
     // Reads
@@ -481,12 +496,12 @@ export default definePlugin({
     defineJob({
       name: 'todo.tick',
       description:
-        "Every 30 seconds: says when a running timer's time is up, checks in ten minutes past it, and ends a block left running past twice its plan.",
+        "Every 30 seconds: says when a running timer's time is up, checks in ten minutes past it, and ends a block left running past twice its plan. Once a day it also writes the quiet days' done count (0) on the shared timeline.",
       schedule: '*/30 * * * * *',
       // A missed tick is caught by the next: the rows say what is due.
       catchUp: false,
       quiet: true,
-      run: tick,
+      run: tickAndKeep,
     }),
     defineJob({
       name: 'todo.weeklyReview',

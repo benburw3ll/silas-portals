@@ -97,8 +97,18 @@ export const manifest = defineManifest({
         'The Daily list: a few things done every day, apart from the tasks, ticked once a Daily day (it turns at 04:00)',
       ],
       // The data catalog (#106): the list, its timers, notes and shopping are general; the kept
-      // room photos are pictures: media.
+      // room photos are pictures: media. Its count on the shared timeline (#105) is general too.
       data: [
+        {
+          name: 'todo.done',
+          kind: 'metric',
+          about:
+            'Tasks done and Daily items ticked each day from the first task on, 0 on a quiet day',
+          unit: 'count',
+          granularity: 'day',
+          class: 'general',
+          readBy: [],
+        },
         {
           name: 'todo_tasks',
           kind: 'table',
