@@ -191,14 +191,14 @@ describe('the console (#697)', () => {
     ).toBeNull()
   })
 
-  it('names an unread weekly brief while all is clear, opens the chat on its press, and never before a red portal (#147)', async () => {
+  it('names an unread weekly report while all is clear, opens the chat on its press, and never before a red portal (#147)', async () => {
     let unread = true
     const t = renderConsole({
       setup: [],
       brief: () => unread,
       dues: { 'portal-b': { title: 'Zorbulon', at: minutes(60) } },
     })
-    const ticker = await within(strip()).findByRole('button', { name: 'Weekly brief from Silas' })
+    const ticker = await within(strip()).findByRole('button', { name: 'Weekly report from Silas' })
     // The chip is as it was: its words and its colour.
     expect(chip().textContent).toBe('ALL CLEAR')
     expect(chip().querySelector('[data-level]')?.getAttribute('data-level')).toBe('clear')
@@ -219,14 +219,14 @@ describe('the console (#697)', () => {
     await waitFor(() => {
       expect(strip().textContent).toContain('ALL CLEARNext: Zorbulon by 13:00')
     })
-    expect(strip().textContent).not.toContain('Weekly brief')
+    expect(strip().textContent).not.toContain('Weekly report')
     cleanup()
     // A red portal comes first, with the brief still unread.
     renderConsole({ failing: ['portal-e'], brief: () => true })
     await waitFor(() => {
       expect(chip().textContent).toBe('1 RED')
     })
-    expect(strip().textContent).not.toContain('Weekly brief')
+    expect(strip().textContent).not.toContain('Weekly report')
   })
 
   it('lists the belt first, then by name, and says "Set up" on the row’s tooltip', async () => {

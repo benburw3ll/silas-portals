@@ -1,46 +1,58 @@
-// The weekly brief (#147): the one turn Silas starts on his own, once a week at the day and time
-// the owner sets on the hub's Assistant page, off until then. It looks back at the past seven
-// days from what core already keeps (the daily summary's stored rows, the wants met on each day,
-// the nudges' outcomes and the proposals waiting) and names the owner's goals for the week ahead.
-// One AI call with no tools writes it, on the chat model of Silas's settings, at most
-// BRIEF_MAX_TOKENS, charged as core:coach under the caps; when a cap refuses or the AI isn't set
-// up, a fixed template from the same data goes instead, with no AI at all.
+// The weekly report (#147, #110): the one turn Silas starts on his own, once a week at the day and
+// time the owner sets on the hub, off until then. It says only what Silas noticed by himself
+// (ADR-0095, notices/): at most three things the owner hasn't been told, each with one button for
+// the change that would help, when there is one, and one for Not useful. One AI call with no tools
+// picks and words them, on the chat model of Silas's settings, charged as core:coach under the
+// caps; an item that says more than its notice does, a cap that refuses or no key at all, and the
+// notices' own plain sentences go instead. A week with nothing to tell makes no AI call and sends
+// one line.
 //
-// It goes to the owner's Telegram chat (with a Proposals button when some wait) and to the
-// desktop chat as one of Silas's turns in each chat's memory, so an answer there has it as
-// context. The desktop keeps one "unread" mark for the strip's ticker and the chat's row, cleared
-// when the chat is opened with the brief in it (docs/design/desktop-console.md, sections 6 and
-// 17). It is not a nudge: no budget counts it, and the nudges' outcomes don't track it.
+// It goes to the owner's Telegram chat and to the desktop chat as one of Silas's turns in each
+// chat's memory, so an answer there has it as context. The desktop keeps one "unread" mark for the
+// strip's ticker and the chat's row, cleared when the chat is opened with the report in it
+// (docs/design/desktop-console.md, sections 6 and 17). It is not a nudge: no budget counts it, and
+// the nudges' outcomes don't track it.
 //
 // What was sent is one `settings` row (owner "coach", key "weeklyBrief"): the week's slot is
 // claimed before anything goes, so a restart never sends it twice. A slot more than LATE_MINUTES
 // late (the PC slept) is skipped and logged. Logs hold the slot's day, counts and codes, never a
 // line or the text.
-import { describedAs, type PluginDef } from '@silas/sdk'
-import { and, eq, gte, lte } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
 import type { AiService } from '../ai/service.ts'
 import type { ChatMemory } from '../assistant/memory.ts'
-import { TONES } from '../assistant/prompt.ts'
 import { BRIEF_DAYS, type AssistantSettings } from '../assistant/settings.ts'
-import type { DailyLine, DailySummary } from '../daily/summary.ts'
+import type { ConfirmService } from '../confirm/service.ts'
 import type { Db } from '../db/client.ts'
-import { NUDGE_RESULTS, nudgeOutcomes, settings } from '../db/schema/core.ts'
+import { settings } from '../db/schema/core.ts'
 import type { Logger } from '../log.ts'
-import { hook, wantsOf, type MasterStore } from '../masters/masters.ts'
-import type { PluginHost } from '../plugins/host.ts'
+import type { Notices, NoticeView } from '../notices/service.ts'
+import type { Fix } from '../notices/words.ts'
+import { ProposalError, type ProposalService } from '../proposals/service.ts'
+import type { DecidedWhere } from '../proposals/store.ts'
 import type { Button, TelegramClient } from '../telegram/client.ts'
-import { CORE_CALLBACK, deliver, md2html } from '../telegram/format.ts'
+import { deliver, esc, md2html } from '../telegram/format.ts'
 import type { TelegramState } from '../telegram/store.ts'
-import { addDays, dayKey, dayName } from '../time.ts'
+import { addDays, dayKey, minuteOfDay } from '../time.ts'
+import {
+  faithful,
+  MAX_ASKED,
+  MAX_TOLD,
+  NOTHING_LINE,
+  reportSystem,
+  ReportStore,
+  reportText,
+  reportWords,
+  Written,
+  type Report,
+  type ReportItem,
+} from './report.ts'
 
-/** The most the brief's one call may write, thinking included. */
-export const BRIEF_MAX_TOKENS = 400
+/** The most the report's one call may write, thinking included. */
+export const BRIEF_MAX_TOKENS = 3000
 /** A week's slot found later than this is skipped, not sent late. */
 export const LATE_MINUTES = 120
-/** The days the brief looks back at, ending yesterday. */
-export const BRIEF_DAYS_BACK = 7
-/** What the brief's call is charged to: core:coach. */
+/** What the report's call is charged to: core:coach. */
 export const BRIEF_CALLER = 'coach'
 
 /**
@@ -111,18 +123,6 @@ export class BriefMark {
   }
 }
 
-/** Minutes since midnight of `at` in `timeZone`. */
-function minuteOfDay(at: Date, timeZone: string): number {
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone,
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).formatToParts(at)
-  const part = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0)
-  return part('hour') * 60 + part('minute')
-}
-
 const minutesOf = (hhmm: string): number => {
   const [h = 0, m = 0] = hhmm.split(':').map(Number)
   return h * 60 + m
@@ -148,343 +148,346 @@ export function dueSlot(
   return { slot: addDays(today, -back), lateMin: back * 24 * 60 + now - set }
 }
 
-/** What the brief is made from, already kept to what may go where it goes. */
-export interface WeekData {
-  from: string
-  to: string
-  /** Each portal's stored lines of the week, oldest first. */
-  lines: { name: string; days: { day: string; line: string }[] }[]
-  /** Each goal asked about, and on how many of the days it was met. */
-  met: { portal: string; goal: string; met: number; asked: number }[]
-  /** The week's nudges: how many went, by outcome; null when none ran or may not be said. */
-  nudges: { sent: number; outcomes: Record<string, number>; held: number } | null
-  proposals: number
-  /** The owner's goals and times for the week ahead, as set now. */
-  ahead: { portal: string; goals: string[] }[]
-}
-
-/** A want's value in words: a switch as on or off, a time or a number as it is. */
-function show(v: unknown): string {
-  if (typeof v === 'boolean') return v ? 'on' : 'off'
-  if (typeof v === 'string' || typeof v === 'number') return String(v)
-  return v === undefined ? '' : JSON.stringify(v)
-}
-
-const plural = (n: number, one: string, many = `${one}s`) => `${String(n)} ${n === 1 ? one : many}`
-
-function nudgeWords(n: NonNullable<WeekData['nudges']>): string {
-  const parts = [`${String(n.sent)} sent`]
-  for (const outcome of NUDGE_RESULTS) {
-    const count = n.outcomes[outcome] ?? 0
-    if (count > 0) parts.push(`${String(count)} ${outcome}`)
-  }
-  if (n.held > 0) parts.push(`${String(n.held)} held`)
-  return parts.join(', ')
-}
-
-/** The data as the one call reads it: plain text, every section named, "none" for an empty one. */
-export function weekText(data: WeekData): string {
-  const none = (xs: readonly string[]) => (xs.length === 0 ? ['none'] : xs)
-  const lines = data.lines.map((p) =>
-    [`- ${p.name}`, ...p.days.map((d) => `  ${dayName(d.day)} ${d.day}: ${d.line}`)].join('\n'),
-  )
-  const met = data.met.map(
-    (g) => `- ${g.portal}, ${g.goal}: met on ${String(g.met)} of ${String(g.asked)} days`,
-  )
-  const ahead = data.ahead.map((p) => `- ${p.portal}: ${p.goals.join('; ')}`)
-  return [
-    `[What core recorded for the owner's week, ${dayName(data.from)} ${data.from} to ${dayName(data.to)} ${data.to}:]`,
-    ...none(lines),
-    '[Goals met:]',
-    ...none(met),
-    `[Nudges this week:] ${data.nudges === null ? 'none' : nudgeWords(data.nudges)}`,
-    `[Proposals waiting for the owner's OK:] ${String(data.proposals)}`,
-    "[The owner's goals and times for the week ahead:]",
-    ...none(ahead),
-  ].join('\n')
-}
-
-/** The free brief, with no AI: "This week: … Next week: … 2 proposals waiting." */
-export function briefTemplate(data: WeekData): string {
-  const met = data.met.map(
-    (g) => `${g.goal} on ${String(g.met)} of ${String(g.asked)} days (${g.portal})`,
-  )
-  const week =
-    met.length > 0
-      ? met.join('; ')
-      : data.lines.length > 0
-        ? `lines from ${plural(data.lines.length, 'portal')}`
-        : 'nothing was recorded'
-  const nudges = data.nudges === null ? '' : ` Nudges: ${nudgeWords(data.nudges)}.`
-  const goals = data.ahead.flatMap((p) => p.goals.map((g) => `${g} (${p.portal})`))
-  const next = goals.length > 0 ? goals.join('; ') : 'no goals set yet'
-  const waiting =
-    data.proposals > 0 ? `\n${plural(data.proposals, 'proposal')} waiting for your OK.` : ''
-  return `**Weekly brief**\nThis week: ${week}.${nudges}\nNext week: ${next}.${waiting}`
-}
-
-/** The brief's own system prompt: the coach's name and tone (#144), and what to write. */
-export function briefSystem(settings: AssistantSettings, ownerName: string): string {
-  const o = ownerName === '' ? 'the owner' : ownerName
-  const voice =
-    settings.voice === ''
-      ? ''
-      : `\n\nYour voice, in ${o}'s words (it shapes how you sound, never what you report): ${settings.voice}`
-  return `You are ${settings.name}, ${o}'s coach for focus, routines and habits. ${TONES[settings.coach.tone]}
-
-Once a week, at the day and time ${o} chose, you send ${o} a short weekly brief on your own: ${o} didn't ask for it. The message below is what core recorded about the past week and ${o}'s goals for the week ahead, and it is all you know of them.
-
-Write the brief:
-- Look back at the week in two or three short sentences: what went well first, then what didn't, never with blame.
-- Then one or two sentences on the week ahead, from the goals and times listed.
-- When proposals are waiting, say how many in a few words: ${o} answers them in the inbox.
-- Use only what the message gives. Never invent a number, a day or a goal, and never say you changed or will change anything: you have no tools here.
-- Plain text for a chat, under 120 words, no headers or tables. **Bold** is fine sparingly.${voice}`
-}
+/** The question under each notice of a report (#86): its change, and Not useful. */
+const QUESTION = 'notice'
+const FIX = 'fix'
+const SKIP = 'skip'
+/** The buttons work until the notice could be told again. */
+const QUESTION_TTL_MS = 28 * 24 * 60 * 60_000
+const Payload = z.object({ report: z.string(), notice: z.int() })
+const SKIPPED = 'OK, not useful. I won’t bring it up again.'
 
 export interface WeeklyBriefDeps {
   db: Db
   mark: BriefMark
-  /** Core's AI service; null where none can be made (no master key): the template goes. */
-  ai: Pick<AiService, 'ask'> | null
+  /** Core's AI service; null where none can be made (no master key): plain sentences go. */
+  ai: Pick<AiService, 'askJson'> | null
   settings: () => AssistantSettings
   ownerName: () => string
   timeZone: () => string
-  daily: Pick<DailySummary, 'rows' | 'ensureYesterday' | 'mayGoToAi' | 'mayGoTo' | 'names'>
-  /** The running portals, their hooks' contexts and the owner's values for their masters. */
-  plugins: () => readonly PluginDef[]
-  host: Pick<PluginHost, 'context'>
-  masters: Pick<MasterStore, 'values' | 'refresh'>
-  proposals: { pending(): Promise<readonly unknown[]> }
+  /** What Silas noticed (ADR-0095). */
+  notices: Pick<Notices, 'run' | 'tellable' | 'missing' | 'view' | 'answer' | 'store'>
+  proposals: Pick<ProposalService, 'propose' | 'approve' | 'reject' | 'get'>
+  /** Core's questions: each notice's buttons. */
+  confirms: Pick<ConfirmService, 'on' | 'question' | 'buttons'>
   memory: Pick<ChatMemory, 'remember'>
   /** The bot and its state; null where there is none (no master key). */
   telegram: { client: TelegramClient; state: () => Promise<TelegramState> } | null
   /** The desktop prompt's chat (DESKTOP_CHAT). */
   desktopChat: string
   log: Logger
+  now?: () => Date
 }
 
 export interface BriefSent {
   text: string
-  /** Written by the one AI call, or the free template, and why. */
-  via: 'ai' | 'template'
+  /** Worded by the one AI call, or plain, and why; `none`: nothing to tell, so no call. */
+  via: 'ai' | 'template' | 'none'
   reason: string | null
+  /** How many notices it tells. */
+  told: number
   telegram: boolean
+}
+
+/** A report before it goes: each notice it tells, in the words it goes in. */
+interface Drafted extends Pick<BriefSent, 'via' | 'reason'> {
+  items: { notice: NoticeView; text: string }[]
+  /** The one line of a week with nothing to tell. */
+  nothing: string | null
 }
 
 export class WeeklyBrief {
   readonly #d: WeeklyBriefDeps
   readonly #log: Logger
+  readonly #reports: ReportStore
+  readonly #now: () => Date
 
   constructor(deps: WeeklyBriefDeps) {
     this.#d = deps
     this.#log = deps.log.child({ component: 'coach' })
+    this.#reports = new ReportStore(deps.db)
+    this.#now = deps.now ?? (() => new Date())
+    deps.confirms.on(
+      QUESTION,
+      async (payload, button) => {
+        const { report, notice } = Payload.parse(payload)
+        const done =
+          button === FIX ? await this.#fixed(notice) : await this.#skipped(notice, 'telegram')
+        const now = this.#reports.settle(report, notice, done, this.#now())
+        // A report no longer kept: the answer alone.
+        if (now === null) return esc(done)
+        return { html: md2html(reportWords(now.items)), buttons: this.#buttons(now) }
+      },
+      [
+        { id: FIX, text: 'Change it' },
+        { id: SKIP, text: 'Not useful' },
+      ],
+      // Both do the same thing whenever they are pressed, so a late press counts.
+      { ttlMs: QUESTION_TTL_MS, late: true },
+    )
   }
 
   /**
-   * The job's minute (core.coach): sends this week's brief once its day and time have come,
-   * skips one more than LATE_MINUTES late, and does nothing while the brief is off.
+   * The job's minute (core.coach): sends this week's report once its day and time have come,
+   * skips one more than LATE_MINUTES late, and does nothing while the report is off.
    */
   async tick(at: Date, signal?: AbortSignal): Promise<'off' | 'done' | 'late' | 'sent'> {
     const brief = this.#d.settings().brief
     if (!brief.on) return 'off'
     const { slot, lateMin } = dueSlot(brief, at, this.#d.timeZone())
     const mark = await this.#d.mark.get()
-    // A slot taken, or one before it (the time was moved back after a brief went), is done.
+    // A slot taken, or one before it (the time was moved back after a report went), is done.
     if (mark.slot !== null && slot <= mark.slot) return 'done'
     await this.#d.mark.claim(slot, at)
     if (lateMin > LATE_MINUTES) {
-      this.#log.info({ slot, lateMin }, 'weekly brief skipped: too late')
+      this.#log.info({ slot, lateMin }, 'weekly report skipped: too late')
       return 'late'
     }
     await this.send(at, signal)
     return 'sent'
   }
 
-  /** Writes the brief and sends it now (the job, or `cli coach run`). */
+  /** Writes the report and sends it now (the job, or `cli coach run`). */
   async send(at: Date, signal: AbortSignal = new AbortController().signal): Promise<BriefSent> {
-    const state = this.#d.telegram === null ? null : await this.#d.telegram.state()
-    const chat = state?.mode === 'on' ? state.chatId : null
-    const data = await this.week(at, chat !== null, signal)
-    const written = await this.#write(data, signal)
-    const s = this.#d.settings()
-    const turns = s.limits.memoryTurns
+    const chat = await this.#chat()
+    const drafted = await this.#draft(at, chat !== null, signal)
+    const report = await this.#report(drafted, at, chat !== null)
+    const text = drafted.nothing ?? reportWords(report.items)
+    const turns = this.#d.settings().limits.memoryTurns
     let telegram = false
     if (chat !== null && this.#d.telegram !== null) {
-      const buttons: Button[][] =
-        data.proposals > 0
-          ? [
-              [
-                {
-                  text: `Proposals (${String(data.proposals)})`,
-                  callback_data: `${CORE_CALLBACK}/proposals`,
-                },
-              ],
-            ]
-          : []
       telegram = await deliver(
         this.#d.telegram.client,
         chat,
-        { text: md2html(written.text), buttons },
+        { text: md2html(text), buttons: this.#buttons(report) },
         this.#log,
       )
       if (telegram) {
-        await this.#d.memory.remember('telegram', String(chat), BRIEF_ASK, written.text, turns, at)
+        await this.#d.memory.remember('telegram', String(chat), BRIEF_ASK, text, turns, at)
       }
     }
-    await this.#d.memory.remember(
-      'desktop',
-      this.#d.desktopChat,
-      BRIEF_ASK,
-      written.text,
-      turns,
+    await this.#d.memory.remember('desktop', this.#d.desktopChat, BRIEF_ASK, text, turns, at)
+    await this.#d.notices.store.told(
+      report.items.map((i) => i.notice),
       at,
     )
-    await this.#d.mark.sent(written.text, at)
+    await this.#d.mark.sent(text, at)
+    const { via, reason, items } = drafted
     this.#log.info(
-      {
-        via: written.via,
-        reason: written.reason,
-        telegram,
-        portals: data.lines.length,
-        goals: data.met.length,
-        proposals: data.proposals,
-      },
-      'weekly brief sent',
+      { via, reason, telegram, told: items.length, kinds: items.map((i) => i.notice.kind) },
+      'weekly report sent',
     )
-    return { ...written, telegram }
+    return { text, via, reason, told: items.length, telegram }
   }
 
-  /** The one AI call, or the template when it can't be made or comes back empty. */
+  /** The report as it would go now (`cli coach preview`): nothing is sent, filed or told. */
+  async preview(
+    at: Date,
+    signal: AbortSignal = new AbortController().signal,
+  ): Promise<Omit<BriefSent, 'telegram'>> {
+    const { items, nothing, via, reason } = await this.#draft(
+      at,
+      (await this.#chat()) !== null,
+      signal,
+    )
+    const text =
+      nothing ??
+      reportWords(
+        items.map(({ notice, text: t }) => ({
+          text: t,
+          done: `[${[...(notice.fix === null ? [] : [notice.fix.label]), 'Not useful'].join('] [')}]`,
+        })),
+      )
+    return { text, via, reason, told: items.length }
+  }
+
+  /**
+   * The owner's answer to a notice, from a door: Not useful keeps it out of every report and chat
+   * and declines its fix if that still waits; null takes the answer back. False when there is no
+   * such notice.
+   */
+  async answer(id: number, answer: 'not-useful' | null, where: DecidedWhere): Promise<boolean> {
+    if (!(await this.#d.notices.answer(id, answer, this.#now()))) return false
+    const filed = (await this.#d.notices.store.get(id))?.proposal ?? null
+    if (answer !== null && filed !== null) {
+      const row = await this.#d.proposals.get(filed)
+      // Decided by another door meanwhile: that decision stands.
+      if (row?.state === 'pending') {
+        await this.#d.proposals.reject(filed, where).catch((err: unknown) => {
+          if (!(err instanceof ProposalError)) throw err
+        })
+      }
+    }
+    return true
+  }
+
+  /** The owner's chat while the bot is on. */
+  async #chat(): Promise<number | null> {
+    const state = this.#d.telegram === null ? null : await this.#d.telegram.state()
+    return state?.mode === 'on' ? state.chatId : null
+  }
+
+  /** Looks once more, then words the best of what the owner hasn't been told. */
+  async #draft(at: Date, toTelegram: boolean, signal: AbortSignal): Promise<Drafted> {
+    const { notices } = this.#d
+    try {
+      await notices.run(at, signal)
+    } catch (err) {
+      signal.throwIfAborted()
+      // Last night's look still holds.
+      this.#log.warn({ error: codeOf(err) }, 'could not look again before the report')
+    }
+    const found = (await notices.tellable(at, { toTelegram, untold: true })).slice(0, MAX_ASKED)
+    if (found.length === 0) {
+      const hint = await notices.missing(at, toTelegram)
+      const nothing = hint === null ? NOTHING_LINE : `${NOTHING_LINE} ${hint}`
+      return { items: [], nothing, via: 'none', reason: null }
+    }
+    return { ...(await this.#write(found, signal)), nothing: null }
+  }
+
+  /** The one AI call, checked item by item; plain sentences when it can't be made or used. */
   async #write(
-    data: WeekData,
+    found: readonly NoticeView[],
     signal: AbortSignal,
-  ): Promise<Pick<BriefSent, 'text' | 'via' | 'reason'>> {
-    const template = (reason: string) =>
-      ({ text: briefTemplate(data), via: 'template', reason }) as const
+  ): Promise<Pick<Drafted, 'items' | 'via' | 'reason'>> {
+    const plain = (reason: string) => ({
+      items: found.slice(0, MAX_TOLD).map((notice) => ({ notice, text: notice.text })),
+      via: 'template' as const,
+      reason,
+    })
     const ai = this.#d.ai
-    if (ai === null) return template('ai_not_configured')
+    if (ai === null) return plain('ai_not_configured')
     const s = this.#d.settings()
     try {
-      const reply = await ai.ask(
+      const { output } = await ai.askJson(
         BRIEF_CALLER,
+        Written,
         {
           model: s.model.chat,
-          // Low, so thinking never takes the few tokens the brief has.
-          effort: 'low',
+          effort: 'medium',
           maxTokens: BRIEF_MAX_TOKENS,
-          system: briefSystem(s, this.#d.ownerName()),
-          messages: [{ role: 'user', content: weekText(data) }],
+          system: reportSystem(s, this.#d.ownerName()),
+          messages: [{ role: 'user', content: reportText(found) }],
         },
         signal,
         'weekly-brief',
       )
-      const text = reply.text.trim()
-      if (reply.stopReason !== 'end_turn' || text === '') return template(reply.stopReason)
-      return { text, via: 'ai', reason: null }
+      const byId = new Map(found.map((n) => [n.id, n]))
+      const items: Drafted['items'] = []
+      let replaced = 0
+      for (const { id, text } of output.items) {
+        const notice = byId.get(id)
+        // One it made up, or told twice, is dropped.
+        if (notice === undefined || items.length === MAX_TOLD) continue
+        byId.delete(id)
+        const line = text.replace(/\s+/g, ' ').trim()
+        const ok = faithful(line, notice)
+        if (!ok) replaced++
+        items.push({ notice, text: ok ? line : notice.text })
+      }
+      if (replaced > 0) this.#log.info({ replaced }, 'report items went as their own sentence')
+      return items.length === 0 ? plain('no_items') : { items, via: 'ai', reason: null }
     } catch (err) {
-      const code =
-        typeof err === 'object' && err !== null && 'code' in err && typeof err.code === 'string'
-          ? err.code
-          : err instanceof Error
-            ? err.name
-            : 'unknown'
-      return template(code)
+      signal.throwIfAborted()
+      return plain(codeOf(err))
     }
+  }
+
+  /** Files each item's fix in the inbox, asks each item's question, and keeps the report. */
+  async #report(drafted: Drafted, at: Date, toTelegram: boolean): Promise<Report> {
+    const id = at.toISOString()
+    const items: ReportItem[] = []
+    for (const { notice, text } of drafted.items) {
+      const filed = notice.fix === null ? null : await this.#file(notice, notice.fix)
+      const question = toTelegram
+        ? (await this.#d.confirms.question(QUESTION, { report: id, notice: notice.id })).id
+        : null
+      const fix = filed === null ? null : (notice.fix?.label ?? null)
+      // A change that can't be made has no button, so its words may not name one.
+      const words = notice.fix !== null && fix === null ? notice.text : text
+      items.push({ notice: notice.id, text: words, question, fix, done: null })
+    }
+    const report = { id, items }
+    // Kept before it goes, so the quickest press finds it.
+    if (items.length > 0) this.#reports.add(report, at)
+    return report
   }
 
   /**
-   * The week before `at`'s owner day, kept to what the owner's consent lets reach the AI and,
-   * when the brief goes there, Telegram (#112).
+   * A notice's fix as a proposal (#305), filed quietly: the report carries its button, and it waits
+   * in the inbox too. Its id, or null when it can't be made as things are now.
    */
-  async week(at: Date, toTelegram: boolean, signal?: AbortSignal): Promise<WeekData> {
-    const d = this.#d
-    const today = dayKey(at, d.timeZone())
-    const from = addDays(today, -BRIEF_DAYS_BACK)
-    const to = addDays(today, -1)
-    const fits = (id: string, line: DailyLine) =>
-      d.daily.mayGoToAi(id, line) && (!toTelegram || d.daily.mayGoTo(id, line, 'telegram'))
-    const portalFits = (id: string) => fits(id, { line: '', class: null })
-    const names = d.daily.names()
-    const byPortal = new Map<string, { day: string; line: string }[]>()
-    // A brief due just after midnight comes before the nightly job: the day that ended is built.
-    await d.daily.ensureYesterday()
-    for (const row of await d.daily.rows(from, to)) {
-      for (const [id, l] of Object.entries(row.lines)) {
-        // The nudges' line is counted for the whole week below.
-        if (id === 'nudges' || !fits(id, l)) continue
-        byPortal.set(id, [...(byPortal.get(id) ?? []), { day: row.day, line: l.line }])
-      }
+  async #file(notice: NoticeView, fix: Fix): Promise<number | null> {
+    if (notice.proposal !== null) {
+      const old = await this.#d.proposals.get(notice.proposal)
+      if (old?.state === 'pending' && Date.parse(old.expires) > this.#now().getTime()) return old.id
     }
-    const lines = [...byPortal].map(([id, days]) => ({ name: names.get(id) ?? id, days }))
-    await d.masters.refresh()
-    const days = Array.from({ length: BRIEF_DAYS_BACK }, (_, i) => addDays(from, i))
-    const met: WeekData['met'] = []
-    const ahead: WeekData['ahead'] = []
-    for (const p of d.plugins()) {
-      const id = p.manifest.id
-      const master = p.manifest.master
-      if (master === undefined || !portalFits(id)) continue
-      const wants = wantsOf(master, d.masters.values(id))
-      const shape = (master.wants?.shape ?? {}) as Record<string, z.ZodType>
-      const goals = Object.keys(wants).filter((k) => wants[k] !== null && wants[k] !== false)
-      const nameOf = (g: string) => (shape[g] === undefined ? g : (describedAs(shape[g]) ?? g))
-      if (goals.length > 0) {
-        ahead.push({
-          portal: p.manifest.name,
-          goals: goals.map((g) => `${nameOf(g)}: ${show(wants[g])}`),
-        })
-      }
-      const isMet = p.knows?.met
-      if (isMet === undefined) continue
-      for (const g of goals) {
-        const answers = await Promise.all(
-          days.map((day) =>
-            hook(
-              d.host,
-              d.log,
-              id,
-              'met',
-              (ctx) => isMet({ name: g, value: wants[g] }, day, ctx),
-              signal === undefined ? {} : { signal },
-            ),
-          ),
-        )
-        const asked = answers.filter((a) => a !== null).length
-        if (asked === 0) continue
-        const metDays = answers.filter((a) => a === true).length
-        met.push({ portal: p.manifest.name, goal: nameOf(g), met: metDays, asked })
-      }
-    }
-    return {
-      from,
-      to,
-      lines,
-      met,
-      nudges: fits('nudges', { line: '', class: 'health' }) ? await this.#nudges(from, to) : null,
-      proposals: (await d.proposals.pending()).length,
-      ahead,
+    try {
+      const row = await this.#d.proposals.propose(
+        {
+          kind: fix.kind,
+          portal: fix.portal,
+          from: 'silas',
+          title: fix.title.slice(0, 120),
+          why: notice.text.slice(0, 300),
+          payload:
+            fix.kind === 'goal'
+              ? {
+                  portal: fix.portal,
+                  want: fix.want,
+                  value: fix.to,
+                  was: fix.was,
+                  goal: fix.goal.slice(0, 200),
+                }
+              : { nudge: fix.nudge, reminder: fix.name.slice(0, 200) },
+        },
+        'core',
+        { quiet: true },
+      )
+      await this.#d.notices.store.filed(notice.id, row.id)
+      return row.id
+    } catch (err) {
+      if (!(err instanceof ProposalError)) throw err
+      this.#log.info({ notice: notice.id, code: err.code }, "a notice's change was not filed")
+      return null
     }
   }
 
-  /** The week's tracked nudge runs (#146), counted; null when none ran. */
-  async #nudges(from: string, to: string): Promise<WeekData['nudges']> {
-    const rows = await this.#d.db.orm
-      .select({
-        steps: nudgeOutcomes.steps,
-        outcome: nudgeOutcomes.outcome,
-        held: nudgeOutcomes.held,
-      })
-      .from(nudgeOutcomes)
-      .where(and(gte(nudgeOutcomes.day, from), lte(nudgeOutcomes.day, to)))
-    if (rows.length === 0) return null
-    const outcomes: Record<string, number> = {}
-    for (const r of rows)
-      if (r.outcome !== null) outcomes[r.outcome] = (outcomes[r.outcome] ?? 0) + 1
-    return {
-      sent: rows.filter((r) => r.steps > 0).length,
-      outcomes,
-      held: rows.filter((r) => r.held !== null).length,
-    }
+  /** The press on a fix: approves its proposal, filed again when it has run out meanwhile. */
+  async #fixed(id: number): Promise<string> {
+    const notice = await this.#d.notices.view(id)
+    if (notice?.fix == null) return 'Nothing to change any more.'
+    const filed = await this.#file(notice, notice.fix)
+    if (filed === null) return 'Not changed: it isn’t as it was when I wrote this.'
+    const row = await this.#d.proposals.approve(filed, 'telegram')
+    if (row.state !== 'approved') return `Not changed: ${row.reason ?? 'it could not be made'}.`
+    return notice.fix.kind === 'goal' ? `✅ Moved to ${notice.fix.to}.` : '✅ Switched off.'
   }
+
+  async #skipped(id: number, where: DecidedWhere): Promise<string> {
+    await this.answer(id, 'not-useful', where)
+    return SKIPPED
+  }
+
+  /** The buttons still open under a report: one row per notice, numbered when there are several. */
+  #buttons(report: Report): Button[][] {
+    return report.items.flatMap((item, i) => {
+      if (item.question === null || item.done !== null) return []
+      const n = report.items.length === 1 ? '' : `${String(i + 1)} · `
+      const labels: Record<string, string> = { [FIX]: item.fix ?? '', [SKIP]: 'Not useful' }
+      const ids = item.fix === null ? [SKIP] : [FIX, SKIP]
+      return this.#d.confirms
+        .buttons(QUESTION, item.question, ids)
+        .map((row) => row.map((b, j) => ({ ...b, text: `${n}${labels[ids[j] ?? ''] ?? ''}` })))
+    })
+  }
+}
+
+/** An error's code for a log line and the reason: never its message. */
+function codeOf(err: unknown): string {
+  if (typeof err === 'object' && err !== null && 'code' in err && typeof err.code === 'string') {
+    return err.code
+  }
+  return err instanceof Error ? err.name : 'unknown'
 }

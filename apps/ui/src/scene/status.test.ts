@@ -112,7 +112,7 @@ describe('the console status rule (#697)', () => {
     expect(consoleStatus([portal('a', 'good')], [], true, NOW)).toMatchObject({ name: '' })
   })
 
-  it('names an unread weekly brief only while all is clear, and never changes the chip (#147)', () => {
+  it('names an unread weekly report only while all is clear, and never changes the chip (#147)', () => {
     const dues = [due('a', 'Nearest one', at(13, 30))]
     expect(consoleStatus([portal('a', 'good')], dues, true, NOW, true)).toMatchObject({
       level: 'clear',

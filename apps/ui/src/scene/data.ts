@@ -67,7 +67,7 @@ const SceneAnswer = z.object({
   // The command bar's keys, and whether the shell could register them (null: not reported yet);
   // none from an older core.
   bar: z.object({ keys: z.string(), state: z.enum(['ok', 'taken']).nullable() }).optional(),
-  // Whether a weekly brief waits unread in the desktop chat (#147); none from an older core.
+  // Whether a weekly report waits unread in the desktop chat (#147); none from an older core.
   brief: z.object({ unread: z.boolean() }).optional(),
 })
 /** The command bar's keys, as the console's control names them. */
@@ -154,7 +154,7 @@ export interface SceneData {
   kept: string[]
   /** The command bar's keys; null until read, or from a core that doesn't send them. */
   bar?: BarKeys | null
-  /** A weekly brief waits unread in the desktop chat (#147): the ticker names it while clear. */
+  /** A weekly report waits unread in the desktop chat (#147): the ticker names it while clear. */
   brief?: boolean
   online: boolean
   error: string | null

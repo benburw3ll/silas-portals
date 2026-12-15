@@ -61,18 +61,18 @@ The words themselves are defined in `AGENTS.md` ("Terms"), and those definitions
 
 ## Examples
 
-| Where                      | Plain                                                                | With the story                               |
-| -------------------------- | -------------------------------------------------------------------- | -------------------------------------------- |
-| The weekly brief's heading | "Weekly brief"                                                       | "Weekly brief: fresh from the portals"       |
-| A loading state            | "Loading…"                                                           | "Silas is out on a run…"                     |
-| An empty proposals inbox   | "No proposals."                                                      | "No experiments waiting for your yes."       |
-| An empty automations list  | "No automations yet."                                                | "No contraptions running yet."               |
-| A proposal's title         | "Turn on the porch light when the doorbell rings after dark"         | Keep it plain: the owner is about to choose. |
-| A portal that isn't set up | "The lights aren't set up. Run `pnpm silas secrets set hue.bridge`." | Keep it plain: it is a setup step.           |
-| Someone at the door        | "Someone is at the front door."                                      | Keep it plain: it is urgent.                 |
-| A weigh-in                 | "Weigh-in saved."                                                    | Keep it plain: it is health.                 |
-| Claude API spend           | "Claude API spend is at 80% of this month's cap."                    | Keep it plain: it is money.                  |
-| A backup warning           | "The newest backup is 3 days old."                                   | Keep it plain: it is a warning.              |
+| Where                       | Plain                                                                | With the story                               |
+| --------------------------- | -------------------------------------------------------------------- | -------------------------------------------- |
+| The weekly report's heading | "Weekly report"                                                      | "Weekly report: fresh from the portals"      |
+| A loading state             | "Loading…"                                                           | "Silas is out on a run…"                     |
+| An empty proposals inbox    | "No proposals."                                                      | "No experiments waiting for your yes."       |
+| An empty automations list   | "No automations yet."                                                | "No contraptions running yet."               |
+| A proposal's title          | "Turn on the porch light when the doorbell rings after dark"         | Keep it plain: the owner is about to choose. |
+| A portal that isn't set up  | "The lights aren't set up. Run `pnpm silas secrets set hue.bridge`." | Keep it plain: it is a setup step.           |
+| Someone at the door         | "Someone is at the front door."                                      | Keep it plain: it is urgent.                 |
+| A weigh-in                  | "Weigh-in saved."                                                    | Keep it plain: it is health.                 |
+| Claude API spend            | "Claude API spend is at 80% of this month's cap."                    | Keep it plain: it is money.                  |
+| A backup warning            | "The newest backup is 3 days old."                                   | Keep it plain: it is a warning.              |
 
 In a chat, the same rules hold. These lines are invented:
 

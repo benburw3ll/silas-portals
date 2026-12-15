@@ -268,7 +268,7 @@ const SECTIONS = [
 ]
 
 /** The sections that moved to the Alerts page (#1440): what Silas sends on Telegram. */
-const MOVED = ['Nudges, for every portal', 'A portal gone quiet', 'Weekly brief']
+const MOVED = ['Nudges, for every portal', 'A portal gone quiet', 'Weekly report']
 
 /** Opens a section by its tile or its button, and gives its region. */
 async function open(name: string) {

@@ -22,10 +22,10 @@
 // much room the upper part can get, and the chat asks for all of it while the console is open,
 // else at least CHAT_MIN, growing with its thread.
 //
-// The weekly brief (#147) is Silas's one turn of his own in this chat. The row asks core once a
+// The weekly report (#147) is Silas's one turn of his own in this chat. The row asks core once a
 // minute whether one came: a brief the thread doesn't have yet joins its foot, and while it is
-// unread the row's control says "Chat · weekly brief". It never opens the chat or takes the
-// keyboard by itself; when the window gets the keyboard (the strip's "Weekly brief from Silas"
+// unread the row's control says "Chat · weekly report". It never opens the chat or takes the
+// keyboard by itself; when the window gets the keyboard (the strip's "Weekly report from Silas"
 // gives it) the chat opens with it, and the chat shown marks it read, for the row and the strip.
 //
 // Its token holds the `commands` scope: GET /v1/commands, POST /v1/commands/run, /plan,
@@ -84,7 +84,7 @@ const ChatRead = z.object({
   plan: OpenPlan.nullable(),
 })
 const ChatReset = z.object({ cleared: z.boolean() })
-/** The last weekly brief in this chat (#147), and whether the chat was opened since it came. */
+/** The last weekly report in this chat (#147), and whether the chat was opened since it came. */
 const BriefRead = z.object({
   unread: z.boolean(),
   at: z.string().nullable(),
@@ -99,10 +99,10 @@ export const NO_MATCH = 'No command matches. Type / to list them all.'
 export const OFFLINE = 'Offline'
 /** How often the row asks which portals a running turn is in. */
 const PROGRESS_MS = 800
-/** How often the row asks whether a weekly brief came: core's job looks once a minute. */
+/** How often the row asks whether a weekly report came: core's job looks once a minute. */
 const BRIEF_MS = 60_000
-/** The row's Chat control while a weekly brief is unread (#147). */
-export const BRIEF_LABEL = 'Chat · weekly brief'
+/** The row's Chat control while a weekly report is unread (#147). */
+export const BRIEF_LABEL = 'Chat · weekly report'
 
 /** While Silas works: the row's status with no portal named, and the thread's foot (#1069). */
 export const WORKING = 'Silas is working…'
@@ -271,7 +271,7 @@ export function Bar({ shell }: { shell: BarShell }) {
     refetchOnWindowFocus: false,
     refetchInterval: (q) => (q.state.status === 'error' ? 5000 : false),
   })
-  // The weekly brief (#147): asked once a minute, and again by the focus listener below when the
+  // The weekly report (#147): asked once a minute, and again by the focus listener below when the
   // window gets the keyboard (TanStack Query's own focus refetch watches only visibilitychange,
   // which the docked window never fires).
   const brief = useQuery({
@@ -399,7 +399,7 @@ export function Bar({ shell }: { shell: BarShell }) {
   }, [chatShown, unread, briefReadAt, client, refetchBrief])
 
   // The window getting the keyboard asks for the brief again, and opens the chat with it while
-  // it is unread: the strip's "Weekly brief from Silas" gives it the keyboard, maybe before the
+  // it is unread: the strip's "Weekly report from Silas" gives it the keyboard, maybe before the
   // minute's ask has seen the brief. The brief's coming alone never opens it, and nor does an
   // answer that comes after the owner ran a command or asked Silas: what that shows stays.
   useEffect(() => {
