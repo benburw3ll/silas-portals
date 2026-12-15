@@ -39,16 +39,22 @@ export const RUN_OR_CANCEL: readonly ConfirmButton[] = [
   { id: CANCEL, text: '✖ Cancel' },
 ]
 
+/** An answer that leaves buttons under it: a message with several questions (#110). */
+export interface AnswerWithButtons {
+  html: string
+  buttons: Button[][]
+}
+
 /**
  * What a kind does when one of its buttons (not Cancel) is pressed, once, on a row this press
- * claimed. Answers the HTML that replaces the question.
+ * claimed. Answers the HTML that replaces the question, with the buttons that stay, if any do.
  */
 export type ConfirmHandler = (
   payload: unknown,
   button: string,
   /** `id`: the question's row (#1200: a plan's Save keeps its answer on the turns that joined it). */
   ctx: { chat: number; signal: AbortSignal; id?: number },
-) => Promise<string>
+) => Promise<string | AnswerWithButtons>
 
 interface Kind {
   handler: ConfirmHandler
@@ -64,6 +70,8 @@ interface Kind {
   mine: ((payload: unknown, chat: number) => boolean) | null
   /** Told of a Cancel press on a row it claimed (#515); never on an expired question. */
   cancelled: ((payload: unknown, chat: number, id: number) => Promise<unknown>) | null
+  /** Whether a press made while core was away still counts, instead of being asked again. */
+  late: boolean
 }
 
 /** A question as the hub lists it (#290): a title and its change in one line. */
@@ -142,6 +150,11 @@ export class ConfirmService {
        * longer works." before anything is claimed, Cancel too. Without it, any chat core answers.
        */
       mine?: (payload: unknown, chat: number) => boolean
+      /**
+       * A press made while core was away runs, instead of being asked again (#110): only for a
+       * kind whose buttons do the same thing whenever they are pressed.
+       */
+      late?: boolean
     } = {},
   ) {
     this.#kinds.set(kind, {
@@ -151,6 +164,7 @@ export class ConfirmService {
       describe: opts.hub ?? null,
       cancelled: opts.cancelled ?? null,
       mine: opts.mine ?? null,
+      late: opts.late === true,
     })
   }
 
@@ -262,14 +276,14 @@ export class ConfirmService {
     }
     const chat = (await this.#owner()) ?? 0
     try {
-      const text = await kind.handler(JSON.parse(row.payload) as unknown, button, {
+      const said = await kind.handler(JSON.parse(row.payload) as unknown, button, {
         chat,
         signal,
         id: row.id,
       })
       this.#log.info({ ...fields, ok: true }, 'question answered')
       // The hub shows words, not Telegram's HTML.
-      return plain(text)
+      return plain(typeof said === 'string' ? said : said.html)
     } catch (err) {
       this.#log.error({ ...fields, err }, 'a question button failed')
       return "⚠️ Something went wrong. The details are in core's log."
@@ -298,12 +312,12 @@ export class ConfirmService {
     const id = Number(m[1])
     const button = m[2] ?? ''
     const now = this.#now()
-    if (late && button !== CANCEL) {
+    const found = await this.#store.byId(id)
+    const kind = found === undefined ? undefined : this.#kinds.get(found.kind)
+    if (late && button !== CANCEL && kind?.late !== true) {
       await this.#askAgain(chat, message, id, now)
       return
     }
-    const found = await this.#store.byId(id)
-    const kind = found === undefined ? undefined : this.#kinds.get(found.kind)
     if (found !== undefined && button !== CANCEL && !kind?.buttons.some((b) => b.id === button)) {
       // Not one of its kind's buttons: nothing runs, and the question stands.
       this.#log.info({ id, kind: found.kind, button }, 'an unknown question button')
@@ -331,10 +345,10 @@ export class ConfirmService {
       await this.#edit(chat, message, said ?? CANCELLED_LINE)
       return
     }
-    let text: string
+    let said: string | AnswerWithButtons
     let ok = false
     try {
-      text = await kind.handler(JSON.parse(row.payload) as unknown, button, {
+      said = await kind.handler(JSON.parse(row.payload) as unknown, button, {
         chat,
         signal,
         id: row.id,
@@ -342,10 +356,11 @@ export class ConfirmService {
       ok = true
     } catch (err) {
       this.#log.error({ ...fields, err }, 'a question button failed')
-      text = "⚠️ Something went wrong. The details are in core's log."
+      said = "⚠️ Something went wrong. The details are in core's log."
     }
     this.#log.info({ ...fields, ok, ms: Math.round(performance.now() - t0) }, 'question answered')
-    await this.#edit(chat, message, text)
+    if (typeof said === 'string') await this.#edit(chat, message, said)
+    else await this.#edit(chat, message, said.html, said.buttons)
   }
 
   /** A kind's cancel callback, on a row this press claimed. A failure is logged, never thrown. */
@@ -425,13 +440,23 @@ export class ConfirmService {
   }
 
   /**
-   * Puts the text in place of the question, which drops its buttons. When there's no message to
-   * edit, or the edit fails, the text goes as a message of its own.
+   * Puts the text in place of the question, which drops its buttons but those given. When there's
+   * no message to edit, or the edit fails, the text goes as a message of its own.
    */
-  async #edit(chat: number, message: TgMessage | undefined, html: string): Promise<void> {
+  async #edit(
+    chat: number,
+    message: TgMessage | undefined,
+    html: string,
+    buttons: Button[][] = [],
+  ): Promise<void> {
     if (message !== undefined) {
       const caption = message.photo !== undefined
-      const body = { chat_id: chat, message_id: message.message_id, text: html }
+      const body = {
+        chat_id: chat,
+        message_id: message.message_id,
+        text: html,
+        ...(buttons.length === 0 ? {} : { reply_markup: { inline_keyboard: buttons } }),
+      }
       try {
         await this.#client.editMessage({ ...body, parse_mode: 'HTML' }, caption)
         return
@@ -450,7 +475,7 @@ export class ConfirmService {
         this.#log.warn({ err }, 'could not edit a question; sending the answer instead')
       }
     }
-    await deliver(this.#client, chat, { text: html }, this.#log)
+    await deliver(this.#client, chat, { text: html, buttons }, this.#log)
   }
 }
 

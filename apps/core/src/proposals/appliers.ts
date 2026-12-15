@@ -2,17 +2,26 @@
 // Each writes once: a rule is one settings write, an automation one insert, so nothing is
 // half-applied. Neither calls AI.
 import { ownerOf, squash, type May, type PluginDef } from '@silas/sdk'
+import type { z } from 'zod'
 import type { AssistantStore } from '../assistant/store.ts'
 import { AutomationError } from '../automations/checks.ts'
 import type { AutomationEngine } from '../automations/engine.ts'
 import { CheckinPayload } from '../coach/quiet.ts'
-import type { MasterStore } from '../masters/masters.ts'
+import { wantsOf, type MasterStore, type MasterValues } from '../masters/masters.ts'
 import type { MemoryStore } from '../memory/store.ts'
 import { applyLightRule, type LockState } from '../nudges/light-rule.ts'
 import { findLockNudge, timeProblem } from '../nudges/lock-rules.ts'
 import { onCoreAllowList } from '../plugins/registry.ts'
 import { neverReason, MAY_FROM, type TrustChecks } from '../coach/trust.ts'
-import { AutomationPayload, MayPayload, MemoryPayload, NudgePayload, RulePayload } from './kinds.ts'
+import {
+  AutomationPayload,
+  GoalPayload,
+  MayPayload,
+  MemoryPayload,
+  NudgePayload,
+  ReminderPayload,
+  RulePayload,
+} from './kinds.ts'
 import type { ProposalButton, ProposalKindDef } from './service.ts'
 
 /**
@@ -105,6 +114,88 @@ export function mayKind(deps: {
       const plugin = deps.checks.plugin(ownerOf(action))
       if (plugin === undefined) throw new Error(`${action} is not an action of a portal that is on`)
       await deps.masters.update(plugin, { may: { [action]: 'auto' } })
+      return { reason: null }
+    },
+  }
+}
+
+/** What the two fixes (#305) read and write: the running portals and the owner's values. */
+interface FixDeps {
+  plugins: () => readonly PluginDef[]
+  masters: Pick<MasterStore, 'update' | 'values'>
+}
+
+/**
+ * A goal's new value (#305), filed by core alone with what Silas noticed. On Approve the portal,
+ * the goal and the value are checked again, and the goal must still have the value it had when
+ * this was filed: that one is checked inside the write, so a change made meanwhile always wins.
+ * Anything off fails with a plain reason and writes nothing.
+ */
+export function goalKind(deps: FixDeps): ProposalKindDef {
+  const find = (p: GoalPayload) => deps.plugins().find((x) => x.manifest.id === p.portal)
+  const problem = (p: GoalPayload, values: MasterValues): string | null => {
+    const master = find(p)?.manifest.master
+    if (master === undefined) return 'that portal is not running'
+    const shape = (master.wants?.shape ?? {}) as Record<string, z.ZodType>
+    const schema = shape[p.want]
+    if (schema === undefined) return 'that goal is gone'
+    if (!schema.safeParse(p.value).success) return `that goal can't be ${String(p.value)}`
+    if (wantsOf(master, values)[p.want] !== p.was) return 'you changed that goal since'
+    return null
+  }
+  return {
+    schema: GoalPayload,
+    coreOnly: true,
+    uncounted: true,
+    takesFrom: (from) => from === 'silas',
+    check: (payload) => {
+      const p = payload as GoalPayload
+      return problem(p, deps.masters.values(p.portal))
+    },
+    apply: async (payload) => {
+      const p = payload as GoalPayload
+      const plugin = find(p)
+      if (plugin === undefined) throw new Error('that portal is not running')
+      await deps.masters.update(plugin, (now) => {
+        const no = problem(p, now)
+        if (no !== null) throw new Error(no)
+        return { wants: { [p.want]: p.value } }
+      })
+      return { reason: null }
+    },
+  }
+}
+
+/**
+ * One reminder switched off (#305), filed by core alone with what Silas noticed. Approve switches
+ * that one off and nothing else: its time, its light and its share stay for when the owner turns it
+ * back on. One that is gone, or off already, fails with that reason.
+ */
+export function reminderKind(deps: FixDeps): ProposalKindDef {
+  const find = (p: ReminderPayload) =>
+    deps.plugins().find((x) => (x.manifest.master?.nudges ?? []).some((n) => n.name === p.nudge))
+  const on = (p: ReminderPayload, values: MasterValues) => values.nudges[p.nudge]?.on === true
+  const GONE = 'that reminder is gone'
+  const OFF = 'that reminder is off already'
+  return {
+    schema: ReminderPayload,
+    coreOnly: true,
+    uncounted: true,
+    takesFrom: (from) => from === 'silas',
+    check: (payload) => {
+      const p = payload as ReminderPayload
+      const plugin = find(p)
+      if (plugin === undefined) return GONE
+      return on(p, deps.masters.values(plugin.manifest.id)) ? null : OFF
+    },
+    apply: async (payload) => {
+      const p = payload as ReminderPayload
+      const plugin = find(p)
+      if (plugin === undefined) throw new Error(GONE)
+      await deps.masters.update(plugin, (now) => {
+        if (!on(p, now)) throw new Error(OFF)
+        return { nudges: { [p.nudge]: { on: false } } }
+      })
       return { reason: null }
     },
   }
