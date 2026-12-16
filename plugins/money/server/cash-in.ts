@@ -7,7 +7,7 @@
 //   site didn't take again, under the same id, so it never counts twice.
 // Logs carry the outcome, never an amount.
 import { defineCommand, uuidv7, type CommandReply, type PluginContext } from '@silas/sdk'
-import { desc, eq } from 'drizzle-orm'
+import { and, desc, eq, gt, isNull, lt } from 'drizzle-orm'
 import { claimedAmount, dollars, MAX_CENTS, typedCents } from '../amount.ts'
 import { cashAdded, updated } from '../contract.ts'
 import { cashIn } from './schema.ts'
@@ -25,16 +25,19 @@ type Row = typeof cashIn.$inferSelect
 
 const USAGE = 'Send only the amount, like $250 or $250.50.'
 const LISTED = 5
+/** A call to the site has long ended by the first; after the second, the same amount is a new one. */
+const CUT_AFTER_MS = 20_000
+const CUT_UNTIL_MS = 86_400_000
 const GONE = "I don't have that one any more. Check your money site."
 /** Why an amount isn't on the site, for the reply. */
 const WHY: Record<Exclude<Outcome, 'ok' | 'missing'>, string> = {
   refused: 'your money site refused the stored connection',
   rejected: "your money site didn't accept it",
-  unreachable: "I couldn't reach your money site",
+  unreachable: "I couldn't hear back from your money site",
 }
 const STATE_WORDS: Record<Row['state'], string> = {
   sent: '',
-  waiting: ', not added yet',
+  waiting: ', not confirmed',
   undone: ', undone',
 }
 
@@ -73,15 +76,48 @@ async function send(
   }
   const problem = outcome === 'missing' ? 'unreachable' : outcome
   await setState(ctx, id, 'waiting', problem)
+  // No answer is not a no: the site may have it, so a second message could count it twice.
+  const state = problem === 'unreachable' ? 'may not be added' : "isn't added yet"
   return {
-    text: `⚠️ **${dollars(row.amountCents)}** isn't added yet: ${WHY[problem]}. Try again can't count it twice.`,
+    text: `⚠️ **${dollars(row.amountCents)}** ${state}: ${WHY[problem]}. Press Try again, which can't count it twice, instead of sending it again.`,
     buttons: [[retryButton(id), undoButton(id)]],
   }
+}
+
+/**
+ * The same amount, kept but never answered: core stopped in the middle of the call (a call that
+ * ends always leaves `sent` or a problem). Core then offers the message again (#202), and that must
+ * finish the one the site may already have, not add a second.
+ */
+async function cutOff(ctx: PluginContext, cents: number): Promise<Row | undefined> {
+  const ago = (ms: number) => new Date(ctx.now().getTime() - ms).toISOString()
+  const [row] = await ctx.db
+    .select()
+    .from(cashIn)
+    .where(
+      and(
+        eq(cashIn.state, 'waiting'),
+        isNull(cashIn.problem),
+        eq(cashIn.amountCents, cents),
+        lt(cashIn.createdAt, ago(CUT_AFTER_MS)),
+        gt(cashIn.createdAt, ago(CUT_UNTIL_MS)),
+      ),
+    )
+    .orderBy(desc(cashIn.id))
+    .limit(1)
+  return row
 }
 
 async function add(ctx: PluginContext, http: Fetch, cents: number): Promise<CommandReply> {
   const to = await connection(ctx)
   if (to === null) return { text: `⚠️ Nothing added. ${SETUP_STEP}` }
+  const cut = await cutOff(ctx, cents)
+  if (cut !== undefined) {
+    const reply = await send(ctx, http, to, cut)
+    const note =
+      'This is the one a restart cut off, not a second one. If you meant two, send it again.'
+    return { ...reply, text: `${reply.text}\n${note}` }
+  }
   const at = ctx.now().toISOString()
   const row = { id: uuidv7(ctx.now()), amountCents: cents, day: ctx.dayOf() }
   await ctx.db.insert(cashIn).values({

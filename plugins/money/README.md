@@ -5,12 +5,13 @@ Adds cash in to the owner's money site from Telegram: send the bot a message tha
 - **Telegram** (no AI):
   - `$250`, `$1,200.50`: the whole message, added as cash in. With any other word, or no dollar sign, it goes to Silas.
   - `/cashin 250` does the same; `/cashin` alone lists the last five sent.
-  - Under the reply: **Undo** takes it back. **Try again** shows when the site didn't take it, and sends the same id, so it never counts twice.
+  - Under the reply: **Undo** takes it back. **Try again** shows when the site didn't take it, and sends the same id, so it never counts twice. An amount that a restart of core cut off is finished under its own id when core offers the message again.
   - At most $1,000,000 a message.
 - **Action:** `money.recent`, the last amounts with their state and this month's sum of what was sent. Nothing here lets Silas add one.
 - **Events:** `money.updated` (retained), for the widget: `{ at }`. Named event (ADR-0026), for other portals, automations and nudges:
   - `money.cashAdded` (not retained), when the site has taken one: `{ id, day, at }`, never the amount.
 - **Widget:** `ui/index.tsx`, in the panel family: the month's sum and the last amounts. It only shows.
+- **Rail line:** an amount that still waits, else today's cash in, else this month's.
 - **Data:** `money_cash_in`, one row per amount sent: cents, currency, day and state (sensitivity: `finance`). Nothing is read from the site.
 
 ## Set it up

@@ -45,7 +45,7 @@ describe('the Money widget', () => {
     act(() => {
       mock.emit(updated, { at })
     })
-    await screen.findByText('Not added yet')
+    await screen.findByText('Not confirmed')
     expect(screen.getByText('Today')).toBeTruthy()
     expect(screen.getByText('Mar 4')).toBeTruthy()
     expect(screen.getAllByText('$250.00')).toHaveLength(2)

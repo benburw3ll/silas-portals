@@ -1,7 +1,7 @@
 // The orb glyphs (#394, docs/design/desktop-scene.md section 11): one silhouette for each of the
 // manifest's names (GLYPHS in @silas/sdk), re-authored from the designer's 48 px study of
 // 2026-11-08; `bulb` (#491) is drawn in the lamp's style, and so are the eight of 2026-11-26
-// (`monitor` to `house`), so no two portals share one. One colour (currentColor), no status
+// (`monitor` to `house`) and `banknote`, so no two portals share one. One colour (currentColor), no status
 // colour, main marks 3.5 to 5 px on the 48 grid.
 // Any use under 40 px draws the separate simplified 24 grid drawing, never a shrink.
 import type { Glyph } from '@silas/sdk'
@@ -147,6 +147,14 @@ const FULL: Record<Glyph, ReactNode> = {
       <rect x="19.5" y="28" width="9" height="14" rx="1.5" {...F} />
     </>
   ),
+  banknote: (
+    <>
+      <rect x="4" y="12" width="40" height="24" rx="4" {...S(4)} />
+      <circle cx="24" cy="24" r="5.5" {...F} />
+      <circle cx="12.5" cy="24" r="2" {...F} />
+      <circle cx="35.5" cy="24" r="2" {...F} />
+    </>
+  ),
   generic: (
     <>
       <circle cx="24" cy="24" r="18" {...S(4)} />
@@ -157,7 +165,7 @@ const FULL: Record<Glyph, ReactNode> = {
 
 /** The simplified 24 grid drawings: thin details dropped (the dish's knob, the chain's break
  * marks, the scale's needle, the star's points, the speaker's ring and outer arc, the parcel's
- * tape), marks 2 to 2.5 units. */
+ * tape, the banknote's corner marks), marks 2 to 2.5 units. */
 const SMALL: Record<Glyph, ReactNode> = {
   lamp: (
     <g {...F}>
@@ -276,6 +284,12 @@ const SMALL: Record<Glyph, ReactNode> = {
     <>
       <path d="M4 10.5 12 3.5l8 7V20a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z" {...S(2)} />
       <rect x="10" y="14.5" width="4" height="6.5" {...F} />
+    </>
+  ),
+  banknote: (
+    <>
+      <rect x="2" y="5.5" width="20" height="13" rx="2" {...S(2)} />
+      <circle cx="12" cy="12" r="3" {...F} />
     </>
   ),
   generic: (

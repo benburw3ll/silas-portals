@@ -4,10 +4,12 @@
 import {
   definePlugin,
   failing,
+  FREE_LINE_VIEW,
   implement,
   needsSetup,
   NotSetUpError,
   READY,
+  type GlanceHook,
   type PluginContext,
   type PortalStatus,
 } from '@silas/sdk'
@@ -38,6 +40,28 @@ async function dailyLine(day: string, ctx: PluginContext): Promise<string | null
   return `Cash in: ${dollars(cents)}${n > 1 ? ` in ${String(n)}` : ''}.`
 }
 
+/**
+ * The rail's line (#1272): an amount that waits first, since only the owner can send it again; then
+ * the day's line, then the month's sum. Null with none of them.
+ */
+const glance: GlanceHook = async (viewId, ctx) => {
+  if (viewId !== FREE_LINE_VIEW) return null
+  const [waiting] = await ctx.db
+    .select({ n: count(), cents: sum(cashIn.amountCents) })
+    .from(cashIn)
+    .where(eq(cashIn.state, 'waiting'))
+  if (waiting !== undefined && waiting.n > 0) {
+    const value = `${dollars(Number(waiting.cents))} not confirmed`
+    return { value, state: 'Send /cashin to try again', tone: 'warn' }
+  }
+  const today = ctx.dayOf()
+  const day = await dailyLine(today, ctx)
+  if (day !== null) return { value: day, state: '', tone: 'neutral' }
+  const month = await sentIn(ctx, `${today.slice(0, 7)}-01`, today)
+  if (month.n === 0) return null
+  return { value: `Cash in this month: ${dollars(month.cents)}`, state: '', tone: 'neutral' }
+}
+
 /** Needs its connection first; failing while the last amount touched was refused. */
 async function portalStatus(ctx: PluginContext): Promise<PortalStatus> {
   if ((await connection(ctx)) === null) return needsSetup(SETUP_STEP)
@@ -55,6 +79,7 @@ export function moneyPlugin(opts: { fetch?: Fetch } = {}) {
     manifest,
     knows: { dailyLine },
     status: portalStatus,
+    glance,
     actions: [
       implement(recent, async ({ limit }, ctx) => {
         if ((await connection(ctx)) === null) throw new NotSetUpError(SETUP_STEP)

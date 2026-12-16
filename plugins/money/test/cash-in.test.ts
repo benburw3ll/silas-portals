@@ -5,6 +5,7 @@ import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
 import { Recent } from '../contract.ts'
 import { moneyPlugin } from '../server/index.ts'
+import { cashIn } from '../server/schema.ts'
 
 const NOW = new Date('2026-03-05T14:00:00.000Z')
 const CONNECTION = JSON.stringify({
@@ -121,7 +122,7 @@ describe('when the site doesn’t take it', () => {
     const t = setup()
     t.site.answer = 'down'
     const failed = await t.say('$55')
-    expect(failed?.text).toContain("isn't added yet: I couldn't reach your money site")
+    expect(failed?.text).toContain("may not be added: I couldn't hear back")
     expect((await t.list()).entries).toMatchObject([{ cents: 5_500, state: 'waiting' }])
     expect((await t.list()).monthCents).toBe(0)
     t.site.answer = 'ok'
@@ -131,6 +132,22 @@ describe('when the site doesn’t take it', () => {
     const ids = t.site.calls.map((c) => (JSON.parse(c.init.body as string) as { id: string }).id)
     expect(new Set(ids).size).toBe(1)
     expect((await t.list()).monthCents).toBe(5_500)
+  })
+
+  it('finishes the one a restart cut off, then adds the next as its own', async () => {
+    const t = setup()
+    // Core stopped in the middle of the call: the site has it, and the row never heard.
+    const at = new Date(NOW.getTime() - 60_000).toISOString()
+    const id = '019cbe0a-0000-7000-8000-000000000001'
+    const row = { id, amountCents: 5_500, currency: 'USD', day: '2026-03-05' }
+    await t.f.ctx.db
+      .insert(cashIn)
+      .values({ ...row, state: 'waiting', createdAt: at, updatedAt: at })
+    t.site.entries.set(id, { amount: 5_500, date: '2026-03-05' })
+    expect((await t.say('$55'))?.text).toContain('the one a restart cut off')
+    expect([...t.site.entries.keys()]).toEqual([id])
+    expect((await t.say('$55'))?.text).toBe('💵 Cash in: **$55.00**, added for today.')
+    expect(t.site.entries.size).toBe(2)
   })
 
   it('reads a sign-in page as a refused connection, and says so in its state', async () => {
@@ -174,6 +191,29 @@ describe('Undo', () => {
   })
 })
 
+describe('the rail’s line', () => {
+  it('says what waits, then the day’s cash in, then the month’s', async () => {
+    const t = setup()
+    const line = async () => await t.plugin.glance?.('line', t.f.ctx)
+    expect(await line()).toBeNull()
+    await t.f.ctx.db.insert(cashIn).values({
+      id: 'earlier',
+      amountCents: 4_000,
+      currency: 'USD',
+      day: '2026-03-02',
+      state: 'sent',
+      createdAt: '2026-03-02T12:00:00.000Z',
+      updatedAt: '2026-03-02T12:00:00.000Z',
+    })
+    expect(await line()).toMatchObject({ value: 'Cash in this month: $40.00', tone: 'neutral' })
+    await t.say('$20')
+    expect(await line()).toMatchObject({ value: 'Cash in: $20.00.' })
+    t.site.answer = 'down'
+    await t.say('$30')
+    expect(await line()).toMatchObject({ value: '$30.00 not confirmed', tone: 'warn' })
+  })
+})
+
 describe('/cashin alone', () => {
   it('lists the last ones, with a button for one that waits', async () => {
     const t = setup()
@@ -182,7 +222,7 @@ describe('/cashin alone', () => {
     t.site.answer = 'down'
     await t.say('$30')
     const reply = await t.run('')
-    expect(reply.text).toContain('- 2026-03-05: $30.00, not added yet\n- 2026-03-05: $20.00')
+    expect(reply.text).toContain('- 2026-03-05: $30.00, not confirmed\n- 2026-03-05: $20.00')
     expect(reply.buttons?.flat().map((b) => b.text)).toEqual(['Try $30.00 again'])
   })
 })

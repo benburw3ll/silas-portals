@@ -43,7 +43,7 @@ export const SCENES: Readonly<
   'github': {"glyph":"branch","glance":[{"id":"pulls","label":"Pull requests","shape":"line"}]},
   'hue': {"glyph":"lamp","glance":[{"id":"line","label":"At a glance","shape":"line"},{"id":"rooms","label":"Room switches","shape":"card"}]},
   'meal': {"glyph":"dish","glance":[{"id":"line","label":"At a glance","shape":"line"},{"id":"next","label":"Next check","shape":"due","empty":"Add your plan in Meal"},{"id":"fails","label":"Fail days","shape":"card"}]},
-  'money': {"glyph":"generic","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
+  'money': {"glyph":"banknote","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
   'people': {"glyph":"people","glance":[{"id":"line","label":"At a glance","shape":"line"},{"id":"next","label":"Next birthday","shape":"due","empty":"Add a birthday in People"},{"id":"coming","label":"Coming up","shape":"card"}]},
   'photos': {"glyph":"frame","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
   'physique': {"glyph":"figure","glance":[{"id":"line","label":"Body trend","shape":"line"}]},

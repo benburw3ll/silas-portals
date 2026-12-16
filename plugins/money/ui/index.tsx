@@ -37,7 +37,7 @@ const dayWords = (day: string, today: string) =>
 
 const STATE: Record<Entry['state'], { words: string; color: string }> = {
   sent: { words: 'Added', color: 'var(--wb-text-muted)' },
-  waiting: { words: 'Not added yet', color: 'var(--wb-tone-warn)' },
+  waiting: { words: 'Not confirmed', color: 'var(--wb-tone-warn)' },
   undone: { words: 'Undone', color: 'var(--wb-text-muted)' },
 }
 

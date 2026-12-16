@@ -12,7 +12,8 @@ export const manifest = defineManifest({
   // owner switches it on (the hub's Portals page).
   offByDefault: true,
   keywords: ['cash in'],
-  scene: { glyph: 'generic' },
+  // Its own line on the rail, so a quiet day says the month's cash in, not "No data yet" (#1272).
+  scene: { glyph: 'banknote', glance: [{ id: 'line', label: 'At a glance', shape: 'line' }] },
   // The portal master (ADR-0025): what it knows. No wants, nudges or automations, and no action
   // that writes: only the owner's own message adds cash in (ADR-0096).
   master: defineMaster({
