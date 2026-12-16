@@ -310,13 +310,13 @@ O49 came from the owner on 2026-12-14: no weekly report had been worth reading, 
 
 ### Later and parked
 
-| Milestone                              | Outcome                                                                                                | Status         |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------ | -------------- |
-| O7 Mac and every screen (later)        | The Mac and the phone as screens of the PC hub; later, a Mac can be the hub                            | Later, started |
-| O8 Artistic themes (later)             | Themes as art direction: art layers, motion, type, per-portal art, living themes, a performance budget | Later, started |
-| O9 Always-on Telegram (later)          | Texting Silas works while the hub is off                                                               | Later          |
-| O10 Money in the hub (later)           | Money totals in a portal, in chat and on the timeline, without raw bank data                           | Later          |
-| O11 Ready for a second person (parked) | Onboarding, export and delete, installer, a hosted option, third-party plugins                         | Parked         |
+| Milestone                              | Outcome                                                                                                                           | Status         |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | -------------- |
+| O7 Mac and every screen (later)        | The Mac and the phone as screens of the PC hub; later, a Mac can be the hub                                                       | Later, started |
+| O8 Artistic themes (later)             | Themes as art direction: art layers, motion, type, per-portal art, living themes, a performance budget                            | Later, started |
+| O9 Always-on Telegram (later)          | Texting Silas works while the hub is off                                                                                          | Later          |
+| O10 Money in the hub (later)           | Money totals in a portal, in chat and on the timeline, without raw bank data; cash in from a Telegram message is built (ADR-0096) | Later, started |
+| O11 Ready for a second person (parked) | Onboarding, export and delete, installer, a hosted option, third-party plugins                                                    | Parked         |
 
 ### Done
 
