@@ -11,8 +11,8 @@ import type { PortalStatus } from './status.ts'
 import { oneLine } from './text.ts'
 
 /**
- * The orbs' silhouettes (the designer's ten, 2026-11-08, `bulb` for Red Light, #491, and eight
- * of 2026-11-26 so no two portals share one); `generic` for a portal with none.
+ * The orbs' silhouettes (the designer's ten, 2026-11-08, `bulb` for Red Light, #491, eight of
+ * 2026-11-26 so no two portals share one, and `banknote` for Money); `generic` for a portal with none.
  */
 export const GLYPHS = [
   'lamp',
@@ -33,6 +33,7 @@ export const GLYPHS = [
   'tag',
   'figure',
   'house',
+  'banknote',
   'generic',
 ] as const
 export type Glyph = (typeof GLYPHS)[number]

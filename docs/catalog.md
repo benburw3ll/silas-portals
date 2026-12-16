@@ -115,6 +115,12 @@ What each portal keeps, one entry per table (#106, [ADR-0020](adr/0020-data-and-
 | `meal_extras`        | table  | The extra food and cheat meals the owner logged: what, when, why and calories     |       | moment      | health | `meal.extras`, `meal.today`, `meal.add_extra`, `meal.remove_extra`, `meal.mark_cheat`, `meal.recent`, `meal.today_check` |
 | `meal_training`      | table  | A past day's training put right on a day with no record                           |       | day         | health | `meal.train`, `meal.recent`                                                                                              |
 
+## Money (`money`)
+
+| Name            | Kind  | About                                                                                       | Unit  | Granularity | Class   | Read by        |
+| --------------- | ----- | ------------------------------------------------------------------------------------------- | ----- | ----------- | ------- | -------------- |
+| `money_cash_in` | table | Each cash-in amount sent from Telegram, in cents: its day and whether the money site has it | minor | moment      | finance | `money.recent` |
+
 ## People (`people`)
 
 | Name                | Kind  | About                                                                         | Unit | Granularity | Class   | Read by                                                                                                                         |
