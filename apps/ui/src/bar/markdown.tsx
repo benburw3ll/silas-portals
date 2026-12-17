@@ -20,9 +20,9 @@ function inline(line: string): ReactNode[] {
     })
 }
 
-export function LightMarkdown({ text, className }: { text: string; className?: string }) {
+export function LightMarkdown({ text }: { text: string }) {
   return (
-    <div className={className}>
+    <div>
       {text.split('\n').map((line, i) => {
         const bullet = /^\s*[-*] /.exec(line)
         return (

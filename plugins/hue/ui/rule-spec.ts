@@ -37,8 +37,7 @@ const same = (a: Colour, b: Colour) =>
   'ct' in a ? 'ct' in b && a.ct === b.ct : 'hue' in b && a.hue === b.hue && a.sat === b.sat
 
 /** A colour's name from the swatches, or "a colour". */
-export const colourWords = (c: Colour): string =>
-  SWATCHES.find(([, s]) => same(s, c))?.[0] ?? 'a colour'
+const colourWords = (c: Colour): string => SWATCHES.find(([, s]) => same(s, c))?.[0] ?? 'a colour'
 
 export type When =
   | { kind: 'time'; at: string; days: Day[] }
@@ -95,7 +94,7 @@ export const NO_CONDITIONS: OnlyIf = {
 const LONGEST_WAIT = 720
 
 /** A percent as the bridge's 1–254 level. */
-export const levelOf = (pct: number) => Math.max(1, Math.min(254, Math.round((pct / 100) * 254)))
+const levelOf = (pct: number) => Math.max(1, Math.min(254, Math.round((pct / 100) * 254)))
 const pctOf = (bri: number) => Math.max(1, Math.round((bri / 254) * 100))
 
 type Json = Record<string, unknown>
@@ -414,7 +413,7 @@ export const span = (m: number): string =>
     : `${String(Math.floor(m / 60))} h${m % 60 === 0 ? '' : ` ${String(m % 60)}`}`
 
 /** What an event's label says, from the list; the topic when it isn't there. */
-export type EventWords = (topic: string) => string
+type EventWords = (topic: string) => string
 
 function whenWords(w: When, words: EventWords): string {
   switch (w.kind) {

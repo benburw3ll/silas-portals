@@ -11,7 +11,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ownerOf } from '@silas/sdk'
 import type { CoreError } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
-import { Button, Card, Toggle } from '@silas/ui'
+import { Button, Card, Swatches, Toggle } from '@silas/ui'
 import { useState } from 'react'
 import type { z } from 'zod'
 import {
@@ -55,7 +55,16 @@ const whole = (min: number, max: number) => (t: string) => {
   const n = Number(t)
   return t !== '' && Number.isInteger(n) && n >= min && n <= max ? n : undefined
 }
-const colour = (t: string) => (/^#[0-9a-f]{6}$/i.test(t) ? t.toLowerCase() : undefined)
+/** The lock's light colours, red (core's default) first: the light a lock holds a room in. */
+const LOCK_COLOURS = [
+  ['Red', '#ff0000'],
+  ['Orange', '#ff8000'],
+  ['Yellow', '#ffd000'],
+  ['Green', '#00ff40'],
+  ['Blue', '#0040ff'],
+  ['Purple', '#8000ff'],
+  ['White', '#ffffff'],
+] as const
 
 /**
  * What the nudge rows and the settings read and save, shared by the card and a portal's page.
@@ -549,17 +558,20 @@ function SettingsFields(props: { settings: NudgeSettings; disabled: boolean; onS
             }}
           />
         ))}
-        <Field
-          key={`${s.colour}:${tries('colour')}`}
-          label="Lock colour"
-          type="color"
-          value={s.colour}
-          parse={colour}
-          disabled={disabled}
-          onSave={(c) => {
-            onSave({ colour: c })
-          }}
-        />
+        {/* The lock's colour, saved on a click; a colour set elsewhere shows as one more swatch. */}
+        <div className={styles.field}>
+          Lock colour
+          <Swatches
+            className={styles.swatches}
+            label="Lock colour"
+            value={s.colour}
+            options={LOCK_COLOURS}
+            disabled={disabled}
+            onPick={(c) => {
+              onSave({ colour: c })
+            }}
+          />
+        </div>
       </div>
       {/* The action names are set once, if ever: folded away from the everyday settings. */}
       <details>
@@ -602,7 +614,7 @@ function SettingsFields(props: { settings: NudgeSettings; disabled: boolean; onS
  */
 function Field<T>(props: {
   label: string
-  type: 'number' | 'time' | 'color'
+  type: 'number' | 'time'
   value: string
   placeholder?: string
   disabled?: boolean

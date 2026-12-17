@@ -4,7 +4,7 @@
 // prices are the server's (server/stack.ts), shown as they are.
 import { useOwner } from '@silas/sdk/react'
 import { Button, Chip, Num, type Tone } from '@silas/ui'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import type { Condition, Discount, Offer, OfferKind, Quality } from '../contract.ts'
 import { checkedWhen, money, pct, unitPrice } from './format.ts'
 import {
@@ -233,9 +233,21 @@ function Prices({ offer }: { offer: Offer }) {
   )
 }
 
-/** A coupon, with a button that copies it. */
+/** How long the coupon's button says how the copy went before it reads "Copy" again. */
+const COPY_SAID_MS = 2_000
+
+/** A coupon, with a button that copies it and says for a moment whether it could. */
 function Coupon({ code }: { code: string }) {
-  const [copied, setCopied] = useState(false)
+  const [copied, setCopied] = useState<'copied' | 'failed' | null>(null)
+  useEffect(() => {
+    if (copied === null) return
+    const t = setTimeout(() => {
+      setCopied(null)
+    }, COPY_SAID_MS)
+    return () => {
+      clearTimeout(t)
+    }
+  }, [copied])
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 6, margin: '4px 0' }}>
       <span style={{ ...muted, flex: 'none' }}>Coupon</span>
@@ -256,18 +268,21 @@ function Coupon({ code }: { code: string }) {
       <Button
         onClick={() => {
           const clip = typeof navigator === 'undefined' ? undefined : navigator.clipboard
-          if (clip === undefined) return
+          if (clip === undefined) {
+            setCopied('failed')
+            return
+          }
           clip.writeText(code).then(
             () => {
-              setCopied(true)
+              setCopied('copied')
             },
             () => {
-              setCopied(false)
+              setCopied('failed')
             },
           )
         }}
       >
-        {copied ? 'Copied' : 'Copy'}
+        {copied === 'copied' ? 'Copied' : copied === 'failed' ? 'Couldn’t copy' : 'Copy'}
       </Button>
     </div>
   )

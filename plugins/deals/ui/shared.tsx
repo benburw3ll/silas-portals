@@ -44,16 +44,13 @@ export const cutAfter = (lines: number): CSSProperties => ({
   WebkitLineClamp: lines,
   overflow: 'hidden',
 })
-/** A field fills its row and adds nothing to the body's narrowest width. */
+/** A field fills its row and adds nothing to the body's narrowest width. Only its size: the look
+ * is the shared field rule's, as the hub's fields (#1497). */
 export const field: CSSProperties = {
   boxSizing: 'border-box',
   width: '100%',
   minWidth: 0,
   padding: '5px 8px',
-  background: 'var(--wb-control-bg)',
-  color: 'var(--wb-text)',
-  border: '1px solid var(--wb-control-border)',
-  borderRadius: 'var(--wb-control-radius)',
   font: 'inherit',
   fontSize: 13,
 }

@@ -53,6 +53,7 @@ export { Slider, type SliderProps } from './components/Slider.tsx'
 export { Sparkline, sparkPoints, type SparklineProps } from './components/Sparkline.tsx'
 export { formatAge, StaleBadge, type StaleBadgeProps } from './components/StaleBadge.tsx'
 export { Stat, type StatProps } from './components/Stat.tsx'
+export { Swatches, type SwatchesProps } from './components/Swatches.tsx'
 export {
   panelId,
   tabId,

@@ -22,7 +22,6 @@ mod finding;
 mod grid;
 mod held;
 mod layout;
-mod legacy_home;
 mod log;
 mod motion;
 mod owner_hub;
@@ -52,8 +51,8 @@ fn main() {
     // The app the user is in, so the self-test can check widgets don't take its focus.
     let user_app = win::focus::foreground();
     // --quit and --restart-core hand a request to the shell that runs on this home, and start
-    // nothing themselves. A script waits for them (`cli install`), so they show no dialog, move
-    // no home and open no log.
+    // nothing themselves. A script waits for them (`cli install`), so they show no dialog and
+    // open no log.
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let quit = config::hands_over(&args);
     let config = match Config::from_env() {
@@ -138,7 +137,6 @@ fn main() {
                 app.handle().exit(0);
                 return Ok(());
             }
-            legacy_home::adopt_autostart(app);
             tray::create(app)?;
             shortcuts::register(app.handle());
             windows::watch(app.handle());
@@ -176,20 +174,9 @@ fn main() {
     });
 }
 
-/// What a starting shell does to its data home before anything else: a home from before the
-/// rename moves first, then the log opens a file in it.
+/// What a starting shell does to its data home before anything else: the log opens a file in it.
 fn open_home(config: &Config) {
-    let moved = match legacy_home::adopt_home(config) {
-        Ok(moved) => moved,
-        Err(e) => {
-            win::error_box("Silas Portals can't start", &e);
-            std::process::exit(1);
-        }
-    };
     log::init(&config.logs_dir());
-    if moved {
-        info!("rename migration: data home folder moved");
-    }
     info!(
         "shell {} starting: home {}, core {}",
         env!("CARGO_PKG_VERSION"),

@@ -164,7 +164,7 @@ function Fused({ children }: { children: ReactNode }) {
  * The figure from the front or the back, `height` px tall, with the plates of `lit` in the
  * accent. `dim` draws it faint, for a day whose training is not known.
  */
-export function BodyFigure(props: {
+function BodyFigure(props: {
   view: 'front' | 'back'
   lit: ReadonlySet<Muscle>
   height: number

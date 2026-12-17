@@ -316,9 +316,11 @@ export function EffectsPanel(props: {
   const [refused, setRefused] = useState<string | null>(null)
   const info = EFFECTS.find((e) => e.id === chosen)
   const driftTheme = drifts.find((t) => t.id === themeId) ?? drifts[0]
+  // Start and Stop each clear the other's old error, so a line never outlives the next press.
   const failed = start.error ?? stop.error
   const go = (e: EffectInfo) => {
     setRefused(null)
+    stop.reset()
     start.mutate(
       {
         room: target.id,
@@ -357,6 +359,8 @@ export function EffectsPanel(props: {
             onChoose={() => {
               setChosen(e.id)
               setRefused(null)
+              start.reset()
+              stop.reset()
             }}
           />
         ))}
@@ -447,6 +451,8 @@ export function EffectsPanel(props: {
               <Button
                 disabled={stop.isPending}
                 onClick={() => {
+                  setRefused(null)
+                  start.reset()
                   stop.mutate({ room: running.room, restore: true })
                 }}
               >

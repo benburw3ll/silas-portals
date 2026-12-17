@@ -9,7 +9,8 @@ export type Fetch = typeof fetch
 
 /** The secret's short name: stored as "money.connection". */
 export const CONNECTION_SECRET = 'connection'
-export const SETUP_STEP = 'Store the money site’s connection: cli secrets set money.connection'
+/** The set-up step, its command in backticks: the hub's set-up band shows it in the code face. */
+export const SETUP_STEP = 'Store the money site’s connection: `cli secrets set money.connection`'
 /** Where the site takes cash in. */
 export const PATH = '/api/cash-in'
 const CALL_MS = 10_000

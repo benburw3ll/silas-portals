@@ -13,6 +13,7 @@ import { Slider } from './Slider.tsx'
 import { Sparkline, sparkPoints } from './Sparkline.tsx'
 import { formatAge, StaleBadge } from './StaleBadge.tsx'
 import { Stat } from './Stat.tsx'
+import { Swatches } from './Swatches.tsx'
 import { Toggle } from './Toggle.tsx'
 import * as ui from '../index.ts'
 import { WidgetFamilyOverride, WidgetFrame } from './WidgetFrame.tsx'
@@ -121,6 +122,37 @@ describe('Toggle', () => {
     rerender(<Toggle label="Desk" checked onChange={onChange} disabled />)
     await userEvent.click(sw)
     expect(onChange).toHaveBeenCalledOnce()
+  })
+})
+
+describe('Swatches', () => {
+  const options = [
+    ['Red', '#ff0000'],
+    ['Blue', '#0040ff'],
+  ] as const
+
+  it('presses the saved colour and picks another on a click', async () => {
+    const onPick = vi.fn()
+    render(<Swatches label="Lamp colour" value="#FF0000" options={options} onPick={onPick} />)
+    const row = screen.getByRole('group', { name: 'Lamp colour' })
+    expect(row.querySelectorAll('button')).toHaveLength(2)
+    expect(screen.getByRole('button', { name: 'Red' }).getAttribute('aria-pressed')).toBe('true')
+    await userEvent.click(screen.getByRole('button', { name: 'Red' }))
+    expect(onPick).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Blue' }))
+    expect(onPick).toHaveBeenCalledWith('#0040ff')
+  })
+
+  it('shows a saved colour outside the list as one more swatch, and picks nothing disabled', async () => {
+    const onPick = vi.fn()
+    render(
+      <Swatches label="Lamp colour" value="#123456" options={options} onPick={onPick} disabled />,
+    )
+    const saved = screen.getByRole('button', { name: 'Saved colour' })
+    expect(saved.getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('button', { name: 'Red' }).getAttribute('aria-pressed')).toBe('false')
+    await userEvent.click(screen.getByRole('button', { name: 'Blue' }))
+    expect(onPick).not.toHaveBeenCalled()
   })
 })
 

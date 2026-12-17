@@ -122,7 +122,7 @@ export interface PlanState {
 
 export const GONE_LINE = 'That plan was already used or has run out. Nothing more was saved.'
 export const LEFT_OUT = 'Left out'
-export const RAN_BEFORE = 'Already saved'
+const RAN_BEFORE = 'Already saved'
 /** Beside an item core marks as maybe coming from text the owner didn't type (#306). */
 export const OUTSIDE_MARK = "may come from text you didn't type"
 
@@ -210,7 +210,7 @@ export function nextPlan(plan: OpenPlan, usd: number, before: PlanState | null):
 }
 
 /** One row of an input: a field and its value, indented under the field that holds it. */
-export interface InputRow {
+interface InputRow {
   depth: number
   field: string
   /** Null for a field whose value is the rows under it. */
@@ -227,7 +227,7 @@ const said = (v: string | number | boolean | null | undefined): string =>
  * plain values on one row, and anything nested as indented rows under its field (a list's items
  * by number).
  */
-export function inputRows(input: unknown, depth = 0): InputRow[] {
+function inputRows(input: unknown, depth = 0): InputRow[] {
   if (plain(input)) return input == null ? [] : [{ depth, field: 'value', value: said(input) }]
   const entries: [string, unknown][] = Array.isArray(input)
     ? input.map((v, i) => [String(i + 1), v as unknown])
@@ -245,7 +245,7 @@ export function inputRows(input: unknown, depth = 0): InputRow[] {
  * The blue button's words: "Save" while everything that waits is ticked (and with nothing
  * ticked, when it is off), "Save 2 of 3" once something is left out.
  */
-export const saveLabel = (kept: number, of: number): string =>
+const saveLabel = (kept: number, of: number): string =>
   kept === 0 || kept === of ? 'Save' : `Save ${String(kept)} of ${String(of)}`
 
 /** What a Save came to: "Saved", or the counts when not everything was ("Saved 1 · 1 failed"). */

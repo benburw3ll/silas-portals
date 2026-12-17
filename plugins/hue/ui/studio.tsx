@@ -1,9 +1,10 @@
 // The Lights studio (#938): the body when it has the room, from STUDIO_FROM px wide (the hub
-// screen's page, the console's grown pane). The rooms in a column on the left; the selected room on the stage: its name,
-// state and on-for time, its light rules as chips (rules.tsx), a big brightness slider, its
-// switch, the animation running there, its lights as tiles that glow in their own colours, each
-// with its rule chips, and the panels (themes, animations, scenes). Rules for every light sit
-// under the stage, as under the pane's rows.
+// screen's page, the console's grown pane). The rooms in a column on the left, Describe a mood
+// under them; the selected room on the stage: its name, state and on-for time, its light rules
+// as chips (rules.tsx), a big brightness slider, its switch, the animation running there, its
+// lights as tiles that glow in their own colours, each with its rule chips, and the panels
+// (themes, animations, scenes). Rules for every light sit under the stage, as under the pane's
+// rows.
 // From SPLIT_FROM px the stage splits, the lights on the left and the panels on the right.
 // Chrome stays in the family's tokens; the lights' own colours are the content and glow.
 import { useOwner } from '@silas/sdk/react'
@@ -43,7 +44,7 @@ import { ThemesPanel, type Target } from './themes.tsx'
  */
 export const STUDIO_FROM = 638
 /** From this wide the stage splits: the lights on the left, the panels on the right. */
-export const SPLIT_FROM = 1100
+const SPLIT_FROM = 1100
 
 type Tab = 'themes' | 'animations' | 'scenes'
 const TABS: readonly Tab[] = ['themes', 'animations', 'scenes']
@@ -95,13 +96,17 @@ export function Studio(props: {
           alignItems: 'start',
         }}
       >
-        <RoomList
-          rooms={data.rooms}
-          effects={data.effects}
-          selected={room.id}
-          onSelect={setChosen}
-          set={set}
-        />
+        {/* The mood box under the rooms, in their column, not below the whole stage (#1504). */}
+        <div style={{ minWidth: 0 }}>
+          <RoomList
+            rooms={data.rooms}
+            effects={data.effects}
+            selected={room.id}
+            onSelect={setChosen}
+            set={set}
+          />
+          <MoodFold />
+        </div>
         <Stage
           key={room.id}
           room={room}
@@ -117,7 +122,6 @@ export function Studio(props: {
         />
       </div>
       <EveryLightRules rooms={data.rooms} style={{ marginTop: 16 }} />
-      <MoodFold />
     </div>
   )
 }

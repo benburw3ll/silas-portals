@@ -34,8 +34,11 @@
   padding-left: 6px;
 }
 
-/* The wall: the rest of the window, where the page scrolls and the side stays. */
+/* The wall: the rest of the window, where the page scrolls and the side stays. It is the
+   containing block of what is placed absolutely inside it (a visually hidden heading), so that
+   scrolls with the page instead of making the window taller and drawing a second scroll bar. */
 .wall {
+  position: relative;
   min-width: 0;
   height: 100vh;
   overflow-y: auto;
@@ -243,6 +246,12 @@
 .field textarea {
   min-height: 90px;
   resize: vertical;
+}
+
+/* A field's row of swatches (@silas/ui) stands as tall as a text field beside it (a 13 px line,
+   7 px above and below, the hairline), so the swatches sit on the fields' middle line. */
+.swatches {
+  min-height: 35px;
 }
 
 .row {

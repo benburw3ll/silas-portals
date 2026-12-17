@@ -40,7 +40,7 @@ const NEEDS_SETUP = 'Needs setup'
  * A refused change's one red line: the caps in words, else core's own message, which the layout
  * routes send as `{ error, issues: [{ message }] }`.
  */
-export function refusalLine(err: CoreError): string {
+function refusalLine(err: CoreError): string {
   if (err.code === 'slots_full') return 'Twelve are at a glance already'
   if (err.code === 'kept_full') return 'Six are kept open already'
   const said = err.issues?.[0]?.message
@@ -48,7 +48,7 @@ export function refusalLine(err: CoreError): string {
 }
 
 /** What a row knows of its portal. */
-export interface DeskRow {
+interface DeskRow {
   id: string
   name: string
   glyph: string
@@ -66,7 +66,7 @@ export interface DeskRow {
  * The rows, as core answers them: kept is Full, an entry at a glance is Glance, else Hidden. The
  * portal order first (every portal on, the saved order first), then the rest by name.
  */
-export function deskRows(
+function deskRows(
   switches: PortalSwitches,
   layout: Layout,
   plugins: Plugins | undefined,

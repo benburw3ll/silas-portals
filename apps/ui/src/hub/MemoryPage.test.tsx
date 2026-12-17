@@ -265,6 +265,15 @@ describe('the Memory page', () => {
     expect(await row('The zorb lamp is dimmed on quiet evenings')).toBeTruthy()
   })
 
+  it('with nothing kept, shows no filters or Forget and has nothing to export', async () => {
+    show({ facts: [] })
+    expect(await screen.findByText(/^Nothing kept yet/)).toBeTruthy()
+    expect(screen.queryByRole('group', { name: 'Filter facts' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Forget everything…' })).toBeNull()
+    const exportButton = screen.getByRole('button', { name: 'Export as JSON' })
+    expect((exportButton as HTMLButtonElement).disabled).toBe(true)
+  })
+
   it('downloads every fact as JSON, and forgets them all only once typed', async () => {
     const { save, writes } = show()
     fireEvent.click(await screen.findByRole('button', { name: 'Export as JSON' }))

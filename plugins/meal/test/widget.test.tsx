@@ -368,8 +368,9 @@ describe('the meal widget', () => {
     )
     expect(nums(screen.getByText(reads('2 of 6 foods')))).toEqual(['2', '6'])
     expect(screen.getByText('33%')).toBeTruthy()
-    // The status line is the day in progress; the streak is a chip in the number face.
-    expect(screen.getByText('Wednesday')).toBeTruthy()
+    // The day bar alone names the day (#1504): the header has no status line until the day is
+    // done; the streak is a chip in the number face.
+    expect(screen.queryByText('Wednesday')).toBeNull()
     expect(nums(screen.getByText(reads('2 perfect days')))).toEqual(['2'])
     // The day bar is on top, on the day in progress, with its week under it.
     expect(shown()).toBe('Wed · Mar 4')
@@ -379,6 +380,13 @@ describe('the meal widget', () => {
     expect(screen.queryByRole('region', { name: 'History' })).toBeNull()
     expect(screen.queryByLabelText('Change the plan or ask')).toBeNull()
     expect(screen.queryByLabelText('New food')).toBeNull()
+    // The day bar is the Day tab's only: its arrows change nothing on the others (#1504).
+    tab('Calendar')
+    expect(screen.queryByRole('group', { name: 'Day' })).toBeNull()
+    tab('Plan')
+    expect(screen.queryByRole('group', { name: 'Day' })).toBeNull()
+    tab('Day')
+    expect(shown()).toBe('Wed · Mar 4')
   })
 
   it('the glance names the first unticked food with its folder and the day’s count', () => {
@@ -604,7 +612,7 @@ describe('the meal widget', () => {
 
   it('says everything checked when the day is complete, and nothing due with an empty list', async () => {
     show(allDone)
-    expect(await screen.findByText('Wednesday · everything checked')).toBeTruthy()
+    expect(await screen.findByText('Everything checked')).toBeTruthy()
     cleanup()
     show(() => ({ ...data(), foods: [], folders: ['Spare folder'], pins: [] }))
     expect(
@@ -648,7 +656,7 @@ describe('the meal widget', () => {
       d.foods.push({ ...food('b9', 'Extra wobble (optional)', 'Lunch box'), optional: true })
       return d
     })
-    expect(await screen.findByText('Wednesday · everything checked')).toBeTruthy()
+    expect(await screen.findByText('Everything checked')).toBeTruthy()
     expect(
       within(screen.getByRole('region', { name: 'Lunch box' })).getByText(reads('3 of 3')),
     ).toBeTruthy()
@@ -737,7 +745,8 @@ describe('the meal widget', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Previous day' }))
     expect(shown()).toBe('Tue · Mar 3')
     expect(await screen.findByRole('meter', { name: '2 of 4 foods on Tue' })).toBeTruthy()
-    expect(screen.getByText('Tuesday · Mar 3')).toBeTruthy()
+    // The bar names the past day; the header doesn't again.
+    expect(screen.queryByText('Tuesday · Mar 3')).toBeNull()
     expect(inputs(mock, 'meal.day')).toEqual([{ date: '2026-03-03' }])
     expect(
       strip()
@@ -773,7 +782,7 @@ describe('the meal widget', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Today' }))
     expect(shown()).toBe('Wed · Mar 4')
     expect(screen.getByRole('meter', { name: '2 of 6 foods' })).toBeTruthy()
-    expect(screen.getByText('Wednesday')).toBeTruthy()
+    expect(screen.queryByText('Wednesday')).toBeNull()
 
     // The arrows stop at the calendar's first day.
     for (let i = 0; i < 40; i++) fireEvent.keyDown(bar, { key: 'ArrowLeft' })
@@ -1332,7 +1341,8 @@ describe('the meal widget on the portal’s page (#470)', () => {
     show(example, true)
     expect(await screen.findByText('Item A')).toBeTruthy()
     // Both columns' headings, the rows with no fold opened, and the frame at the page's width.
-    expect(screen.getByRole('heading', { name: 'Checklist · Wednesday' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Checklist' })).toBeTruthy()
+    expect(shown()).toBe('Wed · Mar 4')
     expect(screen.getByRole('heading', { name: 'Edit the list' })).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Ask or change the plan' })).toBeTruthy()
     expect(screen.getByLabelText('Change the plan or ask')).toBeTruthy()
@@ -1429,8 +1439,10 @@ describe('the meal widget on the portal’s page (#470)', () => {
     for (const [t, buttons, fields] of ring) {
       if (t !== null) tab(t)
       present(buttons, fields)
-      // The day bar's week and, on its tab, the calendar's grid.
-      expect(strip().getByRole('button', { name: /^Show Wed 4 Mar: / })).toBeTruthy()
+      // On the Day tab the day bar's week (only there, #1504); on its tab, the calendar's grid.
+      if (t === null)
+        expect(strip().getByRole('button', { name: /^Show Wed 4 Mar: / })).toBeTruthy()
+      else expect(screen.queryByRole('group', { name: 'The week' })).toBeNull()
       if (t === 'Calendar')
         expect(grid().getByRole('button', { name: /^Wed 4 Mar: / })).toBeTruthy()
       if (t === null) expect(screen.getByRole('switch', { name: 'Fail day' })).toBeTruthy()
@@ -1451,7 +1463,7 @@ describe('the meal widget on the portal’s page (#470)', () => {
     // A pressed calendar day shows on the left at once: the page has no tab to switch.
     fireEvent.click(grid().getByRole('button', { name: /^Mon 2 Mar: / }))
     expect(screen.getByRole('button', { name: 'Today' })).toBeTruthy()
-    expect(screen.getByRole('heading', { name: 'Checklist · Monday' })).toBeTruthy()
+    expect(shown()).toBe('Mon · Mar 2')
     expect(await screen.findByRole('meter', { name: '2 of 4 foods on Mon' })).toBeTruthy()
   })
 })

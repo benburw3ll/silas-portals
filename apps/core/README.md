@@ -366,9 +366,9 @@ Other devices reach the hub over a private network (ADR-0019; the owner's setup:
 
 ## A data home from before ADR-0018
 
-ADR-0018 renamed the data home's folder, the database and the Credential Manager service. A home made before that is adopted once (`src/ops/legacy-home.ts`), first thing in core's start and in the CLI before any command. The shell does the same folder move before it opens its log, so it works whichever starts first.
+ADR-0018 renamed the data home's folder, the database and the Credential Manager service. A home made before that is adopted once (`src/ops/legacy-home.ts`), first thing in core's start and in the CLI before any command. The shell had its own copy of the folder move until #1502 removed it.
 
-1. **Folder:** on the default home only, the old folder becomes `%LOCALAPPDATA%\SilasPortals` when that doesn't exist yet. A dev or test home keeps its path.
+1. **Folder:** on the default home only, the old folder becomes `%LOCALAPPDATA%\SilasPortals` when that doesn't exist yet, so only when the CLI or core runs before the shell has made the new home (the shell opens its log there first and no longer moves the folder, #1502). A dev or test home keeps its path.
 2. **Database:** the old database file becomes `silas-portals.db`: its `-wal`, `-shm` and `-journal` files first and the database last, so the next run finishes a rename that stopped half way. Backups take the new prefix, so retention still prunes them.
 3. **Master key:** when the new entry (`SilasPortals`, this home's account) is missing, core checks that the old entry's key opens a stored secret, writes it to the new entry, reads it back and proves it again. The old entry is never deleted: it is the rollback.
 

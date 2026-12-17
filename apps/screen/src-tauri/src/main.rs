@@ -212,8 +212,9 @@ fn revoke_child(app: &AppHandle) {
     }
 }
 
-/// At exit (logout, restart, shutdown) the process ends right after `RunEvent::Exit`, so the
-/// revoke is waited for, briefly; a token it misses goes at the next connected start.
+/// At the menu's Quit, and at exit (logout, restart, shutdown), where the process ends right after
+/// `RunEvent::Exit`, the revoke is waited for, briefly; a token it misses goes at the next
+/// connected start.
 fn revoke_child_at_exit(app: &AppHandle) {
     if let Some(revoke) = child_revoke(app)
         && !wait_at_most(EXIT_WAIT, revoke)
@@ -304,12 +305,16 @@ fn unpair(app: &AppHandle) {
     });
 }
 
+/// The menu's Quit: the hub window goes at once, and the app ends once the hub has revoked its
+/// token or EXIT_WAIT has passed, never the client's full wait on a hub that doesn't answer. A
+/// token it misses goes at the next connected start (`watch`).
 fn quit(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window(HUB) {
+        let _ = w.hide();
+    }
     let app = app.clone();
     thread::spawn(move || {
-        if let Some((id, hub)) = lock(&screen(&app).child).take() {
-            session::revoke_child(&HubClient::new(hub.clone()), &store_for(&app, &hub), &id);
-        }
+        revoke_child_at_exit(&app);
         app.exit(0);
     });
 }
@@ -328,6 +333,8 @@ fn watch(app: &AppHandle, open_at_start: bool, pair_code: Option<String>) {
         }
         let mut swept = false;
         let mut opened = !open_at_start;
+        // The log gets a status line when the status changes, not at every POLL.
+        let mut last: Option<Status> = None;
         loop {
             let status = match current_hub(&app) {
                 None => Status::NotPaired,
@@ -344,7 +351,10 @@ fn watch(app: &AppHandle, open_at_start: bool, pair_code: Option<String>) {
                     status
                 }
             };
-            log::line(&status.line());
+            if last.as_ref() != Some(&status) {
+                log::line(&status.line());
+                last = Some(status.clone());
+            }
             if status == Status::Unpaired {
                 unpaired(&app);
             } else {

@@ -58,14 +58,17 @@ export interface RingSource {
 
 /**
  * Ring can't be reached, or won't let us in. `status` is the connection's new state; the
- * message is short and safe to show (no tokens, no URLs).
+ * message is short and safe to show (no tokens, no URLs). `waiting`: no call was made, as the
+ * client waits out its backoff after real failures; the last of those is still the news (#1501).
  */
 export class SourceError extends Error {
   override name = 'SourceError'
   readonly status: 'down' | 'signed_out' | 'reauth_needed'
-  constructor(status: SourceError['status'], message: string) {
+  readonly waiting: boolean
+  constructor(status: SourceError['status'], message: string, opts: { waiting?: boolean } = {}) {
     super(message)
     this.status = status
+    this.waiting = opts.waiting ?? false
   }
 }
 

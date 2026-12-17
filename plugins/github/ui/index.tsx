@@ -635,6 +635,7 @@ function WatchForm({ settings, onSaved }: { settings: Settings; onSaved: (s: Sna
           setText(e.currentTarget.value)
           setRefusal(null)
         }}
+        // Only its size and the number face: the look is the shared field rule's (#1497).
         style={{
           ...number,
           boxSizing: 'border-box',
@@ -643,10 +644,6 @@ function WatchForm({ settings, onSaved }: { settings: Settings; onSaved: (s: Sna
           padding: '6px 8px',
           fontSize: 12,
           resize: 'vertical',
-          color: 'var(--wb-text)',
-          background: 'var(--wb-control-bg)',
-          border: '1px solid var(--wb-control-border)',
-          borderRadius: 'var(--wb-control-radius)',
         }}
       />
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>

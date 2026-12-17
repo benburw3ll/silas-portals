@@ -1347,7 +1347,7 @@ export class PluginHost {
         run: (event, signal) => {
           const limited = AbortSignal.any([signal, this.#stopping.signal])
           const cause = deeper(event.cause ?? freshCause('job'), name)
-          const ctx = this.context(pluginId, limited, undefined, cause, undefined, 'none')
+          const ctx = this.context(pluginId, limited, undefined, cause, name, 'none')
           const { payload, at, seq } = event
           return def.run({ topic: event.topic, payload, at, seq }, ctx)
         },

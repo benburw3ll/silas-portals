@@ -98,13 +98,13 @@ import {
 import { NEED_WORDS, TokenSetup } from './setup.tsx'
 
 /** Where the repo looked at last is kept, so the board opens on it. */
-export const REPO_KEY = 'silas.github.repo'
+const REPO_KEY = 'silas.github.repo'
 
 /** The key a lane of cards without one is grouped under: no lane's id is empty. */
 const NO_LANE = ''
 
 /** A column of the board: one of the board's lanes, or the cards with none ("No lane"). */
-export interface Group {
+interface Group {
   key: string
   lane: BoardLane | null
   name: string
@@ -112,10 +112,10 @@ export interface Group {
 }
 
 /** The findings card: open bugs with no milestone, the one card that isn't a milestone. */
-export const isFindings = (card: BoardCard): boolean => card.milestone === null
+const isFindings = (card: BoardCard): boolean => card.milestone === null
 
 /** The board's cards by lane, in the field's order, the cards with no lane last. */
-export function groupsOf(board: Pick<Board, 'lanes' | 'cards'>): Group[] {
+function groupsOf(board: Pick<Board, 'lanes' | 'cards'>): Group[] {
   const known = new Set(board.lanes.map((l) => l.id))
   const groups: Group[] = board.lanes.map((lane) => ({
     key: lane.id,
@@ -129,11 +129,11 @@ export function groupsOf(board: Pick<Board, 'lanes' | 'cards'>): Group[] {
 }
 
 /** The group a card is in. */
-export const groupOf = (groups: readonly Group[], card: number): Group | undefined =>
+const groupOf = (groups: readonly Group[], card: number): Group | undefined =>
   groups.find((g) => g.cards.some((c) => c.number === card))
 
 /** "Everyday · 1 of 7": a milestone's lane and place among its lane's milestones. */
-export function placeOf(group: Group, card: BoardCard): string {
+function placeOf(group: Group, card: BoardCard): string {
   const milestones = group.cards.filter((c) => !isFindings(c))
   const at = milestones.findIndex((c) => c.number === card.number)
   return at < 0 ? group.name : `${group.name} · ${String(at + 1)} of ${String(milestones.length)}`
@@ -143,8 +143,7 @@ export function placeOf(group: Group, card: BoardCard): string {
  * A milestone's due day, "2026-03-20". GitHub keeps a due date as an instant at the start of that
  * day in its own zone ("2026-03-20T07:00:00Z"), so the day is its UTC date, never the instant.
  */
-export const dueDay = (dueOn: string): string =>
-  new Date(Date.parse(dueOn)).toISOString().slice(0, 10)
+const dueDay = (dueOn: string): string => new Date(Date.parse(dueOn)).toISOString().slice(0, 10)
 
 /** "Mar 20" (or "20 Mar"): a due day in the screen's words; a day, so no zone moves it. */
 export const dueWords = (dueOn: string): string =>
@@ -161,8 +160,8 @@ export const pastDue = (card: BoardCard, group: Group | undefined, today: string
  * closed, some, none, or past its due day. Complete wins over a passed date; past due wins over
  * started and untouched.
  */
-export type CardState = 'complete' | 'started' | 'untouched' | 'late'
-export function cardState(card: BoardCard, group: Group | undefined, today: string): CardState {
+type CardState = 'complete' | 'started' | 'untouched' | 'late'
+function cardState(card: BoardCard, group: Group | undefined, today: string): CardState {
   if (card.total > 0 && card.closed >= card.total) return 'complete'
   if (pastDue(card, group, today)) return 'late'
   return card.closed > 0 ? 'started' : 'untouched'
@@ -174,7 +173,7 @@ const STATE_TONE: Record<CardState, Tone> = {
   late: 'bad',
 }
 /** The tone of a card's state. */
-export const stateTone = (card: BoardCard, group: Group | undefined, today: string): Tone =>
+const stateTone = (card: BoardCard, group: Group | undefined, today: string): Tone =>
   STATE_TONE[cardState(card, group, today)]
 const toneVar = (tone: Tone) => `var(--wb-tone-${tone})`
 
@@ -182,7 +181,7 @@ const toneVar = (tone: Tone) => `var(--wb-tone-${tone})`
  * A lane's own colour, only to tell the columns apart: the chart series by the lane's place among
  * the lanes that aren't Done, the good tone for a lane marked done, and faint for "No lane".
  */
-export function laneColour(lanes: readonly BoardLane[], lane: BoardLane | null): string {
+function laneColour(lanes: readonly BoardLane[], lane: BoardLane | null): string {
   if (lane === null) return 'var(--wb-text-faint)'
   if (lane.done) return toneVar('good')
   const at = lanes.filter((l) => !l.done).findIndex((l) => l.id === lane.id)
@@ -362,7 +361,7 @@ function dragProps(
   }
 }
 
-export interface BoardBodyProps {
+interface BoardBodyProps {
   data: Boards | undefined
   error: CoreError | null
   /** The token's account, so a tab can say a repo's short name. */
@@ -466,7 +465,7 @@ function LookAgainLine({ words, look }: { words: string; look: BoardBodyProps['l
 const foldKey = (repo: string, group: string) => `${repo}\n${group}`
 
 /** What the panel offers to move the picked issue: up, down, and the open milestones. */
-export interface IssueMoves {
+interface IssueMoves {
   up: IssuePlan | null
   down: IssuePlan | null
   to: { number: number; label: string }[]
@@ -1202,7 +1201,6 @@ function Lanes(props: {
                   onPress={() => {
                     props.onPress(c.number)
                   }}
-                  formats={props.formats}
                 />
               ))}
             </ul>
@@ -1261,7 +1259,6 @@ function CardTile(props: {
   draggable: boolean
   dnd: Dnd
   onPress: () => void
-  formats: Formats
 }) {
   const { card, late, dnd } = props
   const findings = isFindings(card)
@@ -1560,7 +1557,7 @@ function Confirm(props: {
 }
 
 /** Delete milestone's question: what goes, with the real count of its open issues. */
-export function milestoneQuestion(open: number): string {
+function milestoneQuestion(open: number): string {
   if (open === 0) return 'Are you sure? This removes the milestone from GitHub for good.'
   const issues = open === 1 ? '1 open issue' : `${String(open)} open issues`
   return `Are you sure? This closes its ${issues} and removes the milestone from GitHub for good.`

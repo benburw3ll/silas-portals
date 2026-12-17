@@ -224,7 +224,7 @@ function HotkeyForm({
  * Why core refused the keys, as a sentence (#814): the layout routes answer
  * `{ error, issues: [{ message }] }` with no path, and the message leads with "Layout setting:".
  */
-export function hotkeyRefusal(err: CoreError): string {
+function hotkeyRefusal(err: CoreError): string {
   const said: unknown = err.issues?.[0]?.message
   const text = (typeof said === 'string' && said !== '' ? said : err.message).replace(
     /^Layout setting: /,

@@ -91,6 +91,8 @@ export function AutomationsPage() {
   // A rule still waiting in the fold is not one the owner runs: no warning for it (#1498).
   const needsLocation =
     profile.data?.profile.location === null && all.some((a) => usesSun(a) && !waiting(a))
+  // None at all: the empty line says to ask, so the head doesn't say it too.
+  const none = list.data !== undefined && columns.length === 0
   const toggle = (id: string) => {
     setOpen((o) => (o === id ? null : id))
   }
@@ -101,7 +103,9 @@ export function AutomationsPage() {
         <p className={styles.lead}>
           What runs on its own, with no AI: a trigger, its conditions, its actions.
         </p>
-        <p className={styles.muted}>To add one, ask {name === '' ? 'the assistant' : name}.</p>
+        {!none && (
+          <p className={styles.muted}>To add one, ask {name === '' ? 'the assistant' : name}.</p>
+        )}
       </div>
       <InboxCard name={name} />
       {list.isPending && <p className={styles.muted}>Loading…</p>}
@@ -112,7 +116,7 @@ export function AutomationsPage() {
           <a href={pageHref('settings', location.hash)}>Settings</a>.
         </p>
       )}
-      {list.data !== undefined && columns.length === 0 && (
+      {none && (
         <p>
           No automations yet. Ask {name === '' ? 'the assistant' : name}: when this happens, do
           that.

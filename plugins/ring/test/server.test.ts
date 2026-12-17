@@ -39,8 +39,9 @@ class FakeRing {
   /**
    * "refused": Ring turns the refresh token down, as ring-client-api reports it. "hang": Ring
    * can't be reached, and ring-client-api retries forever, so the camera list never comes.
+   * "offline": the same, as this PC's lost network looks (ring-client-api logs each retry's code).
    */
-  mode: 'ok' | 'refused' | 'hang' | 'unavailable' = 'ok'
+  mode: 'ok' | 'refused' | 'hang' | 'offline' | 'unavailable' = 'ok'
   calls = 0
   snapshots = 0
   made: string[] = []
@@ -92,6 +93,13 @@ class FakeApi implements RingApiLike {
 
   getCameras(): Promise<RingCameraLike[]> {
     if (this.#ring.mode === 'hang') return new Promise<never>(() => undefined)
+    if (this.#ring.mode === 'offline') {
+      // ring-client-api's line for a retry that got no answer (lib/rest-client.js).
+      this.#log('error', [
+        'Retry #1 failed to reach Ring server at https://ring.example.invalid/devices.  Error: fetch failed, Cause: getaddrinfo ENOTFOUND ring.example.invalid, Code: ENOTFOUND.  Trying again in 5 seconds...',
+      ])
+      return new Promise<never>(() => undefined)
+    }
     if (this.#ring.mode === 'unavailable') {
       this.#ring.calls++
       return Promise.reject(Object.assign(new Error('Unavailable'), { response: { status: 503 } }))
@@ -779,21 +787,36 @@ describe('the Ring plugin', () => {
   it('waits longer before each new client while Ring keeps failing, and starts over on a good read (#1207)', async () => {
     const s = setup()
     s.ring.mode = 'unavailable'
+    const warned: { fields: object; msg: string | undefined }[] = []
+    const quiet = () => undefined
+    const log = {
+      debug: quiet,
+      info: quiet,
+      error: quiet,
+      warn: (fields: object, msg?: string) => {
+        warned.push({ fields, msg })
+      },
+    }
+    let last = s.make()
     /** A poll at `minutes` past T0: the clients made so far and the state's message. */
     const pollAt = async (minutes: number) => {
-      await s.job('ring.poll').run(s.make({ now: new Date(T0.getTime() + minutes * 60_000) }).job)
+      last = s.make({ now: new Date(T0.getTime() + minutes * 60_000), log })
+      await s.job('ring.poll').run(last.job)
       const [row] = await s.db.select().from(t.state)
       return { made: s.ring.made.length, message: row?.message ?? null }
     }
     // The first failure drops the client; one glitch costs one poll, so the next makes another.
     expect((await pollAt(0)).made).toBe(1)
     expect((await pollAt(1)).made).toBe(2)
-    // Its failure was the second restart in a row: no client for 2 minutes.
-    expect(await pollAt(2)).toEqual({
-      made: 2,
-      message: 'Ring keeps failing; trying again in 1 min.',
-    })
+    // Its failure was the second restart in a row: no client for 2 minutes. The wait's own
+    // refusal made no call (#1501): the last real failure stays the line, and nothing is warned
+    // of, counted or sent as a connection change.
+    warned.length = 0
+    expect(await pollAt(2)).toEqual({ made: 2, message: 'Ring answered HTTP 503.' })
+    expect(warned).toEqual([])
+    expect(last.emitted).toEqual([])
     expect((await pollAt(3)).made).toBe(3)
+    expect(warned.find((w) => w.msg === 'Ring read failed')?.fields).toMatchObject({ inARow: 3 })
     // Then 4 minutes, 8, 16 and 30 at most: never a client a minute.
     expect((await pollAt(6)).made).toBe(3)
     expect((await pollAt(7)).made).toBe(4)
@@ -811,6 +834,53 @@ describe('the Ring plugin', () => {
     s.ring.mode = 'unavailable'
     expect((await pollAt(122)).made).toBe(9)
     expect((await pollAt(123)).made).toBe(10)
+  })
+
+  it("says this PC can't reach Ring, and doesn't grow the wait for it (#1501)", async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const s = setup()
+      s.ring.mode = 'offline'
+      const restarts: object[] = []
+      const quiet = () => undefined
+      const log = {
+        debug: quiet,
+        info: quiet,
+        error: quiet,
+        warn: (fields: object, msg?: string) => {
+          if (msg === 'restarting the Ring client') restarts.push(fields)
+        },
+      }
+      const pollAt = async (minutes: number) => {
+        const now = new Date(T0.getTime() + minutes * 60_000)
+        const poll = s.job('ring.poll').run(s.make({ now, log }).job)
+        await vi.advanceTimersByTimeAsync(30_000)
+        await poll
+        const [row] = await s.db.select().from(t.state)
+        return { made: s.ring.made.length, message: row?.message ?? null }
+      }
+      // Each read times out right after the library's ENOTFOUND line; each next one makes a new
+      // client at once, where Ring failing would wait 2 minutes from the second.
+      for (const minute of [0, 1, 2]) {
+        expect(await pollAt(minute)).toEqual({
+          made: minute + 1,
+          message: "This PC can't reach Ring (ENOTFOUND).",
+        })
+      }
+      // A read within 25 s of an offline restart (a body's snapshot) makes no client.
+      expect(await pollAt(2.25)).toEqual({
+        made: 3,
+        message: "This PC can't reach Ring (ENOTFOUND).",
+      })
+      const offline = { timeout: true, failures: 1, restarts: 0, code: 'ENOTFOUND' }
+      expect(restarts).toEqual([offline, offline, offline])
+      // The network is back: the first read makes a new client, and works.
+      s.ring.mode = 'ok'
+      expect((await pollAt(3)).made).toBe(4)
+      expect((await s.db.select().from(t.state))[0]?.connection).toBe('ok')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('warns of nothing a minute while signed out, and logs the change to signed out once (#1273)', async () => {

@@ -41,6 +41,11 @@ const STATE: Record<Entry['state'], { words: string; color: string }> = {
   undone: { words: 'Undone', color: 'var(--wb-text-muted)' },
 }
 
+/** A set-up line with its backticked parts (a command) as code (#1504), as WHOOP's body does. */
+function StepText({ text }: { text: string }) {
+  return <>{text.split('`').map((part, i) => (i % 2 === 1 ? <code key={i}>{part}</code> : part))}</>
+}
+
 export default function Widget() {
   const q = useQuery(recent, {}, { refreshOn: [updated] })
   const offline = useConnection() === 'offline'
@@ -73,7 +78,7 @@ export default function Widget() {
               color: setup ? 'var(--wb-tone-warn)' : 'var(--wb-tone-bad)',
             }}
           >
-            {q.error.message}
+            <StepText text={q.error.message} />
           </p>
         )
       ) : (

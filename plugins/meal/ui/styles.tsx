@@ -9,8 +9,8 @@ export const WARN = 'var(--wb-tone-warn)'
 export const BAD = 'var(--wb-tone-bad)'
 export const INFO = 'var(--wb-tone-info)'
 export const PRIMARY = 'var(--wb-control-primary)'
-export const PRIMARY_GLASS = 'var(--wb-control-primary-glass)'
-export const PRIMARY_INK = 'var(--wb-control-primary-ink)'
+const PRIMARY_GLASS = 'var(--wb-control-primary-glass)'
+const PRIMARY_INK = 'var(--wb-control-primary-ink)'
 export const TRACK = 'var(--wb-track)'
 export const MUTED = 'var(--wb-text-muted)'
 export const FAINT = 'var(--wb-text-faint)'
@@ -29,15 +29,12 @@ export const card: CSSProperties = {
   boxSizing: 'border-box',
 }
 export const plain: CSSProperties = { all: 'unset', cursor: 'pointer', boxSizing: 'border-box' }
-/** A one-line text box that takes its row's room. */
+/** A one-line text box that takes its row's room. Only its size: the look is the shared field
+ * rule's, as the hub's fields (#1497). */
 export const field: CSSProperties = {
   flex: 1,
   minWidth: 0,
   padding: '7px 10px',
-  borderRadius: 10,
-  border: '1px solid var(--wb-control-border)',
-  background: TRACK,
-  color: 'var(--wb-text)',
   font: 'inherit',
   fontSize: 12,
 }
