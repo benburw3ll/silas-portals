@@ -367,6 +367,11 @@ function whoopAnswer(name: string): unknown {
     },
     source: 'core',
     connected: true,
+    // Twelve weeks of nights, from about 2 AM down to 12:30 AM.
+    nights: Array.from({ length: 90 }, (_, n) => ({
+      date: daysAgo(89 - n),
+      bedtime: n % 3 === 0 ? (n < 60 ? '02:40' : '01:10') : n < 60 ? '01:50' : '00:30',
+    })),
   }
 }
 
@@ -473,22 +478,27 @@ interface DialRow {
   tops: number[]
   centres: number[]
   row: { left: number; right: number }
-  bars: { left: number; right: number }
+  charts: { left: number; right: number; beside: boolean }
 }
 
-/** In the page: where WHOOP's three dials and its bars sit, in px. */
+/** In the page: where WHOOP's three dials and its charts (the bars, the bedtime) sit, in px. */
 function dialRow(place: Element): DialRow | null {
   const row = place.querySelector('[role="group"][aria-label="Today"]')
-  const chart = place.querySelector('[role="img"][aria-label="Recovery over the last 7 days"]')
-  if (row === null || chart === null) return null
+  const bars = place.querySelector('[role="img"][aria-label="Recovery over the last 7 days"]')
+  const bedtime = place.querySelector('[role="img"][aria-label^="Bedtime over the last"]')
+  if (row === null || bars === null || bedtime === null) return null
   const dials = [...row.querySelectorAll('[role="meter"]')].map((d) => d.getBoundingClientRect())
   const r = row.getBoundingClientRect()
-  const c = chart.getBoundingClientRect()
+  const [b, t] = [bars.getBoundingClientRect(), bedtime.getBoundingClientRect()]
   return {
     tops: dials.map((d) => Math.round(d.top)),
     centres: dials.map((d) => Math.round(d.left + d.width / 2)),
     row: { left: Math.round(r.left), right: Math.round(r.right) },
-    bars: { left: Math.round(c.left), right: Math.round(c.right) },
+    charts: {
+      left: Math.round(Math.min(b.left, t.left)),
+      right: Math.round(Math.max(b.right, t.right)),
+      beside: t.left >= b.right,
+    },
   }
 }
 
@@ -527,7 +537,8 @@ test('Lights, Ring and WHOOP with data use the grown room they ask for, and fit 
   expect(faults).toEqual([])
 
   // WHOOP in the pane, and at its compact width: the three dials in one row, each centred in its
-  // third of the row, over bars with the row's own left and right edges.
+  // third of the row, over charts with the row's own left and right edges: the bedtime beside the
+  // bars in the pane, under them at the compact width.
   for (const width of [PANE.width, portalSizes.whoop?.compact ?? 0]) {
     await page.setViewportSize({ width, height: PANE.height })
     await look(page, 'whoop', 'pane', `whoop-data-${String(width)}`)
@@ -540,7 +551,8 @@ test('Lights, Ring and WHOOP with data use the grown room they ask for, and fit 
     at.centres.forEach((c, i) => {
       expect(Math.abs(c - (at.row.left + third * (i + 0.5)))).toBeLessThanOrEqual(1)
     })
-    expect(Math.abs(at.bars.left - at.row.left)).toBeLessThanOrEqual(1)
-    expect(Math.abs(at.bars.right - at.row.right)).toBeLessThanOrEqual(1)
+    expect(Math.abs(at.charts.left - at.row.left)).toBeLessThanOrEqual(1)
+    expect(Math.abs(at.charts.right - at.row.right)).toBeLessThanOrEqual(1)
+    expect(at.charts.beside).toBe(width === PANE.width)
   }
 })

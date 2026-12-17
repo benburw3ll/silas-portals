@@ -14,12 +14,15 @@ export const snapshots = sqliteTable('whoop_snapshot', {
   savedAt: text('saved_at').notNull(),
   /** Unused since v0.1's retirement; kept because dropping a column needs a migration. */
   legacyHash: text('legacy_hash'),
+  /** When whoop.pastNights read the past year's bedtimes, in UTC: it does so once. */
+  pastNightsAt: text('past_nights_at'),
 })
 
 /**
- * A day's recovery, strain and sleep, one row a day (whoop.days), kept from each snapshot stored
- * (server/days.ts) so a day stays once it leaves the snapshot's 7 days. Health data, like the
- * snapshot: read through whoop.days only, never logged. A row a day is small, so none is pruned.
+ * A day's recovery, strain and sleep (whoop.days, server/days.ts) and the night's bedtime
+ * (whoop.bedtimes, server/nights.ts), one row a day, kept from each fetch so a day stays once it
+ * leaves the snapshot's 7 days. Health data, like the snapshot: never logged. A row a day is small,
+ * so none is pruned.
  */
 export const days = sqliteTable('whoop_days', {
   /**
@@ -35,6 +38,11 @@ export const days = sqliteTable('whoop_days', {
   sleepHours: real('sleep_hours'),
   /** Sleep performance, 0-100. */
   sleepPct: real('sleep_pct'),
+  /**
+   * When the owner fell asleep, on that night's own clock: whole minutes past noon the day before,
+   * in ms, so a night begun at 00:30 sorts after one begun at 23:30 (12 h is midnight).
+   */
+  bedtimeMs: integer('bedtime_ms'),
   /** When the row last changed, in UTC. */
   updatedAt: text('updated_at').notNull(),
 })

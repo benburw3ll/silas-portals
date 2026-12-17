@@ -278,7 +278,7 @@ describe('the running core', () => {
       ring: ['ring.poll'],
       usage: ['usage.refresh'],
       weight: ['weight.export'],
-      whoop: ['whoop.fetch'],
+      whoop: ['whoop.fetch', 'whoop.pastNights'],
     }
     // An offByDefault portal stays off in a home nobody switched (Echo, ADR-0034; GitHub).
     const expected = PLUGINS.filter((p) => p.manifest.offByDefault !== true).flatMap(

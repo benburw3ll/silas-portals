@@ -3,6 +3,7 @@
 // the server (the glance hook, the daily line) and the widget (the zones' tones). The average
 // bedtime is worded here too, so the tile and the body can't differ. No server code.
 import type { GlanceTone, RingsGlance } from '@silas/sdk'
+import { changeText, clockText } from './bedtimes.ts'
 import type { Data, Snapshot } from './contract.ts'
 
 /** The rings view's id (manifest.ts). */
@@ -38,13 +39,14 @@ const pct = (v: number | null) => (v === null ? '--' : `${v.toFixed(0)}%`)
 /** The 7-day average bedtime as "11:42 PM", or null when WHOOP has no night to average. */
 export function bedtimeText(data: Data | null): string | null {
   const average = data?.bedtime?.average ?? null
-  if (average === null) return null
-  const hour = Number(average.slice(0, 2))
-  return `${String(hour % 12 === 0 ? 12 : hour % 12)}${average.slice(2)} ${hour < 12 ? 'AM' : 'PM'}`
+  return average === null ? null : clockText(average)
 }
 
-/** The three rings, and the average bedtime as their note; no ring without any score yet. */
-export function ringsOf(data: Data | null): RingsGlance {
+/**
+ * The three rings, and the average bedtime as their note, with how many minutes `earlier` it is than
+ * the week before once there are two weeks to compare; no ring without any score yet.
+ */
+export function ringsOf(data: Data | null, earlier: number | null = null): RingsGlance {
   if (data === null) return { rings: [] }
   const sleep = data.sleep.performance_pct
   const recovery = data.recovery.score
@@ -52,7 +54,11 @@ export function ringsOf(data: Data | null): RingsGlance {
   if (sleep === null && recovery === null && strain === null) return { rings: [] }
   const bedtime = bedtimeText(data)
   return {
-    ...(bedtime === null ? {} : { note: `Avg bedtime ${bedtime}` }),
+    ...(bedtime === null
+      ? {}
+      : {
+          note: `Avg bedtime ${bedtime}${earlier === null ? '' : `, ${changeText(earlier)}`}`,
+        }),
     rings: [
       {
         label: 'Sleep',

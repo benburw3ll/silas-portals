@@ -6,6 +6,7 @@
 // - updated_at is UTC ISO instead of local time with an offset.
 // The average bedtime is not v0.1's: it comes from the cycles the history already reads.
 import { z } from 'zod'
+import { newest, weekTo, type Night } from '../bedtimes.ts'
 import type { Bedtime, Data } from '../contract.ts'
 
 type HistoryDay = Data['history'][number]
@@ -149,28 +150,38 @@ const recentStart = (now: Date) => new Date(now.getTime() - 9 * DAY_MS).toISOStr
 export const recentCycles = (get: WhoopGet, now: Date): Promise<CycleRecord[]> =>
   paged(get, `/v2/cycle?start=${recentStart(now)}`, 12, CycleRecord)
 
+/** How far back whoop.pastNights reads, and the most cycles it takes: a year, with room for naps. */
+const PAST_DAYS = 365
+const PAST_CYCLES = 500
+
+/** The past year's nights, for whoop.pastNights: about 15 pages of cycles. */
+export async function pastNights(get: WhoopGet, now: Date): Promise<Night[]> {
+  const start = new Date(now.getTime() - PAST_DAYS * DAY_MS).toISOString()
+  return nightsOf(await paged(get, `/v2/cycle?start=${start}`, PAST_CYCLES, CycleRecord))
+}
+
 /**
- * The average time the owner fell asleep over the 7 nights ending on the newest cycle's. A cycle
- * starts at sleep onset, so its local start is the bedtime. Nights are told apart by the day woken
- * into, as `day` is: one at 00:30 and the next at 23:30 start on one date and are two nights. Two
- * cycles on one such day (a nap read as a cycle) count once, by the later one, as whoop_days does.
- * Times are averaged as minutes past noon, so 23:30 and 00:30 average to midnight, never to noon.
+ * The nights in `cycles`, oldest first. A cycle starts at sleep onset, so its local start is the
+ * bedtime, to the minute. Nights are told apart by the day woken into, as `day` is: one at 00:30
+ * and the next at 23:30 start on one date and are two nights. Two cycles on one such day (a nap
+ * read as a cycle) count once, by the later one, as whoop_days does.
  */
-export function bedtimeOf(cycles: readonly CycleRecord[]): Bedtime {
-  const nights = new Map<number, number>()
+export function nightsOf(cycles: readonly CycleRecord[]): Night[] {
+  const nights = new Map<string, Night>()
   const byStart = [...cycles].sort((a, b) => Date.parse(a.start) - Date.parse(b.start))
   for (const c of byStart) {
-    const woken = localStart(c).getTime() + WAKE_MS
-    if (Number.isNaN(woken)) continue
-    const day = Math.floor(woken / DAY_MS)
-    nights.set(day, (woken - day * DAY_MS) / MINUTE_MS)
+    const local = localStart(c)
+    if (Number.isNaN(local.getTime())) continue
+    const date = dayOf(new Date(local.getTime() + WAKE_MS))
+    nights.set(date, { date, bedtime: local.toISOString().slice(11, 16) })
   }
-  const last = Math.max(...nights.keys())
-  const pastNoon = [...nights].filter(([day]) => day > last - 7).map(([, minutes]) => minutes)
-  if (pastNoon.length === 0) return { average: null, nights: 0 }
-  const mean = pastNoon.reduce((sum, m) => sum + m, 0) / pastNoon.length
-  const average = new Date(Math.round(mean) * MINUTE_MS + WAKE_MS).toISOString().slice(11, 16)
-  return { average, nights: pastNoon.length }
+  return [...nights.values()].sort((a, b) => a.date.localeCompare(b.date))
+}
+
+/** The average time the owner fell asleep over the 7 nights ending on the newest. */
+export function bedtimeOf(nights: readonly Night[]): Bedtime {
+  const to = newest(nights)
+  return to === null ? { average: null, nights: 0 } : weekTo(nights, to)
 }
 
 /** WHistory: the 7 days ending on the newest cycle's day, from 9 days of cycles and recoveries. */
@@ -221,8 +232,11 @@ export async function history(
   })
 }
 
-/** WFetch's snapshot, once the token is good: latest recovery, cycle and main sleep, and history. */
-export async function snapshot(get: WhoopGet, now: Date): Promise<Data> {
+/**
+ * WFetch's snapshot, once the token is good: latest recovery, cycle and main sleep, and history.
+ * Beside it, the nights of the cycles it read, which whoop_days keeps (server/nights.ts).
+ */
+export async function snapshot(get: WhoopGet, now: Date): Promise<{ data: Data; nights: Night[] }> {
   const rec = page(RecoveryRecord).parse(await get('/v2/recovery?limit=1')).records?.[0]
   const cyc = page(CycleRecord).parse(await get('/v2/cycle?limit=1')).records?.[0]
   const sleeps = page(SleepRecord).parse(await get('/v2/activity/sleep?limit=5')).records ?? []
@@ -239,7 +253,8 @@ export async function snapshot(get: WhoopGet, now: Date): Promise<Data> {
           2,
         )
   const cycles = await recentCycles(get, now)
-  return {
+  const nights = nightsOf(cycles)
+  const data: Data = {
     status: 'ok',
     updated_at: now.toISOString(),
     recovery: {
@@ -274,6 +289,7 @@ export async function snapshot(get: WhoopGet, now: Date): Promise<Data> {
       // Not v0.1's: the cycle the sleep opens, so whoop_days puts it on its own day (days.ts).
       cycle_id: sl?.cycle_id ?? null,
     },
-    bedtime: bedtimeOf(cycles),
+    bedtime: bedtimeOf(nights),
   }
+  return { data, nights }
 }
