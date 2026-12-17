@@ -54,9 +54,11 @@ describe('the Money widget', () => {
   it('shows the one step while no connection is stored', async () => {
     show(
       new MockCore().handle(recent, () => {
-        throw new MockActionError('not_set_up', 'Store the connection.', 503)
+        throw new MockActionError('not_set_up', 'Store it: `cli secrets set x.y`.', 503)
       }),
     )
-    expect((await screen.findByRole('alert')).textContent).toBe('Store the connection.')
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe('Store it: cli secrets set x.y.')
+    expect(alert.querySelector('code')?.textContent).toBe('cli secrets set x.y')
   })
 })
