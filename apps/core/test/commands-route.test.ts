@@ -139,3 +139,33 @@ describe('/v1/commands (#504)', () => {
     expect(lines.join('\n')).not.toContain('Purple')
   })
 })
+
+describe('an unlisted alias (#1499)', () => {
+  it('answers when typed but is left out of the list', async () => {
+    const alias = definePlugin({
+      manifest: defineManifest({
+        id: 'zorb',
+        name: 'Example Portal',
+        version: '0.1.0',
+        description: 'An invented portal.',
+        apiVersion: SDK_API_VERSION,
+      }),
+      commands: ['glow', 'glows'].map((command) =>
+        defineCommand({
+          command,
+          description: command === 'glow' ? 'Glows (/glows too).' : 'The same as /glow',
+          ...(command === 'glow' ? {} : { listed: false as const }),
+          run: () => ({ text: 'Glowing.' }),
+        }),
+      ),
+    })
+    const t = await testApp({ plugins: [alias] })
+    const bar = (await t.tokens.create('bar', ['commands'])).token
+    const list = (await (await t.call('GET', '/v1/commands', { token: bar })).json()) as {
+      commands: { command: string }[]
+    }
+    expect(list.commands.map((c) => c.command)).toEqual(['glow'])
+    const res = await t.call('POST', '/v1/commands/run', { token: bar, body: { command: 'glows' } })
+    expect(await res.json()).toMatchObject({ text: 'Glowing.' })
+  })
+})

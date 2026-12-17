@@ -350,12 +350,14 @@ export class PluginCommands {
   /** Every running portal's commands, from the source /help reads: the command bar's (#504). */
   list(): { command: string; description: string; portal: string; portalName: string }[] {
     return this.#host.registry.plugins.flatMap(({ manifest, commands }) =>
-      commands.map((c) => ({
-        command: c.command,
-        description: c.description,
-        portal: manifest.id,
-        portalName: manifest.name,
-      })),
+      commands
+        .filter((c) => c.listed !== false)
+        .map((c) => ({
+          command: c.command,
+          description: c.description,
+          portal: manifest.id,
+          portalName: manifest.name,
+        })),
     )
   }
 }

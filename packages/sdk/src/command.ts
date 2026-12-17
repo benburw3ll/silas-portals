@@ -55,6 +55,11 @@ export interface CommandDef {
   /** One line, for /help. */
   readonly description: string
   readonly timeoutMs: number
+  /**
+   * False for an alias that still answers when typed but is left out of the bot's menu, /help and
+   * the command bar's list (#1499); its main command's description names it.
+   */
+  readonly listed?: boolean
   /** Answers "/<command> <arg>" (arg is "" when there is none), and its buttons. */
   run(arg: string, ctx: PluginContext): Promise<CommandReply>
   /**
@@ -126,6 +131,8 @@ export function defineCommand(def: {
   command: string
   description: string
   timeoutMs?: number
+  /** false: an alias, answered but never listed (#1499). */
+  listed?: false
   run: (arg: string, ctx: PluginContext) => CommandReply | Promise<CommandReply>
   claim?: (text: string, ctx: PluginContext) => string | null | Promise<string | null>
   photo?: {
@@ -148,6 +155,7 @@ export function defineCommand(def: {
     command: def.command,
     description: def.description,
     timeoutMs: def.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS,
+    ...(def.listed === false ? { listed: false } : {}),
     run: async (arg, ctx) => await run(arg, ctx),
     ...(claim === undefined ? {} : { claim: async (text, ctx) => await claim(text, ctx) }),
     ...(photo === undefined

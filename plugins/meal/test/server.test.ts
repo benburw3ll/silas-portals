@@ -1403,6 +1403,15 @@ describe('Telegram commands, as v0.1’s', () => {
       'mealedit',
     ])
     for (const c of s.plugin.commands) expect(c.description).toMatch(/^[A-Z]/)
+    // The two aliases still answer, but only their main commands are listed (#1499).
+    expect(s.plugin.commands.filter((c) => c.listed !== false).map((c) => c.command)).toEqual([
+      'meal',
+      'check',
+      'endday',
+      'failday',
+      'extra',
+      'plan',
+    ])
   })
 })
 

@@ -2147,8 +2147,9 @@ export function mealPlugin() {
           command,
           description:
             command === 'meal'
-              ? 'Today\'s meal checklist; /meal 2 ticks Meal 2, and so does sending "meal 2"'
+              ? 'Today\'s meal checklist (/meals too); /meal 2 ticks Meal 2, and so does sending "meal 2"'
               : 'The same as /meal',
+          ...(command === 'meal' ? {} : { listed: false as const }),
           // "meal 2", "ate meal 2", "had meal 2", "meal 2 done" (#1436): ./telegram.ts.
           ...(command === 'meal'
             ? { claim: (text: string) => Promise.resolve(claimMeal(text)) }
@@ -2295,7 +2296,10 @@ export function mealPlugin() {
         defineCommand({
           command,
           description:
-            command === 'plan' ? 'Change the meal plan: /plan <change>' : 'The same as /plan',
+            command === 'plan'
+              ? 'Change the meal plan: /plan <change> (/mealedit too)'
+              : 'The same as /plan',
+          ...(command === 'plan' ? {} : { listed: false as const }),
           timeoutMs: 180_000,
           run: async (arg, ctx) => {
             if (arg.trim() === '') return { text: 'Usage: /plan <change>' }
