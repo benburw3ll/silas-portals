@@ -50,6 +50,7 @@ const design = (): Data => {
     },
     strain: { ...base.strain, day_strain: 12.4 },
     sleep: { ...base.sleep, performance_pct: 91, hours_slept: 7.7 },
+    bedtime: { average: '23:42', nights: 7 },
     history: RECOVERIES.map((recovery, i) => ({
       date: `2026-03-0${String(i + 3)}`,
       weekday: ['Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun', 'Mon'][i] ?? 'Mon',
@@ -145,6 +146,26 @@ describe('the WHOOP widget', () => {
     // No strain line: strain is in its dial.
     expect(chart.querySelector('polyline')).toBeNull()
     expect(widest(container)).toBeLessThanOrEqual(WIDTH)
+  })
+
+  it('says the average bedtime under the dials, over the nights it has, or not at all', async () => {
+    const bedtime = async (value: Data['bedtime']) => {
+      cleanup()
+      client?.close()
+      const snapshot = { ...design(), bedtime: value }
+      show(new MockCore().handle(dashboard, () => view({ snapshot })))
+      await screen.findByRole('group', { name: 'Today' })
+      return screen.queryByRole('group', { name: 'Average bedtime' })?.textContent ?? null
+    }
+    expect(await bedtime({ average: '23:42', nights: 7 })).toBe(
+      'Average bedtime11:42 PMlast 7 nights',
+    )
+    expect(await bedtime({ average: '00:05', nights: 5 })).toBe(
+      'Average bedtime12:05 AMlast 5 nights',
+    )
+    expect(await bedtime({ average: null, nights: 0 })).toBeNull()
+    // A snapshot stored before the average was added.
+    expect(await bedtime(undefined)).toBeNull()
   })
 
   it('sets the dials in three equal columns, each centred, over bars as wide as the row', async () => {

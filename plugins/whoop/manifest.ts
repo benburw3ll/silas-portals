@@ -15,7 +15,7 @@ export const manifest = defineManifest({
     glyph: 'band',
     glance: [{ id: 'rings', label: 'Sleep, recovery and strain', shape: 'rings' }],
   },
-  keywords: ['recovery', 'strain', 'sleep', 'slept', 'hrv', 'heart rate', 'workout'],
+  keywords: ['recovery', 'strain', 'sleep', 'slept', 'bedtime', 'hrv', 'heart rate', 'workout'],
   // WHOOP's registered redirect URI, http://localhost:8767/callback (ADR-0016).
   callbackPorts: [8767],
   // The portal master (ADR-0025): no goals, nudges or automations shipped; reads are auto and
@@ -27,7 +27,8 @@ export const manifest = defineManifest({
         {
           name: 'whoop_snapshot',
           kind: 'table',
-          about: "WHOOP's latest data: recovery, HRV, resting heart rate, strain, sleep and 7 days",
+          about:
+            "WHOOP's latest data: recovery, HRV, resting heart rate, strain, sleep, average bedtime and 7 days",
           granularity: 'latest',
           class: 'health',
           readBy: ['whoop.data', 'whoop.dashboard'],

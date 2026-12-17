@@ -1,6 +1,6 @@
 // WHOOP's widget in the glass family (#360, docs/design/v1-screens.md section 2): the status line,
-// the recovery, strain and sleep dials with one sub each, the recovery bars of the last 7 days,
-// and "More": resting heart rate, SpO2, skin temperature and Refresh now. The compact line is the
+// the recovery, strain and sleep dials with one sub each, the average time the owner falls asleep
+// over the last 7 nights, the recovery bars of the last 7 days, and "More": resting heart rate, SpO2, skin temperature and Refresh now. The compact line is the
 // recovery, with strain and sleep named (#1442). Without a WHOOP sign-in it shows Connect. The dials are one row
 // of three equal columns, each dial centred in its own, and the bars are drawn at the row's
 // measured width, so both share their left and right edges at any width (#1302). Wherever the
@@ -26,7 +26,7 @@ import {
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { z } from 'zod'
 import { connect, dashboard, refresh, updated, type Dashboard } from '../contract.ts'
-import { recoveryTone } from '../scores.ts'
+import { bedtimeText, recoveryTone } from '../scores.ts'
 
 type View = z.output<typeof Dashboard>
 type Snap = NonNullable<View['snapshot']>
@@ -155,6 +155,22 @@ const heading: CSSProperties = {
   fontWeight: 700,
   color: 'var(--wb-text-secondary)',
 }
+/** The average bedtime: one centred line under the dials, its time in the number face. */
+const bedtime: CSSProperties = {
+  display: 'flex',
+  alignItems: 'baseline',
+  justifyContent: 'center',
+  gap: 8,
+  margin: '8px 2px 0',
+}
+const bedtimeLabel: CSSProperties = { fontSize: 11, color: 'var(--wb-text-secondary)' }
+const bedtimeValue: CSSProperties = {
+  fontFamily: 'var(--wb-font-number)',
+  fontSize: 16,
+  fontWeight: 700,
+  fontVariantNumeric: 'tabular-nums',
+  color: 'var(--wb-text)',
+}
 const info: CSSProperties = {
   margin: '6px 2px 0',
   fontFamily: 'var(--wb-font-number)',
@@ -261,6 +277,7 @@ function Body({ data, tall }: { data: Good; tall: boolean }) {
           sub={hoursText(data.sleep.hours_slept)}
         />
       </div>
+      <AverageBedtime data={data} />
       <p style={heading}>Recovery, last 7 days</p>
       <WidthBox>
         {(width) => (
@@ -268,6 +285,25 @@ function Body({ data, tall }: { data: Good; tall: boolean }) {
         )}
       </WidthBox>
     </>
+  )
+}
+
+/**
+ * The time the owner falls asleep, averaged over the last 7 nights, on one line under the dials;
+ * nothing without a night to average. It says how many nights when WHOOP is missing some.
+ */
+function AverageBedtime({ data }: { data: Good }) {
+  const at = bedtimeText(data)
+  const nights = data.bedtime?.nights ?? 0
+  if (at === null) return null
+  return (
+    <p style={bedtime} role="group" aria-label="Average bedtime">
+      <span style={bedtimeLabel}>Average bedtime</span>
+      <span style={bedtimeValue}>{at}</span>
+      <span style={bedtimeLabel}>
+        {nights === 1 ? 'last night only' : `last ${String(nights)} nights`}
+      </span>
+    </p>
   )
 }
 

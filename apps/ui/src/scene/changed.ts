@@ -68,7 +68,7 @@ export function shownOf(data: SlotData | null): string | null {
         words(r, 'value'),
         field(r, 'tone'),
       ])
-      return JSON.stringify([state, rings])
+      return JSON.stringify([state, rings, words(p, 'note')])
     }
   }
 }
