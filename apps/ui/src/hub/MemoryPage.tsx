@@ -154,6 +154,8 @@ export function MemoryPage({ save = downloadFile }: { save?: SaveFile }) {
     },
   })
   const list = facts.data ?? []
+  // Nothing kept and no filter set: no filter row and no Forget, and nothing to export.
+  const none = facts.data !== undefined && list.length === 0 && !filtered
   const groups = [...new Set(list.map((f) => f.portal))]
     .sort(portals.order)
     .map((id) => ({ id, name: portals.nameOf(id), facts: list.filter((f) => f.portal === id) }))
@@ -166,7 +168,7 @@ export function MemoryPage({ save = downloadFile }: { save?: SaveFile }) {
           change or forget any of them here.
         </p>
         <Button
-          disabled={exporting.isPending}
+          disabled={exporting.isPending || none}
           onClick={() => {
             exporting.mutate()
           }}
@@ -186,62 +188,64 @@ export function MemoryPage({ save = downloadFile }: { save?: SaveFile }) {
       )}
       <AboutMeCard onSaved={setNotice} />
       <AddFact portals={portals} />
-      <div className={own.filters} role="group" aria-label="Filter facts">
-        <label className={styles.field}>
-          Portal
-          <select
-            value={portal}
-            onChange={(e) => {
-              setPortal(e.target.value)
-            }}
-          >
-            <option value="">All portals</option>
-            <PortalOptions portals={portals} current={portal === '' ? undefined : portal} />
-          </select>
-        </label>
-        <label className={styles.field}>
-          From
-          <select
-            value={source}
-            onChange={(e) => {
-              setSource(e.target.value)
-            }}
-          >
-            <option value="">Anywhere</option>
-            {MEMORY_SOURCES.map((s) => (
-              <option key={s} value={s}>
-                {sourceWord(s)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className={styles.field}>
-          Show
-          <select
-            value={show}
-            onChange={(e) => {
-              setShow(e.target.value as Show)
-            }}
-          >
-            {Object.entries(SHOW).map(([id, s]) => (
-              <option key={id} value={id}>
-                {s.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className={`${styles.field} ${own.search}`}>
-          Search
-          <input
-            type="search"
-            value={typed}
-            placeholder="A word in a fact"
-            onChange={(e) => {
-              setTyped(e.target.value)
-            }}
-          />
-        </label>
-      </div>
+      {!none && (
+        <div className={own.filters} role="group" aria-label="Filter facts">
+          <label className={styles.field}>
+            Portal
+            <select
+              value={portal}
+              onChange={(e) => {
+                setPortal(e.target.value)
+              }}
+            >
+              <option value="">All portals</option>
+              <PortalOptions portals={portals} current={portal === '' ? undefined : portal} />
+            </select>
+          </label>
+          <label className={styles.field}>
+            From
+            <select
+              value={source}
+              onChange={(e) => {
+                setSource(e.target.value)
+              }}
+            >
+              <option value="">Anywhere</option>
+              {MEMORY_SOURCES.map((s) => (
+                <option key={s} value={s}>
+                  {sourceWord(s)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className={styles.field}>
+            Show
+            <select
+              value={show}
+              onChange={(e) => {
+                setShow(e.target.value as Show)
+              }}
+            >
+              {Object.entries(SHOW).map(([id, s]) => (
+                <option key={id} value={id}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className={`${styles.field} ${own.search}`}>
+            Search
+            <input
+              type="search"
+              value={typed}
+              placeholder="A word in a fact"
+              onChange={(e) => {
+                setTyped(e.target.value)
+              }}
+            />
+          </label>
+        </div>
+      )}
       <LoadLine read={facts} />
       {facts.data !== undefined && list.length === 0 && (
         <p className={styles.muted}>
@@ -262,7 +266,7 @@ export function MemoryPage({ save = downloadFile }: { save?: SaveFile }) {
           </ul>
         </section>
       ))}
-      <ForgetAll onDone={setNotice} />
+      {!none && <ForgetAll onDone={setNotice} />}
     </div>
   )
 }

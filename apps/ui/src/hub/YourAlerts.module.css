@@ -188,9 +188,9 @@
   cursor: pointer;
 }
 
+/* Its accent is the shared rule's (@silas/ui's styles). */
 .check input {
   margin: 0;
-  accent-color: #d8d8de;
 }
 
 .days {

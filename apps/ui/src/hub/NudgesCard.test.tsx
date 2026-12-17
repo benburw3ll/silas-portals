@@ -313,7 +313,15 @@ describe('the Nudges card', () => {
     await edit('Most a day per portal', '1')
     await edit('Snooze minutes', '45')
     await edit('Fade minutes', '0')
-    await edit('Lock colour', '#00ff00')
+    // The lock colour is a row of swatches, red (the default) pressed; a click saves it.
+    const colours = within(screen.getByRole('group', { name: 'Lock colour' }))
+    expect(colours.getByRole('button', { name: 'Red' }).getAttribute('aria-pressed')).toBe('true')
+    expect(document.querySelector('input[type="color"]')).toBeNull()
+    const green = colours.getByRole('button', { name: 'Green' })
+    await waitFor(() => {
+      expect(green.hasAttribute('disabled')).toBe(false)
+    })
+    fireEvent.click(green)
     // The same value again sends nothing.
     await edit('Snooze minutes', '45')
     await waitFor(() => {
@@ -328,7 +336,7 @@ describe('the Nudges card', () => {
         { perPortal: 1 },
         { snoozeMinutes: 45 },
         { fadeMinutes: 0 },
-        { colour: '#00ff00' },
+        { colour: '#00ff40' },
         { lockAction: 'zorb.lock', unlockAction: 'zorb.unlock' },
       ])
     })

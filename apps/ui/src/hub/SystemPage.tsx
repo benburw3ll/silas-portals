@@ -34,7 +34,8 @@ export function lastRan(
 }
 
 export function SystemPage() {
-  const jobs = useCoreGet('/v1/jobs', Jobs)
+  // Read again each minute, so an open page never keeps "running now" or a passed next run.
+  const jobs = useCoreGet('/v1/jobs', Jobs, { refetchMs: 60_000 })
   const now = new Date()
   return (
     <>

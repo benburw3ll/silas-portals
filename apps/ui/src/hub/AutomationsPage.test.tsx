@@ -444,6 +444,8 @@ describe('the Automations page', () => {
     expect(
       await screen.findByText('No automations yet. Ask the assistant: when this happens, do that.'),
     ).toBeTruthy()
+    // The empty line is the one place that says to ask.
+    expect(screen.queryByText(/^To add one, ask/)).toBeNull()
     expect(screen.queryByText(/contraption/i)).toBeNull()
   })
 

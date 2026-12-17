@@ -152,8 +152,10 @@ export function GoalsSection(p: SectionProps) {
               </select>
             </label>
           ) : (
+            // The saved value is in the key: a goal changed elsewhere (Telegram, `cli masters
+            // set`) remounts the field with it, so a blur never saves the old one back.
             <GoalInput
-              key={`${w.field}:${tries(w.field)}`}
+              key={`${w.field}:${String(w.value)}:${tries(w.field)}`}
               want={w}
               disabled={save.isPending}
               onSave={(value) => {

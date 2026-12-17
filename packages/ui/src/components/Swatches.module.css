@@ -1,0 +1,40 @@
+/* A row of colour swatches: 18 px rounds on a hairline, the chosen one ringed in the selection's
+   violet (desktop-console.md, decision 2), the focus ring the family's own. The swatch's fill is
+   the colour it stands for, set on the button; nothing else here is coloured. */
+.swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 3px;
+}
+
+.swatch {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid var(--wb-control-border);
+  border-radius: 50%;
+  cursor: pointer;
+  transition: transform var(--wb-motion-fast);
+}
+
+.swatch:hover {
+  transform: scale(1.12);
+}
+
+.swatch[aria-pressed='true'] {
+  outline: 2px solid var(--wb-tone-info);
+  outline-offset: 2px;
+}
+
+.swatch:focus-visible {
+  box-shadow: var(--wb-focus);
+}
+
+.swatch:disabled {
+  opacity: 0.35;
+  cursor: default;
+  transform: none;
+}

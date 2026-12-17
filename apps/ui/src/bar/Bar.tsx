@@ -534,7 +534,7 @@ export function Bar({ shell }: { shell: BarShell }) {
     setPlan((p) => (p?.id === id ? patch(p) : p))
   }
 
-  /** One command. `clear` says whether the line goes after it worked: a failure keeps it. */
+  /** One command. `typed` says whether the line goes after it worked: a failure keeps it. */
   const run = async (command: string, arg: string, typed: boolean) => {
     runs.current += 1
     setBusy('command')

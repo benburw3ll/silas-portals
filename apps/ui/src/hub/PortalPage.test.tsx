@@ -2,7 +2,7 @@
 // A portal's page (#616): the head, the five sections in order with only this portal's items, the
 // PATCH bodies the sections send, one failing list kept to its section, and the list beside it.
 import { CoreClient } from '@silas/sdk/client'
-import { CoreProvider } from '@silas/sdk/react'
+import { CoreProvider, createQueryClient } from '@silas/sdk/react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { KEEP_LINE } from './PortalSections.tsx'
@@ -170,6 +170,16 @@ function fakeCore(failing: string | null = null, kept?: string[]) {
     afterMasters: (run: () => void) => {
       onMasters = run
     },
+    /** The lamp's goal as core now holds it, as when Telegram or `cli masters set` changed it. */
+    setGoal: (value: number) => {
+      const lamp = master('zorb-lamp', 'Example Lamp')
+      routes['/v1/masters'] = {
+        masters: [
+          { ...lamp, wants: lamp.wants.map((w) => ({ ...w, value })) },
+          master('zorb-jar', 'Example Jar'),
+        ],
+      }
+    },
     setNudgeNext: (name: string, next: { day: string; time: string }) => {
       const view = routes['/v1/nudges'] as { nudges: { name: string; next: unknown }[] }
       routes['/v1/nudges'] = {
@@ -190,12 +200,13 @@ const keptScene = (ids: string[]) => ({
 
 function show(id = 'zorb-lamp', failing: string | null = null, kept?: string[]) {
   const core = fakeCore(failing, kept)
+  const queryClient = createQueryClient()
   render(
-    <CoreProvider client={core.client}>
+    <CoreProvider client={core.client} queryClient={queryClient}>
       <PortalPage id={id} />
     </CoreProvider>,
   )
-  return core
+  return { ...core, queryClient }
 }
 
 const SECTION_TITLES = [
@@ -314,6 +325,29 @@ describe('a portal’s page', () => {
     expect(again.value).toBe('3')
     expect(core.calls.filter((c) => c.method === 'PATCH').map((c) => c.body)).toEqual([
       { wants: { goal: 99 } },
+    ])
+  })
+
+  it('shows a goal changed elsewhere and never saves the old one back', async () => {
+    const core = show()
+    core.afterMasters(() => {
+      core.setGoal(5)
+    })
+    const goal = await screen.findByLabelText<HTMLInputElement>('Example Lamp goal')
+    fireEvent.change(goal, { target: { value: '5' } })
+    fireEvent.blur(goal)
+    await waitFor(() => {
+      expect(screen.getByLabelText<HTMLInputElement>('Example Lamp goal').disabled).toBe(false)
+    })
+    // Telegram moves the goal to 7; the hub reads the masters again.
+    core.setGoal(7)
+    await core.queryClient.invalidateQueries()
+    await waitFor(() => {
+      expect(screen.getByLabelText<HTMLInputElement>('Example Lamp goal').value).toBe('7')
+    })
+    fireEvent.blur(screen.getByLabelText('Example Lamp goal'))
+    expect(core.calls.filter((c) => c.method === 'PATCH').map((c) => c.body)).toEqual([
+      { wants: { goal: 5 } },
     ])
   })
 
