@@ -1,9 +1,9 @@
 // What waits to be sent (#209): a failed send's one retry, the alerts folded into the next
 // summary, and when recent alerts went (for the ceiling). Kept in memory and written to one
 // `settings` row (owner "alerts", key "outbox") on every change, so a restart neither loses a
-// retry nor resets the hour. The row stays small: folded keys as ids, and no photos. An alert a
-// build before ADR-0066 held for quiet hours (`kind: 'held'`) is still read, and the first tick
-// sends it; nothing holds one now. A held photo alert goes as its text alone.
+// retry nor resets the hour. The row stays small: folded keys as ids, and no photos. Each waiting
+// alert is saved with its kind, `retry`; an entry of any other kind (the `held` of a build before
+// ADR-0066, #1493) is dropped as the row is read, alone.
 import type { AlertMessage } from '@silas/sdk'
 import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
@@ -14,51 +14,36 @@ const ROW = { owner: 'alerts', key: 'outbox' } as const
 
 export const HOUR_MS = 60 * 60_000
 
-/** An alert waiting for its one retry, or held by a build before ADR-0066. Times are epoch ms. */
-export type Waiting =
-  | {
-      kind: 'held'
-      name: string
-      key: string
-      message: AlertMessage
-      at: number
-      /** A resolve's line, not the alert: it goes as a plain message. */
-      note?: true
-      /** Held when its retry came due: that retry is the last try, and it expires then. */
-      expires?: number
-    }
-  | {
-      kind: 'retry'
-      name: string
-      key: string
-      message: AlertMessage
-      /** When it was raised, or released from the outbox: its expiry counts from here. */
-      at: number
-      due: number
-      expires: number
-    }
+/** An alert waiting for its one retry. Times are epoch ms. */
+export interface Waiting {
+  name: string
+  key: string
+  message: AlertMessage
+  /** When it was raised: its expiry counts from here. */
+  at: number
+  due: number
+  expires: number
+}
 
 /** Alert name → the keys folded into the next summary. */
 export type Folded = Map<string, Set<string>>
 
 const Button = z.object({ text: z.string(), id: z.string() })
+/** One waiting entry of the saved row. */
+const SavedWaiting = z.object({
+  kind: z.literal('retry'),
+  name: z.string(),
+  key: z.string(),
+  text: z.string(),
+  buttons: z.array(z.array(Button)).optional(),
+  silent: z.boolean().optional(),
+  at: z.number(),
+  due: z.number(),
+  expires: z.number(),
+})
 const Saved = z.object({
-  waiting: z
-    .array(
-      z.object({
-        kind: z.enum(['held', 'retry']),
-        name: z.string(),
-        key: z.string(),
-        text: z.string(),
-        buttons: z.array(z.array(Button)).optional(),
-        silent: z.boolean().optional(),
-        at: z.number(),
-        note: z.boolean().optional(),
-        due: z.number().optional(),
-        expires: z.number().optional(),
-      }),
-    )
-    .catch([]),
+  // Read entry by entry (#read): one that doesn't fit is dropped alone.
+  waiting: z.array(z.unknown()).catch([]),
   folded: z.record(z.string(), z.array(z.string())).catch({}),
   sent: z.array(z.number()).catch([]),
 })
@@ -93,24 +78,17 @@ export class Outbox {
       .where(and(eq(settings.owner, ROW.owner), eq(settings.key, ROW.key)))
     const saved = Saved.safeParse(row?.value ?? {})
     if (!saved.success) return
-    for (const w of saved.data.waiting) {
+    for (const entry of saved.data.waiting) {
+      const parsed = SavedWaiting.safeParse(entry)
+      if (!parsed.success) continue
+      const w = parsed.data
       const message: AlertMessage = {
         text: w.text,
         ...(w.buttons === undefined ? {} : { buttons: w.buttons }),
         ...(w.silent === true ? { silent: true } : {}),
       }
-      const base = { name: w.name, key: w.key, message, at: w.at }
-      this.#waiting.set(
-        id(w.name, w.key),
-        w.kind === 'held'
-          ? {
-              kind: 'held',
-              ...base,
-              ...(w.note === true ? { note: true } : {}),
-              ...(w.expires === undefined ? {} : { expires: w.expires }),
-            }
-          : { kind: 'retry', ...base, due: w.due ?? w.at, expires: w.expires ?? w.at },
-      )
+      const { name, key, at, due, expires } = w
+      this.#waiting.set(id(name, key), { name, key, message, at, due, expires })
     }
     for (const [name, keys] of Object.entries(saved.data.folded)) {
       this.#folded.set(name, new Set(keys))
@@ -121,16 +99,15 @@ export class Outbox {
   async save(at: Date): Promise<void> {
     const value = {
       waiting: [...this.#waiting.values()].map((w) => ({
-        kind: w.kind,
+        kind: 'retry',
         name: w.name,
         key: w.key,
         text: w.message.text,
         ...(w.message.buttons === undefined ? {} : { buttons: w.message.buttons }),
         ...(w.message.silent === true ? { silent: true } : {}),
         at: w.at,
-        ...(w.kind === 'held' && w.note === true ? { note: true } : {}),
-        ...(w.kind === 'retry' ? { due: w.due } : {}),
-        ...(w.expires === undefined ? {} : { expires: w.expires }),
+        due: w.due,
+        expires: w.expires,
       })),
       folded: Object.fromEntries([...this.#folded].map(([name, keys]) => [name, [...keys]])),
       sent: this.#sent,
@@ -214,11 +191,9 @@ export class Outbox {
     return this.#waiting.size === 0 && this.#folded.size === 0
   }
 
-  counts(): { held: number; retrying: number; folded: number } {
-    let held = 0
-    for (const w of this.#waiting.values()) if (w.kind === 'held') held++
+  counts(): { retrying: number; folded: number } {
     let folded = 0
     for (const keys of this.#folded.values()) folded += keys.size
-    return { held, retrying: this.#waiting.size - held, folded }
+    return { retrying: this.#waiting.size, folded }
   }
 }

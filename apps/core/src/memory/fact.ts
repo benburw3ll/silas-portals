@@ -69,8 +69,8 @@ export const portalFact = (f: MemoryFact): PortalFact => ({
   stale: f.stale,
 })
 
-/** Where a fact may be sent (#112): Silas's AI calls, Telegram, the screens and MCP. */
-export const MEMORY_DESTINATIONS = ['ai', 'telegram', 'screen', 'mcp'] as const
+/** Where a fact may be sent (#112): Silas's AI calls, Telegram and the screens. */
+export const MEMORY_DESTINATIONS = ['ai', 'telegram', 'screen'] as const
 export type MemoryDestination = (typeof MEMORY_DESTINATIONS)[number]
 
 /**

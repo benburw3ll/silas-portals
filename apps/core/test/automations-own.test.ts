@@ -623,7 +623,7 @@ describe('POST /v1/actions/automations.saveOwn', () => {
       })
       // They ship at auto in the lights portal's master, where the owner sets Never.
       expect(JSON.stringify((await api('/masters', admin)).body)).toContain(
-        '{"action":"automations.saveOwn","mutates":true,"may":"auto"}',
+        '{"action":"automations.saveOwn","label":"Save a light rule","mutates":true,"may":"auto"}',
       )
       const audit = (await api('/audit?limit=20', admin)).body.rows as AuditRow[]
       expect(audit.map((r) => [r.callerKind, r.callerId, r.action, r.outcome]).reverse()).toEqual([

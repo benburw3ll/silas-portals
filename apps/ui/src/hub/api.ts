@@ -148,9 +148,8 @@ export type Cluster = z.infer<typeof Cluster>
 /**
  * The desktop scene (#387; core's apps/core/src/layout/settings.ts), the parts the hub shows: the
  * console's monitor, the portals at a glance, the kept bodies and the portal order. The console is
- * the only desktop (ADR-0039), so the rest core may still answer (`mode`, the gate's corner, style
- * and sizes, the belt's limit, `focus`) is optional and unused: a zod object drops a key it does
- * not name, so the scene parses with them or without them.
+ * the only desktop (ADR-0039); what an older core still sent (`mode`, the gate's style and sizes,
+ * the belt's limit, `focus`) is not named, and a zod object drops a key it does not name.
  */
 export const Gate = z.object({ monitor: z.string() })
 export type Gate = z.infer<typeof Gate>
@@ -197,7 +196,7 @@ export const HotkeyState = z.enum(['ok', 'taken'])
 
 /**
  * GET /v1/layout, the parts the hub shows: clusters, the shell's monitors and the scene. The dock
- * and the compact widgets went with the widget windows (ADR-0039): unused, so not named.
+ * and the compact widgets went with the widget windows (ADR-0039), and core answers neither.
  */
 export const Layout = z.object({
   widgets: z.array(z.object({ widget: z.string(), cluster: Cluster })),
@@ -503,33 +502,6 @@ export const AlertsView = z.object({
   delivery: AlertDelivery,
   alerts: z.array(AlertView),
 })
-
-/** What assistant.ask answers (POST /v1/actions/assistant.ask). */
-export const AskOutput = z.object({
-  output: z.object({
-    text: z.string(),
-    tools: z.array(z.string()),
-    rounds: z.number(),
-    usd: z.number(),
-    stop: z.string(),
-    /** The model that answered and why (#139); null when no AI ran. */
-    model: z.string().nullable(),
-    reason: z.string().nullable(),
-    /** The portals whose tools the message carried, and why (#140). */
-    portals: z.array(z.string()).optional(),
-    allPortals: z.boolean().optional(),
-    portalReason: z.string().nullable().optional(),
-    /** Questions the turn left (#290): a rule's edit or removal, waiting for Confirm. */
-    confirms: z
-      .array(
-        z.object({ id: z.number(), title: z.string(), change: z.string(), detail: z.string() }),
-      )
-      .optional(),
-  }),
-})
-
-/** POST /v1/confirms/<id>/press (admins only, #290): what the press did, in words. */
-export const ConfirmPressed = z.object({ result: z.string() })
 
 /**
  * GET /v1/daily (admins only, #108): the daily summary, newest day first. Today is live; a day

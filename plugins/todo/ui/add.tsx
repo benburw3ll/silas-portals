@@ -83,7 +83,10 @@ export function AddLine(props: {
   onPoint: (id: string | null) => void
   /** Shows a day: null is today. */
   onShow: (day: string | null) => void
-  /** What sits beside Add: the List view's Photo to list. */
+  /**
+   * What sits beside Add: the List view's Photo to list and the add buttons beside it. Where the
+   * body is too narrow for them beside the field, they go under it as one row, at its right.
+   */
   aside?: ReactNode
 }) {
   const { b, viewDay, onPoint, onShow } = props
@@ -124,32 +127,38 @@ export function AddLine(props: {
   }
   return (
     <form aria-label="Add a task" onSubmit={submit} style={{ display: 'grid', gap: 4 }}>
-      <div style={{ display: 'flex', gap: 6, minWidth: 0 }}>
-        <input
-          aria-label="Add a task"
-          placeholder="Add a task · 25m #area tomorrow"
-          autoComplete="off"
-          enterKeyHint="done"
-          maxLength={MAX_TITLE_CHARS + 60}
-          value={text}
-          onChange={(e) => {
-            setText(e.currentTarget.value)
-            if (said !== null) {
-              setSaid(null)
-              onPoint(null)
-            }
-          }}
-          onKeyDown={(e) => {
-            if (e.key !== 'Escape' || text === '') return
-            e.preventDefault()
-            setText('')
-          }}
-          style={{ ...field, flex: 1, fontSize: 14, padding: '8px 10px' }}
-        />
-        <Button type="submit" disabled={input === null}>
-          Add
-        </Button>
-        {props.aside}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, minWidth: 0 }}>
+        <div style={{ display: 'flex', gap: 6, flex: '1 1 200px', minWidth: 0 }}>
+          <input
+            aria-label="Add a task"
+            placeholder="Add a task · 25m #area tomorrow"
+            autoComplete="off"
+            enterKeyHint="done"
+            maxLength={MAX_TITLE_CHARS + 60}
+            value={text}
+            onChange={(e) => {
+              setText(e.currentTarget.value)
+              if (said !== null) {
+                setSaid(null)
+                onPoint(null)
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.key !== 'Escape' || text === '') return
+              e.preventDefault()
+              setText('')
+            }}
+            style={{ ...field, flex: 1, fontSize: 14, padding: '8px 10px' }}
+          />
+          <Button type="submit" disabled={input === null}>
+            Add
+          </Button>
+        </div>
+        {props.aside !== undefined && (
+          <div style={{ display: 'flex', gap: 6, flex: 'none', marginLeft: 'auto' }}>
+            {props.aside}
+          </div>
+        )}
       </div>
       {said !== null && (
         <p role="status" data-add-said="" style={{ ...secondary, ...buttons, gap: 6 }}>

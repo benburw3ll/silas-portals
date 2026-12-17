@@ -1,7 +1,7 @@
 // The design tokens: v0.1's look, measured from its WPF widgets and turned into a system.
-// Three families: "glass" (translucent dark cards with iOS-style accents: usage, hue, meal,
-// gratitude, physique, ring), "panel" (opaque dashboard tiles with mono numbers: weight,
-// whoop) and "console" (the desktop console's near-black instrument: hairlines, small radii,
+// Three families: "glass" (translucent dark cards with iOS-style accents: echo, hue, meal,
+// photos, physique, quit-that, red-light, ring, todo, weight, whoop), "panel" (opaque dashboard
+// tiles with mono numbers: deals, github, money, people) and "console" (the desktop console's near-black instrument: hairlines, small radii,
 // mono numbers, flat tones; docs/design/desktop-console.md section 4). A plugin picks glass or
 // panel; console is set by the page that shows a body, through WidgetFamilyOverride. Dark only
 // for now. styles/tokens.css holds the same values as CSS variables; a test keeps the two in
@@ -236,7 +236,7 @@ export const tokens: Readonly<Record<Family, FamilyTokens>> = {
   },
 }
 
-/** Glass accents v0.1 uses for categories (gratitude, physique), beyond the tones. */
+/** Glass accents for categories (v0.1's physique), beyond the tones. */
 export const ACCENTS = {
   gold: '#ffd27a',
   orange: '#ffb86b',

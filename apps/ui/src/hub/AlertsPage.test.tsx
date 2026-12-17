@@ -257,9 +257,11 @@ describe('the Alerts page', () => {
 
   it('removes an alert with its ×, folds it under Removed, and undoes it', async () => {
     const core = show()
-    // Core's own alerts can't be removed, so they have no ×.
-    await screen.findByRole('switch', { name: 'Automation switched off' })
+    // Core's own alerts can't be removed, so they have no ×, only its room: their switches line
+    // up with the others' (#1497).
+    const own = await screen.findByRole('switch', { name: 'Automation switched off' })
     expect(screen.queryByRole('button', { name: 'Remove Automation switched off' })).toBeNull()
+    expect(own.nextElementSibling?.getAttribute('aria-hidden')).toBe('true')
     fireEvent.click(screen.getByRole('button', { name: 'Remove Lights offline' }))
     const fold = (await screen.findByText('Removed (1)')).closest('details')
     if (fold === null) throw new Error('no Removed fold')

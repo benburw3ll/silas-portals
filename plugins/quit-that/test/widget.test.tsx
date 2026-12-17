@@ -256,6 +256,18 @@ describe('the Quit That widget', () => {
     expect(why.open).toBe(true)
   })
 
+  it('says why the first read failed, with no Loading… left (#1496)', async () => {
+    show(
+      new MockCore().handle(dashboard, () => {
+        throw new MockActionError('example_refused', 'The habits could not be read.', 409)
+      }),
+    )
+    const failed = await screen.findByRole('alert')
+    expect(failed.textContent).toBe('The habits could not be read.')
+    expect(failed.style.color).toBe('var(--wb-tone-bad)')
+    expect(screen.queryByText('Loading…')).toBeNull()
+  })
+
   it('says what to do when nothing is tracked yet', async () => {
     show(new MockCore().handle(dashboard, () => ({ ...board(), habits: [] })))
     await screen.findByText('Nothing tracked yet')

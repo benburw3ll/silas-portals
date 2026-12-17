@@ -111,7 +111,8 @@ export function Panel(props: {
   id?: string
   aside?: ReactNode
   empty?: string | undefined
-  children: ReactNode
+  /** What it holds; none for a section that is only ever its `empty` line. */
+  children?: ReactNode
 }) {
   const heading = useId()
   if (props.empty !== undefined) {

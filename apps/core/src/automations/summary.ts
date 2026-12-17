@@ -106,7 +106,31 @@ function whenEvent(topic: string, targets: Targets): string {
   if (each?.[1] !== undefined && each[2] !== undefined) {
     return `${each[1].toLowerCase() === 'per' ? 'On each' : 'For each'} ${each[2].trim()}`
   }
-  return `When "${nameWords(topic)}" comes`
+  const label = targets.event(topic)?.label?.trim()
+  return label === undefined || label === '' ? `When "${nameWords(topic)}" comes` : `When ${label}`
+}
+
+/** An event by its contract's label, else its name as words: "the lights change". */
+function eventName(topic: string, targets: Targets): string {
+  const label = targets.event(topic)?.label?.trim()
+  return label === undefined || label === '' ? nameWords(topic) : label
+}
+
+/** "on or off" in an action's label, as the label words it. */
+const ON_OR_OFF = /\b(?:on or off|off or (back )?on)\b/i
+
+/**
+ * An action's label as the call's constant switch picks it (#1492): a boolean `on`, or a `power` of
+ * "on" or "off", makes "Turn lights on or off" read "Turn lights off". A switch the owner sets
+ * (a `{ param }`) leaves it whole.
+ */
+function switched(label: string, input: Readonly<Record<string, unknown>>): string {
+  const v = input.on ?? input.power
+  const on = v === true || v === 'on' ? true : v === false || v === 'off' ? false : null
+  if (on === null) return label
+  return label.replace(ON_OR_OFF, (_m, back: string | undefined) =>
+    on ? `${back ?? ''}on` : 'off',
+  )
 }
 
 function trigger(spec: AutomationSpec, targets: Targets): string {
@@ -142,7 +166,7 @@ function condition(c: AutomationCondition, spec: AutomationSpec, targets: Target
   }
   if ('payload' in c) return `${fieldWords(c.payload)} ${OPS[c.op]} ${shown(c.value, spec)}`
   if ('latest' in c) {
-    const latest = `${fieldWords(c.path)} in the latest "${nameWords(c.latest)}"`
+    const latest = `${fieldWords(c.path)} in the latest "${eventName(c.latest, targets)}"`
     return `${latest} ${OPS[c.op]} ${shown(c.value, spec)}`
   }
   if ('between' in c) return `between ${shown(c.between[0], spec)} and ${shown(c.between[1], spec)}`
@@ -241,7 +265,8 @@ function actionWords(a: Exclude<Action, { wait: unknown }>, spec: AutomationSpec
     return `start the nudge ${title === undefined ? a.nudge.name : `"${title}"`}`
   }
   if (!('call' in a)) return 'send an alert'
-  const name = actionName(a.call, t.action(a.call)?.contract.label)
+  const label = t.action(a.call)?.contract.label
+  const name = actionName(a.call, label === undefined ? undefined : switched(label, a.input))
   const params = paramLabels(a.input, spec)
   return `${name}${params.length === 0 ? '' : ` (${params.join(', ')})`}`
 }
@@ -430,7 +455,7 @@ export function partLines(spec: AutomationSpec, targets: Targets, known: PartVal
       const cmp = compare(c.path, c.op, c.value)
       const age = c.maxAgeMinutes === undefined ? '' : duration(c.maxAgeMinutes)
       return {
-        words: `${cmp.words} in the latest "${nameWords(c.latest)}"${age === '' ? '' : `, at most ${age} old`}`,
+        words: `${cmp.words} in the latest "${eventName(c.latest, targets)}"${age === '' ? '' : `, at most ${age} old`}`,
         held: [...cmp.held, ...(age === '' ? [] : [age])],
         exact,
       }

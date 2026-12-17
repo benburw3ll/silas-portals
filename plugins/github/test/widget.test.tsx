@@ -165,9 +165,15 @@ describe('the GitHub body', () => {
       },
       new QueryClient({ defaultOptions: { queries: { retry: false } } }),
     )
-    const setup = await screen.findByRole('alert')
-    expect(setup.textContent).toBe(step)
-    expect(setup.style.color).toBe('var(--wb-tone-warn)')
+    // One set-up state (#1496): the steps, no line of core's words over them, and no data
+    // controls (the views, ↻, the badge) while no token is stored.
+    await screen.findByRole('region', { name: 'Set-up' })
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByText(step)).toBeNull()
+    expect(screen.queryByRole('tab')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Look again now' })).toBeNull()
+    expect(screen.queryByText(/no data yet/i)).toBeNull()
+    expect(screen.getByText('Not connected')).toBeTruthy()
   })
 
   it('saves the repositories to watch and shows a refusal in one line', async () => {

@@ -48,7 +48,9 @@ export const portalMenus = (plugins: readonly PluginDef[]): PortalMenu[] =>
   plugins.map(({ manifest, commands }) => ({
     name: manifest.name,
     description: manifest.description,
-    commands: commands.map((c) => ({ command: c.command, description: c.description })),
+    commands: commands
+      .filter((c) => c.listed !== false)
+      .map((c) => ({ command: c.command, description: c.description })),
   }))
 
 export interface BotProfile {

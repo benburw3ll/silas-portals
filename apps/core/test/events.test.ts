@@ -233,7 +233,7 @@ describe('/v1/events', () => {
     expect(await c.next()).toMatchObject({
       type: 'event',
       topic: 'core.sceneChanged',
-      payload: { mode: 'scene', gate: { style: 'console', idleSize: 620 } },
+      payload: { gate: { monitor: 'primary' }, belt: { order: expect.any(Array) as unknown } },
       retained: true,
     })
     const widget = await core.tokens.create('widget:example', ['plugin:example'])

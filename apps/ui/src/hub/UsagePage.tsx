@@ -105,9 +105,12 @@ export function UsagePage() {
                 <li className={styles.muted}>No calls today. Silas is saving his pennies.</li>
               )}
             </ul>
-            <div className={styles.row}>
-              <Stat label="In progress" value={usd(u.reservedUsd)} sub="reserved" />
-            </div>
+            {/* Only while a call holds money against the caps: $0.00 reserved says nothing. */}
+            {u.reservedUsd > 0 && (
+              <div className={styles.row}>
+                <Stat label="In progress" value={usd(u.reservedUsd)} sub="reserved" />
+              </div>
+            )}
           </Card>
           <CapsForm initial={u.caps} />
         </div>

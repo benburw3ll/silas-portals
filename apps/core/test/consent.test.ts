@@ -60,9 +60,9 @@ describe('the consent grid (#112)', () => {
     for (const to of [...CONSENT_DESTINATIONS, 'screen', 'mcp']) {
       expect(gridAllows(DEFAULT_GRID, 'secret', to)).toBe(false)
     }
-    // The hub PC's screens are never limited; MCP carries general only (ADR-0022).
+    // The hub PC's screens are never limited; MCP is no destination, not even for general (#1493).
     expect(gridAllows(DEFAULT_GRID, 'health', 'screen')).toBe(true)
-    expect(gridAllows(DEFAULT_GRID, 'general', 'mcp')).toBe(true)
+    expect(gridAllows(DEFAULT_GRID, 'general', 'mcp')).toBe(false)
     expect(gridAllows(DEFAULT_GRID, 'health', 'mcp')).toBe(false)
     expect(gridAllows(DEFAULT_GRID, 'zorbulon', 'ai')).toBe(false)
   })

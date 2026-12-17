@@ -116,7 +116,7 @@ export const confirmDose = defineAlert({
   name: 'quit-that.confirmDose',
   title: 'Confirm a dose',
   description:
-    "Sent when a dose waits for the owner's OK before it is logged: a new size scaled, or a figure looked up.",
+    'Sent when a dose waits for your OK before it is logged: a new size scaled, or a figure looked up.',
   onButton: async ({ key, button }, ctx) => {
     const m = PRESS.exec(button)
     if (m?.[2] !== key) {

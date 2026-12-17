@@ -1,6 +1,7 @@
 import type { PluginDef } from '@silas/sdk'
 import { Hono } from 'hono'
 import { ADMIN, pluginScope } from '../../auth/scopes.ts'
+import { CORE_ACTION_CONTRACTS } from '../../masters/core-actions.ts'
 import { MasterPatch, MasterSettingError, type MasterStore } from '../../masters/masters.ts'
 import { requireScope, type AuthVariables } from '../middleware/auth.ts'
 
@@ -28,7 +29,9 @@ export function masterRoutes(deps: {
 
   r.get('/', requireScope(ADMIN), async (c) => {
     await deps.masters.refresh()
-    return c.json({ masters: mastered().map((p) => deps.masters.view(p, deps.toolsOff())) })
+    return c.json({
+      masters: mastered().map((p) => deps.masters.view(p, deps.toolsOff(), CORE_ACTION_CONTRACTS)),
+    })
   })
 
   r.patch('/:id', async (c) => {
@@ -61,7 +64,7 @@ export function masterRoutes(deps: {
       }
       throw err
     }
-    const view = deps.masters.view(plugin, deps.toolsOff())
+    const view = deps.masters.view(plugin, deps.toolsOff(), CORE_ACTION_CONTRACTS)
     return c.json(admin ? view : { wants: view.wants })
   })
 

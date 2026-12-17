@@ -39,10 +39,6 @@
   width: 170px;
   height: 30px;
   padding: 0 10px;
-  border: 1px solid var(--wb-control-border);
-  border-radius: var(--wb-control-radius);
-  background: #15151a;
-  color: var(--wb-text);
   font: 13px var(--wb-font-ui);
 }
 

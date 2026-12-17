@@ -180,6 +180,15 @@ function Body({ p, checkins }: { p: ProgressT; checkins: readonly Checkin[] }) {
           </span>
         </span>
       </div>
+      {/* The switch snaps back when the change fails: the line under it says why (#1496). */}
+      {auto.error !== null && (
+        <p
+          role="alert"
+          style={{ color: 'var(--wb-tone-bad-to)', fontSize: 11, margin: '6px 2px 0' }}
+        >
+          Couldn't change the weekly read: {auto.error.message}
+        </p>
+      )}
       {note !== null && (
         <p
           role="status"

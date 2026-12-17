@@ -6,18 +6,16 @@
 // Logs carry alert names, statuses and timings, never a message's text or a key.
 //
 // Delivery (#209), once an alert should go: it goes at any hour (ADR-0066). Past the ceiling per
-// hour, every alert is folded into one silent summary; none is exempt. An alert held for quiet
-// hours by a build before ADR-0066 is still in the outbox when the new one starts: the first tick
-// sends the newest RELEASE_MAX one by one and folds the rest, and nothing holds one now. A send
-// that surely did not land (ADR-0024) is tried once more after ALERT_RETRY_MS, unless the alert
-// has expired by then; one that may have landed counts as sent and is never resent. Until the
-// door answers again (#1192), another raise of that key sends nothing: its queued retry takes the
-// new text instead, so one retry stays one, and the failure's stack is logged once per key until
-// a send lands. With no ceiling set, every alert goes as it comes. The `core.alerts` job
-// ticks every 10 seconds to send what waits. A portal's alert, its resolve
-// line, the answer to one of its buttons or the summary that counts as sent joins the owner's
-// conversation as a note (#208); one folded or dropped makes none, and neither do core's own
-// alerts (core.back).
+// hour, every alert is folded into one silent summary; none is exempt. Nothing holds one for
+// quiet hours (#1493 dropped what an older build held). A send that surely did not land
+// (ADR-0024) is tried once more after ALERT_RETRY_MS, unless the alert has expired by then; one
+// that may have landed counts as sent and is never resent. Until the door answers again (#1192),
+// another raise of that key sends nothing: its queued retry takes the new text instead, so one
+// retry stays one, and the failure's stack is logged once per key until a send lands. With no
+// ceiling set, every alert goes as it comes. The `core.alerts` job ticks every 10 seconds to send
+// what waits. A portal's alert, its resolve line, the answer to one of its buttons or the summary
+// that counts as sent joins the owner's conversation as a note (#208); one folded or dropped makes
+// none, and neither do core's own alerts (core.back).
 import {
   ActionError,
   ALERT_BUTTON_ID,
@@ -74,13 +72,6 @@ import { AlertStore } from './store.ts'
 
 /** How long after a send that surely did not land its one retry goes, at the soonest. */
 export const ALERT_RETRY_MS = 30_000
-
-/**
- * Of the alerts a build before ADR-0066 held for quiet hours, at most this many go one by one on
- * the first tick (the newest); the rest are folded into one silent summary, with or without a
- * ceiling.
- */
-export const RELEASE_MAX = 3
 
 /** The longest snooze a button may ask for: a week. */
 const MAX_SNOOZE_MINUTES = 7 * 24 * 60
@@ -143,8 +134,8 @@ export interface AlertsView {
   telegram: { on: boolean; chatSet: boolean }
   /** The ceiling per hour and the retry's expiry (#209). */
   delivery: Delivery
-  /** Alerts waiting for their retry or folded into the next summary; `held` only from before ADR-0066. */
-  waiting: { held: number; retrying: number; folded: number }
+  /** Alerts waiting for their retry or folded into the next summary. */
+  waiting: { retrying: number; folded: number }
   alerts: AlertView[]
 }
 
@@ -375,7 +366,7 @@ export class AlertService implements AlertButtons {
       return false
     }
     const waiting = this.#outbox.get(def.name, key)
-    if (waiting?.kind === 'retry') {
+    if (waiting !== undefined) {
       const photo = message.photo ?? waiting.message.photo
       const next: AlertMessage = { ...message, ...(photo === undefined ? {} : { photo }) }
       this.#outbox.put({ ...waiting, message: next })
@@ -494,7 +485,6 @@ export class AlertService implements AlertButtons {
       const retry = due !== null && due <= expires
       if (retry) {
         this.#outbox.put({
-          kind: 'retry',
           name: def.name,
           key,
           message,
@@ -649,34 +639,19 @@ export class AlertService implements AlertButtons {
   }
 
   /**
-   * Sends what waits (the `core.alerts` job, every 10 seconds): the newest RELEASE_MAX alerts
-   * held by a build before ADR-0066, with the rest folded; retries that are due (or drops them
-   * once expired); then the summary once the hour allows. Each send is its own turn in the queue,
-   * so a press never waits behind a long list.
+   * Sends what waits (the `core.alerts` job, every 10 seconds): retries that are due (or drops
+   * them once expired); then the summary once the hour allows. Each send is its own turn in the
+   * queue, so a press never waits behind a long list.
    */
   async tick(): Promise<void> {
     await this.#outbox.load()
     if (this.#outbox.idle()) return
     const now = this.#now()
-    await this.#serial(() => this.#capRelease())
     for (const w of this.#outbox.list()) {
-      if (w.kind !== 'held' && w.due > now.getTime()) continue
+      if (w.due > now.getTime()) continue
       await this.#serial(() => this.#release(w))
     }
     await this.#serial(() => this.#summarize())
-  }
-
-  /** Held alerts from before ADR-0066 past the newest few go into the summary instead. */
-  async #capRelease(): Promise<void> {
-    const held = this.#outbox
-      .list()
-      .filter((w) => w.kind === 'held' && w.note !== true)
-      .reverse()
-    const past = held.slice(RELEASE_MAX)
-    for (const w of past) this.#outbox.fold(w.name, w.key)
-    if (past.length === 0) return
-    await this.#outbox.save(this.#now())
-    this.#log.info({ folded: past.length }, 'held alerts past the newest few went into the summary')
   }
 
   async #release(w: Waiting): Promise<void> {
@@ -684,44 +659,29 @@ export class AlertService implements AlertButtons {
     if (this.#outbox.get(w.name, w.key) !== w) return
     const now = this.#now()
     const def = this.#defs.get(w.name)
-    const note = w.kind === 'held' && w.note === true
-    const expired = w.expires !== undefined && now.getTime() > w.expires
+    const expired = now.getTime() > w.expires
     let why: string | null = def === undefined ? 'unknown' : expired ? 'expired' : null
-    if (def !== undefined && why === null) {
-      why = note
-        ? switchedOn(await this.#settings.get(def))
-          ? null
-          : 'off'
-        : await this.#decide(def, w.key)
-    }
+    if (def !== undefined && why === null) why = await this.#decide(def, w.key)
     const chat = why === null ? await this.#chat() : null
-    if (def === undefined || chat === null || note) {
+    if (def === undefined || chat === null) {
       this.#outbox.take(w.name, w.key)
       await this.#outbox.save(now)
-    }
-    if (def === undefined || chat === null) {
       this.#log.info(
-        { alert: w.name, waited: w.kind, why: why ?? 'no-telegram' },
+        { alert: w.name, waited: 'retry', why: why ?? 'no-telegram' },
         'a waiting alert was dropped',
       )
       return
     }
-    // A held resolve line goes quietly: news, not a call to act.
-    if (note) return this.#sendNote(def, chat, w.message.text, { silent: true })
-    // A held alert's expiry counts from its release; a retry, or an alert held when its retry
-    // came due, gets its last try. It keeps to consent as it stands now (#112), as a raise does.
-    await this.#deliver(
-      def,
-      w.key,
-      this.#outward(def, w.message),
-      chat,
-      w.expires === undefined ? { since: now.getTime() } : { since: w.at, last: w.expires },
-    )
+    // The retry's last try. It keeps to consent as it stands now (#112), as a raise does.
+    await this.#deliver(def, w.key, this.#outward(def, w.message), chat, {
+      since: w.at,
+      last: w.expires,
+    })
   }
 
   /**
-   * One silent message for what was folded (past the ceiling, or held before ADR-0066 past the
-   * newest of its alert): counts by portal and alert, no text. Marked sent before it goes, so a
+   * One silent message for what was folded past the ceiling: counts by portal and alert, no
+   * text. Marked sent before it goes, so a
    * crash in between loses it rather than sends it twice (ADR-0024); put back only when it
    * surely didn't land.
    */
@@ -864,7 +824,7 @@ export class AlertService implements AlertButtons {
 
   async #resolve(def: AlertDef, key: string, message?: { text: string }): Promise<boolean> {
     checkKey(key)
-    // One still waiting (held, or for its retry) never goes, and one folded leaves the summary:
+    // One still waiting for its retry never goes, and one folded leaves the summary:
     // what it said is over.
     await this.#outbox.load()
     const waited = this.#outbox.take(def.name, key) !== undefined
@@ -1097,8 +1057,7 @@ export function alertsJob(alerts: AlertService): ScheduledJob {
   return {
     name: 'core.alerts',
     description:
-      'Retries a failed alert once, sends one held by an older build, and sends the summary ' +
-      'of what went over the hourly limit.',
+      'Retries a failed alert once, and sends the summary of what went over the hourly limit.',
     schedule: '*/10 * * * * *',
     catchUp: false,
     timeoutMs: 5 * 60_000,

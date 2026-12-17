@@ -30,7 +30,7 @@ const zorbulon = definePlugin({
     apiVersion: SDK_API_VERSION,
     devOnly: true,
     noNamedEvents: 'Nothing happens here.',
-    scene: { glyph: 'jar' },
+    scene: { glyph: 'generic' },
   }),
   knows: { dailyLine: () => zorbulonLine },
   status: () => zorbulonState,
@@ -82,7 +82,7 @@ describe('the free line view', () => {
     const tok = await token(['plugin:zorbulon'])
     expect(await (await get('/v1/portals/zorbulon/glance', tok)).json()).toEqual({
       portal: 'zorbulon',
-      glyph: 'jar',
+      glyph: 'generic',
       glance: [{ id: 'line', label: 'At a glance', shape: 'line' }],
     })
     const line = (await (await get('/v1/portals/zorbulon/glance/line', tok)).json()) as Record<
@@ -223,7 +223,7 @@ describe('who may read a glance', () => {
     }
     expect(plugins.map((p) => [p.id, p.scene.glyph])).toEqual([
       ['example', 'generic'],
-      ['zorbulon', 'jar'],
+      ['zorbulon', 'generic'],
       ['broken-orb', 'generic'],
     ])
     // A view's own empty line goes to the tile with it (#838).

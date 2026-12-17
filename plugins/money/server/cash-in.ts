@@ -7,7 +7,7 @@
 //   site didn't take again, under the same id, so it never counts twice.
 // Logs carry the outcome, never an amount.
 import { defineCommand, uuidv7, type CommandReply, type PluginContext } from '@silas/sdk'
-import { and, desc, eq, gt, isNull, lt } from 'drizzle-orm'
+import { and, desc, eq, gt, isNull } from 'drizzle-orm'
 import { claimedAmount, dollars, MAX_CENTS, typedCents } from '../amount.ts'
 import { cashAdded, updated } from '../contract.ts'
 import { cashIn } from './schema.ts'
@@ -25,8 +25,7 @@ type Row = typeof cashIn.$inferSelect
 
 const USAGE = 'Send only the amount, like $250 or $250.50.'
 const LISTED = 5
-/** A call to the site has long ended by the first; after the second, the same amount is a new one. */
-const CUT_AFTER_MS = 20_000
+/** After this, a cut-off amount is left as it is, and the same amount is a new one. */
 const CUT_UNTIL_MS = 86_400_000
 const GONE = "I don't have that one any more. Check your money site."
 /** Why an amount isn't on the site, for the reply. */
@@ -85,13 +84,31 @@ async function send(
 }
 
 /**
+ * The ids this process is sending to the site now, each from before its row is kept or sent again
+ * until its call ends. A waiting row with no problem whose id isn't here was cut off by a stop.
+ */
+const inFlight = new Set<string>()
+
+/** Runs `work` with `id` in flight; the id is let go however it ends. */
+async function flying<T>(id: string, work: () => Promise<T>): Promise<T> {
+  inFlight.add(id)
+  try {
+    return await work()
+  } finally {
+    inFlight.delete(id)
+  }
+}
+
+/**
  * The same amount, kept but never answered: core stopped in the middle of the call (a call that
- * ends always leaves `sent` or a problem). Core then offers the message again (#202), and that must
- * finish the one the site may already have, not add a second.
+ * ends always leaves `sent` or a problem), whatever its age within the day. Core then offers the
+ * message again (#202), and that must finish the one the site may already have, not add a second.
+ * One this process is still sending is no cut-off: the same amount then is a second one. The row
+ * found is put in flight before anything else runs, so two messages never both take it.
  */
 async function cutOff(ctx: PluginContext, cents: number): Promise<Row | undefined> {
-  const ago = (ms: number) => new Date(ctx.now().getTime() - ms).toISOString()
-  const [row] = await ctx.db
+  const since = new Date(ctx.now().getTime() - CUT_UNTIL_MS).toISOString()
+  const rows = await ctx.db
     .select()
     .from(cashIn)
     .where(
@@ -99,12 +116,12 @@ async function cutOff(ctx: PluginContext, cents: number): Promise<Row | undefine
         eq(cashIn.state, 'waiting'),
         isNull(cashIn.problem),
         eq(cashIn.amountCents, cents),
-        lt(cashIn.createdAt, ago(CUT_AFTER_MS)),
-        gt(cashIn.createdAt, ago(CUT_UNTIL_MS)),
+        gt(cashIn.createdAt, since),
       ),
     )
     .orderBy(desc(cashIn.id))
-    .limit(1)
+  const row = rows.find((r) => !inFlight.has(r.id))
+  if (row !== undefined) inFlight.add(row.id)
   return row
 }
 
@@ -113,21 +130,23 @@ async function add(ctx: PluginContext, http: Fetch, cents: number): Promise<Comm
   if (to === null) return { text: `⚠️ Nothing added. ${SETUP_STEP}` }
   const cut = await cutOff(ctx, cents)
   if (cut !== undefined) {
-    const reply = await send(ctx, http, to, cut)
+    const reply = await flying(cut.id, () => send(ctx, http, to, cut))
     const note =
       'This is the one a restart cut off, not a second one. If you meant two, send it again.'
     return { ...reply, text: `${reply.text}\n${note}` }
   }
   const at = ctx.now().toISOString()
   const row = { id: uuidv7(ctx.now()), amountCents: cents, day: ctx.dayOf() }
-  await ctx.db.insert(cashIn).values({
-    ...row,
-    currency: 'USD',
-    state: 'waiting',
-    createdAt: at,
-    updatedAt: at,
+  return await flying(row.id, async () => {
+    await ctx.db.insert(cashIn).values({
+      ...row,
+      currency: 'USD',
+      state: 'waiting',
+      createdAt: at,
+      updatedAt: at,
+    })
+    return await send(ctx, http, to, row)
   })
-  return await send(ctx, http, to, row)
 }
 
 /** "/cashin undo <id>" and "/cashin retry <id>": the buttons, each safe to press twice. */
@@ -148,7 +167,7 @@ async function press(
   }
   const to = await connection(ctx)
   if (to === null) return { text: `⚠️ Nothing changed. ${SETUP_STEP}` }
-  if (verb === 'retry') return await send(ctx, http, to, row)
+  if (verb === 'retry') return await flying(id, () => send(ctx, http, to, row))
   const outcome = await undoOnSite(ctx, http, to, id)
   ctx.log.info({ id, outcome }, 'cash in undone')
   // Missing: it never arrived, or is gone from the site; either way it isn't counted.

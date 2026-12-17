@@ -241,6 +241,9 @@ const eventsFor = defineAction({
   automatable: false,
 })
 
+/** These actions' contracts: their labels and `mutates` name their rows in the master (#1492). */
+export const OWN_ACTION_CONTRACTS = [checkOwn, saveOwn, switchOwn, removeOwn, ownFor, eventsFor]
+
 /** The names of an event payload's top-level fields, from its schema; none when it has none. */
 function payloadFields(payload: z.ZodType): string[] {
   try {

@@ -360,7 +360,7 @@ export function huntJobs(deps: HuntDeps): JobDef[] {
     }),
     defineJob({
       name: 'deals.learn',
-      description: 'Learns how often the owner buys each item, from the purchases it reads.',
+      description: 'Learns how often you buy each item, from the purchases it reads.',
       schedule: '30 3 * * *',
       catchUp: false,
       run: async (ctx) => {

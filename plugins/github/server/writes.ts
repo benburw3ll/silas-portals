@@ -10,7 +10,7 @@
 import type { PluginContext } from '@silas/sdk'
 import { z } from 'zod'
 import { RepoName } from '../contract.ts'
-import { API, apiHeaders, CALL_MS, GitHubError, type Fetch } from './api.ts'
+import { API, apiHeaders, CALL_MS, errorCode, GitHubError, type Fetch } from './api.ts'
 
 /** A node id or an option id as it may go to GitHub. */
 const NODE = /^[A-Za-z0-9_=-]{1,200}$/
@@ -190,7 +190,7 @@ export async function write(
     })
   } catch (err) {
     if (ctx.signal.aborted) throw err
-    throw new GitHubError("Couldn't reach GitHub.")
+    throw new GitHubError("Couldn't reach GitHub.", 0, errorCode(err))
   }
   const left = Number.parseInt(res.headers.get('x-ratelimit-remaining') ?? '', 10)
   const limited =

@@ -326,13 +326,7 @@ function AddFact({ portals }: { portals: PortalNames }) {
           </select>
         </label>
         <label className={own.check}>
-          <input
-            type="checkbox"
-            checked={pinned}
-            onChange={(e) => {
-              setPinned(e.target.checked)
-            }}
-          />
+          <Toggle label="Pin" checked={pinned} onChange={setPinned} />
           Pin
         </label>
         <Button type="submit" disabled={text.trim() === '' || add.isPending}>
@@ -722,12 +716,12 @@ function AboutMePieces({
               }}
             />
             <label className={own.check}>
-              <input
-                type="checkbox"
+              <Toggle
+                label="Pin"
                 checked={p.pin}
                 disabled={!p.keep || saving}
-                onChange={(e) => {
-                  change(p.key, { pin: e.target.checked })
+                onChange={(pin) => {
+                  change(p.key, { pin })
                 }}
               />
               Pin

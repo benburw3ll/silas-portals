@@ -1,9 +1,10 @@
 // The hub's Silas page (ADR-0011; the Assistant tab until #613), v0.1's Bot tab moved to core: the
-// owner's rules, what the assistant may do, its limits and model, Telegram's state, the exact
-// prompt Claude gets, and a "Try it" box. Edits are a draft until saved; the prompt shown is always
-// the saved one. The owner finds the page too busy, so it opens on a band of four tiles (Voice,
-// Rules, Days, Prompt) and "Try it", and shows one section at a time: a tile, or one of the quiet
-// buttons under "Try it", opens its section below; another swaps it, the same one closes it.
+// owner's rules, what the assistant may do, its limits and model, Telegram's state and the exact
+// prompt Claude gets. Edits are a draft until saved; the prompt shown is always the saved one. The
+// owner finds the page too busy, so it opens on a band of four tiles (Voice, Rules, Days, Prompt)
+// and shows one section at a time: a tile, or one of the quiet buttons under the band, opens its
+// section below; another swaps it, the same one closes it. Its "Try it" box went in #1497: every
+// message comes through Telegram or the desktop prompt, which ask Silas the same way.
 // What Silas sends on Telegram (nudges, the quiet check, the weekly report) is on the Alerts page,
 // and the "About me" switch on Memory, beside its text (#1440): each thing in one place.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -20,11 +21,9 @@ import {
   type ReactNode,
   type SyntheticEvent,
 } from 'react'
-import { z } from 'zod'
+import type { z } from 'zod'
 import {
   AiCaps,
-  AskOutput,
-  ConfirmPressed,
   AssistantView,
   COACH_TONES,
   coreKey,
@@ -38,6 +37,7 @@ import {
 } from './api.ts'
 import page from './AssistantPage.module.css'
 import styles from './Hub.module.css'
+import { short } from './time.ts'
 
 const VIEW = '/v1/assistant'
 
@@ -59,7 +59,7 @@ const SECTIONS = {
 } as const
 type Section = keyof typeof SECTIONS
 
-/** The sections with no tile, in the quiet row under "Try it", each with its button's words. */
+/** The sections with no tile, in the quiet row under the band, each with its button's words. */
 const MORE: readonly (readonly [Section, string])[] = [
   ['limits', 'Limits and model'],
   ['telegram', 'Telegram'],
@@ -107,7 +107,7 @@ export function SilasPage() {
   const daily = useDaily()
 
   // Core replaces its rules whole on Save, so the rules a chat changed while edits were open
-  // ("from now on …" over Telegram, or "Try it") join the edits as they are read: a rule taught
+  // ("from now on …" over Telegram or the desktop prompt) join the edits as they are read: a rule taught
   // is added, one removed goes, and one the edits left alone takes core's words and switch. What
   // the edits changed or removed stays as the owner left it.
   const seen = useRef<Rule[] | null>(null)
@@ -120,7 +120,7 @@ export function SilasPage() {
     setDraft((d) => (d === null ? d : { ...d, rules: mergeRules(before, d.rules, coreRulesNow) }))
   }, [coreRulesNow])
 
-  // The one open section; none when the page opens, so the first look is the band and "Try it".
+  // The one open section; none when the page opens, so the first look is the band.
   const [open, setOpen] = useState<Section | null>(null)
   const ids = useId()
   const sectionId = `${ids}-section`
@@ -161,14 +161,6 @@ export function SilasPage() {
     },
   })
 
-  /**
-   * After a "Try it" answer. A message may add a rule ("from now on …") with no question, so the
-   * settings are read again and the rule shows; edits in progress take it in as above.
-   */
-  const answered = () => {
-    void view.refetch()
-  }
-
   return (
     <>
       <h1>Silas</h1>
@@ -192,7 +184,6 @@ export function SilasPage() {
               <ToolsFigure counts={view.data.counts} />
             </Tile>
           </div>
-          <TryCard onAnswered={answered} />
           <div role="group" aria-label="More about Silas" className={page.more}>
             {MORE.map(([section, words]) => (
               <button
@@ -710,7 +701,7 @@ function EscalationFields({ draft, setDraft }: DraftProps) {
         Use the larger model when a message asks for analysis, is long, or follows one that did
       </label>
       <div className={styles.row}>
-        <label className={`${styles.field} ${styles.grow}`}>
+        <label className={styles.field}>
           Analysis words
           <input
             value={words}
@@ -765,10 +756,10 @@ function EscalationFields({ draft, setDraft }: DraftProps) {
 const STATE_TEXT: Record<string, string> = {
   off: 'Off',
   starting: 'Starting',
-  polling: 'Polling',
+  polling: 'Working',
   'no-token': 'No bot token',
   unauthorized: 'Bot token refused',
-  conflict: 'Conflict',
+  conflict: 'Another copy of the bot is running',
   'rate-limited': 'Slowed down by Telegram',
   error: 'Retrying after an error',
   stopped: 'Stopped',
@@ -849,7 +840,7 @@ function TelegramCard() {
           {t.lastUpdateAt !== null && (
             <li>
               <span>Last message</span>
-              <span>{new Date(t.lastUpdateAt).toLocaleString()}</span>
+              <span>{short(t.lastUpdateAt)}</span>
             </li>
           )}
         </ul>
@@ -1115,204 +1106,5 @@ function PromptCard({ view, dirty }: { view: AssistantView; dirty: boolean }) {
         </pre>
       </details>
     </Card>
-  )
-}
-
-const Cleared = z.object({ output: z.object({ cleared: z.literal(true) }) })
-
-/** Why a message ran on its model, in the owner's words (route.ts's reasons). */
-const REASON_TEXT: Record<string, string> = {
-  plain: 'a plain message',
-  explicit: 'you picked it',
-  analysis: 'it asked for analysis',
-  long: 'a long message',
-  portals: 'it touched many portals',
-  sticky: 'a follow-up',
-  retry: 'retried after the chat model',
-}
-
-/** Why a message carried the portals it did, in the owner's words (select.ts's reasons). */
-const PORTAL_REASON_TEXT: Record<string, string> = {
-  named: 'named in the message',
-  recent: 'the last message’s, a follow-up',
-  'follow-up': 'a follow-up to a message that left none, so all',
-  router: 'picked by a quick check',
-  'router-none': 'none needed, by a quick check',
-  many: 'more than four were named',
-  few: 'there are only a few',
-  think: '/think with none named',
-  'low-budget': 'low-budget mode',
-  'router-failed': 'the quick check failed',
-  'router-wide': 'the quick check picked over half',
-  plan: 'a plan from the desktop prompt',
-}
-
-/** Which portals' tools a message carried, and why (#140). */
-function portalLine(out: z.output<typeof AskOutput>['output']): string | null {
-  const why = out.portalReason
-  if (why == null) return null
-  const which = out.allPortals === true ? 'all' : (out.portals ?? []).join(', ') || 'none'
-  return `Portals: ${which} (${PORTAL_REASON_TEXT[why] ?? why})`
-}
-
-/**
- * "Try it", always in reach under the band: asks the assistant as a Telegram message would, with
- * the same tools. `onAnswered`: after each answer, which may have changed the rules.
- */
-function TryCard({ onAnswered }: { onAnswered: () => void }) {
-  const client = useCore()
-  const [text, setText] = useState('')
-  /** A model picked for the message, or '' to let routing pick. */
-  const [model, setModel] = useState('')
-  const ask = useMutation<
-    z.output<typeof AskOutput>['output'],
-    CoreError,
-    { text: string; model?: string }
-  >({
-    mutationFn: async (body) =>
-      (await client.request('POST', '/v1/actions/assistant.ask', AskOutput, { body })).output,
-    // The answer shows without waiting for the page to read its settings again.
-    onSuccess: onAnswered,
-  })
-  const reset = useMutation<unknown, CoreError>({
-    mutationFn: () => client.request('POST', '/v1/actions/assistant.reset', Cleared, { body: {} }),
-    onSuccess: () => {
-      ask.reset()
-    },
-  })
-  const submit = (e: SyntheticEvent) => {
-    e.preventDefault()
-    if (text.trim() !== '') ask.mutate({ text: text.trim(), ...(model === '' ? {} : { model }) })
-  }
-  return (
-    <Card title="Try it" aside="Real AI calls, counted against your caps.">
-      <form className={`${styles.actions} ${styles.ask}`} onSubmit={submit}>
-        <input
-          aria-label="Message to the assistant"
-          className={styles.grow}
-          value={text}
-          maxLength={4000}
-          placeholder="Are the lights on?"
-          onChange={(e) => {
-            setText(e.currentTarget.value)
-          }}
-        />
-        <select
-          aria-label="Model for this message"
-          value={model}
-          onChange={(e) => {
-            setModel(e.currentTarget.value)
-          }}
-        >
-          <option value="">Auto</option>
-          {AI_MODELS.map((m) => (
-            <option key={m}>{m}</option>
-          ))}
-        </select>
-        <Button type="submit" disabled={ask.isPending}>
-          {ask.isPending ? 'Asking…' : 'Ask'}
-        </Button>
-        <button
-          type="button"
-          className={page.quiet}
-          disabled={reset.isPending}
-          onClick={() => {
-            reset.mutate()
-          }}
-        >
-          Forget the chat
-        </button>
-      </form>
-      {ask.error !== null && (
-        <p className={styles.error} role="alert">
-          {ask.error.message}
-        </p>
-      )}
-      {ask.data !== undefined && (
-        <div role="region" aria-label="Answer">
-          <p className={styles.answer}>{ask.data.text}</p>
-          {ask.data.model !== null && (
-            <p className={styles.muted}>
-              {ask.data.model}
-              {ask.data.reason === null
-                ? ''
-                : ` (${REASON_TEXT[ask.data.reason] ?? ask.data.reason})`}
-            </p>
-          )}
-          {portalLine(ask.data) !== null && <p className={styles.muted}>{portalLine(ask.data)}</p>}
-          <p className={styles.muted}>
-            {ask.data.tools.length > 0 ? `Tools: ${ask.data.tools.join(', ')} · ` : ''}
-            {String(ask.data.rounds)} {ask.data.rounds === 1 ? 'round' : 'rounds'} · $
-            {ask.data.usd.toFixed(4)}
-          </p>
-        </div>
-      )}
-      {ask.data?.confirms?.map((c) => (
-        <ConfirmBlock key={c.id} confirm={c} />
-      ))}
-      {reset.isSuccess && ask.data === undefined && <p className={styles.ok}>Chat forgotten.</p>}
-    </Card>
-  )
-}
-
-/**
- * A question the answer left (#290): a rule's change or removal, with Confirm and Cancel. The
- * press goes to core's question, which runs once and only within its 10 minutes; its words
- * replace the block.
- */
-function ConfirmBlock({
-  confirm,
-}: {
-  confirm: { id: number; title: string; change: string; detail: string }
-}) {
-  const client = useCore()
-  const queryClient = useQueryClient()
-  const press = useMutation<string, CoreError, 'confirm' | 'cancel'>({
-    // The rules changed: the page's settings are read again, so a later Save can't undo it.
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: coreKey(VIEW) }),
-    mutationFn: async (button) =>
-      (
-        await client.request('POST', `/v1/confirms/${String(confirm.id)}/press`, ConfirmPressed, {
-          body: { button },
-        })
-      ).result,
-  })
-  return (
-    <div role="region" aria-label={confirm.title}>
-      <p>
-        <strong>{confirm.title}</strong>
-      </p>
-      {press.data !== undefined ? (
-        <p className={styles.ok}>{press.data}</p>
-      ) : (
-        <>
-          <p>Change: {confirm.change}</p>
-          <p className={styles.muted}>{confirm.detail}</p>
-          <div className={styles.actions}>
-            <Button
-              disabled={press.isPending}
-              onClick={() => {
-                press.mutate('confirm')
-              }}
-            >
-              Confirm
-            </Button>
-            <Button
-              disabled={press.isPending}
-              onClick={() => {
-                press.mutate('cancel')
-              }}
-            >
-              Cancel
-            </Button>
-          </div>
-        </>
-      )}
-      {press.error !== null && (
-        <p className={styles.error} role="alert">
-          {press.error.message}
-        </p>
-      )}
-    </div>
   )
 }

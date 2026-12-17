@@ -355,10 +355,6 @@ export class NudgeEngine {
   }
 
   /**
-   * Whether an owner goal is done on the nudge's day (ADR-0094): the portal's `goalMet`, or not yet
-   * when it has none. A late or failed hook answers null, so the goal waits for the next tick.
-   */
-  /**
    * Whether the portal says an open goal's item is gone (its `goalMet` answered null itself). A
    * hook that fails or is late also comes back null from `hook()`, so the portal's own null is
    * turned into true inside it: only the portal's answer ends a run, never a slow one.
@@ -373,6 +369,10 @@ export class NudgeEngine {
     return gone === true
   }
 
+  /**
+   * Whether an owner goal is done on the nudge's day (ADR-0094): the portal's `goalMet`, or not yet
+   * when it has none. A late or failed hook answers null, so the goal waits for the next tick.
+   */
   async #goalMet(d: Declared, key: string, day: string): Promise<boolean | null> {
     const goalMet = d.plugin.knows?.goalMet
     if (goalMet === undefined) return false

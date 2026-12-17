@@ -673,42 +673,37 @@ describe('delivery at any hour: the ceiling and one retry (#209, ADR-0066)', () 
     expect(value('delivery')).toEqual({ perHour: null, expiryMinutes: 25 })
   })
 
-  it('sends what an older build held for quiet hours on the first tick: the newest few, the rest in one summary', async () => {
+  it('drops what an older build held, and any kind it does not know, keeping a retry and the summary (#1493)', async () => {
     const t = await app()
-    const kinds = ['a', 'b', 'c', 'd'].map((k) =>
-      defineAlert({ name: `test.${k}`, title: `Kind ${k}`, description: 'A test alert.' }),
-    )
-    const held = (name: string, key: string, text: string, at: number, note?: true) => ({
-      kind: 'held',
-      name,
+    const t0 = T0.getTime()
+    const entry = (kind: string, key: string, text: string) => ({
+      kind,
+      name: 'test.lamp',
       key,
       text,
-      at,
-      ...(note === undefined ? {} : { note }),
+      at: t0 - 4_000,
+      due: t0 - 1_000,
+      expires: t0 + 10 * 60_000,
     })
-    const t0 = T0.getTime()
     await saveOld(t, 'outbox', {
       waiting: [
-        held('test.lamp', 'kitchen', 'Kitchen, later.', t0 - 4_000),
-        ...kinds.map((k, i) => held(k.name, 'one', `${k.title} happened`, t0 - 3_000 + i)),
-        held('test.lamp', 'porch', 'Porch fine.', t0 - 1_000, true),
+        entry('held', 'porch', 'Porch, held for quiet hours.'),
+        entry('zorbulon', 'attic', 'Attic, of a kind no build knows.'),
+        entry('retry', 'kitchen', 'Kitchen, again.'),
       ],
       folded: { 'test.lamp': ['event-1', 'event-2'] },
       sent: [],
     })
-    const alerts = service(t, [lamp, ...kinds])
-    expect((await alerts.view()).waiting).toEqual({ held: 6, retrying: 0, folded: 2 })
-    // Not 07:00: nothing waits for an hour now.
-    at('2026-03-02T02:00:00.000Z')
+    const alerts = service(t, [lamp])
+    // Neither the held one nor the unknown one is read, and reading them fails nothing.
+    expect((await alerts.view()).waiting).toEqual({ retrying: 1, folded: 2 })
+    at(T0.toISOString())
     await alerts.tick()
     expect(texts(t)).toEqual([
-      'Kind b happened',
-      'Kind c happened',
-      'Kind d happened',
-      'Porch fine.',
-      '🔕 <b>4 more alerts</b> came in while the chat was kept quiet:\n• test: Lamp left on ×3, Kind a ×1',
+      'Kitchen, again.',
+      '🔕 <b>2 more alerts</b> came in while the chat was kept quiet:\n• test: Lamp left on ×2',
     ])
-    expect((await alerts.view()).waiting).toEqual({ held: 0, retrying: 0, folded: 0 })
+    expect((await alerts.view()).waiting).toEqual({ retrying: 0, folded: 0 })
   })
 
   it('reaches the chat as a few messages and one silent summary when ten come in a minute, the doorbell folded too', async () => {
@@ -769,7 +764,7 @@ describe('delivery at any hour: the ceiling and one retry (#209, ADR-0066)', () 
     // Past the ceiling a repeat is folded too.
     expect(await alerts.again(poke, 'k', { text: 'Time to check in' })).toBe('cooldown')
     expect(t.fakeTelegram.delivered).toHaveLength(2)
-    expect((await alerts.view()).waiting).toEqual({ held: 0, retrying: 0, folded: 2 })
+    expect((await alerts.view()).waiting).toEqual({ retrying: 0, folded: 2 })
   })
 
   it('retries a send that surely did not land once, not after it expired, and never one that may have landed', async () => {

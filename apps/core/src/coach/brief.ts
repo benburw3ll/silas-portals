@@ -345,7 +345,7 @@ export class WeeklyBrief {
     }
     const found = (await notices.tellable(at, { toTelegram, untold: true })).slice(0, MAX_ASKED)
     if (found.length === 0) {
-      const hint = await notices.missing(at, toTelegram)
+      const hint = await notices.missing(at, toTelegram, signal)
       const nothing = hint === null ? NOTHING_LINE : `${NOTHING_LINE} ${hint}`
       return { items: [], nothing, via: 'none', reason: null }
     }

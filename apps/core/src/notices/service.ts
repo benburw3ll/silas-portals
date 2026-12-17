@@ -213,18 +213,26 @@ export class Notices {
     return { portal, entry: entry.name, subject: '', days }
   }
 
-  /** Each goal the owner set, judged by its portal on every day; a day it can't judge is left out. */
+  /**
+   * Each goal the owner set, judged by its portal on every day; a day it can't judge is left out.
+   * A want only a nudge's `startAt` reads is the nudge's start time, not a goal: its `met` says
+   * whether the nudge has anything to say that day (People's `textAt`), so it is not asked.
+   */
   async #goals(p: PluginDef, to: string, signal?: AbortSignal): Promise<GoalDays[]> {
     const { id, master } = p.manifest
     const met = p.knows?.met
     if (master === undefined || met === undefined) return []
     const wants = wantsOf(master, this.#d.masters.values(id))
+    const nudges = (master.nudges ?? []).flatMap((n) => (isCheckIn(n) ? [] : [n]))
+    const startTime = (want: string) =>
+      nudges.some((n) => n.startAt?.want === want) &&
+      !nudges.some((n) => n.resolveOn?.want === want)
     const all = GOAL_NOW + GOAL_BEFORE
     const days = Array.from({ length: all }, (_, i) => addDays(to, i + 1 - all))
     const out: GoalDays[] = []
     for (const want of Object.keys(wants)) {
       const value = wants[want]
-      if (value === null || value === undefined || value === false) continue
+      if (value === null || value === undefined || value === false || startTime(want)) continue
       signal?.throwIfAborted()
       const ask = (day: string) =>
         hook(
@@ -251,7 +259,11 @@ export class Notices {
     return out
   }
 
-  /** The reminders that are on, with their tracked runs (#146). */
+  /**
+   * The reminders that are on, with their tracked runs (#146). A `dismissed` run counts as ignored
+   * only when the owner pressed its button: one its portal closed (#1216, "neither acted nor
+   * ignored") or that ended with its switch has no outcome here, so it counts neither way.
+   */
   async #reminders(to: string): Promise<Reminder[]> {
     const t = nudgeOutcomes
     const rows = await this.#d.db.orm
@@ -259,6 +271,7 @@ export class Notices {
         name: t.name,
         steps: t.steps,
         outcome: t.outcome,
+        resolvedBy: t.resolvedBy,
         firstSentAt: t.firstSentAt,
         seconds: t.seconds,
       })
@@ -279,7 +292,7 @@ export class Notices {
           .filter((r) => r.name === n.name)
           .map((r) => ({
             sent: r.steps > 0,
-            outcome: r.outcome,
+            outcome: r.outcome === 'dismissed' && r.resolvedBy !== 'button' ? null : r.outcome,
             minute: r.firstSentAt === null ? null : minuteOfDay(new Date(r.firstSentAt), tz),
             seconds: r.seconds,
           }))
@@ -433,9 +446,18 @@ export class Notices {
     return known
   }
 
-  /** For a week with nothing to tell: what a few more days recorded would let Silas compare. */
-  async missing(at = this.#now(), toTelegram = false): Promise<string | null> {
-    const input = await this.gather(at)
+  /**
+   * For a week with nothing to tell: what a few more days recorded would let Silas compare. The
+   * report's `signal` cuts this second look too.
+   */
+  async missing(
+    at = this.#now(),
+    toTelegram = false,
+    signal?: AbortSignal,
+  ): Promise<string | null> {
+    signal?.throwIfAborted()
+    const input = await this.gather(at, signal)
+    signal?.throwIfAborted()
     const classes = new Map(this.#taking().map((t) => [t.entry.name, t.entry.class]))
     const near = nearest({
       ...input,

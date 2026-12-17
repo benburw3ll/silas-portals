@@ -22,9 +22,8 @@ export const manifest = defineManifest({
   keywords: ['doorbell', 'door', 'camera', 'snapshot', 'motion', 'live view', 'visitor', 'package'],
   experimental:
     'Ring has no public API: this plugin uses ring-client-api, an unofficial client, which can stop working whenever Ring changes theirs.',
-  // Hue's actions its default automation calls and lists rooms from (#160), through core only.
-  uses: ['hue.lightFor', 'hue.rooms'],
-  // The portal master (ADR-0025): no goals or nudges shipped, and its one automation ships off;
+  // The portal master (ADR-0025): no goals, nudges or automations shipped (#1495: the owner makes
+  // one by asking Silas, such as a room on for a ring after dark);
   // reads are auto and writes ask, until the owner says otherwise.
   master: defineMaster({
     // The data catalog (#106): the snapshots and clips are pictures and video: media. The

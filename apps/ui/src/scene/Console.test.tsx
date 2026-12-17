@@ -164,14 +164,16 @@ describe('the console (#697)', () => {
       expect(chip().textContent).toBe('ALL CLEAR')
     })
     const overview = screen.getByRole('region', { name: 'Overview' })
-    // The ticker names the open one with no count; the Overview's "Next" says the same.
+    // The ticker names the open one with no count.
     await waitFor(() => {
       expect(strip().textContent).toContain('Next: Lunch: Example soup')
     })
     expect(strip().textContent).not.toContain('T−')
-    // Today comes first, one line per due view; the setup portal still wants something.
+    // Today comes first, one line per due view; the setup portal still wants something. The
+    // next item is one of Today's lines, so no "Next" says it again (#1496).
     const caps = [...overview.querySelectorAll('[class*="cap"]')].map((n) => n.textContent)
-    expect(caps.slice(0, 2)).toEqual(['Today', 'Wants something'])
+    expect(caps).toEqual(['Today', 'Wants something'])
+    expect(overview.textContent.split('Lunch: Example soup')).toHaveLength(2)
     const today = [...overview.querySelectorAll('li')].map((n) => n.textContent)
     expect(today.some((t) => t.includes('Lunch: Example soup'))).toBe(true)
     // A portal's nothing is no item: it never reads as if the whole day were done.
@@ -181,14 +183,17 @@ describe('the console (#697)', () => {
     // A portal needs setup, so the states line shows under Today.
     expect(overview.querySelector('[data-states]')?.textContent).toContain('1 to set up')
     cleanup()
-    // All ready: no states line.
+    // All ready: no states line, and on a quiet day no empty "Wants something" or "Next" (#1496).
     renderConsole({ setup: [] })
     await waitFor(() => {
       expect(chip().textContent).toBe('ALL CLEAR')
     })
-    expect(
-      screen.getByRole('region', { name: 'Overview' }).querySelector('[data-states]'),
-    ).toBeNull()
+    const quiet = screen.getByRole('region', { name: 'Overview' })
+    expect(quiet.querySelector('[data-states]')).toBeNull()
+    expect([...quiet.querySelectorAll('[class*="cap"]')].map((n) => n.textContent)).toEqual([
+      'Today',
+    ])
+    expect(quiet.textContent).not.toMatch(/Nothing\.|Nothing due\./)
   })
 
   it('names an unread weekly report while all is clear, opens the chat on its press, and never before a red portal (#147)', async () => {

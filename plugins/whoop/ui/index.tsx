@@ -102,9 +102,8 @@ const statusLine = (
 ): { text: string; tone: Tone | null } => {
   const s = view.snapshot
   if (s?.status === 'reauth_needed') return { text: '● Login expired: reconnect', tone: 'warn' }
-  if (!view.connected || s?.status === 'not_connected') {
-    return { text: '● Connect WHOOP to see your data', tone: 'warn' }
-  }
+  // The card under it says how to connect: the line only says the state (#1496).
+  if (!view.connected || s?.status === 'not_connected') return { text: 'Not connected', tone: null }
   if (s === null) return { text: 'Loading…', tone: null }
   if (s.status === 'ok') return { text: syncedText(s.updated_at, now, timeZone), tone: null }
   const good = shown(s)
@@ -197,6 +196,10 @@ const info: CSSProperties = {
   color: 'var(--wb-text-secondary)',
 }
 const note: CSSProperties = { margin: '6px 2px 0', fontSize: 11, color: 'var(--wb-text-muted)' }
+/** A plain line in the body's small secondary text: the connect card's words (#1496). */
+const plain: CSSProperties = { margin: 0, fontSize: 12, color: 'var(--wb-text-secondary)' }
+/** A failure in Money's style (plugins/money/ui): one red line. */
+const failed: CSSProperties = { margin: 0, fontSize: 13, color: 'var(--wb-tone-bad)' }
 
 /** The time, ticking every 30 seconds, for the status line. */
 function useNow(): number {
@@ -232,8 +235,11 @@ export default function Widget() {
       width={WIDTH}
       compact={compactLine(view, offline)}
       subtitle={
+        // Loading… only while the first read is on its way: a failed one says so in the body.
         status === null ? (
-          'Loading…'
+          query.error === null ? (
+            'Loading…'
+          ) : undefined
         ) : status.tone === null ? (
           status.text
         ) : (
@@ -252,7 +258,11 @@ export default function Widget() {
       }
     >
       <div ref={measure}>
-        {query.error !== null && <p role="alert">{query.error.message}</p>}
+        {query.error !== null && (
+          <p role="alert" style={failed}>
+            {query.error.message}
+          </p>
+        )}
         {signIn && <ConnectCard />}
         {data !== null && !signIn && <Body data={data} nights={view?.nights ?? []} tall={roomy} />}
         {view !== undefined &&
@@ -490,11 +500,11 @@ function RecoveryBars({
   )
 }
 
-/** Refresh now: WHOOP read again at once. */
+/** Refresh now: WHOOP read again at once, and why not under it when that failed (#1496). */
 function RefreshNow() {
   const now = useAction(refresh, { invalidates: [dashboard] })
   return (
-    <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 6 }}>
+    <div style={{ display: 'grid', justifyItems: 'end', gap: 4, marginTop: 6 }}>
       <Button
         disabled={now.isPending}
         onClick={() => {
@@ -503,6 +513,11 @@ function RefreshNow() {
       >
         {now.isPending ? 'Refreshing…' : 'Refresh now'}
       </Button>
+      {now.error !== null && (
+        <p role="alert" style={{ ...failed, fontSize: 11, textAlign: 'right' }}>
+          Couldn't refresh: {now.error.message}
+        </p>
+      )}
     </div>
   )
 }
@@ -577,7 +592,9 @@ function ConnectCard() {
   const [message, setMessage] = useState<string | null>(null)
   return (
     <Card>
-      <p>Sign in to WHOOP to see recovery, strain and sleep here.</p>
+      <p style={{ ...plain, marginBottom: 10 }}>
+        Sign in to WHOOP to see recovery, strain and sleep here.
+      </p>
       <Button
         variant="primary"
         disabled={signIn.isPending}

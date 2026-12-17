@@ -121,7 +121,7 @@ In core's database only (ADR-0013), and a room's photos in To-do's blobs; nothin
 - `todo_daily_ticks`: one row per item ticked on a Daily day (`item_id` and `day` its key, `done_at`, `source`: `widget`, `silas` or `other`); unticking deletes it. `day` is the Daily day, which turns at 04:00, never `ctx.dayOf()`.
 - `todo_notes`: notes on how the owner works. They move to core's memory once #150 gives a portal an API to write to it.
 
-**Uses:** `hue.apply` and `hue.rooms` (the light automations), `hue.lights` (a Daily item's bulb picker), `deals.compare` and `deals.findMany` (the shopping list's prices), and core's `nudges.setLight`, `setTime`, `clearLight`, `setBack`, `allowLock`, `list` and `removeGoal` (a Daily item's red light, from the owner's clicks only; core refuses a portal naming another's nudge or a light another goal holds).
+**Uses:** `hue.lights` (a Daily item's bulb picker), `deals.compare` and `deals.findMany` (the shopping list's prices), and core's `nudges.setLight`, `setTime`, `clearLight`, `setBack`, `allowLock`, `list` and `removeGoal` (a Daily item's red light, from the owner's clicks only; core refuses a portal naming another's nudge or a light another goal holds).
 
 **Prices** are never kept here: `server/prices.ts` reads them from Deals (`deals.compare`, in `uses`) each time, with To-do's own schemas, and `deals.huntDone` (in `listens`) only sends `todo.updated`, so the section reads them again when a look-up ends.
 

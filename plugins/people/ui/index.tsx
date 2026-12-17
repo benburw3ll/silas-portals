@@ -7,7 +7,7 @@
 // Every day comes from the server's own (`today` in people.list and people.upcoming), never this
 // window's clock. The console tile is `cards.coming` (ui/tile.tsx).
 import { useConnection } from '@silas/sdk/react'
-import { COMPACT_STATE_TEXT, StaleBadge, useWidgetPage, WidgetFrame } from '@silas/ui'
+import { StaleBadge, useWidgetPage, WidgetFrame } from '@silas/ui'
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { upcomingBirthdays } from '../dates.ts'
 import { peopleLine, YEAR_DAYS } from '../glance.ts'
@@ -72,10 +72,13 @@ export default function Widget() {
   const close = () => {
     setOpen(null)
   }
-  // The same sentence as the rail's line: the people kept, and a birthday close by.
+  // The same sentence as the rail's line: the people kept, and a birthday close by. Loading… only
+  // while the first read is on its way: a failed one says so in the body.
   const subtitle =
     data === undefined
-      ? 'Loading…'
+      ? peopleQ.isError
+        ? undefined
+        : 'Loading…'
       : peopleLine(
           everyone.filter((p) => p.archivedAt === null).length,
           upcomingBirthdays(everyone, data.today, YEAR_DAYS),
@@ -83,7 +86,15 @@ export default function Widget() {
 
   let body: ReactNode
   if (data === undefined) {
-    body = <p style={muted}>{peopleQ.isError ? COMPACT_STATE_TEXT.failing : 'Loading…'}</p>
+    body =
+      peopleQ.error === null ? (
+        <p style={muted}>Loading…</p>
+      ) : (
+        // A failed read in Money's style (plugins/money/ui): one red line.
+        <p role="alert" style={{ margin: 0, fontSize: 13, color: 'var(--wb-tone-bad)' }}>
+          {peopleQ.error.message}
+        </p>
+      )
   } else if (!page && open !== null) {
     body = <PersonView key={open} id={open} today={data.today} onBack={close} onGone={close} />
   } else {

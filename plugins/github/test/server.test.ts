@@ -44,6 +44,8 @@ const run = (conclusion: string | null) => ({
 function scenario() {
   return {
     status: null as number | null,
+    /** A call that never reached GitHub, thrown as fetch throws it. */
+    down: null as Error | null,
     left: 4000,
     repos: [
       { full_name: BETA, pushed_at: '2026-03-10T14:30:00Z', archived: false },
@@ -140,6 +142,7 @@ function fakeGitHub(s: Scenario) {
       calls.push({ path, status: res.status, headers })
       return Promise.resolve(res)
     }
+    if (s.down !== null) return Promise.reject(s.down)
     if (s.status !== null) {
       return answer(Response.json({ message: 'Refused' }, { status: s.status, headers: limit }))
     }
@@ -158,6 +161,12 @@ function fakeGitHub(s: Scenario) {
   }
   return { http, calls }
 }
+
+/** The fields of the log's "GitHub look failed" line. */
+const failedLook = (lines: string[]) =>
+  lines
+    .map((l) => JSON.parse(l) as { obj: Record<string, unknown>; msg?: string })
+    .find((l) => l.msg === 'GitHub look failed')?.obj
 
 function setup(s = scenario(), opts: { token?: boolean } = {}) {
   const gh = fakeGitHub(s)
@@ -371,6 +380,19 @@ describe('github on the server', () => {
     expect((await t.call('github.status')).error).toBe('GitHub refused the token.')
     expect(t.lines.length).toBeGreaterThan(0)
     for (const text of [...t.lines, JSON.stringify(emitted)]) expect(text).not.toContain(TOKEN)
+    expect(failedLook(t.lines)).toMatchObject({ http: 401, code: null })
+  })
+
+  it('logs the network code of a look that never reached GitHub, never its address (#1494)', async () => {
+    const t = setup()
+    const cause = Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' })
+    t.s.down = new TypeError('fetch failed', { cause })
+    await t.poll()
+    expect(failedLook(t.lines)).toMatchObject({ http: 0, code: 'ECONNRESET' })
+    for (const text of t.lines) {
+      expect(text).not.toContain(API)
+      expect(text).not.toContain(TOKEN)
+    }
   })
 
   it('keeps the last view when the hourly limit is spent, and announces no runners gone', async () => {

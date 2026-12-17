@@ -757,7 +757,9 @@ describe('POST /v1/actions/nudges.setTime', () => {
       expect((await set(admin, '10:15')).status).toBe(200)
       // They ship at auto, shown so in the naming portal's master, where the owner sets Never.
       const before = JSON.stringify((await api('/masters', admin)).body)
-      expect(before).toContain('{"action":"nudges.setTime","mutates":true,"may":"auto"}')
+      expect(before).toContain(
+        `{"action":"nudges.setTime","label":"Change a lock rule's time","mutates":true,"may":"auto"}`,
+      )
       const never = await api(
         '/masters/red-light',
         admin,

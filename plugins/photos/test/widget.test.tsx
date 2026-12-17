@@ -112,6 +112,23 @@ describe('the Files widget', () => {
     expect(asked).toEqual(expect.arrayContaining(['photo', 'video', 'file']))
   })
 
+  it('says an empty tab in the body’s small text, as every other line (#1496)', async () => {
+    const mock = new MockCore().handle(list, () => ({
+      items: [],
+      total: 0,
+      counts: countsOf([]),
+    }))
+    client = mock.client({ plugin: 'photos' })
+    render(
+      <CoreProvider client={client}>
+        <Widget />
+      </CoreProvider>,
+    )
+    const empty = await screen.findByText(/^No photos yet\./)
+    expect(empty.style.fontSize).toBe('12px')
+    expect(empty.style.color).toBe('var(--wb-text-secondary)')
+  })
+
   it('pages with Show more up to the newest 500, then says so instead of a button that does nothing', async () => {
     const limits: number[] = []
     const mock = new MockCore()

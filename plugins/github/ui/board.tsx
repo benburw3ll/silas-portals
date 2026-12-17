@@ -390,7 +390,7 @@ export function BoardBody(props: BoardBodyProps) {
 
   if (data === undefined) {
     // No token stored: the steps that store one (#1244).
-    if (error?.code === NOT_SET_UP) return <TokenSetup need="token" words={error.message} />
+    if (error?.code === NOT_SET_UP) return <TokenSetup need="token" />
     if (error !== null) return <ErrorLine error={error} />
     return <p style={muted}>Reading the boards…</p>
   }

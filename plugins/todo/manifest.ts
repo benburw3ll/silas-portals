@@ -37,8 +37,6 @@ export const manifest = defineManifest({
     'daily',
     'routine',
   ],
-  // The light automations (server/automations.ts, shipped off) set a room through the lights
-  // portal when a block or a break starts, and list its rooms for their room setting.
   // The shopping list (#983) reads its prices from Deals and asks Deals to look up the rest; a
   // Deals look-up that ends makes the list read its prices again. Nothing of Amazon's since
   // ADR-0091: no basket, no order ticks a line.
@@ -47,8 +45,6 @@ export const manifest = defineManifest({
   // actions, only from the owner's clicks; it reads the goals back with nudges.list. It never
   // locks a light itself.
   uses: [
-    'hue.apply',
-    'hue.rooms',
     'hue.lights',
     'deals.compare',
     'deals.findMany',
@@ -318,7 +314,7 @@ export const manifest = defineManifest({
         name: 'todo.daily',
         title: "A Daily item's deadline",
         description:
-          'Holds a bulb red from the time the owner set on a Daily item until the item is ticked.',
+          'Holds a bulb red from the time you set on a Daily item until the item is ticked.',
         // Never sent: the ladder holds a light only.
         text: 'A Daily item is not done yet.',
         ownerGoals: true,

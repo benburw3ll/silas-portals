@@ -4,10 +4,12 @@ import type { Tone } from '@silas/ui'
 import { z } from 'zod'
 import type { AutomationView, RunOutcome } from './api.ts'
 import own from './AutomationsPage.module.css'
+import { short } from './time.ts'
 
 export const AUTOMATIONS = '/v1/automations'
 export const at = (id: string) => `${AUTOMATIONS}/${encodeURIComponent(id)}`
-export const when = (iso: string) => new Date(iso).toLocaleString()
+/** When a run or a skip happened, in the hub's one short form (time.ts). */
+export const when = (iso: string) => short(iso)
 
 export const OUTCOME: Record<RunOutcome, { word: string; tone: Tone }> = {
   done: { word: 'Success', tone: 'good' },

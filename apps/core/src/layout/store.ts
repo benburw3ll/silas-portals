@@ -2,9 +2,9 @@
 // the desktop scene's settings and the hotkeys. The shell measures and places: it owns the
 // geometry (which monitors exist, what to do when one goes) and reports the monitors here. Core
 // decides and remembers, so the arrangement survives restarts.
-// The console in the scene is the only desktop (ADR-0039): the rows widget windows used (places
-// and locks in their tables; the `dock`, `sizes`, `order` and `compact` settings) and the
-// `scene.mode` row stay in the database, untouched and unread. Nothing is migrated or deleted.
+// The console in the scene is the only desktop (ADR-0039): a `scene.focus` row, or an old style
+// or size in `scene.gate` and a `limit` in `scene.belt`, stays in the database unread (#1493).
+// Nothing is migrated or deleted.
 import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
 import type { Db } from '../db/client.ts'
@@ -17,8 +17,6 @@ import {
   DEFAULT_HOTKEYS,
   DEFAULT_SCENE,
   type DesktopShow,
-  Focus,
-  FocusOpen,
   Gate,
   hotkeyChord,
   HotkeyKeys,
@@ -31,7 +29,6 @@ import {
   KeptPlace,
   type KeptPlaces,
   TOGGLE_KEYS,
-  MAX_BELT,
   MAX_KEPT,
   MAX_SLOTS,
   MAX_WIDGETS,
@@ -48,17 +45,11 @@ import { defaultOrder } from './order.ts'
 
 export { WidgetId } from './settings.ts'
 
-/**
- * A portal in `GET /v1/layout`'s `widgets`: its cluster. `locked` and `positions` are what widget
- * windows used, answered fixed (locked, no places) so a hub or shell built before ADR-0039
- * parses it unchanged.
- */
+/** A portal in `GET /v1/layout`'s `widgets`: its cluster. */
 export interface WidgetLayout {
   widget: string
-  locked: true
   /** Its cluster: the saved one, else core's default (settings.ts). */
   cluster: Cluster
-  positions: []
 }
 
 const OWNER = 'layout'
@@ -68,7 +59,6 @@ type SettingKey =
   | 'scene.gate'
   | 'scene.belt'
   | 'scene.slots'
-  | 'scene.focus'
   | 'scene.kept'
   | 'scene.keptPlaces'
   | 'hotkeys'
@@ -76,11 +66,14 @@ type SettingKey =
 
 /**
  * A PATCH of a scene part: the fields given replace the saved ones, the rest stay. The gate takes
- * its monitor only and the belt its order only (ADR-0039): a style or a size is refused.
+ * its monitor only and the belt its order only (ADR-0039): a style, a size or a limit is refused.
  */
 export const GatePatch = z.strictObject({ monitor: Gate.shape.monitor }).partial()
 export const BeltPatch = z.strictObject({ order: BeltOrder.nullable() })
-/** The glance list's write from a hub before ADR-0040: read like an old row (setSlots). */
+/**
+ * The glance list's write from before ADR-0040, read like an old row (setSlots). Kept: the shell's
+ * self-test still sends it (`save_slot_views` in apps/desktop/src-tauri/src/core_api.rs).
+ */
 export const OldSlotsPatch = z.strictObject({
   count: z.number().int().min(0).max(MAX_SLOTS).optional(),
   views: z.array(SlotView.nullable()).max(MAX_SLOTS).optional(),
@@ -196,12 +189,10 @@ function field<T>(schema: z.ZodType<T>, value: unknown, fallback: T): T {
 }
 
 /**
- * The gate: only its monitor is read. A saved `door` or `classic` style and the old sizes
- * (`doorScale`, `idleSize`, `entryScale`) stay in the row and read as the console's fixed values
- * (ADR-0039), so no saved row can make the answer leave the new shape.
+ * The gate: only its monitor is read. A saved `door` or `classic` style and the old sizes stay in
+ * the row unread (ADR-0039), so no saved row can make the answer leave its shape.
  */
 const readGate = (raw: unknown): Gate => ({
-  ...DEFAULT_SCENE.gate,
   monitor: field(Gate.shape.monitor, fields(raw).monitor, DEFAULT_SCENE.gate.monitor),
 })
 
@@ -234,10 +225,6 @@ const readSlotList = (raw: unknown): SlotView[] => {
 
 const sameStrings = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((w, i) => w === b[i])
-
-const readFocus = (raw: unknown): Focus => ({
-  open: field(FocusOpen, fields(raw).open, DEFAULT_SCENE.focus.open),
-})
 
 /** The kept ids (#700) read one by one: a stale id or a repeat is dropped alone; six at most. */
 const readKept = (raw: unknown): string[] => {
@@ -295,9 +282,10 @@ export class LayoutStore {
    */
   async list(portals: readonly string[]): Promise<WidgetLayout[]> {
     const clusters = await this.clusters()
-    const entry = (widget: string): WidgetLayout => {
-      return { widget, locked: true, cluster: clusterOf(widget, clusters), positions: [] }
-    }
+    const entry = (widget: string): WidgetLayout => ({
+      widget,
+      cluster: clusterOf(widget, clusters),
+    })
     const ids = [...new Set([...portals, ...Object.keys(clusters)])]
     return ids.sort((a, b) => a.localeCompare(b)).map(entry)
   }
@@ -371,8 +359,8 @@ export class LayoutStore {
    * The scene as a reader gets it. `portals` are the portals on in this core that have a widget:
    * the portal order is every one of them, the saved order first, then the rest by cluster and
    * name, never cut. The saved order itself is kept whole, so a portal switched off comes back in
-   * its place. The mode reads as the scene and the gate as the console whatever is saved
-   * (`scene.mode` isn't read at all). The one rule for what sits on the desktop (ADR-0040): the
+   * its place. The gate is its monitor, whatever else its row holds. The one rule for what sits on
+   * the desktop (ADR-0040): the
    * kept ids and the glance tiles are those of portals on, in the portal order, and a kept
    * portal's tile is left out; the saved rows keep the rest.
    */
@@ -393,11 +381,9 @@ export class LayoutStore {
         .filter((e) => on.has(e.portal) && !kept.includes(e.portal))
         .sort((a, b) => rank(a.portal) - rank(b.portal))
       return {
-        mode: DEFAULT_SCENE.mode,
         gate: readGate(readSync(tx, 'scene.gate')),
-        belt: { limit: MAX_BELT, order },
+        belt: { order },
         slots: { count: views.length, views },
-        focus: readFocus(readSync(tx, 'scene.focus')),
         kept: { ids: kept },
       }
     })
@@ -589,15 +575,14 @@ export class LayoutStore {
 
   /**
    * Saves the portal order; null goes back to the derived one. A limit is refused, writing
-   * nothing; a saved one stays in the row, unread. Answers `{ limit, order }` with the limit
-   * fixed, as the hub built before ADR-0039 parses it.
+   * nothing; a saved one stays in the row, unread. Answers `{ order }`.
    */
-  setBelt(patch: unknown, at = new Date()): Promise<{ limit: number; order: string[] | null }> {
+  setBelt(patch: unknown, at = new Date()): Promise<{ order: string[] | null }> {
     return this.#run((tx) => {
       const { order } = check(BeltPatch, patch)
       const row = { ...fields(readSync(tx, 'scene.belt')), order }
       writeSync(tx, 'scene.belt', row, at.toISOString())
-      return { limit: MAX_BELT, order }
+      return { order }
     })
   }
 
@@ -628,14 +613,6 @@ export class LayoutStore {
       }
       writeSync(tx, 'scene.slots', list, at.toISOString())
       return { count: list.length, views: list }
-    })
-  }
-
-  setFocus(focus: unknown, at = new Date()): Promise<Focus> {
-    return this.#run((tx) => {
-      const value = check(Focus, focus)
-      writeSync(tx, 'scene.focus', value, at.toISOString())
-      return value
     })
   }
 
@@ -714,7 +691,5 @@ export function setScenePart(
       return store.setBelt(body, at)
     case 'slots':
       return store.setSlots(body, at, known)
-    case 'focus':
-      return store.setFocus(body, at)
   }
 }

@@ -566,7 +566,7 @@ describe('scenePresenceProblems', () => {
 
   it('passes no field, a glyph alone, and declared views with their hook', () => {
     expect(scenePresenceProblems(def(undefined))).toEqual([])
-    expect(scenePresenceProblems(def({ glyph: 'jar' }))).toEqual([])
+    expect(scenePresenceProblems(def({ glyph: 'generic' }))).toEqual([])
     const views = [
       { id: 'today', label: 'Today', shape: 'line' },
       { id: 'latest', label: 'Latest still', shape: 'still' },

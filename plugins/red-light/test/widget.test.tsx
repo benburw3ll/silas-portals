@@ -6,7 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockActionError, MockCore } from '@silas/sdk/testing'
-import { Button } from '@silas/ui'
+import { Button, WidgetOpenContext } from '@silas/ui'
 import { createElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { draftRule, score, type DayMark, type Score } from '../contract.ts'
@@ -87,8 +87,16 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-/** The widget on MockCore; `nudges` answers GET /v1/nudges, or it 404s. */
-function show(s: () => Score, nudges?: object[]) {
+/**
+ * The widget on MockCore; `nudges` answers GET /v1/nudges, or it 404s; `lights` answers the
+ * lights portal's list, or it can't be read; `open` is how a body opens another portal.
+ */
+function show(
+  s: () => Score,
+  nudges?: object[],
+  lights?: object[],
+  open?: (portal: string) => void,
+) {
   const mock = new MockCore().handle(score, s)
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input))
@@ -97,6 +105,9 @@ function show(s: () => Score, nudges?: object[]) {
         status: 200,
         headers: { 'content-type': 'application/json' },
       })
+    }
+    if (lights !== undefined && url.pathname === '/v1/actions/hue.lights') {
+      return Response.json({ output: { choices: lights } })
     }
     return mock.fetch(input, init)
   }
@@ -107,7 +118,10 @@ function show(s: () => Score, nudges?: object[]) {
     fetch,
     WebSocket: mock.WebSocket,
   })
-  const widget = createElement(Widget)
+  const widget =
+    open === undefined
+      ? createElement(Widget)
+      : createElement(WidgetOpenContext.Provider, { value: open }, createElement(Widget))
   const view = render(createElement(CoreProvider, { client, children: widget }))
   return { mock, view }
 }
@@ -181,11 +195,31 @@ describe('the Red Light widget', () => {
     expect(view.container.querySelector('[data-soon]')?.textContent).toBe('in00:20:00')
     cleanup()
     client?.close()
-    const clear = show(() => base(), [])
+    const clear = show(() => base(), [], [])
     await screen.findByText('No light is red')
     expect(clear.view.container.querySelector('[data-alarm]')?.getAttribute('data-alarm')).toBe(
       'clear',
     )
+  })
+
+  it('never says all clear when no bulb can be read: Lights isn’t set up yet, with the way there (#1496)', async () => {
+    const open = vi.fn()
+    const { view } = show(() => base(), [], undefined, open)
+    await screen.findByText("Lights isn't set up yet")
+    const alarm = view.container.querySelector('[data-alarm]')
+    expect(alarm?.getAttribute('data-alarm')).toBe('no-lights')
+    expect(view.container.textContent).not.toMatch(/all clear|no light is red/i)
+    fireEvent.click(screen.getByRole('button', { name: 'Open Lights' }))
+    expect(open).toHaveBeenCalledWith('hue')
+    cleanup()
+    client?.close()
+    // With no way to open it from here, the line names Lights' page instead.
+    show(() => base(), [])
+    await screen.findByText("Lights isn't set up yet")
+    expect(screen.getByRole('region', { name: 'Alarm' }).textContent).toContain(
+      "Set it up on Lights' page.",
+    )
+    expect(screen.queryByRole('button', { name: 'Open Lights' })).toBeNull()
   })
 
   it('writes the alarm’s cap lines in the rules’ 24-hour form on a 12-hour screen (#1074)', async () => {

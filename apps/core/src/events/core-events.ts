@@ -3,7 +3,7 @@
 // is a named event (ids, numbers, switches, enums and times only), like a portal's.
 import { defineEvent, EventId, type EventContract } from '@silas/sdk'
 import { z } from 'zod'
-import { BeltOrder, Focus, Gate, Kept, MAX_BELT, SceneMode, Slots } from '../layout/settings.ts'
+import { BeltOrder, Gate, Kept, Slots } from '../layout/settings.ts'
 
 /**
  * A button on an alert was pressed and answered (#109): which alert and which button, never the
@@ -26,14 +26,11 @@ export const ALERT_ANSWERED = defineEvent({
  */
 export const SCENE_CHANGED = defineEvent({
   topic: 'core.sceneChanged',
-  description:
-    "The desktop scene's settings changed: the mode, gate, belt, slots, focus and kept bodies.",
+  description: "The desktop scene's settings changed: the gate, belt, slots and kept bodies.",
   payload: z.strictObject({
-    mode: SceneMode,
     gate: Gate,
-    belt: z.strictObject({ limit: z.number().int().min(1).max(MAX_BELT), order: BeltOrder }),
+    belt: z.strictObject({ order: BeltOrder }),
     slots: Slots,
-    focus: Focus,
     // The portals whose bodies are kept open beside the console (#700): ids of portals that are
     // on, like the belt's order and the slots' views, so a listener learns no more than which.
     kept: Kept,

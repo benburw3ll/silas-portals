@@ -34,10 +34,34 @@ export type Fetch = typeof fetch
 export class GitHubError extends Error {
   override name = 'GitHubError'
   readonly status: number
-  constructor(message: string, status = 0) {
+  /**
+   * Why, in one word for the log, when there is no status: the network's code ("ECONNRESET",
+   * "TimeoutError") or "shape". Never a URL, the token or a body.
+   */
+  readonly code: string | null
+  constructor(message: string, status = 0, code: string | null = null) {
     super(message)
     this.status = status
+    this.code = code
   }
+}
+
+/**
+ * A failed call's code for the log: the network's ("ECONNRESET", "UND_ERR_CONNECT_TIMEOUT"), else
+ * the error's name ("TimeoutError"). Only a plain word, so no message, URL or token rides along.
+ */
+export function errorCode(err: unknown): string | null {
+  const codeOf = (e: unknown): unknown =>
+    typeof e === 'object' && e !== null && 'code' in e ? e.code : undefined
+  const cause = err instanceof Error ? err.cause : undefined
+  const names = [
+    codeOf(cause),
+    codeOf(err),
+    cause instanceof Error ? cause.name : undefined,
+    err instanceof Error ? err.name : undefined,
+  ]
+  const word = names.find((c) => typeof c === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(c))
+  return typeof word === 'string' ? word : null
 }
 
 /** One cached answer: the ETag, the stored (cut-down) body as JSON, and when GitHub sent it. */
@@ -311,7 +335,7 @@ export function gitHubClient(
       })
     } catch (err) {
       if (ctx.signal.aborted) throw err
-      throw new GitHubError("Couldn't reach GitHub.")
+      throw new GitHubError("Couldn't reach GitHub.", 0, errorCode(err))
     }
   }
 
@@ -361,7 +385,9 @@ export function gitHubClient(
     if (!res.ok) throw new GitHubError(refusal(res.status, stats.callsLeft), res.status)
     const schema = typeof raw === 'function' ? raw(res.headers) : raw
     const parsed = schema.safeParse(await res.json())
-    if (!parsed.success) throw new GitHubError('GitHub sent data in an unexpected shape.')
+    if (!parsed.success) {
+      throw new GitHubError('GitHub sent data in an unexpected shape.', 0, 'shape')
+    }
     const etag = res.headers.get('etag')
     if (etag !== null && etag !== '' && etag !== MISSING) {
       use.fresh.set(key, { etag, body: JSON.stringify(parsed.data), at })

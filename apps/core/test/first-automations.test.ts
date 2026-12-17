@@ -1,17 +1,94 @@
-// The first automations (#160), end to end: Ring on a fake RingSource, Hue on the fake bridge,
-// the fake AI client, a fake clock and a synthetic location (lat 0 lon 0, where the sun sets
-// near 18:00 UTC all year). Synthetic rooms, lights, cameras and ids only.
+// The first automations (#160), end to end, on test-only definitions since no portal ships one
+// (#1495): the doorbell-after-dark and the two lights defaults as they once shipped, handed to the
+// real Ring on a fake RingSource and the real Hue on the fake bridge in the test alone, with the
+// fake AI client, a fake clock and a synthetic location (lat 0 lon 0, where the sun sets near
+// 18:00 UTC all year). Then a home that stored the seven shipped ones starts on this build.
+// Synthetic rooms, lights, cameras and ids only.
+import {
+  defineAutomation,
+  defineManifest,
+  definePlugin,
+  SDK_API_VERSION,
+  type AutomationDef,
+  type PluginDef,
+} from '@silas/sdk'
+import { pino } from 'pino'
 import { describe, expect, it } from 'vitest'
 import { fakeBridge, KEY } from '../../../plugins/hue/test/fake-bridge.ts'
 import { huePlugin } from '../../../plugins/hue/server/index.ts'
 import { ringPlugin } from '../../../plugins/ring/server/index.ts'
 import type { RingSource, SourceEvent } from '../../../plugins/ring/server/source.ts'
+import { AutomationEngine } from '../src/automations/engine.ts'
 import { sunTimes } from '../src/automations/sun.ts'
+import { PLUGINS } from '../src/plugins/plugins.gen.ts'
+import { PluginRegistry } from '../src/plugins/registry.ts'
 import { testApp, type TestApp } from './helpers.ts'
 
 const CAMERA = '1000001'
 const ROOM = '5'
-const DOORBELL = 'ring.porchLightAfterDark'
+const DOORBELL = 'ring.testDoorbellAfterDark'
+const ALL_OFF = 'hue.testAllOffLate'
+const SUNSET = 'hue.testRoomOnAtSunset'
+
+/** A ring after dark turns a room on for a few minutes; Hue leaves a room that's already on. */
+const doorbellAfterDark = defineAutomation({
+  id: DOORBELL,
+  title: 'Doorbell after dark lights a room',
+  description: 'A test-only definition.',
+  spec: {
+    trigger: { event: 'ring.ding' },
+    conditions: [{ sun: 'down' }],
+    actions: [
+      { call: 'hue.lightFor', input: { roomId: { param: 'room' }, minutes: { param: 'minutes' } } },
+    ],
+    params: {
+      room: { type: 'choice', label: 'Room', from: 'hue.rooms' },
+      minutes: { type: 'number', label: 'Minutes on', min: 1, max: 60, default: 5 },
+    },
+  },
+})
+
+/** At a set time, every light off, when the bridge was read lately and some light is on. */
+const allOffLate = defineAutomation({
+  id: ALL_OFF,
+  title: 'All lights off late',
+  description: 'A test-only definition.',
+  spec: {
+    trigger: { at: { param: 'time' } },
+    conditions: [{ latest: 'hue.updated', path: 'lightsOn', op: 'gt', value: 0, maxAgeMinutes: 5 }],
+    actions: [{ call: 'hue.set', input: { target: 'all', power: 'off' } }],
+    params: { time: { type: 'time', label: 'Time', default: '23:30' } },
+  },
+})
+
+/** Around sunset, a room on, when every light is off. */
+const roomOnAtSunset = defineAutomation({
+  id: SUNSET,
+  title: 'A room on at sunset',
+  description: 'A test-only definition.',
+  spec: {
+    trigger: { sun: 'sunset', offsetMinutes: { param: 'offset' } },
+    conditions: [{ latest: 'hue.updated', path: 'lightsOn', op: 'eq', value: 0, maxAgeMinutes: 5 }],
+    actions: [{ call: 'hue.apply', input: { kind: 'room', id: { param: 'room' }, on: true } }],
+    params: {
+      room: { type: 'choice', label: 'Room', from: 'hue.rooms' },
+      offset: {
+        type: 'number',
+        label: 'Minutes from sunset (negative is before)',
+        min: -180,
+        max: 180,
+        default: -15,
+      },
+    },
+  },
+})
+
+/** A real portal with test-only defaults, and the `uses` they need. */
+const shipping = (plugin: PluginDef, automations: AutomationDef[], uses: string[] = []) => ({
+  ...plugin,
+  manifest: { ...plugin.manifest, uses: [...(plugin.manifest.uses ?? []), ...uses] },
+  automations,
+})
 
 let clock = new Date('2026-03-20T20:00:00.000Z')
 const now = () => clock
@@ -57,8 +134,11 @@ async function setup() {
   }
   const t = await testApp({
     plugins: [
-      ringPlugin({ source }),
-      huePlugin({ fetch: bridge.fetch, sleep: () => Promise.resolve() }),
+      shipping(ringPlugin({ source }), [doorbellAfterDark], ['hue.lightFor', 'hue.rooms']),
+      shipping(huePlugin({ fetch: bridge.fetch, sleep: () => Promise.resolve() }), [
+        allOffLate,
+        roomOnAtSunset,
+      ]),
     ],
     now,
     automations: true,
@@ -205,11 +285,11 @@ describe('the doorbell after dark (#160)', () => {
   })
 })
 
-describe("Hue's defaults (#160)", () => {
+describe('a time and a sunset on the lights (#160)', () => {
   it('turn every light off at the set time, and a room on before sunset, under a fake clock', async () => {
     at('2026-03-20T23:29:00.000Z')
     const s = await setup()
-    await s.turnOn('hue.allOffLate')
+    await s.turnOn(ALL_OFF)
     await s.huePoll()
     expect(s.bridge.light('1').state.on).toBe(true)
     at('2026-03-20T23:30:00.000Z')
@@ -217,7 +297,7 @@ describe("Hue's defaults (#160)", () => {
     await s.settle()
     expect(Object.values(s.bridge.state.lights).some((l) => l.state.on)).toBe(false)
 
-    await s.turnOn('hue.roomOnAtSunset', { room: ROOM })
+    await s.turnOn(SUNSET, { room: ROOM })
     const sunset = sunTimes('2026-03-21', { lat: 0, lon: 0 }).sunset?.getTime() ?? 0
     clock = new Date(Math.floor(sunset / 60_000) * 60_000 - 20 * 60_000)
     await s.huePoll()
@@ -237,15 +317,15 @@ describe("Hue's defaults (#160)", () => {
   it('the dry run says each would fire at its time under a fake clock, and why not when the clock or the latest reading is off', async () => {
     at('2026-03-20T23:20:00.000Z')
     const s = await setup()
-    await s.turnOn('hue.allOffLate')
-    await s.turnOn('hue.roomOnAtSunset', { room: ROOM })
+    await s.turnOn(ALL_OFF)
+    await s.turnOn(SUNSET, { room: ROOM })
     const everyLightOff = () => {
       for (const l of Object.values(s.bridge.state.lights)) l.state.on = false
     }
 
     // A reading at 23:20 is too old by 23:30.
     await s.huePoll()
-    let late = await dryRun(s.t, 'hue.allOffLate')
+    let late = await dryRun(s.t, ALL_OFF)
     expect(late.trigger.next).toBe('2026-03-20T23:30:00.000Z')
     expect(late.conditions[0]).toMatchObject({
       holds: false,
@@ -259,7 +339,7 @@ describe("Hue's defaults (#160)", () => {
     // A fresh reading with a light on: it would fire at 23:30.
     at('2026-03-20T23:28:00.000Z')
     await s.huePoll()
-    late = await dryRun(s.t, 'hue.allOffLate')
+    late = await dryRun(s.t, ALL_OFF)
     expect(late.trigger.next).toBe('2026-03-20T23:30:00.000Z')
     expect(late.verdict).toMatchObject({ fires: true })
     expect(late.actions).toEqual([
@@ -272,7 +352,7 @@ describe("Hue's defaults (#160)", () => {
     // Every light already off: nothing to do.
     everyLightOff()
     await s.huePoll()
-    late = await dryRun(s.t, 'hue.allOffLate')
+    late = await dryRun(s.t, ALL_OFF)
     expect(late.conditions[0]).toMatchObject({ holds: false, value: 0 })
     expect(late.verdict).toMatchObject({ fires: false, reason: 'condition 1 is false' })
 
@@ -280,7 +360,7 @@ describe("Hue's defaults (#160)", () => {
     const sunset = sunTimes('2026-03-21', { lat: 0, lon: 0 }).sunset?.getTime() ?? 0
     clock = new Date(sunset - 20 * 60_000)
     await s.huePoll()
-    let dusk = await dryRun(s.t, 'hue.roomOnAtSunset')
+    let dusk = await dryRun(s.t, SUNSET)
     expect(dusk.trigger.next).toBe(new Date(sunset - 15 * 60_000).toISOString())
     expect(dusk.verdict).toMatchObject({ fires: true })
     expect(dusk.actions).toEqual([
@@ -293,7 +373,7 @@ describe("Hue's defaults (#160)", () => {
     // A light on: it would not.
     s.bridge.light('6').state.on = true
     await s.huePoll()
-    dusk = await dryRun(s.t, 'hue.roomOnAtSunset')
+    dusk = await dryRun(s.t, SUNSET)
     expect(dusk.conditions[0]).toMatchObject({ holds: false, value: 1 })
     expect(dusk.verdict).toMatchObject({ fires: false, reason: 'condition 1 is false' })
 
@@ -301,7 +381,7 @@ describe("Hue's defaults (#160)", () => {
     noAi(s.t)
   })
 
-  it('all three ship off', async () => {
+  it('all three start off, as a portal’s default does', async () => {
     const s = await setup()
     const list = (await s.t.automations?.list()) ?? []
     expect(
@@ -310,9 +390,80 @@ describe("Hue's defaults (#160)", () => {
         .map((a) => [a.id, a.on])
         .sort(),
     ).toEqual([
-      ['hue.allOffLate', false],
-      ['hue.roomOnAtSunset', false],
+      [ALL_OFF, false],
+      [SUNSET, false],
       [DOORBELL, false],
     ])
+  })
+})
+
+describe('the seven shipped automations, removed (#1495)', () => {
+  /** What each portal shipped until this build, by its id. */
+  const SHIPPED: Record<string, string[]> = {
+    hue: ['hue.allOffLate', 'hue.roomOnAtSunset'],
+    ring: ['ring.porchLightAfterDark'],
+    'quit-that': ['quit-that.buttonCheckIn'],
+    echo: ['echo.switchAlert'],
+    todo: ['todo.focusLights', 'todo.breakLights'],
+  }
+  /** A portal as an older build shipped it: its id and its defaults, with a synthetic spec. */
+  const older = (id: string, ids: string[]): PluginDef =>
+    definePlugin({
+      manifest: defineManifest({
+        id,
+        name: 'An older build',
+        version: '0.0.0',
+        description: 'A synthetic stand-in for an older build.',
+        apiVersion: SDK_API_VERSION,
+      }),
+      automations: ids.map((automation) =>
+        defineAutomation({
+          id: automation,
+          title: 'A shipped default',
+          description: 'Synthetic.',
+          spec: {
+            trigger: { at: { param: 'time' } },
+            actions: [{ alert: { text: 'A synthetic alert.' } }],
+            params: { time: { type: 'time', label: 'Time' } },
+          },
+        }),
+      ),
+    })
+
+  it('no portal ships one, and a home that stored them finds each gone, off and kept on its next start', async () => {
+    expect(new PluginRegistry(PLUGINS).automations).toEqual([])
+
+    const t = await testApp({
+      plugins: Object.entries(SHIPPED).map(([id, ids]) => older(id, ids)),
+      now,
+      automations: true,
+    })
+    const on = await t.call('PATCH', '/v1/automations/hue.allOffLate', {
+      token: t.admin,
+      body: { on: true, params: { time: '22:00' } },
+    })
+    expect(on.status).toBe(200)
+
+    // The next start runs this build's portals on the same database.
+    const engine = new AutomationEngine({
+      db: t.db,
+      registry: new PluginRegistry(PLUGINS.filter((p) => p.manifest.id in SHIPPED)),
+      host: t.host,
+      alerts: t.alerts,
+      bus: t.bus,
+      profile: () => t.profile.get(),
+      log: pino({ level: 'silent' }),
+      now,
+    })
+    if (t.delivery === undefined) throw new Error('no delivery')
+    await engine.start(t.delivery)
+    try {
+      for (const id of Object.values(SHIPPED).flat()) {
+        expect(await engine.get(id), id).toMatchObject({ source: 'default', on: false, gone: true })
+      }
+      expect(await engine.get('hue.allOffLate')).toMatchObject({ params: { time: '22:00' } })
+    } finally {
+      engine.stop()
+    }
   })
 })

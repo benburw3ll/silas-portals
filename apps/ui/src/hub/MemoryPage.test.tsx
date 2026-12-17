@@ -232,7 +232,7 @@ describe('the Memory page', () => {
     fireEvent.change(words, { target: { value: 'Zorb walks are best before lunch' } })
     await within(add).findByRole('option', { name: 'Zorb Lamp' })
     fireEvent.change(within(add).getByLabelText('Portal'), { target: { value: 'zorb-lamp' } })
-    fireEvent.click(within(add).getByRole('checkbox', { name: 'Pin' }))
+    fireEvent.click(within(add).getByRole('switch', { name: 'Pin' }))
     fireEvent.click(within(add).getByRole('button', { name: 'Add' }))
     await row('Zorb walks are best before lunch')
     expect(core.writes()[1]).toEqual([
@@ -304,7 +304,7 @@ describe('turn about me into facts', () => {
       target: { value: 'Keeps a zorb named Pip the Second.' },
     })
     fireEvent.click(nth(within(card).getAllByRole('button', { name: 'Drop' }), 1))
-    fireEvent.click(nth(within(card).getAllByRole('checkbox', { name: 'Pin' }), 2))
+    fireEvent.click(nth(within(card).getAllByRole('switch', { name: 'Pin' }), 2))
     // Nothing changes until Save.
     expect(core.writes()).toEqual([])
     fireEvent.click(within(card).getByRole('button', { name: 'Save 2 facts' }))
@@ -334,7 +334,7 @@ describe('turn about me into facts', () => {
     await waitFor(() => {
       expect(within(card).getByLabelText('Piece 2')).toHaveProperty('disabled', true)
     })
-    expect(nth(within(card).getAllByRole('checkbox', { name: 'Pin' }), 1)).toHaveProperty(
+    expect(nth(within(card).getAllByRole('switch', { name: 'Pin' }), 1)).toHaveProperty(
       'disabled',
       true,
     )
@@ -359,7 +359,7 @@ describe('turn about me into facts', () => {
     )
     const save = within(card).getByRole('button', { name: 'Save 2 facts' })
     expect((save as HTMLButtonElement).disabled).toBe(true)
-    fireEvent.click(nth(within(card).getAllByRole('checkbox', { name: 'Pin' }), 1))
+    fireEvent.click(nth(within(card).getAllByRole('switch', { name: 'Pin' }), 1))
     fireEvent.click(save)
     expect((await within(card).findByRole('alert')).textContent).toBe(
       'Not saved: A fact never holds a secret: this looks like a key.',

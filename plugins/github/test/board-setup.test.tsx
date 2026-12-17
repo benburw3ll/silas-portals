@@ -25,11 +25,15 @@ const stateOf = (n: number) =>
     ?.getAttribute('data-state')
 
 describe('the token’s set-up', () => {
-  it('shows core’s step and three steps on both views while no token is stored', async () => {
+  it('shows the three steps alone on either view while no token is stored (#1496)', async () => {
     show(noToken(), 'pulls')
-    const line = await screen.findByRole('alert')
-    expect(line.textContent).toBe(STEP)
-    expect(line.style.color).toBe('var(--wb-tone-warn)')
+    await screen.findByRole('region', { name: 'Set-up' })
+    // No line of core's words over the steps, and no data controls: the views, ↻, the badge.
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByText(STEP)).toBeNull()
+    expect(screen.queryByRole('tablist')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Look again now' })).toBeNull()
+    expect(screen.queryByText(/no data yet/i)).toBeNull()
     const titles = within(steps())
       .getAllByRole('listitem')
       .map((li) => li.querySelector('p')?.textContent)
@@ -44,8 +48,11 @@ describe('the token’s set-up', () => {
     expect(
       buttons.filter((b) => b.className.includes('primary')).map((b) => b.textContent),
     ).toEqual(['Check again'])
-    fireEvent.click(screen.getByRole('tab', { name: 'Board' }))
+    // Kept on the Board view from before: the same steps, still with no views to switch.
+    unshow()
+    show(noToken(), 'board')
     expect(await screen.findByRole('region', { name: 'Set-up' })).toBeTruthy()
+    expect(screen.queryByRole('tablist')).toBeNull()
   })
 
   it('opens GitHub’s new-token page, then offers the line that stores it, with Copy', async () => {

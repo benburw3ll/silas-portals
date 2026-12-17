@@ -4,8 +4,7 @@ import { Layout } from './api.ts'
 describe('the layout schemas', () => {
   it('read core’s GET /v1/layout, before and after the shell reports monitors', () => {
     const base = {
-      widgets: [{ widget: 'zorb', locked: true, cluster: 'mind', positions: [] }],
-      dock: { monitor: 'primary', edge: 'right', gap: 0 },
+      widgets: [{ widget: 'zorb', cluster: 'mind' }],
       monitors: null,
       defaultClusters: { hue: 'home' },
     }

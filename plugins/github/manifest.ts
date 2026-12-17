@@ -5,7 +5,7 @@ export const manifest = defineManifest({
   name: 'GitHub',
   version: '0.1.0',
   description:
-    "Watches the owner's GitHub: pull requests and runners by repository, and every repository's board of milestones and issues.",
+    "Watches your GitHub: pull requests and runners by repository, and every repository's board of milestones and issues.",
   apiVersion: SDK_API_VERSION,
   // Compact: Board's lane columns at their readable width, scrolling sideways by column in the
   // pane (apps/ui/e2e/github.spec.ts measures both views). Wide: the repositories' pull requests

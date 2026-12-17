@@ -131,8 +131,7 @@ function coachJobs(
   return [
     {
       name: 'core.coach',
-      description:
-        "Sends Silas's weekly report at the day and time the owner set, if the report is on.",
+      description: "Sends Silas's weekly report at the day and time you set, if the report is on.",
       schedule: '* * * * *',
       catchUp: false,
       // Its one AI call may take a while; a run still going skips the next minute.

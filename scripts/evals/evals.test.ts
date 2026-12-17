@@ -7,7 +7,6 @@ import { describe, expect, it } from 'vitest'
 import { ActionError } from '../../packages/sdk/src/index.ts'
 import { refusalByRule } from './judge.ts'
 import {
-  answeredSince,
   budgetCut,
   finalReply,
   MIN_PASS_USD,
@@ -131,9 +130,7 @@ describe("core's log since the mark", () => {
       writeFileSync(file, '{"msg":"the zorbulon’s glow"}\n')
       const from = statSync(file).size
       appendFileSync(file, '{"msg":"assistant answered","tools":["weight_log"]}\n')
-      expect(answeredSince(file, from)).toEqual([
-        { msg: 'assistant answered', tools: ['weight_log'] },
-      ])
+      expect(turnLogged(file, from)).toEqual({ msg: 'assistant answered', tools: ['weight_log'] })
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

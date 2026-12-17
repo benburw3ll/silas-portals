@@ -45,12 +45,14 @@ const SETTINGS: NudgeSettings = {
 /**
  * The routes the card uses, in memory; `lights` says whether the lights portal runs; `voice` adds
  * a nudge with a voice step (#495), with the say portal's switch and `echo.say`'s may; `more`
- * adds nudges of its own.
+ * adds nudges of its own; `lightsState` is the lights portal's status, which an older core,
+ * with no status to read, leaves out.
  */
 function fakeCore(
   lights = true,
   voice?: { on: boolean; may: 'ask' | 'auto' },
   more: NudgeView[] = [],
+  lightsState?: 'ready' | 'needs-setup',
 ) {
   const nudges = [
     nudge('weight.weighIn', 'Weigh-in', 'weight'),
@@ -137,6 +139,13 @@ function fakeCore(
         may: [{ action: 'echo.say', may: voice?.may ?? 'ask', mutates: true }],
       }
       return Promise.resolve(json({ masters: voice === undefined ? [master] : [master, echo] }))
+    }
+    if (path === '/v1/portals/status' && lightsState !== undefined) {
+      const status =
+        lightsState === 'ready'
+          ? { state: 'ready' }
+          : { state: 'needs-setup', step: 'Store the bridge with `cli secrets set hue.bridge`.' }
+      return Promise.resolve(json({ portals: [{ id: 'hue', name: 'Lights', status }] }))
     }
     if (path === '/v1/actions/hue.rooms') {
       return Promise.resolve(json({ output: { choices: [{ id: '1', label: 'Room A' }] } }))
@@ -447,5 +456,34 @@ describe('the Nudges card', () => {
       expect(core.writes('/v1/masters/')).toHaveLength(1)
     })
     expect(core.calls.some((c) => c.path === '/v1/actions/hue.rooms')).toBe(false)
+  })
+
+  it('asks no rooms while the lights need setup, and says so in one muted line (#1498)', async () => {
+    const core = fakeCore(true, undefined, [], 'needs-setup')
+    render(
+      <CoreProvider client={core.client}>
+        <NudgeRows portal="weight" />
+      </CoreProvider>,
+    )
+    const row = await screen.findByRole('group', { name: 'Weigh-in' })
+    const line = await within(row).findByText('Locks need Lights set up.')
+    expect(line.className).toBe(hubStyles.muted)
+    expect(within(row).queryByLabelText('Room')).toBeNull()
+    expect(within(row).queryByRole('switch', { name: 'Weigh-in lock' })).toBeNull()
+    expect(screen.queryByText(/Rooms can.t be read/)).toBeNull()
+    // Every other read has come back by now.
+    expect(await within(row).findByText(/^Last 14 days: 9 acted/)).toBeTruthy()
+    expect(core.calls.some((c) => c.path === '/v1/actions/hue.rooms')).toBe(false)
+    cleanup()
+    // Set up, the lights' rooms are read and the lock comes back.
+    const ready = fakeCore(true, undefined, [], 'ready')
+    render(
+      <CoreProvider client={ready.client}>
+        <NudgeRows portal="weight" />
+      </CoreProvider>,
+    )
+    const room = await screen.findByRole('option', { name: 'Room A' })
+    expect(room).toBeTruthy()
+    expect(screen.queryByText('Locks need Lights set up.')).toBeNull()
   })
 })

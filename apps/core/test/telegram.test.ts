@@ -1048,7 +1048,7 @@ describe('Every kind the owner sends (#196)', () => {
     client.push(msg({ animation: { file_id: 'a' } }))
     client.push(msg({ voice: { file_id: 'v', duration: 3 } }))
     client.push(msg({ document: { file_id: 'd', file_name: 'notes.txt' } }))
-    client.push(msg({ location: { latitude: 1.5, longitude: 2.5 } }))
+    client.push(msg({ location: true }))
     await vi.waitFor(() => {
       expect(client.sent).toHaveLength(4)
     })
@@ -1090,7 +1090,7 @@ describe('Every kind the owner sends (#196)', () => {
       edited_message: {
         message_id: 4,
         chat: { id: CHAT, type: 'private' },
-        location: { latitude: 1.5, longitude: 2.5 },
+        location: true,
       },
     })
     client.push({

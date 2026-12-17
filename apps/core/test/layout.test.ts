@@ -56,22 +56,13 @@ async function writeWindowsRows(db: Db): Promise<void> {
 describe('LayoutStore scene', () => {
   it('reads the recorded defaults on a home that has never seen the scene', async () => {
     const { store } = await freshStore()
+    // Nothing an older look or widget windows had (#1493): no mode, style, size, limit or focus.
     expect(await store.scene([])).toEqual({
-      mode: 'scene',
-      gate: {
-        monitor: 'primary',
-        corner: 'bottom-left',
-        style: 'console',
-        doorScale: 1,
-        idleSize: 620,
-        entryScale: 1.11,
-      },
-      belt: { limit: 12, order: [] },
+      gate: { monitor: 'primary' },
+      belt: { order: [] },
       slots: { count: 0, views: [] },
-      focus: { open: 'click' },
       kept: { ids: [] },
     })
-    expect(DEFAULT_SCENE).toMatchObject({ mode: 'scene', gate: { style: 'console' } })
   })
 
   it.each(['door', 'classic'])(
@@ -84,11 +75,10 @@ describe('LayoutStore scene', () => {
       await writeWindowsRows(db)
       const before = await allRows(db)
       expect(await store.scene(['usage', 'zorbulon', 'hue', 'example', 'weight'])).toMatchObject({
-        mode: 'scene',
         gate: DEFAULT_SCENE.gate,
         // The saved order first, then the rest in the default order, cluster (hue is home) then name:
         // never the last tidy's order (zorbulon before example), never cut to the saved limit.
-        belt: { limit: 12, order: ['weight', 'usage', 'hue', 'example', 'zorbulon'] },
+        belt: { order: ['weight', 'usage', 'hue', 'example', 'zorbulon'] },
       })
       expect(await allRows(db)).toEqual(before)
     },
@@ -105,11 +95,9 @@ describe('LayoutStore scene', () => {
     })
     await writeRow(db, 'scene.focus', [1, 2])
     expect(await store.scene(['example'])).toEqual({
-      mode: 'scene',
       gate: DEFAULT_SCENE.gate,
-      belt: { limit: 12, order: ['example'] },
+      belt: { order: ['example'] },
       slots: { count: 1, views: [{ portal: 'example', view: 'v1' }] },
-      focus: { open: 'click' },
       kept: { ids: [] },
     })
   })
@@ -138,7 +126,6 @@ describe('LayoutStore scene', () => {
       ],
     ],
     ['slots', { count: 1, views: [{ portal: 'example', view: 'a view with spaces' }] }],
-    ['focus', { open: 'double-click' }],
   ] as const)('refuses %s %j and saves nothing', async (part, body) => {
     const { db, store } = await freshStore()
     await store.setMonitors(SYNTHETIC_REPORT)
@@ -154,14 +141,8 @@ describe('LayoutStore scene', () => {
     await store.setMonitors(SYNTHETIC_REPORT)
     await writeRow(db, 'scene.gate', { monitor: 'primary', style: 'classic', idleSize: 700 })
     await writeRow(db, 'scene.belt', { limit: 3, order: null })
-    expect(await store.setGate({ monitor: 'mon-a1' })).toEqual({
-      ...DEFAULT_SCENE.gate,
-      monitor: 'mon-a1',
-    })
-    expect(await store.setBelt({ order: ['usage', 'hue'] })).toEqual({
-      limit: 12,
-      order: ['usage', 'hue'],
-    })
+    expect(await store.setGate({ monitor: 'mon-a1' })).toEqual({ monitor: 'mon-a1' })
+    expect(await store.setBelt({ order: ['usage', 'hue'] })).toEqual({ order: ['usage', 'hue'] })
     const rows = (await allRows(db)) as { settings: { key: string; value: unknown }[] }
     const row = (key: string) => rows.settings.find((r) => r.key === key)?.value
     expect(row('scene.gate')).toEqual({ monitor: 'mon-a1', style: 'classic', idleSize: 700 })
@@ -171,7 +152,7 @@ describe('LayoutStore scene', () => {
       'hue',
       'weight',
     ])
-    expect(await store.setBelt({ order: null })).toEqual({ limit: 12, order: null })
+    expect(await store.setBelt({ order: null })).toEqual({ order: null })
     expect((await store.scene(['hue', 'usage', 'weight'])).belt.order).toEqual([
       'hue',
       'weight',
@@ -181,25 +162,23 @@ describe('LayoutStore scene', () => {
 })
 
 describe('/v1/layout', () => {
-  it('answers every key it carried, the old settings fixed, reading none of widget windows’ rows', async () => {
+  it('answers what its readers read and none of the old fields, reading no old row (#1493)', async () => {
     const t = await testApp()
     await writeWindowsRows(t.db)
     await writeRow(t.db, 'scene.mode', 'windows')
     await writeRow(t.db, 'scene.gate', { monitor: 'primary', style: 'door', doorScale: 0.9 })
     const res = await t.call('GET', '/v1/layout', { token: t.admin })
     expect(res.status).toBe(200)
+    // No `dock`, `compact`, widget `locked` or `positions`, scene `mode` or `focus`, gate style or
+    // sizes, or belt `limit`: the shell (core_api.rs), the hub and the scene page read none of them.
     expect(await res.json()).toEqual({
-      widgets: [{ widget: 'example', locked: true, cluster: 'body', positions: [] }],
-      dock: { monitor: 'primary', edge: 'right', gap: 0 },
+      widgets: [{ widget: 'example', cluster: 'body' }],
       monitors: null,
       defaultClusters: expect.objectContaining({ hue: 'home', usage: 'mind' }) as object,
-      compact: { default: 'on', widgets: {} },
       scene: {
-        mode: 'scene',
-        gate: DEFAULT_SCENE.gate,
-        belt: { limit: 12, order: ['example'] },
+        gate: { monitor: 'primary' },
+        belt: { order: ['example'] },
         slots: { count: 0, views: [] },
-        focus: { open: 'click' },
         // ADR-0046: the kept bodies' saved places and their manifests' sizes, none here.
         kept: { ids: [], places: {}, sizes: {} },
         cards: [],
@@ -211,13 +190,14 @@ describe('/v1/layout', () => {
     })
   })
 
-  it('answers 404 to widget windows’ routes and the mode, and 400 to a style or a size, saving nothing', async () => {
+  it('answers 404 to widget windows’ routes, the mode and focus, and 400 to a style or a size, saving nothing', async () => {
     const t = await testApp()
     const seen: unknown[] = []
     t.bus.subscribe([SCENE_CHANGED.topic], (e) => seen.push(e.payload))
     const before = await allRows(t.db)
     const gone: [string, string, unknown][] = [
       ['PATCH', '/v1/layout/scene/mode', { mode: 'windows' }],
+      ['PATCH', '/v1/layout/scene/focus', { open: 'hover' }],
       ['POST', '/v1/layout/tidy', {}],
       ['PUT', '/v1/layout/example/position', { setup: 's', monitor: 'm', x: 0, y: 0 }],
       ['PUT', '/v1/layout/example/lock', { locked: false }],
@@ -269,7 +249,6 @@ describe('/v1/layout', () => {
       ['PATCH', '/v1/layout/scene/gate', { monitor: 'primary' }],
       ['PATCH', '/v1/layout/scene/belt', { order: ['example'] }],
       ['PATCH', '/v1/layout/scene/slots', [{ portal: 'example', view: 'today' }]],
-      ['PATCH', '/v1/layout/scene/focus', { open: 'hover' }],
       ['PATCH', '/v1/layout/hotkeys', { bar: 'Ctrl+Alt+K' }],
       ['PUT', '/v1/layout/hotkeys/status', { bar: 'ok', toggle: 'ok' }],
       ['PUT', '/v1/layout/monitors', SYNTHETIC_REPORT],
@@ -291,13 +270,13 @@ describe('/v1/layout', () => {
       expect(res.status, key).toBe(200)
       answers[key] = await res.json()
     }
-    // The gate and the order answer whole, the old sizes and limit fixed, as the hub parses them.
+    // The gate and the order answer whole, as the hub parses them.
     expect(answers).toMatchObject({
-      'PATCH /v1/layout/scene/gate': { gate: DEFAULT_SCENE.gate },
-      'PATCH /v1/layout/scene/belt': { belt: { limit: 12, order: ['example'] } },
+      'PATCH /v1/layout/scene/gate': { gate: { monitor: 'primary' } },
+      'PATCH /v1/layout/scene/belt': { belt: { order: ['example'] } },
     })
     // Each change went out as the retained event (the gate and the order changed nothing).
-    expect(seen.at(-1)).toMatchObject({ slots: { count: 1 }, focus: { open: 'hover' } })
+    expect(seen.at(-1)).toMatchObject({ slots: { count: 1 } })
     expect((await t.layout.clusters()).example).toBe('mind')
   })
 
@@ -365,7 +344,7 @@ describe('/v1/layout/scene', () => {
 })
 
 describe('the scene on a dev home', () => {
-  it('keeps publishing the scene while a scene.mode row changes under a running core, never asking for a restart', async () => {
+  it('keeps publishing the scene while old rows change under a running core, never asking for a restart', async () => {
     const home = await tempHome()
     try {
       const config = testConfig(home.home, { devPlugins: true })
@@ -377,27 +356,25 @@ describe('the scene on a dev home', () => {
       })
       const published = () => core.bus.retainedFor([SCENE_CHANGED.topic])[0]?.payload
       try {
-        await expect.poll(published).toMatchObject({ mode: 'scene', focus: { open: 'click' } })
+        await expect.poll(published).toMatchObject({ gate: { monitor: 'primary' } })
         const first = published()
         // What an older build's hub or `cli layout mode` wrote: ten looks at the scene later, it
         // reads the same, so the published scene stands as it was and nothing restarts core.
         await writeRow(core.db, 'scene.mode', 'windows')
         await writeRow(core.db, 'scene.gate', { monitor: 'primary', style: 'classic' })
+        await writeRow(core.db, 'scene.focus', { open: 'hover' })
         await new Promise((resolve) => setTimeout(resolve, 200))
         expect(published()).toEqual(first)
         expect(restarts).toEqual([])
-        // A part that still counts goes out, with the mode and the style as they read.
-        await writeRow(core.db, 'scene.focus', { open: 'hover' })
-        await expect.poll(published).toMatchObject({
-          mode: 'scene',
-          gate: { style: 'console' },
-          focus: { open: 'hover' },
-        })
+        // A part that still counts goes out, with no style.
+        await writeRow(core.db, 'scene.gate', { monitor: 'mon-a1', style: 'classic' })
+        await expect.poll(published).toMatchObject({ gate: { monitor: 'mon-a1' } })
+        expect((published() as { gate: object }).gate).toEqual({ monitor: 'mon-a1' })
         expect(restarts).toEqual([])
       } finally {
         await core.stop('test')
       }
-      expect((await showScene(config)).mode).toBe('scene')
+      expect((await showScene(config)).gate).toEqual({ monitor: 'mon-a1' })
       await expect(setScene(config, 'gate', { style: 'classic' })).rejects.toThrow('Layout setting')
     } finally {
       await home.cleanup()
@@ -433,8 +410,13 @@ describe('cli layout', () => {
         expect(out).toContain('layout list                          Each portal with a widget.')
         expect(out).not.toMatch(/layout (mode|tidy)/)
         expect(out).not.toMatch(/style|idleSize|doorScale/)
+        expect(out).not.toMatch(/focus/)
         expect(out).not.toMatch(/cluster/i)
       }
+      // `focus` is no scene part since #1493.
+      const focus = await runCli(['layout', 'scene', 'set', 'focus', '{"open":"hover"}'])
+      expect(focus.code, focus.out).toBe(1)
+      expect(focus.out).toContain('use one of gate, belt, slots')
       // `layout list` (#953): one portal id a line, with no cluster column.
       const { code, out } = await runCli(['layout', 'list'])
       expect(code, out).toBe(0)

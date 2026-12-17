@@ -12,7 +12,7 @@ The session that stages a build from `main` runs this list before it installs (A
 - [ ] A photo and a voice note reach Silas or a portal's claim; answers appear as they are written (N4; voice needs the owner's transcription key).
 - [ ] `/rules` lists the standing rules, and the owner can add, change, switch and delete one by asking Silas, with a preview and a confirmation for a change or a delete (N5).
 - [ ] `/automations` lists every automation with its switch and last run; the owner can switch one by asking Silas, and switching on one that can't run answers with the reason (#159, N5).
-- [ ] The doorbell-after-dark automation runs with no AI call once the room, the location and `may.hue.lightFor=auto` are set, and its run log shows why it ran or skipped (O4).
+- [ ] An automation the owner made by asking Silas runs with no AI call, and its run log shows why it ran or skipped (O4).
 - [ ] A question that needs three portals is answered from tool results on the small model (N3, #207).
 - [ ] Every portal reports `ready` or `needs-setup` with the step, and an empty home boots healthy (`empty-home.test.ts`).
 

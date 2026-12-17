@@ -1,6 +1,7 @@
 // The week's rules, ported from v0.1's meal-widget.ps1 (DayDate, PinsFor, ItemsFor, AllFor,
 // End-Day, Streak, the "check" command) and its hub's mealDay(). Dates are calendar days
 // (YYYY-MM-DD) counted in UTC, so no time zone or clock change moves them.
+import { isTimelineDay } from '@silas/sdk'
 import { DAYS, PINS, type Day } from '../contract.ts'
 import type { Plan, PlanPin } from './plan.ts'
 
@@ -391,15 +392,15 @@ const WEEKDAY_NAMES: Record<Day, string> = {
 /**
  * The day some words name, never one after `today` (the meal day in progress): "today",
  * "yesterday" (the day before `calendar`, the calendar's meal day, which End day can leave a day
- * behind `today`), a weekday ("mon", "Monday": the latest one up to `today`) or a date.
- * Undefined when they name no such day.
+ * behind `today`), a weekday ("mon", "Monday": the latest one up to `today`) or a date that
+ * is on the calendar (never 2026-02-30). Undefined when they name no such day.
  */
 export function dayNamed(words: string, today: string, calendar: string): string | undefined {
   const word = words.trim().toLowerCase()
   if (word === 'today') return today
   if (word === 'yesterday') return addDays(calendar, -1)
   if (/^\d{4}-\d{2}-\d{2}$/.test(word)) {
-    return Number.isNaN(Date.parse(`${word}T00:00:00Z`)) || word > today ? undefined : word
+    return isTimelineDay(word) && word <= today ? word : undefined
   }
   const day = DAYS.find((d) => word.length >= 3 && WEEKDAY_NAMES[d].startsWith(word))
   if (day === undefined) return undefined

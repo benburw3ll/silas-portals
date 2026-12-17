@@ -5,7 +5,7 @@ import { act, cleanup, render, screen, waitFor, within } from '@testing-library/
 import { userEvent } from '@testing-library/user-event'
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
-import { MockCore } from '@silas/sdk/testing'
+import { MockActionError, MockCore } from '@silas/sdk/testing'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -315,9 +315,42 @@ describe('the WHOOP widget', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Connect WHOOP' }))
     await screen.findByText('WHOOP is connected.')
     expect(calls).toBe(1)
-    expect(screen.getByText('● Connect WHOOP to see your data')).toBeTruthy()
+    // One set-up state (#1496): a plain "Not connected" over the card, which says the rest, and
+    // the card's words at the body's small text.
+    const line = screen.getByText('Not connected')
+    expect(line.closest('[style*="color"]')).toBeNull()
+    expect(
+      screen.getByText('Sign in to WHOOP to see recovery, strain and sleep here.').style.fontSize,
+    ).toBe('12px')
     expect(screen.queryByRole('meter')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Refresh now' })).toBeNull()
     expect(widest(container)).toBeLessThanOrEqual(WIDTH)
+  })
+
+  it('says why the first read failed, with no Loading… left, and why a refresh failed (#1496)', async () => {
+    show(
+      new MockCore().handle(dashboard, () => {
+        throw new MockActionError('example_refused', 'The dashboard could not be read.', 409)
+      }),
+    )
+    const failed = await screen.findByRole('alert')
+    expect(failed.textContent).toBe('The dashboard could not be read.')
+    expect(failed.style.color).toBe('var(--wb-tone-bad)')
+    expect(screen.queryByText('Loading…')).toBeNull()
+    cleanup()
+    client?.close()
+    show(
+      new MockCore()
+        .handle(dashboard, () => view())
+        .handle(refresh, () => {
+          throw new MockActionError('example_refused', 'WHOOP answered 503.', 409)
+        }),
+    )
+    await userEvent.click(await screen.findByText('More'))
+    await userEvent.click(await screen.findByRole('button', { name: 'Refresh now' }))
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      "Couldn't refresh: WHOOP answered 503.",
+    )
   })
 
   it('asks for a new sign-in when the login expired', async () => {

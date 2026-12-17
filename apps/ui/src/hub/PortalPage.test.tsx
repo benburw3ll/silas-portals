@@ -85,10 +85,8 @@ function fakeCore(failing: string | null = null, kept?: string[]) {
     },
     '/v1/layout': {
       widgets: [{ widget: 'zorb-lamp', cluster: 'home' }],
-      dock: { monitor: 'primary', edge: 'right', gap: 0 },
       monitors: null,
       defaultClusters: { 'zorb-jar': 'mind' },
-      compact: { default: 'off', widgets: {} },
       // #700: the scene with its kept bodies, when a test keeps some.
       ...(kept === undefined ? {} : { scene: keptScene(kept) }),
     },
@@ -182,19 +180,11 @@ function fakeCore(failing: string | null = null, kept?: string[]) {
   }
 }
 
-/** A scene in the console style with these portals kept open (#700); synthetic ids only. */
+/** A scene with these portals kept open (#700); synthetic ids only. */
 const keptScene = (ids: string[]) => ({
-  mode: 'scene',
-  gate: {
-    monitor: 'primary',
-    corner: 'bottom-left',
-    style: 'console',
-    idleSize: 620,
-    entryScale: 1.11,
-  },
-  belt: { limit: 6, order: [] },
+  gate: { monitor: 'primary' },
+  belt: { order: [] },
   slots: { count: 0, views: [] },
-  focus: { open: 'click' },
   kept: { ids: [...ids] },
 })
 

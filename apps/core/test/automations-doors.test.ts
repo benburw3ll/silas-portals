@@ -173,6 +173,42 @@ describe('an automation in GET /v1/automations (#159)', () => {
     expect(summarize(spec, targets(true))).toBe(`On each press of a synthetic bell, ${rest}`)
   })
 
+  it('reads an event by its label, and an on-or-off action as the switch the call sets (#1492)', () => {
+    const changed = defineEvent({
+      topic: 'zorbulon.updated',
+      label: 'the lamps change',
+      description: 'What the synthetic lamps show, at least once a minute.',
+      payload: z.object({ lampsOn: z.number() }),
+    })
+    const flip = implement(
+      defineAction({
+        name: 'zorbulon.set',
+        label: 'Turn lamps on or off',
+        description: 'Turns the synthetic lamps on or off.',
+        input: z.object({ on: z.boolean() }),
+        output: z.object({}),
+        mutates: true,
+      }),
+      () => ({}),
+    )
+    const targets = {
+      event: () => changed,
+      action: () => flip,
+      alert: () => undefined,
+      nudge: () => undefined,
+    }
+    const spec = (on: boolean): AutomationSpec => ({
+      trigger: { event: 'zorbulon.updated' },
+      conditions: [{ latest: 'zorbulon.updated', path: 'lampsOn', op: 'gt', value: 0 }],
+      actions: [{ call: 'zorbulon.set', input: { on } }],
+      params: {},
+      ...{ cooldownSeconds: 0, maxRunsPerHour: 60 },
+    })
+    const rest = 'if lamps on in the latest "the lamps change" is above 0: turn lamps'
+    expect(summarize(spec(false), targets)).toBe(`When the lamps change, ${rest} off`)
+    expect(summarize(spec(true), targets)).toBe(`When the lamps change, ${rest} on`)
+  })
+
   it('counts a sun trigger’s offset in minutes, one minute in the singular', () => {
     const none = { event: () => undefined, action: () => undefined, alert: () => undefined }
     const targets = { ...none, nudge: () => undefined }

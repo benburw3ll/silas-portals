@@ -14,7 +14,10 @@ describe('renderWidgetsModule', () => {
   })
 
   it("carries each widget's scene declaration (#388)", () => {
-    const scene = { glyph: 'jar', glance: [{ id: 'line', label: 'At a glance', shape: 'line' }] }
+    const scene = {
+      glyph: 'generic',
+      glance: [{ id: 'line', label: 'At a glance', shape: 'line' }],
+    }
     expect(renderWidgetsModule(['example'], { example: scene })).toContain(
       `  'example': ${JSON.stringify(scene)},`,
     )
