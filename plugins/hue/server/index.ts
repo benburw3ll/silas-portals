@@ -65,7 +65,6 @@ import {
   type Dashboard,
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
-import { automations } from './automations.ts'
 import { dailyLine } from './daily.ts'
 import { createEffects, TICK_SCHEDULE } from './effects.ts'
 import { hueGlance } from './glance.ts'
@@ -1255,7 +1254,6 @@ export function huePlugin(opts: HueOptions = {}) {
       }),
     ],
     events: [updated, roomSwitched, lockChanged, motion, buttonPressed, signalCleared],
-    automations,
     // A message with a room or light name, as last read, gets these tools (#140). Of the scene
     // names, only those of two words or more: one-word ones ("Read", "Relax") are common words.
     terms: () =>

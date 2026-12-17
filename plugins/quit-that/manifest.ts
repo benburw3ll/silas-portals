@@ -24,10 +24,6 @@ export const manifest = defineManifest({
   sizes: { compact: { width: 380 }, wide: { width: 940, height: 800 }, tile: 1 },
   scene: { glyph: 'chain' },
   keywords: ['habit', 'quit', 'craving', 'urge', 'cut down', 'check in'],
-  // A Hue button press can start a check-in (#512): it hears the lights portal's button event and
-  // lists its sensors for the automation's setting, and reaches nothing else of Hue.
-  listens: ['hue.buttonPressed'],
-  uses: ['hue.sensors'],
   // The portal master (ADR-0025): no goals; the cue before the usual hours as two nudges that ship
   // off (#514); reads are auto and writes ask, until the owner says otherwise, so
   // quit-that.startCheckIn needs the owner's Auto for a one-press check-in.

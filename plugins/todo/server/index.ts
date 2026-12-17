@@ -104,7 +104,6 @@ import {
 import { lineGlance, nowGlance, NOW_VIEW } from '../glance.ts'
 import { manifest } from '../manifest.ts'
 import { nextUpAlert, timeUpAlert } from './alerts.ts'
-import { automations } from './automations.ts'
 import { loadBoard, loadDays, loadRooms, pickedRows, rotationState, stateView } from './board.ts'
 import { taskChoiceList, taskDueNow, todayNumbers } from './checks.ts'
 import { dailyLine } from './daily.ts'
@@ -491,7 +490,6 @@ export default definePlugin({
       },
     }),
   ],
-  automations,
   jobs: [
     defineJob({
       name: 'todo.tick',

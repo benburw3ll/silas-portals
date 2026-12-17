@@ -149,9 +149,7 @@ Silas's tools never call AI (#138): Silas picks the colours itself and sets them
 ## Events, jobs, command and alert
 
 - **`hue.updated`:** the dashboard, sent when anything it shows changes, and at least once a minute while the bridge answers, so an automation's "at most 5 minutes old" means the bridge was read lately. A failing bridge's state isn't sent again.
-- **Automations** (#109), shipped off; the owner switches them on and sets them in settings:
-  - `hue.allOffLate`: at `time` (23:30 by default), `hue.set` turns every light off, if the latest `hue.updated` (at most 5 minutes old) has a light on.
-  - `hue.roomOnAtSunset`: at sunset plus `offset` minutes (−15 by default), `hue.apply` turns the chosen `room` on, if the latest `hue.updated` has every light off. The room is a required choice from `hue.rooms` with no default.
+- **No automation ships** (#1495). The two that once shipped off, every light off late and a room on at sunset, were removed: nobody had switched them on. The owner makes a light rule with the rule builder in the body ("on at sunset" and "off at bedtime" are among its starting points), or asks Silas for an automation. A home that stored one keeps it, off and marked gone.
 - **`hue.roomSwitched`** (a named event, ADR-0026; not retained): the poll saw a room or zone go from all off to on, or back to all off. `{ roomId, type, on, at }`: the bridge's group id (never its name), `Room` or `Zone`, whether it's on now, and when the poll saw it. The first poll on a new home reports every room that is already on.
 - **`hue.lockChanged`** (a named event; not retained): a room's (or a lock set's) first lock started, or its last lock ended and its lights are back. `{ roomId, locked, at }`: the bridge's group id, or the set's own `set-…` id, never a name, a lock's key or its snapshot.
 - **`hue.signalCleared`** (a named event; not retained): a signal ended and its lights went back. `{ key, by, at }`: the signal's key and what cleared it (see "Signals"), never a light's name.

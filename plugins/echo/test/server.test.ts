@@ -1,7 +1,7 @@
-// The Echo portal without its bridge running: the switches, the example automation, the daily
+// The Echo portal without its bridge running: the switches and their choices, the daily
 // line, what its contract may carry, and that the portal's code loads no matter.js. Synthetic
 // labels only ("Switch A").
-import { AutomationSpec, type PluginContext } from '@silas/sdk'
+import type { PluginContext } from '@silas/sdk'
 import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { execFileSync } from 'node:child_process'
@@ -24,7 +24,6 @@ import {
   updated,
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
-import { switchAlert } from '../server/automations.ts'
 import plugin from '../server/index.ts'
 
 const NOW = new Date('2026-01-02T03:04:05.000Z')
@@ -115,11 +114,8 @@ describe('the Echo portal without its bridge', () => {
     expect(await plugin.knows?.dailyLine('2026-01-01', later)).toBeNull()
   })
 
-  it('ships echo.switchAlert, its choice listing the switches (core stores every shipped automation off)', async () => {
-    expect(plugin.automations).toEqual([switchAlert])
-    const spec = AutomationSpec.parse(switchAlert.spec)
-    expect(spec.trigger).toEqual({ event: 'echo.switched' })
-    expect(spec.params.switch).toMatchObject({ type: 'choice', from: switches.name })
+  it('lists the switches as choices for an automation the owner makes, and ships none (#1495)', async () => {
+    expect(plugin.automations).toEqual([])
     const { ctx } = home()
     await call(addSwitch, { label: 'Switch A' }, ctx)
     const listed = await call(switches, {}, ctx)

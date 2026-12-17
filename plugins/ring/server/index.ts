@@ -41,7 +41,6 @@ import {
 } from '../contract.ts'
 import { latestStill, RING_STILL_VIEW } from '../glance.ts'
 import { manifest } from '../manifest.ts'
-import { automations } from './automations.ts'
 import { dailyLine, NO_EVENTS_LINE } from './daily.ts'
 import { bufferBase64, isPerson, label, localFull, localShort, short } from './format.ts'
 import { ringLine } from './line.ts'
@@ -964,7 +963,6 @@ export function ringPlugin(opts: RingOptions = {}) {
       }),
     ],
     events: [updated, dingEvent, motionEvent],
-    automations,
     jobs: [
       defineJob({
         name: 'ring.poll',

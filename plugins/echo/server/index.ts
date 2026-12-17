@@ -44,7 +44,6 @@ import {
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { linkLocalAdapters, pinOf, type Adapters } from './adapters.ts'
-import { automations } from './automations.ts'
 import type { Bridge, BridgeOptions, SayingRow, SwitchRow } from './bridge.ts'
 import { realTimers, SwitchRate, type Timers } from './rate.ts'
 import { sayings, settings, SETTINGS_ROW, STATE_SECRET, switches } from './schema.ts'
@@ -437,7 +436,6 @@ export function echoPlugin(options: EchoOptions = {}): PluginDef {
     migrations: new URL('../migrations/', import.meta.url),
     events: [updated, switched, said],
     alerts: [watch],
-    automations,
     status: portalStatus,
     knows: {
       /**

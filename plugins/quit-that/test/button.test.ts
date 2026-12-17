@@ -1,13 +1,12 @@
 // A button's check-in (#512): quit-that.startCheckIn raises the check-in alert for the habit, with
 // /quit's decisions and no fresh take; a press of its buttons logs through the same code as /quit's,
-// once per check-in; quit-that.habitChoices lists the active habits; the shipped automation is off
-// and needs its switch and habit. Synthetic habits only ("Habit A").
-import { AutomationSpec, type AlertButton, type PluginContext, type PluginLogger } from '@silas/sdk'
+// once per check-in; quit-that.habitChoices lists the active habits. No automation ships (#1495):
+// the owner makes one by asking Silas. Synthetic habits only ("Habit A").
+import type { AlertButton, PluginContext, PluginLogger } from '@silas/sdk'
 import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
 import { manifest } from '../manifest.ts'
-import { buttonCheckIn } from '../server/automations.ts'
 import { quitThatPlugin } from '../server/index.ts'
 import { checkInPrompt } from '../server/prompt.ts'
 
@@ -103,8 +102,8 @@ describe('a button check-in', () => {
     expect((await checkInPrompt.onButton({ key: id, button: preset }, home.ctx)).text).toMatch(
       /^✅ Logged Small 1 piece, your 1st today/,
     )
-    // A later press of the switch closes the open one and sends a new check-in (core's cooldown
-    // holds back a second press within 30 seconds: quit-that-button.test.ts).
+    // A later check-in closes the open one and sends a new one (the alert's cooldown in core holds
+    // back a second within 30 seconds).
     await act('quit-that.startCheckIn', { habit: id })
     expect(home.raised.map((r) => r.status)).toEqual(['sent', 'sent'])
     const wait = ids(home.raised[1]?.message.buttons)[1] ?? ''
@@ -125,27 +124,10 @@ describe('a button check-in', () => {
     })
   })
 
-  it('ships the button automation off, needing a switch and a habit, and listens to Hue only for it', () => {
+  it('ships no automation and hears nothing of the lights portal; its check-in write ships Ask', () => {
     const { instance } = setup()
-    expect(instance.automations).toEqual([buttonCheckIn])
-    const spec = AutomationSpec.parse(buttonCheckIn.spec)
-    expect(spec.trigger).toEqual({ event: 'hue.buttonPressed' })
-    // Required, with no default: an automation with a param unset can't be switched on.
-    expect(spec.params.sensor).toMatchObject({
-      type: 'choice',
-      from: 'hue.sensors',
-      required: true,
-    })
-    expect(spec.params.habit).toMatchObject({
-      type: 'choice',
-      from: 'quit-that.habitChoices',
-      required: true,
-    })
-    expect(spec.params.sensor).not.toHaveProperty('default')
-    expect(spec.params.habit).not.toHaveProperty('default')
-    expect(spec.params.button).toMatchObject({ type: 'number', min: 1, max: 4, default: 1 })
-    expect(manifest.listens).toEqual(['hue.buttonPressed'])
-    expect(manifest.uses).toEqual(['hue.sensors'])
+    expect(instance.automations).toEqual([])
+    expect([...(manifest.listens ?? []), ...(manifest.uses ?? [])]).toEqual([])
     // A write that ships Ask: an automation's step waits for the owner's OK until it's Auto.
     expect(manifest.master?.may?.['quit-that.startCheckIn']).toBeUndefined()
   })

@@ -49,7 +49,6 @@ import {
   updateProduct,
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
-import { automations } from './automations.ts'
 import { checkInPrompt, startButtonCheckIn } from './prompt.ts'
 import { active as usedOn, dailyLine, EMPTY_LINES, todayOf } from './daily.ts'
 import { cleanBenefits, draftRequest, DraftReply, FRESH_TIMEOUT_MS, freshTakeFor } from './ai.ts'
@@ -595,8 +594,6 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
       }),
     ],
     alerts: [checkInPrompt, confirmDose],
-    // Ships off, with no switch or habit picked (#512).
-    automations,
     // A message with a habit's or a product's name or alias gets this portal's tools (#140, #1356).
     terms: async (ctx) =>
       [...(await active(ctx)), ...(await trackedProducts(ctx))].flatMap((x) => [

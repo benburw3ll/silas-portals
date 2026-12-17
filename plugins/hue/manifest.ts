@@ -44,7 +44,7 @@ export const manifest = defineManifest({
     'automations.ownFor',
     'automations.eventsFor',
   ],
-  // The portal master (ADR-0025): no goals or nudges shipped, and its automations ship off;
+  // The portal master (ADR-0025): no goals, nudges or automations shipped (#1495);
   // reads are auto and writes ask, until the owner says otherwise.
   master: defineMaster({
     // The data catalog (#106): ids, times and the lights' own states, all general. Silas's tools

@@ -30,7 +30,7 @@ export const checkInPrompt = defineAlert({
   name: 'quit-that.checkInPrompt',
   title: 'Button check-in',
   description:
-    'Sent when a button press starts a habit’s check-in (the automation “A button starts a check-in”).',
+    'Sent when an automation you made starts a habit’s check-in, such as one on a Hue button.',
   cooldownMs: PROMPT_COOLDOWN_MS,
   onButton: async ({ key, button }, ctx) => {
     const row = (await active(ctx)).find((h) => h.id === key)

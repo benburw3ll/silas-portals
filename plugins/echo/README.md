@@ -42,7 +42,7 @@ Each saying is a bridged contact sensor named by its label, closed at rest (Matt
 - `echo.switched { switchId, on, at }` (not retained): a paired controller turned a switch on or off; at most one a second per switch, the last state winning.
 - `echo.said { sayingId, at }` (not retained): the hub flipped a saying; its id and time only.
 - `echo.updated { switches, controllers }` (retained): counts, for the widget.
-- `echo.switchAlert` (ships off): when the chosen switch turns on, a fixed-text alert.
+- No automation ships (#1495): the switch alert that once shipped off was removed, as nobody had switched it on. The owner asks Silas for one on `echo.switched`, the switch picked from `echo.switches`; a home that stored it keeps it, off and marked gone.
 
 ## Forgetting a pairing
 
