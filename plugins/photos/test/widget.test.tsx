@@ -178,4 +178,63 @@ describe('the Files widget', () => {
     expect(calls).toHaveLength(3)
     expect(calls[2]).toBe('add /9j/')
   })
+
+  describe('with a clipboard to read', () => {
+    const clipboard = (read: () => Promise<unknown[]>) => {
+      Object.defineProperty(navigator, 'clipboard', { value: { read }, configurable: true })
+    }
+    afterEach(() => {
+      Reflect.deleteProperty(navigator, 'clipboard')
+    })
+    const open = async () => {
+      const added: string[] = []
+      const mock = new MockCore()
+        .handle(list, () => ({ items: [], total: 0, counts: countsOf([]) }))
+        .handle(add, ({ data }) => {
+          added.push(data)
+          return { id: item(1).id, added: true, total: 1 }
+        })
+      client = mock.client({ plugin: 'photos' })
+      render(
+        <CoreProvider client={client}>
+          <Widget />
+        </CoreProvider>,
+      )
+      return { added, paste: await screen.findByRole('button', { name: 'Paste image' }) }
+    }
+
+    it('Paste image stages the copied screenshot, and Just keep it adds it', async () => {
+      const png = new Blob([new Uint8Array([0x89, 0x50, 0x4e])], { type: 'image/png' })
+      clipboard(() =>
+        Promise.resolve([
+          { types: ['text/html', 'image/png'], getType: () => Promise.resolve(png) },
+        ]),
+      )
+      const { added, paste } = await open()
+      fireEvent.click(paste)
+      await screen.findByText('Add 1 photo')
+      expect(added).toEqual([])
+      fireEvent.click(screen.getByRole('button', { name: 'Just keep it' }))
+      await screen.findByText('Kept.')
+      expect(added).toEqual(['iVBO'])
+    })
+
+    it('says so when the clipboard holds no image, or may not be read', async () => {
+      clipboard(() => Promise.resolve([{ types: ['text/plain'] }]))
+      const { paste } = await open()
+      fireEvent.click(paste)
+      await screen.findByText(/^No image on the clipboard/)
+      clipboard(() => Promise.reject(new DOMException('denied', 'NotAllowedError')))
+      fireEvent.click(paste)
+      await screen.findByText(/^Couldn't read the clipboard here/)
+    })
+
+    it('takes a Ctrl+V anywhere in the window, with no click on the widget first', async () => {
+      clipboard(() => Promise.resolve([]))
+      await open()
+      const shot = new File([new Uint8Array([0x89])], 'image.png', { type: 'image/png' })
+      fireEvent.paste(document.body, { clipboardData: { files: [shot] } })
+      await screen.findByText('Add 1 photo')
+    })
+  })
 })

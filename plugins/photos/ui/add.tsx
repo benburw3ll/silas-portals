@@ -25,6 +25,33 @@ const muted: CSSProperties = { fontSize: 11, color: 'var(--wb-text-muted)' }
 export const imagesOf = (files: FileList | readonly File[] | null | undefined): File[] =>
   [...(files ?? [])].filter((f) => f.type.startsWith('image/'))
 
+/** Whether this window has a clipboard to read: a page on plain HTTP and an old browser don't. */
+export const canReadClipboard = (): boolean =>
+  typeof (navigator.clipboard as Clipboard | undefined)?.read === 'function'
+
+/**
+ * The picture on the clipboard, as a press of Paste image reads it: a screenshot, or an image
+ * copied in an app. A picture file copied in File Explorer isn't given to a page this way, only
+ * to a Ctrl+V, so the line for an empty answer says so. Never throws.
+ */
+export async function clipboardImage(): Promise<
+  { ok: true; file: File } | { ok: false; line: string }
+> {
+  try {
+    for (const item of await navigator.clipboard.read()) {
+      const type = item.types.find((t) => t.startsWith('image/'))
+      if (type === undefined) continue
+      return { ok: true, file: new File([await item.getType(type)], 'The pasted image', { type }) }
+    }
+    return {
+      ok: false,
+      line: 'No image on the clipboard. Take a screenshot or copy a picture first; for a copied file, press Ctrl+V.',
+    }
+  } catch {
+    return { ok: false, line: "Couldn't read the clipboard here: press Ctrl+V instead." }
+  }
+}
+
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : 'It failed.')
 
 /**
