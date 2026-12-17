@@ -64,7 +64,7 @@ import {
   type Row,
 } from '../glance.ts'
 import { manifest } from '../manifest.ts'
-import { DayFacts, DayFigure, History, partsOf, TrainingChips, weekdayOf } from './calendar.tsx'
+import { DayFacts, DayFigure, History, TrainingChips, weekdayOf } from './calendar.tsx'
 import { DayBar } from './daybar.tsx'
 import { Extras } from './extras.tsx'
 import {
@@ -93,8 +93,6 @@ type MoveAction = ReturnType<typeof useAction<typeof move>>
 
 const WIDTH = 340
 // Colours come from the family's tokens only (#358, ./styles.tsx): no colour values in this file.
-
-const input = field
 
 /** The compact line (#295): the foods done today, the day in progress and the streak. */
 export function compactLine(
@@ -141,14 +139,11 @@ export default function Widget() {
   const past = data !== undefined && date !== undefined && date !== data.date
   const today = data === undefined ? null : countOn(data, data.cur)
   const day = date === undefined ? undefined : weekdayOf(date)
+  // The day bar alone names the day (#1504): the header says only that the day in progress is done.
   const subtitle =
-    data === undefined || date === undefined || day === undefined
-      ? undefined
-      : past
-        ? `${WEEKDAY[day]} · ${partsOf(date).month} ${String(partsOf(date).dom)}`
-        : today !== null && today.due > 0 && today.done === today.due
-          ? `${WEEKDAY[data.cur]} · everything checked`
-          : WEEKDAY[data.cur]
+    !past && today !== null && today.due > 0 && today.done === today.due
+      ? 'Everything checked'
+      : undefined
   const failed = past
     ? weeks?.days.find((d) => d.date === date)?.state === 'failed'
     : data?.failed === true
@@ -221,9 +216,10 @@ const column = (share: number): CSSProperties => ({
 const section: CSSProperties = { ...label, margin: '14px 2px 0' }
 
 /**
- * The body (#1348): the day bar on top, then three tabs. Day is the shown day, read and put
- * right; Calendar is the four weeks, where a press opens that day on Day; Plan is what changes
- * the plan. On the hub's page the same pieces lie open side by side, with no tabs.
+ * The body (#1348): three tabs. Day is the shown day under the day bar (only there: its arrows
+ * change nothing on the others (#1504)), read and put right; Calendar is the four weeks, where a
+ * press opens that day on Day; Plan is what changes the plan. On the hub's page the same pieces
+ * lie open side by side, with no tabs.
  */
 function Body(props: {
   data: Dashboard
@@ -281,7 +277,7 @@ function Body(props: {
       <div data-testid="meal-page" style={columns}>
         <div style={column(5)}>
           <section aria-label="Checklist">
-            <h3 style={heading}>Checklist · {WEEKDAY[weekdayOf(date)]}</h3>
+            <h3 style={heading}>Checklist</h3>
             {bar}
             {dayPane}
           </section>
@@ -321,7 +317,6 @@ function Body(props: {
 
   return (
     <>
-      {bar}
       <div
         role="tablist"
         aria-label={manifest.name}
@@ -355,7 +350,12 @@ function Body(props: {
           </button>
         ))}
       </div>
-      {tab === 'day' && dayPane}
+      {tab === 'day' && (
+        <>
+          {bar}
+          {dayPane}
+        </>
+      )}
       {tab === 'calendar' && (
         <History
           date={date}
@@ -936,7 +936,7 @@ function EditList(props: {
           onChange={(e) => {
             setFood(e.currentTarget.value)
           }}
-          style={input}
+          style={field}
         />
         <button type="submit" disabled={busy} style={pill()}>
           + Add food
@@ -961,7 +961,7 @@ function EditList(props: {
           onChange={(e) => {
             setFolder(e.currentTarget.value)
           }}
-          style={input}
+          style={field}
         />
         <button type="submit" disabled={busy} style={pill()}>
           New folder
@@ -1020,7 +1020,7 @@ function EditList(props: {
                         onChange={(e) => {
                           setRenaming({ name: s.name, text: e.currentTarget.value })
                         }}
-                        style={input}
+                        style={field}
                       />
                       <button type="submit" disabled={busy} style={pill()}>
                         Save
@@ -1340,7 +1340,7 @@ function AiBox({ data }: { data: Dashboard }) {
           onChange={(e) => {
             setText(e.currentTarget.value)
           }}
-          style={input}
+          style={field}
         />
         {text.trim() !== '' && (
           <>

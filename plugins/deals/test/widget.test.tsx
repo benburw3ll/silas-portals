@@ -4,9 +4,9 @@
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
 import { WidgetPageContext, type WidgetPage } from '@silas/ui'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createElement } from 'react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   find,
   items,
@@ -572,6 +572,77 @@ describe("Deals's widget", () => {
         .map((c) => c.input)
         .filter((i) => typeof i === 'object' && i !== null && Object.keys(i).length > 0)
     }
+  })
+
+  it('names a sale’s two dates and each watch switch in words (#1504)', async () => {
+    const core = mockCore([])
+    core.handle(items, () => ({
+      items: [
+        {
+          id: 'i1',
+          name: 'Oat drink',
+          brand: null,
+          size: null,
+          store: null,
+          url: null,
+          lastPrice: null,
+          bought: 2,
+          lastBoughtAt: AT,
+          everyDays: null,
+          nextAt: null,
+          watch: false,
+          source: 'receipt' as const,
+          lastHuntAt: null,
+          best: null,
+        },
+      ],
+    }))
+    show(core)
+    const card = await screen.findByRole('region', { name: 'Where I shop' })
+    // Each date box sits under its own words; the form and its name box no longer share one.
+    expect((await within(card).findByLabelText('First day')).getAttribute('type')).toBe('date')
+    expect(within(card).getByLabelText('Last day').getAttribute('type')).toBe('date')
+    expect(within(card).getByRole('textbox', { name: 'Add a sale' })).toBeTruthy()
+    expect(within(card).queryByRole('form', { name: 'Add a sale' })).toBeNull()
+    const row = within(await screen.findByRole('list', { name: 'What I buy' }))
+    expect(row.getByRole('switch', { name: 'Watch Oat drink' })).toBeTruthy()
+    expect(row.getByText('Watch')).toBeTruthy()
+  })
+
+  describe('the coupon’s Copy', () => {
+    afterEach(() => {
+      vi.useRealTimers()
+      Reflect.deleteProperty(navigator, 'clipboard')
+    })
+    const copyWith = async (writeText: () => Promise<void>) => {
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+      show(mockCore([hunt()]))
+      const card = await screen.findByTestId('offer')
+      vi.useFakeTimers()
+      fireEvent.click(within(card).getByRole('button', { name: 'Copy' }))
+      await act(async () => {
+        await Promise.resolve()
+      })
+      return within(card)
+    }
+
+    it('says Copied, then Copy again two seconds later', async () => {
+      const card = await copyWith(() => Promise.resolve())
+      expect(card.getByRole('button', { name: 'Copied' })).toBeTruthy()
+      act(() => {
+        vi.advanceTimersByTime(2_000)
+      })
+      expect(card.getByRole('button', { name: 'Copy' })).toBeTruthy()
+    })
+
+    it('says it couldn’t copy when the clipboard refuses, then Copy again', async () => {
+      const card = await copyWith(() => Promise.reject(new Error('refused')))
+      expect(card.getByRole('button', { name: 'Couldn’t copy' })).toBeTruthy()
+      act(() => {
+        vi.advanceTimersByTime(2_000)
+      })
+      expect(card.getByRole('button', { name: 'Copy' })).toBeTruthy()
+    })
   })
 
   it('says what a quick and a deep hunt cost at most, rounded up to the cent (#1167)', async () => {

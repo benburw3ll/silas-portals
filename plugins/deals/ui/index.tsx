@@ -413,12 +413,18 @@ function ItemRow(props: {
           {item.name}
           {item.size !== null && <span style={{ ...muted, fontWeight: 400 }}> · {item.size}</span>}
         </span>
-        <Toggle
-          label={`Watch ${item.name}`}
-          checked={item.watch}
-          disabled={props.busy}
-          onChange={props.onWatch}
-        />
+        {/* The word shows what the switch does; its name says which item. */}
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flex: 'none' }}>
+          <span aria-hidden style={{ fontSize: 12, color: 'var(--wb-text-secondary)' }}>
+            Watch
+          </span>
+          <Toggle
+            label={`Watch ${item.name}`}
+            checked={item.watch}
+            disabled={props.busy}
+            onChange={props.onWatch}
+          />
+        </span>
       </div>
       {facts.length > 0 && <div style={muted}>{facts.join(' · ')}</div>}
       {saves(best) && (

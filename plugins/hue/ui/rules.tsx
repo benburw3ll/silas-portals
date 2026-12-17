@@ -120,7 +120,7 @@ const RulesContext = createContext<Rules>({
   setBuilding: () => undefined,
 })
 
-export const useRules = (): Rules => useContext(RulesContext)
+const useRules = (): Rules => useContext(RulesContext)
 
 /** Reads the light rules for the rows under it, and keeps the open chip and builder. */
 export function RulesProvider(props: { signals: readonly Signal[]; children: ReactNode }) {

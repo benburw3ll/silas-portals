@@ -22,8 +22,8 @@ export interface LaneGroup {
   cards: readonly BoardCard[]
 }
 
-export type CardInput = z.input<(typeof moveCard)['input']>
-export type IssueInput = z.input<(typeof moveIssue)['input']>
+type CardInput = z.input<(typeof moveCard)['input']>
+type IssueInput = z.input<(typeof moveIssue)['input']>
 
 /** A card's move: the action's input, the cards in their new order, and the group it lands in. */
 export interface CardPlan {
@@ -209,7 +209,7 @@ export function issueToMilestone(
 }
 
 /** Delete issue (#1309): the action's input, and the open issues without it, as they show at once. */
-export interface IssueDrop {
+interface IssueDrop {
   input: z.input<(typeof deleteIssue)['input']>
   issues: BoardIssue[]
 }
@@ -225,7 +225,7 @@ export function dropIssue(
 }
 
 /** Delete milestone (#1309): the action's input, and the board's cards without it. */
-export interface CardDrop {
+interface CardDrop {
   input: z.input<(typeof deleteMilestone)['input']>
   cards: BoardCard[]
 }

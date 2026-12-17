@@ -42,7 +42,7 @@ import { useThemes } from './themes.tsx'
 import { keptWarning } from './timer.tsx'
 
 /** An event a rule's When may name, as core's automations.eventsFor lists it. */
-export const RuleEvent = z.object({
+const RuleEvent = z.object({
   topic: z.string(),
   portal: z.string(),
   portalName: z.string(),
@@ -50,7 +50,7 @@ export const RuleEvent = z.object({
   description: z.string(),
   fields: z.array(z.string()),
 })
-export type RuleEvent = z.output<typeof RuleEvent>
+type RuleEvent = z.output<typeof RuleEvent>
 
 const Events = z.object({ output: z.object({ events: z.array(RuleEvent) }) })
 const CheckAnswer = z.object({
@@ -70,7 +70,7 @@ const Saved = z.object({
 })
 
 /** How long the parts rest before core is asked what they make. */
-export const CHECK_DELAY_MS = 250
+const CHECK_DELAY_MS = 250
 
 const failed = (err: unknown) =>
   err instanceof CoreError ? err.message : 'That didn’t work. Try again in a moment.'
@@ -147,7 +147,7 @@ const routineDefault: Act = {
   then: { kind: 'none' },
 }
 
-export interface BuilderRule {
+interface BuilderRule {
   id: string
   title: string
   spec: Record<string, unknown>

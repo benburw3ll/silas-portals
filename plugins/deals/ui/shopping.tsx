@@ -503,7 +503,6 @@ function Sales({ sales, busy, send }: { sales: readonly SaleWeek[]; busy: boolea
         </ul>
       )}
       <form
-        aria-label="Add a sale"
         style={{ display: 'grid', gap: 6, marginTop: 4 }}
         onSubmit={(e) => {
           e.preventDefault()
@@ -533,33 +532,39 @@ function Sales({ sales, busy, send }: { sales: readonly SaleWeek[]; busy: boolea
             setProblem(null)
           }}
         />
+        {/* Each date under its own words, so the two boxes never read the same. */}
         <div
           style={{
             display: 'grid',
             gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr) auto',
+            alignItems: 'end',
             gap: 6,
           }}
         >
-          <input
-            type="date"
-            aria-label="First day"
-            value={from}
-            style={field}
-            onChange={(e) => {
-              setFrom(e.currentTarget.value)
-              setProblem(null)
-            }}
-          />
-          <input
-            type="date"
-            aria-label="Last day"
-            value={to}
-            style={field}
-            onChange={(e) => {
-              setTo(e.currentTarget.value)
-              setProblem(null)
-            }}
-          />
+          <label style={{ ...muted, display: 'grid', gap: 2 }}>
+            First day
+            <input
+              type="date"
+              value={from}
+              style={field}
+              onChange={(e) => {
+                setFrom(e.currentTarget.value)
+                setProblem(null)
+              }}
+            />
+          </label>
+          <label style={{ ...muted, display: 'grid', gap: 2 }}>
+            Last day
+            <input
+              type="date"
+              value={to}
+              style={field}
+              onChange={(e) => {
+                setTo(e.currentTarget.value)
+                setProblem(null)
+              }}
+            />
+          </label>
           <Button type="submit" disabled={busy || n.length < 2}>
             Add
           </Button>

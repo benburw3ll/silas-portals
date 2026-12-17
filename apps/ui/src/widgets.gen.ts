@@ -73,7 +73,7 @@ export const WIDE: Readonly<Record<string, { width: number; height: number }>> =
   'quit-that': { width: 940, height: 800 },
   'red-light': { width: 656, height: 760 },
   'ring': { width: 680, height: 800 },
-  'todo': { width: 1247, height: 800 },
+  'todo': { width: 1444, height: 800 },
   'weight': { width: 656, height: 760 },
   'whoop': { width: 656, height: 632 },
 }

@@ -45,7 +45,7 @@ const REASON: Record<ExtraReason, string> = {
 }
 
 /** An extra as Claude understood it ("2 × cookie, lemonade"); the owner's words until then. */
-export const extraText = (e: Extra): string =>
+const extraText = (e: Extra): string =>
   e.foods === null || e.foods.length === 0
     ? e.food
     : e.foods.map((f) => (f.amount === 1 ? f.name : `${String(f.amount)} × ${f.name}`)).join(', ')

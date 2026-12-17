@@ -6,10 +6,10 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
-import { MockCore } from '@silas/sdk/testing'
+import { MockActionError, MockCore } from '@silas/sdk/testing'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
-import { apply, applyTheme, dashboard, startEffect, themes } from '../contract.ts'
+import { apply, applyTheme, dashboard, startEffect, stopEffect, themes } from '../contract.ts'
 import { BUILT_IN_THEMES } from '../presets.ts'
 import Widget from '../ui/index.tsx'
 
@@ -226,6 +226,37 @@ describe('the Lights studio', () => {
     fireEvent.click(within(stage).getByRole('button', { name: 'Start' }))
     await within(stage).findByText(/A lock holds these lights/)
     expect(calls('hue.startEffect')).toEqual([{ room: '1', effect: 'breathe', speed: 'fast' }])
+  })
+
+  it('clears an old Stop failure once Start works (#1504)', async () => {
+    const { mock, calls } = show()
+    mock
+      .handle(stopEffect, () => {
+        throw new MockActionError('bridge_unreachable', 'Example bridge didn’t answer.', 503)
+      })
+      .handle(startEffect, () => ({ started: true }))
+    const stage = await screen.findByRole('region', { name: 'Den' })
+    fireEvent.click(within(stage).getByRole('tab', { name: 'Animations' }))
+    const options = within(stage).getByRole('group', { name: 'Candle options' })
+    fireEvent.click(within(options).getByRole('button', { name: 'Stop' }))
+    expect((await within(stage).findByRole('alert')).textContent).toBe(
+      'Example bridge didn’t answer.',
+    )
+    fireEvent.click(within(options).getByRole('button', { name: 'Start' }))
+    await waitFor(() => {
+      expect(calls('hue.startEffect')).toHaveLength(1)
+    })
+    await waitFor(() => {
+      expect(within(stage).queryByRole('alert')).toBeNull()
+    })
+  })
+
+  it('puts Describe a mood under the rooms, in their column (#1504)', async () => {
+    show()
+    const rooms = await screen.findByRole('group', { name: 'Rooms' })
+    const mood = screen.getByRole('button', { name: 'Describe a mood' })
+    expect(rooms.parentElement?.contains(mood)).toBe(true)
+    expect(screen.getByRole('region', { name: 'Den' }).contains(mood)).toBe(false)
   })
 
   it('shows the light rules on the stage and its tiles, with + Rule, as the pane does', async () => {

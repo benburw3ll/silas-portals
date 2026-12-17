@@ -22,6 +22,7 @@ import {
   type Session,
   type Task,
 } from '../contract.ts'
+import { manifest } from '../manifest.ts'
 import Widget from '../ui/index.tsx'
 import { weekShape } from '../ui/week.tsx'
 
@@ -212,6 +213,12 @@ describe("the week's shape at a width", () => {
     expect(weekShape(948)).toEqual({ perRow: 4, beside: true })
     expect(weekShape(708)).toEqual({ perRow: 4, beside: false })
     expect(weekShape(400)).toEqual({ perRow: 2, beside: false })
+  })
+
+  it('fits the seven days in one row, the Backlog beside them, at the manifest’s Wide (#1504)', () => {
+    // The body is the window less the frame: its padding (2 x 20) and its border (2 x 1).
+    const body = (manifest.sizes?.wide.width ?? 0) - 42
+    expect(weekShape(body)).toEqual({ perRow: 7, beside: true })
   })
 })
 
