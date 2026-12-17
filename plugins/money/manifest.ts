@@ -5,7 +5,7 @@ export const manifest = defineManifest({
   name: 'Money',
   version: '0.1.0',
   description:
-    "Adds cash in to the owner's money site: a Telegram message that is only a dollar amount. Shows the last ones sent.",
+    'Adds cash in to your money site: a Telegram message that is only a dollar amount. Shows the last ones sent.',
   apiVersion: SDK_API_VERSION,
   sizes: { compact: { width: 380 }, wide: { width: 656, height: 760 }, tile: 1 },
   // It writes to a site outside, and takes a bare dollar amount away from Silas: off until the

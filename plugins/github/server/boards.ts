@@ -25,6 +25,7 @@ import {
 import {
   BOARD_CACHE,
   cut,
+  errorCode,
   GitHubError,
   gitHubClient,
   TOKEN_SECRET,
@@ -724,6 +725,7 @@ async function readAll(ctx: PluginContext, http: Fetch): Promise<void> {
     ctx.log.warn(
       {
         http: err instanceof GitHubError ? err.status : null,
+        code: err instanceof GitHubError ? err.code : errorCode(err),
         kind: err instanceof Error ? err.name : typeof err,
         calls: client.stats.calls,
         ms: ms(),

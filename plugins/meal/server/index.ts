@@ -2147,8 +2147,8 @@ export function mealPlugin() {
           command,
           description:
             command === 'meal'
-              ? 'today\'s meal checklist; /meal 2 ticks Meal 2, and so does sending "meal 2"'
-              : 'the same as /meal',
+              ? 'Today\'s meal checklist; /meal 2 ticks Meal 2, and so does sending "meal 2"'
+              : 'The same as /meal',
           // "meal 2", "ate meal 2", "had meal 2", "meal 2 done" (#1436): ./telegram.ts.
           ...(command === 'meal'
             ? { claim: (text: string) => Promise.resolve(claimMeal(text)) }
@@ -2195,7 +2195,7 @@ export function mealPlugin() {
       ),
       defineCommand({
         command: 'check',
-        description: '<item>: tick an item off today',
+        description: 'Tick an item off today: /check <item>',
         run: async (arg, ctx) => {
           if (arg.trim() === '') return { text: 'Usage: /check <item>' }
           try {
@@ -2210,7 +2210,7 @@ export function mealPlugin() {
       }),
       defineCommand({
         command: 'endday',
-        description: 'end the meal day and log it; /endday undo takes it back',
+        description: 'End the meal day and log it; /endday undo takes it back',
         run: async (arg, ctx) => {
           const words = arg.trim().toLowerCase()
           if (words === 'undo') {
@@ -2227,7 +2227,7 @@ export function mealPlugin() {
       defineCommand({
         command: 'failday',
         description:
-          'count the meal day as a fail day, or a past one (/failday yesterday, /failday mon); /failday undo takes it back',
+          'Count the meal day as a fail day, or a past one (/failday yesterday, /failday mon); /failday undo takes it back',
         run: async (arg, ctx) => {
           const words = arg.trim().toLowerCase().split(/\s+/).filter(Boolean)
           const undo = words.includes('undo')
@@ -2254,7 +2254,7 @@ export function mealPlugin() {
       defineCommand({
         command: 'extra',
         description:
-          '<food>: log extra food, off the plan, on the meal day (it then ends as a fail day, unless it is the cheat meal); /extra alone lists them',
+          'Log extra food, off the plan, on the meal day: /extra <food> (it then ends as a fail day, unless it is the cheat meal); /extra alone lists them',
         timeoutMs: 60_000,
         run: async (arg, ctx) => {
           const food = squash(arg)
@@ -2294,7 +2294,8 @@ export function mealPlugin() {
       ...['plan', 'mealedit'].map((command) =>
         defineCommand({
           command,
-          description: command === 'plan' ? '<change>: change the meal plan' : 'the same as /plan',
+          description:
+            command === 'plan' ? 'Change the meal plan: /plan <change>' : 'The same as /plan',
           timeoutMs: 180_000,
           run: async (arg, ctx) => {
             if (arg.trim() === '') return { text: 'Usage: /plan <change>' }

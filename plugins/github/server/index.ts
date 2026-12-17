@@ -249,7 +249,7 @@ export function githubPlugin(opts: { fetch?: Fetch } = {}) {
       defineJob({
         name: 'github.boards',
         description:
-          'Reads every repository’s board from the owner’s GitHub Projects: lanes, milestone cards and their order. Every 15 minutes; it leaves GitHub alone while few calls are left this hour.',
+          'Reads every repository’s board from your GitHub Projects: lanes, milestone cards and their order. Every 15 minutes; it leaves GitHub alone while few calls are left this hour.',
         schedule: '*/15 * * * *',
         catchUp: false,
         quiet: true,

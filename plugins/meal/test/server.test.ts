@@ -12,7 +12,15 @@ import {
 import type { TrackerFile } from '../server/export.ts'
 import { mealPlugin } from '../server/index.ts'
 import type { Plan } from '../server/plan.ts'
-import { checks, history, perfect, planVersions, state, training } from '../server/schema.ts'
+import {
+  checks,
+  failDays,
+  history,
+  perfect,
+  planVersions,
+  state,
+  training,
+} from '../server/schema.ts'
 import { mealNumber } from '../server/telegram.ts'
 import { HISTORY, PLAN, seed, TRACKER } from './fixtures.ts'
 
@@ -1378,9 +1386,11 @@ describe('Telegram commands, as v0.1’s', () => {
     expect((await s.command('failday').run('undo Tuesday', ctx)).text).toBe(
       '↩️ Tue 2026-03-03 is no longer a fail day. 0 fail days in the last 7 days.',
     )
-    for (const arg of ['maybe', '2026-03-09', 'mon tue']) {
+    // A day after today, and one the calendar doesn't have (#1494): nothing stored.
+    for (const arg of ['maybe', '2026-03-09', '2026-02-30', 'mon tue']) {
       expect((await s.command('failday').run(arg, ctx)).text).toMatch(/^Usage: \/failday, /)
     }
+    expect(await ctx.db.select().from(failDays)).toEqual([])
     expect((await s.command('plan').run(' ', ctx)).text).toBe('Usage: /plan <change>')
     expect(s.plugin.commands.map((c) => c.command)).toEqual([
       'meal',
@@ -1392,6 +1402,7 @@ describe('Telegram commands, as v0.1’s', () => {
       'plan',
       'mealedit',
     ])
+    for (const c of s.plugin.commands) expect(c.description).toMatch(/^[A-Z]/)
   })
 })
 

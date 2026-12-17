@@ -318,7 +318,7 @@ export const manifest = defineManifest({
         name: 'todo.daily',
         title: "A Daily item's deadline",
         description:
-          'Holds a bulb red from the time the owner set on a Daily item until the item is ticked.',
+          'Holds a bulb red from the time you set on a Daily item until the item is ticked.',
         // Never sent: the ladder holds a light only.
         text: 'A Daily item is not done yet.',
         ownerGoals: true,

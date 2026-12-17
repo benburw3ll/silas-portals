@@ -979,7 +979,7 @@ export function ringPlugin(opts: RingOptions = {}) {
     commands: [
       defineCommand({
         command: 'ring',
-        description: 'snap | snap new | events: the doorbell camera',
+        description: 'The doorbell camera: snap, snap new or events',
         timeoutMs: 60_000,
         run: async (arg, ctx) => {
           const a = arg.trim()

@@ -1294,7 +1294,7 @@ export function huePlugin(opts: HueOptions = {}) {
     commands: [
       defineCommand({
         command: 'hue',
-        description: 'on | off | <scene>: the lights',
+        description: 'The lights: on, off or a scene by name',
         run: async (arg, ctx) => {
           const a = arg.trim()
           const bridge = await bridgeFor(ctx)

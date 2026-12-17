@@ -19,6 +19,7 @@ import {
   type Runners,
 } from '../contract.ts'
 import {
+  errorCode,
   GitHubError,
   gitHubClient,
   LOOK_CACHE,
@@ -380,6 +381,7 @@ export async function look(
     ctx.log.warn(
       {
         http: gh?.status ?? null,
+        code: gh === null ? errorCode(err) : gh.code,
         kind: err instanceof Error ? err.name : typeof err,
         failures,
         calls: client.stats.calls,

@@ -20,10 +20,12 @@ type Answer = 'ok' | 'signin' | 'bad' | 'missing' | 'down'
 function fakeSite() {
   const entries = new Map<string, { amount: number; date: string }>()
   const calls: { method: string; url: string; init: RequestInit }[] = []
-  const site = { answer: 'ok' as Answer, entries, calls }
-  const http: typeof fetch = (input, init = {}) => {
+  /** While set, the site answers only once it resolves: a call still in flight. */
+  const site = { answer: 'ok' as Answer, entries, calls, hold: null as Promise<void> | null }
+  const http: typeof fetch = async (input, init = {}) => {
     const url = input instanceof Request ? input.url : String(input)
     calls.push({ method: init.method ?? 'GET', url, init })
+    if (site.hold !== null) await site.hold
     if (site.answer === 'down') return Promise.reject(new TypeError('fetch failed'))
     if (site.answer === 'signin')
       return Promise.resolve(
@@ -136,8 +138,9 @@ describe('when the site doesn’t take it', () => {
 
   it('finishes the one a restart cut off, then adds the next as its own', async () => {
     const t = setup()
-    // Core stopped in the middle of the call: the site has it, and the row never heard.
-    const at = new Date(NOW.getTime() - 60_000).toISOString()
+    // Core stopped in the middle of the call 10 s ago: the site has it, and the row never heard.
+    // However young, a row no call of this process holds is a cut-off one (#1494).
+    const at = new Date(NOW.getTime() - 10_000).toISOString()
     const id = '019cbe0a-0000-7000-8000-000000000001'
     const row = { id, amountCents: 5_500, currency: 'USD', day: '2026-03-05' }
     await t.f.ctx.db
@@ -148,6 +151,24 @@ describe('when the site doesn’t take it', () => {
     expect([...t.site.entries.keys()]).toEqual([id])
     expect((await t.say('$55'))?.text).toBe('💵 Cash in: **$55.00**, added for today.')
     expect(t.site.entries.size).toBe(2)
+  })
+
+  it('adds the same amount twice when the first is still being sent, under two ids', async () => {
+    const t = setup()
+    let answer = (): void => undefined
+    t.site.hold = new Promise<void>((resolve) => {
+      answer = resolve
+    })
+    const first = t.say('$55')
+    // The first call waits on the site: its row is kept and waiting, yet no restart cut it off.
+    while (t.site.calls.length === 0) await new Promise((resolve) => setTimeout(resolve, 1))
+    t.site.hold = null
+    expect((await t.say('$55'))?.text).toBe('💵 Cash in: **$55.00**, added for today.')
+    answer()
+    expect((await first)?.text).toBe('💵 Cash in: **$55.00**, added for today.')
+    expect(t.site.entries.size).toBe(2)
+    const ids = t.site.calls.map((c) => (JSON.parse(c.init.body as string) as { id: string }).id)
+    expect(new Set(ids).size).toBe(2)
   })
 
   it('reads a sign-in page as a refused connection, and says so in its state', async () => {

@@ -5,7 +5,7 @@ export const manifest = defineManifest({
   id: 'people',
   name: 'People',
   version: '0.1.0',
-  description: 'The people the owner knows: their details, birthdays and notes.',
+  description: 'The people you know: their details, birthdays and notes.',
   apiVersion: SDK_API_VERSION,
   // Wide: the card beside the list, two columns of the 360 px body.
   sizes: { compact: { width: 400 }, wide: { width: 788, height: 800 }, tile: 1 },
