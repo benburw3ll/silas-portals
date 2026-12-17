@@ -77,30 +77,29 @@ A shell on any home other than the real one has its own app identifier, so it do
 
 ## Layout
 
-| Path                           | What                                                                                                                                                            |
-| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src-tauri/src/main.rs`        | Entry: config, plugins (single-instance, autostart, global shortcut), setup, run loop                                                                           |
-| `src-tauri/src/config.rs`      | The data home, node and core paths, switches                                                                                                                    |
-| `src-tauri/src/legacy_home.rs` | Adopts a data home from before ADR-0018 once: moves the old default folder and carries "Start with Windows" over                                                |
-| `src-tauri/src/core_proc.rs`   | Starting, supervising and stopping core                                                                                                                         |
-| `src-tauri/src/ui.rs`          | The app's own protocol: pages from core, or the fallback page                                                                                                   |
-| `src-tauri/fallback/`          | The fallback page, the only page in the exe                                                                                                                     |
-| `src-tauri/src/core_api.rs`    | Loopback HTTP to core: health, plugins, window tokens, layout, the UI's signed files                                                                            |
-| `src-tauri/src/windows.rs`     | Widget and hub windows: tokens, fitting, the start (the scene, or the hub when it falls back), show/hide, display changes, renderer crashes                     |
-| `src-tauri/src/scene.rs`       | The scene's windows (ADR-0030): the scene window, the focus window, the scene's hub, their commands, the stepper that moves them and the fall back              |
-| `src-tauri/src/bar.rs`         | The prompt (#974): the command bar's window at the console's foot, its token, its title and its focus                                                           |
-| `src-tauri/src/layout.rs`      | The monitors and setups, and the scene's geometry: the console (grown too) and where the grid's blocks go                                                       |
-| `src-tauri/src/grid.rs`        | The one grid (ADR-0069): the band's columns and the rule that packs the kept bodies and the tiles                                                               |
-| `src-tauri/src/motion.rs`      | The one spring every move rides (ADR-0069, ADR-0070), and Windows' animation setting                                                                            |
-| `src-tauri/src/held.rs`        | The locks the main thread takes too, and the check that nothing waits on it with one held (#1425)                                                               |
-| `src-tauri/src/owner_hub.rs`   | Which hub the tray's hub item and a second launch open (#1279): the scene's hub screen while the console is on, else the plain hub                              |
-| `src-tauri/src/finding.rs`     | The finding box (#505): its hotkey's capture of the Silas Portals windows, the one-line box and the save to core                                                |
-| `src-tauri/src/tray.rs`        | The tray icon and menu                                                                                                                                          |
-| `src-tauri/src/shortcuts.rs`   | The global hotkeys: the desktop's, the prompt's and the finding box's                                                                                           |
-| `src-tauri/src/selftest.rs`    | `--selftest`                                                                                                                                                    |
-| `src-tauri/src/log.rs`         | `shell.log`                                                                                                                                                     |
-| `src-tauri/src/win/`           | Win32: the subclass (and the display-change events it sends), the monitors, the job object, focus, probes for the self-test, random tokens and nonces, the HMAC |
-| `src-tauri/permissions/`       | The windows' command permissions: the scene's and the hub's (`scene.toml`), the bodies', the slots', the finding box's and the hotkeys'                         |
-| `src-tauri/capabilities/`      | What each window type may call in the shell                                                                                                                     |
-| `src-tauri/icons/icon.ico`     | The Silas Portals mark, 16 to 256 px; its sources are the SVGs beside it (`icons/README.md`)                                                                    |
-| `scripts/measure-tree.ps1`     | Memory of a process tree                                                                                                                                        |
+| Path                         | What                                                                                                                                                            |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src-tauri/src/main.rs`      | Entry: config, plugins (single-instance, autostart, global shortcut), setup, run loop                                                                           |
+| `src-tauri/src/config.rs`    | The data home, node and core paths, switches                                                                                                                    |
+| `src-tauri/src/core_proc.rs` | Starting, supervising and stopping core                                                                                                                         |
+| `src-tauri/src/ui.rs`        | The app's own protocol: pages from core, or the fallback page                                                                                                   |
+| `src-tauri/fallback/`        | The fallback page, the only page in the exe                                                                                                                     |
+| `src-tauri/src/core_api.rs`  | Loopback HTTP to core: health, plugins, window tokens, layout, the UI's signed files                                                                            |
+| `src-tauri/src/windows.rs`   | Widget and hub windows: tokens, fitting, the start (the scene, or the hub when it falls back), show/hide, display changes, renderer crashes                     |
+| `src-tauri/src/scene.rs`     | The scene's windows (ADR-0030): the scene window, the focus window, the scene's hub, their commands, the stepper that moves them and the fall back              |
+| `src-tauri/src/bar.rs`       | The prompt (#974): the command bar's window at the console's foot, its token, its title and its focus                                                           |
+| `src-tauri/src/layout.rs`    | The monitors and setups, and the scene's geometry: the console (grown too) and where the grid's blocks go                                                       |
+| `src-tauri/src/grid.rs`      | The one grid (ADR-0069): the band's columns and the rule that packs the kept bodies and the tiles                                                               |
+| `src-tauri/src/motion.rs`    | The one spring every move rides (ADR-0069, ADR-0070), and Windows' animation setting                                                                            |
+| `src-tauri/src/held.rs`      | The locks the main thread takes too, and the check that nothing waits on it with one held (#1425)                                                               |
+| `src-tauri/src/owner_hub.rs` | Which hub the tray's hub item and a second launch open (#1279): the scene's hub screen while the console is on, else the plain hub                              |
+| `src-tauri/src/finding.rs`   | The finding box (#505): its hotkey's capture of the Silas Portals windows, the one-line box and the save to core                                                |
+| `src-tauri/src/tray.rs`      | The tray icon and menu                                                                                                                                          |
+| `src-tauri/src/shortcuts.rs` | The global hotkeys: the desktop's, the prompt's and the finding box's                                                                                           |
+| `src-tauri/src/selftest.rs`  | `--selftest`                                                                                                                                                    |
+| `src-tauri/src/log.rs`       | `shell.log`                                                                                                                                                     |
+| `src-tauri/src/win/`         | Win32: the subclass (and the display-change events it sends), the monitors, the job object, focus, probes for the self-test, random tokens and nonces, the HMAC |
+| `src-tauri/permissions/`     | The windows' command permissions: the scene's and the hub's (`scene.toml`), the bodies', the slots', the finding box's and the hotkeys'                         |
+| `src-tauri/capabilities/`    | What each window type may call in the shell                                                                                                                     |
+| `src-tauri/icons/icon.ico`   | The Silas Portals mark, 16 to 256 px; its sources are the SVGs beside it (`icons/README.md`)                                                                    |
+| `scripts/measure-tree.ps1`   | Memory of a process tree                                                                                                                                        |

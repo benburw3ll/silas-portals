@@ -23,11 +23,11 @@ describe('scanOldName', () => {
       'docs/adr/0007-data-home-and-legacy-root.md',
       'docs/migration/status.md',
       'apps/core/src/ops/legacy-home.ts',
-      'apps/desktop/src-tauri/src/legacy_home.rs',
       'apps/desktop/src-tauri/icons/icon.ico',
     ]) {
       expect(scanOldName(file, old)).toEqual([])
     }
     expect(scanOldName('docs/adr/0019-later.md', old)).toHaveLength(1)
+    expect(scanOldName('apps/desktop/src-tauri/src/main.rs', old)).toHaveLength(1)
   })
 })

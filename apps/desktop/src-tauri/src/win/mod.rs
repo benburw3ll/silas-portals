@@ -8,7 +8,6 @@ pub mod monitors;
 pub mod probe;
 pub mod random;
 pub mod region;
-pub mod run_key;
 pub mod subclass;
 
 use windows_sys::Win32::Foundation::HWND;

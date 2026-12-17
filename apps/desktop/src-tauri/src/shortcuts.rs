@@ -24,7 +24,7 @@ use crate::windows;
 /// Shown next to the tray's "Show/hide the desktop".
 pub const TOGGLE_KEYS: &str = "Win+Shift+W";
 
-/// Whether Win+Shift+W registered at start.
+/// Whether Win+Shift+W is registered: at start, or at a later sync_keys once the key was free.
 static TOGGLE_OK: AtomicBool = AtomicBool::new(false);
 /// The prompt's keys while they are registered. The hotkey handler reads it on the main thread,
 /// so nothing holds it while waiting for that thread.
@@ -79,12 +79,16 @@ pub fn register(app: &AppHandle) {
 }
 
 /// Registers the prompt's keys and the finding box's from core's setting in place of the ones
-/// before, and tells core whether each hotkey is registered. At core_ready and when the hub saves
-/// new keys; never on the main thread. `bar` is None from a core without the setting: no keys for
-/// the prompt then, and no report; `finding` is None from a core before the finding box (#505):
-/// no box then.
+/// before, takes Win+Shift+W when another app held it at start and has let it go, and tells core
+/// whether each hotkey is registered. At core_ready and when the hub saves new keys; never on the
+/// main thread. `bar` is None from a core without the setting: no keys for the prompt then, and no
+/// report; `finding` is None from a core before the finding box (#505): no box then.
 pub fn sync_keys(app: &AppHandle, core: &Core, bar: Option<&str>, finding: Option<&str>) {
     let _one = SYNCING.lock().unwrap_or_else(|e| e.into_inner());
+    if !TOGGLE_OK.load(Ordering::SeqCst) && app.global_shortcut().register(toggle()).is_ok() {
+        TOGGLE_OK.store(true, Ordering::SeqCst);
+        info!("the hotkey {TOGGLE_KEYS} is free now and shows and hides the desktop");
+    }
     let Some(bar) = bar else {
         return;
     };

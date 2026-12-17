@@ -15,10 +15,9 @@ export const OLD_NAME_ALLOWED: readonly RegExp[] = [
   /^docs\/adr\/00(0\d|1[0-8])-[^/]+\.md$/,
   /^docs\/migration\//,
   /^docs\/legacy\//,
-  // The code that adopts an old install, and its test.
+  // Core's code that adopts an old install, and its test. The shell's half was removed (#1502).
   /^apps\/core\/src\/ops\/legacy-home\.ts$/,
   /^apps\/core\/test\/legacy-home\.test\.ts$/,
-  /^apps\/desktop\/src-tauri\/src\/legacy_home\.rs$/,
 ]
 
 const BINARY = /\.(png|ico|icns|jpe?g|gif|webp|woff2?|ttf|otf|mp4|zip|db)$/i

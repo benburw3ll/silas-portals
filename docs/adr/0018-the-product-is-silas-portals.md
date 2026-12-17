@@ -64,6 +64,8 @@ The event socket's subprotocol changes with the rest because core and the UI shi
 
 This supersedes ADR-0007's names (product, identifier, default home, variables) and ADR-0004's service name. Their other decisions stand.
 
+**Note, 2026-12-17 (#1502):** the shell's half ran on the one install there was and has been removed: `legacy_home.rs` and its Run-list helper are gone, and the shell no longer moves a folder or carries "Start with Windows" over. Core's half (`apps/core/src/ops/legacy-home.ts`, the folder move, the database rename and the master key copy) stays.
+
 ## Consequences
 
 - One name everywhere the owner looks: windows, tray, Task Manager, Explorer, Startup apps, Credential Manager and the bot.

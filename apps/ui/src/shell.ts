@@ -53,7 +53,7 @@ export function moveToPage(on: boolean, moveSelf: () => void): void {
 /**
  * The body's "Keep open" control (#700): asks the shell to keep this window's own portal open
  * beside the console, or to let it go. The shell refuses outside the console, from a plain widget
- * and at four (core holds the cap); the refusal is logged. Outside the app there is no shell.
+ * and at six (core holds the cap); the refusal is logged. Outside the app there is no shell.
  */
 export function keepOpen(kept: boolean): void {
   if (!inShell()) return
