@@ -55,7 +55,7 @@ In the desktop scene (#388) its orb is the `door` glyph and its glance view `sti
 
 ## The Ring client
 
-Core's own `ring-client-api` client, made once per core run from `ring.token`, with v0.1's options (cameras re-read every 5 minutes, debug off). Every call has its own time limit (the library retries unanswered requests forever), and the client is made afresh after three failed reads in a row, at once the first time; while Ring keeps failing, each next client waits 2, 4, 8 and 16 minutes, then 30 at most (#1207), and a read in that time says when it tries again. A good read or a new sign-in starts the count over. Its log lines go to the plugin log without tokens, emails, URLs or camera names.
+Core's own `ring-client-api` client, made once per core run from `ring.token`, with v0.1's options (cameras re-read every 5 minutes, debug off). Every call has its own time limit (the library retries unanswered requests forever), and the client is made afresh after three failed reads in a row, at once the first time; while Ring keeps failing, each next client waits 2, 4, 8 and 16 minutes, then 30 at most (#1207). A read in that wait makes no call: it isn't counted or logged as a failure, and the last real failure stays the connection's line and alert. A timeout within a minute of a network error code in the library's log (`ENOTFOUND`: this PC lost its network) reads "This PC can't reach Ring (ENOTFOUND)." and doesn't grow the wait, so the first read once the network is back makes a new client (#1501). A good read or a new sign-in starts the count over. Its log lines go to the plugin log without tokens, emails, URLs or camera names.
 
 ## The token and a new sign-in
 

@@ -348,8 +348,9 @@ export const telegramUpdates = sqliteTable(
 /**
  * The daily summary (#108): one row per owner day, built after the day ends (`core.dailySummary`
  * at 00:15 and again at 05:15, or `cli daily backfill`), with each portal's daily line (ADR-0025). `lines` maps a
- * portal id to its line and its sensitivity class (#112; null until the catalog gives one). A
- * portal with no line that day, or whose hook failed, has no entry. Today is never stored.
+ * portal id to its line and its sensitivity class (#112; null when the line has none of its own,
+ * so its portal's classes in the data catalog decide, `consent.ts`). A portal with no line that
+ * day, or whose hook failed, has no entry. Today is never stored.
  * Rebuilding a day replaces its row. Rows are kept as long as the database: a few hundred bytes a
  * day.
  */

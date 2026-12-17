@@ -7,7 +7,8 @@
 // - Snapshots follow v0.1's battery rule: a battery camera gets a fresh one at most once an hour
 //   counted from the last try, a wired one every 25 s; only a forced one (Refresh, /ring snap new,
 //   ring.snapshot, an alert) skips the wait. Photos and clips are blobs (ADR-0016).
-// Logs carry ids, counts, statuses and durations: never tokens, emails, codes, URLs or names.
+// Logs carry ids, counts, statuses, error codes and durations: never tokens, emails, 2FA codes,
+// URLs or names.
 import {
   ActionError,
   defineAlert,
@@ -358,9 +359,11 @@ export function ringPlugin(opts: RingOptions = {}) {
    * A read that failed. Waiting on a sign-in is the portal's state, not an outage (#1273): with no
    * token the poll warns of nothing, and the change to signed out is logged once, by
    * setConnection; a refused sign-in warns as it comes, not every minute after. Ring failing a
-   * signed-in read warns each time.
+   * signed-in read warns each time. A read the client's backoff refused made no call (#1501): the
+   * last real failure stays the state, the alert and the count.
    */
   async function readFailed(ctx: PluginContext, err: SourceError): Promise<void> {
+    if (err.waiting) return
     const cur = (await readState(ctx)).connection
     if (err.status !== 'down') {
       failedReads = 0
@@ -508,7 +511,10 @@ export function ringPlugin(opts: RingOptions = {}) {
         return await keepPhoto(ctx, cam, photo)
       } catch (err) {
         if (force || !(err instanceof SourceError || err instanceof CameraError)) throw err
-        ctx.log.warn({ camera: cam.id, kind: err.name }, 'Ring snapshot failed')
+        // The backoff's own refusal made no call: no failure to warn of (#1501).
+        if (!(err instanceof SourceError && err.waiting)) {
+          ctx.log.warn({ camera: cam.id, kind: err.name }, 'Ring snapshot failed')
+        }
         return await snapRow(ctx, cam.id)
       }
     })().finally(() => snapping.delete(key))

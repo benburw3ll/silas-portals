@@ -10,9 +10,13 @@
 // - ring-client-api retries a request that gets no answer forever, so every call here has its own
 //   time limit; after a timeout (or repeated failures) the client is disconnected and the next
 //   call makes a new one, after a wait that grows while Ring keeps failing (restartWaitMs, #1207)
-//   instead of a new client a minute. disconnect() clears the retry waits it has pending, not a
-//   try already out: a token that try hands out after the drop is still stored. It clears every
-//   client's waits in the process, a sign-in's too, so it waits until no sign-in step is out.
+//   instead of a new client a minute. A read in that wait is refused with a `waiting`
+//   SourceError, which the plugin doesn't count as a failure. A timeout right after
+//   ring-client-api logged a network error code (ENOTFOUND: this PC lost its network) says so and
+//   doesn't grow the wait (#1501): the first read once the network is back makes a new client.
+//   disconnect() clears the retry waits it has pending, not a try already out: a token that try
+//   hands out after the drop is still stored. It clears every client's waits in the process, a
+//   sign-in's too, so it waits until no sign-in step is out.
 //   It's only ever imported lazily: loading it costs memory and runs system probes.
 // - Its push receiver is switched off (it fails on Node 26, and v0.1 never used it): alerts come
 //   from the minute poll of the event history, as v0.1's did.
@@ -62,6 +66,14 @@ const DROPPED_HEARD = 3
 export const RESTART_WAIT_MAX_MS = 30 * 60_000
 export const restartWaitMs = (restarts: number): number =>
   restarts <= 1 ? 0 : Math.min(RESTART_WAIT_MAX_MS, 60_000 * 2 ** (restarts - 1))
+
+/**
+ * The code in ring-client-api's line for a request that got no answer ("failed to reach Ring
+ * server … Code: ENOTFOUND", lib/rest-client.js). A timeout this soon after one is this PC's
+ * network, not Ring (#1501).
+ */
+const NETWORK_CODE = /\bCode: ([A-Z][A-Z0-9_]{1,40})\b/
+const NETWORK_FRESH_MS = 60_000
 
 const RING_ID = /^[0-9]{1,24}$/
 
@@ -308,6 +320,8 @@ export class CoreRing implements RingSource {
   /** Dropped clients whose disconnect() waits for the last sign-in step out to end. */
   #toDisconnect: RingApiLike[] = []
   #lastHttp: { status: number; at: number } | null = null
+  /** The last network error code ring-client-api logged (performance.now() time), #1501. */
+  #lastNetwork: { code: string; at: number } | null = null
   #lastLine = { text: '', at: -Infinity }
   /** How many clients were made; for tests. */
   made = 0
@@ -322,6 +336,8 @@ export class CoreRing implements RingSource {
     for (const part of parts) {
       const status = httpStatus(part) ?? (part as { status?: unknown } | null)?.status
       if (typeof status === 'number') this.#lastHttp = { status, at: performance.now() }
+      const code = typeof part === 'string' ? NETWORK_CODE.exec(part)?.[1] : undefined
+      if (code !== undefined) this.#lastNetwork = { code, at: performance.now() }
     }
     const log = this.#log
     if (log === null) return
@@ -380,10 +396,18 @@ export class CoreRing implements RingSource {
     this.#retryAt = null
   }
 
-  /** Drops a failing client, and counts it towards the wait before the next one (#1207). */
-  #restart(ctx: PluginContext): void {
+  /**
+   * Drops a failing client, and counts it towards the wait before the next one (#1207). One
+   * dropped while this PC is offline isn't Ring failing: the wait doesn't grow, and the next read
+   * makes a new client (#1501).
+   */
+  #restart(ctx: PluginContext, offline = false): void {
     this.#drop()
     this.#failures = 0
+    if (offline) {
+      this.#retryAt = null
+      return
+    }
     this.#restarts++
     const wait = restartWaitMs(this.#restarts)
     this.#retryAt = wait === 0 ? null : ctx.now().getTime() + wait
@@ -429,7 +453,9 @@ export class CoreRing implements RingSource {
     const retryAt = this.#retryAt
     if (this.#creating === null && retryAt !== null && ctx.now().getTime() < retryAt) {
       const minutes = Math.max(1, Math.ceil((retryAt - ctx.now().getTime()) / 60_000))
-      throw new SourceError('down', `Ring keeps failing; trying again in ${String(minutes)} min.`)
+      throw new SourceError('down', `Ring keeps failing; trying again in ${String(minutes)} min.`, {
+        waiting: true,
+      })
     }
     this.#creating ??= this.#create(ctx, token).finally(() => {
       this.#creating = null
@@ -537,6 +563,7 @@ export class CoreRing implements RingSource {
         this.#failures = 0
         this.#restarts = 0
         this.#retryAt = null
+        this.#lastNetwork = null
       }
       return out
     } catch (err) {
@@ -582,11 +609,15 @@ export class CoreRing implements RingSource {
     }
     const status = httpStatus(err)
     const timeout = err instanceof RingTimeout
-    const reason = timeout
-      ? err.message
-      : status !== null
-        ? `Ring answered HTTP ${String(status)}.`
-        : short(this.scrub(err instanceof Error ? err.message : String(err)), 120)
+    const code = timeout ? this.#offline() : null
+    const reason =
+      code !== null
+        ? `This PC can't reach Ring (${code}).`
+        : timeout
+          ? err.message
+          : status !== null
+            ? `Ring answered HTTP ${String(status)}.`
+            : short(this.scrub(err instanceof Error ? err.message : String(err)), 120)
     if (opts.read === true) this.#failures++
     // An unanswered call keeps retrying inside the client: the client is dropped (disconnect()
     // clears the waits it has pending), and the next call makes a new one. So does a failed
@@ -595,13 +626,25 @@ export class CoreRing implements RingSource {
       timeout ||
       (opts.read === true && (opts.restartOnFailure === true || this.#failures >= RESTART_AFTER))
     if (restart && this.#api === api) {
+      const failures = this.#failures
+      this.#restart(ctx, code !== null)
       ctx.log.warn(
-        { timeout, failures: this.#failures, restarts: this.#restarts + 1 },
+        { timeout, failures, restarts: this.#restarts, code },
         'restarting the Ring client',
       )
-      this.#restart(ctx)
     }
     return opts.read === true ? new SourceError('down', reason) : new CameraError(reason)
+  }
+
+  /**
+   * The network error code ring-client-api logged in the last minute, with no answer from Ring
+   * since: this PC couldn't reach Ring. Null otherwise.
+   */
+  #offline(): string | null {
+    const net = this.#lastNetwork
+    if (net === null || performance.now() - net.at >= NETWORK_FRESH_MS) return null
+    const http = this.#lastHttp
+    return http !== null && http.at > net.at ? null : net.code
   }
 
   async cameras(ctx: PluginContext): Promise<SourceCamera[]> {

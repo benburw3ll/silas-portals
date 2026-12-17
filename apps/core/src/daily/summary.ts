@@ -90,7 +90,10 @@ interface LineMaker {
   line: (day: string, timeoutMs: number, signal?: AbortSignal) => Promise<string>
 }
 
-/** The lines that say something, each with its class (#112; no portal declares one yet). */
+/**
+ * The lines that say something, each with its class (#112): null when the source declares none,
+ * so its portal's classes in the data catalog decide (`consent.ts`).
+ */
 const withClass = (
   lines: readonly (readonly [string, string])[],
   classes: ReadonlyMap<string, string>,
