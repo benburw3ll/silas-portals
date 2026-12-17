@@ -3,9 +3,15 @@
 // the rows come from the snapshots the 15-minute fetch, whoop.refresh and the sign-in store. Logs
 // hold counts only, never a value.
 import type { PluginContext } from '@silas/sdk'
-import { and, asc, gte, lte, sql } from 'drizzle-orm'
+import { and, asc, gte, lte, sql, type SQL } from 'drizzle-orm'
 import type { Data } from '../contract.ts'
 import { days } from './schema.ts'
+
+/** A row as whoop_days keeps it: the day's scores and the night's bedtime (server/nights.ts). */
+export interface KeptDay extends DayRow {
+  /** Past noon the day before, in ms; null when WHOOP has no night for it. */
+  bedtimeMs: number | null
+}
 
 /** A day as whoop.days gives it: each number null when WHOOP has none for it. */
 export interface DayRow {
@@ -66,9 +72,7 @@ export function daysOf(data: Data): DayRow[] {
           },
     )
   }
-  return [...byDay.values()].filter(
-    (d) => d.recovery !== null || d.strain !== null || d.sleepHours !== null || d.sleepPct !== null,
-  )
+  return [...byDay.values()].filter(hasScore)
 }
 
 /**
@@ -95,8 +99,15 @@ export function dayWrites(ctx: PluginContext, data: Data) {
   )
 }
 
-/** The days kept from `from` to `to`, both included, oldest first. */
-export async function readDays(ctx: PluginContext, from: string, to: string): Promise<DayRow[]> {
+/** Whether a kept day holds a score: one kept for its bedtime alone doesn't. */
+export const hasScore = (d: DayRow): boolean =>
+  d.recovery !== null || d.strain !== null || d.sleepHours !== null || d.sleepPct !== null
+
+/** The days kept from `from` to `to`, both included, oldest first; every day with no ends. */
+export async function readDays(ctx: PluginContext, from?: string, to?: string): Promise<KeptDay[]> {
+  const ends: SQL[] = []
+  if (from !== undefined) ends.push(gte(days.date, from))
+  if (to !== undefined) ends.push(lte(days.date, to))
   return await ctx.db
     .select({
       date: days.date,
@@ -104,8 +115,9 @@ export async function readDays(ctx: PluginContext, from: string, to: string): Pr
       strain: days.strain,
       sleepHours: days.sleepHours,
       sleepPct: days.sleepPct,
+      bedtimeMs: days.bedtimeMs,
     })
     .from(days)
-    .where(and(gte(days.date, from), lte(days.date, to)))
+    .where(and(...ends))
     .orderBy(asc(days.date))
 }

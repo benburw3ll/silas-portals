@@ -217,11 +217,12 @@ What each portal keeps, one entry per table (#106, [ADR-0020](adr/0020-data-and-
 
 ## WHOOP (`whoop`)
 
-| Name                      | Kind   | About                                                                                             | Unit    | Granularity | Class  | Read by                         |
-| ------------------------- | ------ | ------------------------------------------------------------------------------------------------- | ------- | ----------- | ------ | ------------------------------- |
-| `whoop_snapshot`          | table  | WHOOP's latest data: recovery, HRV, resting heart rate, strain, sleep, average bedtime and 7 days |         | latest      | health | `whoop.data`, `whoop.dashboard` |
-| `whoop_days`              | table  | One row per day woken into: recovery, day strain, hours slept and sleep performance               |         | day         | health | `whoop.days`                    |
-| `whoop.recovery`          | metric | Recovery score per day woken into, 0 to 100                                                       | percent | day         | health |                                 |
-| `whoop.strain`            | metric | Day strain on WHOOP's own 0 to 21 scale, per day woken into                                       | score   | day         | health |                                 |
-| `whoop.sleep`             | metric | Time asleep in the main sleep of the night that opens the day                                     | ms      | day         | health |                                 |
-| `whoop.sleep_performance` | metric | Sleep performance per day woken into, 0 to 100                                                    | percent | day         | health |                                 |
+| Name                      | Kind   | About                                                                                             | Unit    | Granularity | Class  | Read by                                           |
+| ------------------------- | ------ | ------------------------------------------------------------------------------------------------- | ------- | ----------- | ------ | ------------------------------------------------- |
+| `whoop_snapshot`          | table  | WHOOP's latest data: recovery, HRV, resting heart rate, strain, sleep, average bedtime and 7 days |         | latest      | health | `whoop.data`, `whoop.dashboard`                   |
+| `whoop_days`              | table  | One row per day woken into: recovery, day strain, hours slept, sleep performance and bedtime      |         | day         | health | `whoop.days`, `whoop.bedtimes`, `whoop.dashboard` |
+| `whoop.recovery`          | metric | Recovery score per day woken into, 0 to 100                                                       | percent | day         | health |                                                   |
+| `whoop.strain`            | metric | Day strain on WHOOP's own 0 to 21 scale, per day woken into                                       | score   | day         | health |                                                   |
+| `whoop.sleep`             | metric | Time asleep in the main sleep of the night that opens the day                                     | ms      | day         | health |                                                   |
+| `whoop.sleep_performance` | metric | Sleep performance per day woken into, 0 to 100                                                    | percent | day         | health |                                                   |
+| `whoop.bedtime`           | metric | When the owner fell asleep, as time past noon the day before: 12 h is midnight                    | ms      | day         | health | `whoop.bedtimes`                                  |

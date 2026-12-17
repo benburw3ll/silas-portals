@@ -5,7 +5,7 @@ export const manifest = defineManifest({
   name: 'WHOOP',
   version: '0.1.0',
   description:
-    "Recovery, strain and sleep from WHOOP's developer API (v2), with HRV, resting heart rate and a 7-day chart.",
+    "Recovery, strain and sleep from WHOOP's developer API (v2), with HRV, resting heart rate, a 7-day chart and the bedtime's trend.",
   apiVersion: SDK_API_VERSION,
   // Its whole view fits the pane (ui/index.tsx, ROOMY), so `wide` asks for no more than the
   // pane's own 656 by 632: the console grows nothing and offers no Expand for it.
@@ -37,10 +37,10 @@ export const manifest = defineManifest({
           name: 'whoop_days',
           kind: 'table',
           about:
-            'One row per day woken into: recovery, day strain, hours slept and sleep performance',
+            'One row per day woken into: recovery, day strain, hours slept, sleep performance and bedtime',
           granularity: 'day',
           class: 'health',
-          readBy: ['whoop.days'],
+          readBy: ['whoop.days', 'whoop.bedtimes', 'whoop.dashboard'],
         },
         // The shared timeline (#105, ADR-0086): whoop_days' numbers, one value per day woken into.
         {
@@ -81,6 +81,16 @@ export const manifest = defineManifest({
           granularity: 'day',
           class: 'health',
           readBy: [],
+        },
+        // No `notice`: its words read a ms value as a length of time, never as a clock time.
+        {
+          name: 'whoop.bedtime',
+          kind: 'metric',
+          about: 'When the owner fell asleep, as time past noon the day before: 12 h is midnight',
+          unit: 'ms',
+          granularity: 'day',
+          class: 'health',
+          readBy: ['whoop.bedtimes'],
         },
       ],
     },

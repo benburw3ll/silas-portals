@@ -1,12 +1,14 @@
 // WHOOP's widget in the glass family (#360, docs/design/v1-screens.md section 2): the status line,
 // the recovery, strain and sleep dials with one sub each, the average time the owner falls asleep
-// over the last 7 nights, the recovery bars of the last 7 days, and "More": resting heart rate, SpO2, skin temperature and Refresh now. The compact line is the
-// recovery, with strain and sleep named (#1442). Without a WHOOP sign-in it shows Connect. The dials are one row
-// of three equal columns, each dial centred in its own, and the bars are drawn at the row's
-// measured width, so both share their left and right edges at any width (#1302). Wherever the
-// body has the room (ROOMY: the console's pane, a kept body at full size) it shows everything at
-// once: the bars stand taller and "More" lies open as a grid of small stat tiles. Only a narrow
-// body (the widget's own column, a kept body on a small screen) folds "More" into one line. The
+// over the last 7 nights and how it compares with the week before, the recovery bars of the last 7
+// days, the bedtime's trend over up to 12 weeks (BedtimeTrend.tsx), and "More": resting heart rate,
+// SpO2, skin temperature and Refresh now. The compact line is the recovery, with strain and sleep
+// named (#1442). Without a WHOOP sign-in it shows Connect. The dials are one row of three equal
+// columns, each dial centred in its own, and the charts are drawn at their measured width, so both
+// share their left and right edges at any width (#1302). Wherever the body has the room (ROOMY: the
+// console's pane, a kept body at full size) it shows everything at once: the two charts stand
+// taller, side by side, and "More" lies open as a grid of small stat tiles. Only a narrow body (the
+// widget's own column, a kept body on a small screen) stacks them and folds "More" into one line. The
 // whole view fits the pane, so the manifest asks for no more (`sizes.wide` is the pane's own 656
 // by 632) and the console offers no Expand for it (apps/ui/src/widget/focus.ts, `expands`).
 import { useAction, useConnection, useOwner, useQuery } from '@silas/sdk/react'
@@ -26,7 +28,9 @@ import {
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { z } from 'zod'
 import { connect, dashboard, refresh, updated, type Dashboard } from '../contract.ts'
+import { earlierBy, isEarlier, sinceTheWeekBefore } from '../bedtimes.ts'
 import { bedtimeText, recoveryTone } from '../scores.ts'
+import { BedtimeTrend, trendOf } from './BedtimeTrend.tsx'
 
 type View = z.output<typeof Dashboard>
 type Snap = NonNullable<View['snapshot']>
@@ -155,12 +159,27 @@ const heading: CSSProperties = {
   fontWeight: 700,
   color: 'var(--wb-text-secondary)',
 }
+/** The two charts: side by side where the body has the room, one over the other in a narrow one. */
+const pair: CSSProperties = {
+  display: 'grid',
+  gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+  gap: 20,
+}
+/** A chart's heading with its key at the other end. */
+const headed: CSSProperties = {
+  display: 'flex',
+  alignItems: 'baseline',
+  justifyContent: 'space-between',
+  gap: 8,
+}
+const key: CSSProperties = { fontSize: 10, fontWeight: 400, color: 'var(--wb-text-muted)' }
 /** The average bedtime: one centred line under the dials, its time in the number face. */
 const bedtime: CSSProperties = {
   display: 'flex',
+  flexWrap: 'wrap',
   alignItems: 'baseline',
   justifyContent: 'center',
-  gap: 8,
+  gap: '0 8px',
   margin: '8px 2px 0',
 }
 const bedtimeLabel: CSSProperties = { fontSize: 11, color: 'var(--wb-text-secondary)' }
@@ -235,7 +254,7 @@ export default function Widget() {
       <div ref={measure}>
         {query.error !== null && <p role="alert">{query.error.message}</p>}
         {signIn && <ConnectCard />}
-        {data !== null && !signIn && <Body data={data} tall={roomy} />}
+        {data !== null && !signIn && <Body data={data} nights={view?.nights ?? []} tall={roomy} />}
         {view !== undefined &&
           !signIn &&
           (roomy ? (
@@ -248,7 +267,9 @@ export default function Widget() {
   )
 }
 
-function Body({ data, tall }: { data: Good; tall: boolean }) {
+function Body({ data, nights, tall }: { data: Good; nights: View['nights']; tall: boolean }) {
+  const trend = trendOf(nights)
+  const height = tall ? BARS_H_TALL : BARS_H
   const r = data.recovery.score
   const strain = data.strain.day_strain
   const sleep = data.sleep.performance_pct
@@ -277,32 +298,65 @@ function Body({ data, tall }: { data: Good; tall: boolean }) {
           sub={hoursText(data.sleep.hours_slept)}
         />
       </div>
-      <AverageBedtime data={data} />
-      <p style={heading}>Recovery, last 7 days</p>
-      <WidthBox>
-        {(width) => (
-          <RecoveryBars days={data.history} width={width} height={tall ? BARS_H_TALL : BARS_H} />
+      <AverageBedtime data={data} nights={nights} />
+      <div style={tall && trend !== null ? pair : undefined}>
+        <div>
+          <p style={heading}>Recovery, last 7 days</p>
+          <WidthBox>
+            {(width) => <RecoveryBars days={data.history} width={width} height={height} />}
+          </WidthBox>
+        </div>
+        {trend !== null && (
+          <div>
+            <p style={{ ...heading, ...headed }}>
+              Bedtime, last {trend.weeks} weeks
+              <span style={key}>
+                <span aria-hidden="true">• </span>a night
+                <span aria-hidden="true" style={{ color: 'var(--wb-tone-info)' }}>
+                  {'  ━ '}
+                </span>
+                7-night average
+              </span>
+            </p>
+            <WidthBox>
+              {(width) => <BedtimeTrend trend={trend} width={width} height={height} />}
+            </WidthBox>
+          </div>
         )}
-      </WidthBox>
+      </div>
     </>
   )
 }
 
 /**
  * The time the owner falls asleep, averaged over the last 7 nights, on one line under the dials;
- * nothing without a night to average. It says how many nights when WHOOP is missing some.
+ * nothing without a night to average. It says how many nights when WHOOP is missing some, and how
+ * the average moved from the week before: in the good tone when it is earlier, in plain text when
+ * it isn't, since a late week is a fact and not an alarm.
  */
-function AverageBedtime({ data }: { data: Good }) {
+function AverageBedtime({ data, nights }: { data: Good; nights: View['nights'] }) {
   const at = bedtimeText(data)
-  const nights = data.bedtime?.nights ?? 0
+  const count = data.bedtime?.nights ?? 0
+  const earlier = earlierBy(nights)
   if (at === null) return null
   return (
     <p style={bedtime} role="group" aria-label="Average bedtime">
       <span style={bedtimeLabel}>Average bedtime</span>
       <span style={bedtimeValue}>{at}</span>
       <span style={bedtimeLabel}>
-        {nights === 1 ? 'last night only' : `last ${String(nights)} nights`}
+        {count === 1 ? 'last night only' : `last ${String(count)} nights`}
       </span>
+      {earlier !== null && (
+        <span
+          style={
+            isEarlier(earlier)
+              ? { ...bedtimeLabel, fontWeight: 700, color: 'var(--wb-tone-good-to)' }
+              : bedtimeLabel
+          }
+        >
+          {sinceTheWeekBefore(earlier)}
+        </span>
+      )}
     </p>
   )
 }

@@ -18,7 +18,9 @@ import {
 } from '@silas/sdk'
 import { eq } from 'drizzle-orm'
 import { z } from 'zod'
+import { addDays, earlierBy, newest, WEEK, weekTo, type Night } from '../bedtimes.ts'
 import {
+  bedtimes,
   connect,
   dashboard,
   data,
@@ -46,14 +48,19 @@ import {
   type Fetch,
 } from './api.ts'
 import { dataOf, ringsOf, RINGS_VIEW } from '../scores.ts'
-import { daysOf, dayWrites, readDays } from './days.ts'
+import { daysOf, dayWrites, hasScore, readDays } from './days.ts'
+import { firstNight, nightWrites, readNights } from './nights.ts'
 import { snapshots } from './schema.ts'
-import { snapshot } from './snapshot.ts'
+import { pastNights, snapshot } from './snapshot.ts'
 import { backfill, heldDays, rewriteChanged } from './timeline.ts'
 
 /** v0.1 fetched every 15 minutes; a snapshot older than that is fetched again on read. */
 const STALE_MS = 15 * 60_000
 const ROW = 1
+/** The body's trend: 12 weeks of nights, and the 6 days before them its first average reads. */
+const TREND_DAYS = 12 * WEEK + WEEK - 1
+/** The nights whoop.bedtimes gives one by one. */
+const NIGHTS_LISTED = 14
 
 interface Stored {
   snapshot: Snapshot
@@ -76,10 +83,15 @@ async function readStored(ctx: PluginContext): Promise<Stored | null> {
 
 /**
  * Stores a snapshot, and with it the days it holds (whoop.days): its own, or the last good data a
- * failing fetch keeps, so the days already stored land on the next save too. The days it changed
- * are copied onto the shared timeline (#105) before whoop.updated goes out.
+ * failing fetch keeps, so the days already stored land on the next save too; and the `nights` a
+ * fetch read (whoop.bedtimes). The days it changed are copied onto the shared timeline (#105)
+ * before whoop.updated goes out.
  */
-async function store(ctx: PluginContext, snap: Snapshot): Promise<void> {
+async function store(
+  ctx: PluginContext,
+  snap: Snapshot,
+  nights: readonly Night[] = [],
+): Promise<void> {
   const row = {
     json: JSON.stringify(snap),
     source: 'core',
@@ -87,7 +99,8 @@ async function store(ctx: PluginContext, snap: Snapshot): Promise<void> {
     legacyHash: null,
   }
   const good = dataOf(snap)
-  const held = good === null ? [] : daysOf(good).map((d) => d.date)
+  const scored = good === null ? [] : daysOf(good)
+  const held = [...new Set([...scored, ...nights].map((d) => d.date))]
   const before = await heldDays(ctx, held)
   await ctx.db.batch([
     ctx.db
@@ -95,6 +108,7 @@ async function store(ctx: PluginContext, snap: Snapshot): Promise<void> {
       .values({ id: ROW, ...row })
       .onConflictDoUpdate({ target: snapshots.id, set: row }),
     ...(good === null ? [] : dayWrites(ctx, good)),
+    ...nightWrites(ctx, nights),
   ])
   await rewriteChanged(ctx, held, before)
   ctx.emit(updated, { at: row.savedAt, status: snap.status })
@@ -177,8 +191,8 @@ export function whoopPlugin(opts: { fetch?: Fetch } = {}) {
     try {
       const api = apiGetter(ctx, http, tokens)
       await api.ready()
-      const snap = await snapshot((path) => api.get(path), ctx.now())
-      await store(ctx, snap)
+      const { data: snap, nights } = await snapshot((path) => api.get(path), ctx.now())
+      await store(ctx, snap, nights)
       const scored = newlyScored(prev, snap, ctx.now())
       if (scored !== null && scored.cycleId !== announced) {
         announced = scored.cycleId
@@ -215,6 +229,41 @@ export function whoopPlugin(opts: { fetch?: Fetch } = {}) {
   }
 
   /**
+   * whoop.pastNights: the year of bedtimes WHOOP already had, read once, so the trend starts with
+   * a past to compare with. It waits for a fetch that worked, and a failure is tried again at its
+   * next run: the fetches go on keeping each new night either way.
+   */
+  async function readPast(ctx: PluginContext): Promise<void> {
+    const [row] = await ctx.db
+      .select({ at: snapshots.pastNightsAt })
+      .from(snapshots)
+      .where(eq(snapshots.id, ROW))
+    if (row?.at !== null) return
+    if ((await readStored(ctx))?.snapshot.status !== 'ok') return
+    const tokens = await readTokens(ctx)
+    if (tokens?.refresh_token === null || tokens?.refresh_token === undefined) return
+    try {
+      const api = apiGetter(ctx, http, tokens)
+      await api.ready()
+      const nights = await pastNights((path) => api.get(path), ctx.now())
+      const held = nights.map((n) => n.date)
+      const before = await heldDays(ctx, held)
+      const at = ctx.now().toISOString()
+      await ctx.db.batch([
+        ctx.db.update(snapshots).set({ pastNightsAt: at }).where(eq(snapshots.id, ROW)),
+        ...nightWrites(ctx, nights, true),
+      ])
+      await rewriteChanged(ctx, held, before)
+      ctx.emit(updated, { at, status: 'ok' })
+      ctx.log.info({ nights: nights.length }, 'WHOOP past nights read')
+    } catch (err) {
+      if (ctx.signal.aborted) throw err
+      const status = err instanceof WhoopError ? err.status : null
+      ctx.log.warn({ http: status, kind: (err as Error).name }, 'WHOOP past nights not read')
+    }
+  }
+
+  /**
    * A fetch with the tokens a sign-in has just stored. A fetch already running read the old
    * tokens before the sign-in, so it is waited out rather than joined: joining it kept the
    * status at "reauth" until the next scheduled run.
@@ -240,6 +289,7 @@ export function whoopPlugin(opts: { fetch?: Fetch } = {}) {
       snapshot: s?.snapshot ?? null,
       source: s?.source ?? null,
       connected: signedIn && status !== 'not_connected' && status !== 'reauth_needed',
+      nights: await readNights(ctx, addDays(ctx.dayOf(), -TREND_DAYS)),
     }
   }
 
@@ -251,7 +301,12 @@ export function whoopPlugin(opts: { fetch?: Fetch } = {}) {
     // The console tile's rings (ADR-0048), from the stored snapshot only: whoop.fetch keeps it
     // every 15 minutes and its whoop.updated redraws the tile, so the tile asks WHOOP nothing.
     glance: async (viewId, ctx) =>
-      viewId === RINGS_VIEW ? ringsOf(dataOf((await readStored(ctx))?.snapshot ?? null)) : null,
+      viewId === RINGS_VIEW
+        ? ringsOf(
+            dataOf((await readStored(ctx))?.snapshot ?? null),
+            earlierBy(await readNights(ctx, addDays(ctx.dayOf(), -3 * WEEK))),
+          )
+        : null,
     status: whoopStatus,
     actions: [
       implement(data, async (_input, ctx) => {
@@ -275,9 +330,42 @@ export function whoopPlugin(opts: { fetch?: Fetch } = {}) {
         }
         const step = await setupStep(ctx)
         if (step !== null) throw new NotSetUpError(step)
-        const rows = await readDays(ctx, from, to)
+        const rows = (await readDays(ctx, from, to)).filter(hasScore)
         ctx.log.debug({ days: rows.length }, 'WHOOP days read')
-        return { days: rows }
+        return {
+          days: rows.map(({ date, recovery, strain, sleepHours, sleepPct }) => ({
+            date,
+            recovery,
+            strain,
+            sleepHours,
+            sleepPct,
+          })),
+        }
+      }),
+
+      implement(bedtimes, async ({ weeks }, ctx) => {
+        const step = await setupStep(ctx)
+        if (step !== null) throw new NotSetUpError(step)
+        await fresh(ctx)
+        const since = await firstNight(ctx)
+        const nights = since === null ? [] : await readNights(ctx, since)
+        const to = newest(nights)
+        ctx.log.debug({ nights: nights.length }, 'WHOOP bedtimes read')
+        if (to === null) return { weeks: [], minutesEarlier: null, nights: [], keptSince: null }
+        const listed = addDays(to, 1 - NIGHTS_LISTED)
+        return {
+          weeks: Array.from({ length: weeks }, (_, i) =>
+            addDays(to, (i + 1 - weeks) * WEEK),
+          ).flatMap((end) => {
+            const { average, nights: n } = weekTo(nights, end)
+            return average === null
+              ? []
+              : [{ from: addDays(end, 1 - WEEK), to: end, average, nights: n }]
+          }),
+          minutesEarlier: earlierBy(nights),
+          nights: nights.filter((n) => n.date >= listed),
+          keptSince: since,
+        }
       }),
 
       implement(dashboard, async (_input, ctx) => {
@@ -344,6 +432,16 @@ export function whoopPlugin(opts: { fetch?: Fetch } = {}) {
         schedule: '*/15 * * * *',
         catchUp: false,
         run: fetchNow,
+      }),
+      defineJob({
+        name: 'whoop.pastNights',
+        description:
+          'Reads the past year of bedtimes from WHOOP once after it is connected, then does nothing.',
+        // Between two fetches: it waits for one that worked.
+        schedule: '5,20,35,50 * * * *',
+        catchUp: false,
+        timeoutMs: 5 * 60_000,
+        run: readPast,
       }),
     ],
     migrations: new URL('../migrations/', import.meta.url),

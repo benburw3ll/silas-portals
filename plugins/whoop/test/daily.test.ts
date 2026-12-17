@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 import type { Data } from '../contract.ts'
 import { STRESS_NOTE } from '../server/snapshot.ts'
 import { whoopPlugin } from '../server/index.ts'
-import { snapshots } from '../server/schema.ts'
+import { days, snapshots } from '../server/schema.ts'
 
 const DAY = '2026-03-05'
 
@@ -139,6 +139,17 @@ describe("the console tile's rings", () => {
     expect(await noteAt('23:42')).toBe('Avg bedtime 11:42 PM')
     expect(await noteAt('00:05')).toBe('Avg bedtime 12:05 AM')
     expect(await noteAt(null)).toBeUndefined()
+    // Two weeks kept, half an hour apart: how it moved goes with it.
+    const night = (day: number, minutes: number) => ({
+      date: `2026-02-${String(day).padStart(2, '0')}`,
+      bedtimeMs: minutes * 60_000,
+      updatedAt: '2026-03-05T08:00:00.000Z',
+    })
+    await ctx.db
+      .insert(days)
+      .values(Array.from({ length: 14 }, (_, i) => night(i + 15, i < 7 ? 732 : 702)))
+    expect(await noteAt('23:42')).toBe('Avg bedtime 11:42 PM, 30m earlier')
+    await ctx.db.delete(days)
     // A snapshot stored before the average was added.
     await ctx.db.delete(snapshots)
     await save(data(72, 81, 10.5))

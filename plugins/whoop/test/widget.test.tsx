@@ -11,6 +11,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
+import { addDays } from '../bedtimes.ts'
 import { connect, Dashboard, dashboard, refresh, updated, type Data } from '../contract.ts'
 import Widget, { compactLine, hoursText, recoveryTone, ROOMY, WIDTH } from '../ui/index.tsx'
 import { normalized } from './golden/normalized.ts'
@@ -64,8 +65,15 @@ const design = (): Data => {
 }
 
 function view(over: Partial<z.input<typeof Dashboard>> = {}): z.input<typeof Dashboard> {
-  return { snapshot: typical(), source: 'core', connected: true, ...over }
+  return { snapshot: typical(), source: 'core', connected: true, nights: [], ...over }
 }
+
+/** Invented nights ending on the 10th: 1:30 AM up to a week ago, 12:45 AM since. */
+const nightsFor = (count: number) =>
+  Array.from({ length: count }, (_, i) => ({
+    date: addDays('2026-03-10', i + 1 - count),
+    bedtime: count - i <= 7 ? '00:45' : '01:30',
+  }))
 
 function show(mock: MockCore) {
   client = mock.client({ plugin: 'whoop' })
@@ -166,6 +174,33 @@ describe('the WHOOP widget', () => {
     expect(await bedtime({ average: null, nights: 0 })).toBeNull()
     // A snapshot stored before the average was added.
     expect(await bedtime(undefined)).toBeNull()
+  })
+
+  it('draws the bedtime trend beside the recovery bars, and says how the week moved', async () => {
+    boxesAre(615)
+    const snapshot = { ...design(), bedtime: { average: '00:45', nights: 7 } }
+    show(new MockCore().handle(dashboard, () => view({ snapshot, nights: nightsFor(40) })))
+    const chart = await screen.findByRole('img', {
+      name: 'Bedtime over the last 6 weeks: the 7-night average went from 1:30 AM to 12:45 AM',
+    })
+    expect(screen.getByRole('group', { name: 'Average bedtime' }).textContent).toContain(
+      '45m earlier than the week before',
+    )
+    expect(chart.querySelectorAll('[data-night]')).toHaveLength(40)
+    expect(chart.querySelectorAll('polyline')).toHaveLength(1)
+    // Earlier is higher: the newest night's dot sits above the first's.
+    const at = (day: string) =>
+      Number(chart.querySelector(`[data-night="${day}"]`)?.getAttribute('cy'))
+    expect(at('2026-03-10')).toBeLessThan(at('2026-02-10'))
+    expect(chart.querySelector('title')?.textContent).toMatch(/asleep 1:30 AM, 7-night average/)
+
+    // A week or less has nothing to compare, and two nights no line: no chart, no words for it.
+    cleanup()
+    client?.close()
+    show(new MockCore().handle(dashboard, () => view({ snapshot, nights: nightsFor(2) })))
+    const average = await screen.findByRole('group', { name: 'Average bedtime' })
+    expect(average.textContent).not.toContain('week before')
+    expect(screen.queryByRole('img', { name: /^Bedtime/ })).toBeNull()
   })
 
   it('sets the dials in three equal columns, each centred, over bars as wide as the row', async () => {

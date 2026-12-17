@@ -1,23 +1,23 @@
-// WHOOP on the shared timeline (#105, ADR-0086): each day whoop_days keeps, as four metrics on
+// WHOOP on the shared timeline (#105, ADR-0086): each day whoop_days keeps, as five metrics on
 // that day (the day woken into, server/days.ts), in the catalog's units: recovery and sleep
-// performance in percent, strain as WHOOP's own 0-21 score, sleep in ms. A copy rewritten whole
+// performance in percent, strain as WHOOP's own 0-21 score, sleep in ms, and the bedtime as the ms
+// past noon it came at, so an earlier one is a smaller number. A copy rewritten whole
 // from the table, so a fetch, a backfill and a re-run all leave the same rows. No call to WHOOP:
 // the rows come from the table only. Logs hold counts, never a value.
 import type { PluginContext, TimelineRange } from '@silas/sdk'
-import { and, asc, gte, lte, type SQL } from 'drizzle-orm'
-import { readDays, type DayRow } from './days.ts'
-import { days } from './schema.ts'
+import { readDays, type KeptDay } from './days.ts'
 
 const MS_PER_HOUR = 3_600_000
 
 /** Rewrites `day` from its row (none: the day holds nothing). */
-async function writeRow(ctx: PluginContext, day: string, row: DayRow | undefined): Promise<void> {
+async function writeRow(ctx: PluginContext, day: string, row: KeptDay | undefined): Promise<void> {
   await ctx.timeline.rewriteDay(day, (w) => {
     if (row === undefined) return
     if (row.recovery !== null) w.metric('recovery', row.recovery)
     if (row.strain !== null) w.metric('strain', row.strain)
     if (row.sleepHours !== null) w.metric('sleep', Math.round(row.sleepHours * MS_PER_HOUR))
     if (row.sleepPct !== null) w.metric('sleep_performance', row.sleepPct)
+    if (row.bedtimeMs !== null) w.metric('bedtime', row.bedtimeMs)
   })
 }
 
@@ -25,7 +25,7 @@ async function writeRow(ctx: PluginContext, day: string, row: DayRow | undefined
 export async function heldDays(
   ctx: PluginContext,
   dates: readonly string[],
-): Promise<Map<string, DayRow>> {
+): Promise<Map<string, KeptDay>> {
   const sorted = [...dates].sort()
   const from = sorted[0]
   const to = sorted.at(-1)
@@ -33,11 +33,12 @@ export async function heldDays(
   return new Map((await readDays(ctx, from, to)).map((r) => [r.date, r]))
 }
 
-const same = (a: DayRow | undefined, b: DayRow | undefined): boolean =>
+const same = (a: KeptDay | undefined, b: KeptDay | undefined): boolean =>
   a?.recovery === b?.recovery &&
   a?.strain === b?.strain &&
   a?.sleepHours === b?.sleepHours &&
-  a?.sleepPct === b?.sleepPct
+  a?.sleepPct === b?.sleepPct &&
+  a?.bedtimeMs === b?.bedtimeMs
 
 /**
  * After a snapshot's days are stored: rewrites each of `dates` whose row differs from `before`
@@ -47,7 +48,7 @@ const same = (a: DayRow | undefined, b: DayRow | undefined): boolean =>
 export async function rewriteChanged(
   ctx: PluginContext,
   dates: readonly string[],
-  before: Map<string, DayRow>,
+  before: Map<string, KeptDay>,
 ): Promise<void> {
   if (dates.length === 0) return
   const after = await heldDays(ctx, dates)
@@ -69,20 +70,7 @@ export async function rewriteChanged(
 
 /** The timeline's backfill: every day whoop_days keeps within `range`, oldest first. */
 export async function backfill(ctx: PluginContext, range: TimelineRange): Promise<void> {
-  const where: SQL[] = []
-  if (range.from !== undefined) where.push(gte(days.date, range.from))
-  if (range.to !== undefined) where.push(lte(days.date, range.to))
-  const rows = await ctx.db
-    .select({
-      date: days.date,
-      recovery: days.recovery,
-      strain: days.strain,
-      sleepHours: days.sleepHours,
-      sleepPct: days.sleepPct,
-    })
-    .from(days)
-    .where(and(...where))
-    .orderBy(asc(days.date))
+  const rows = await readDays(ctx, range.from, range.to)
   for (const row of rows) await writeRow(ctx, row.date, row)
   ctx.log.info({ days: rows.length }, 'WHOOP timeline backfilled')
 }

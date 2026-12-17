@@ -65,16 +65,16 @@ export const Sleep = z.object({
   cycle_id: id.optional(),
 })
 
+/** A time of day, "23:42". */
+const Clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+
 /**
  * The time the owner falls asleep, averaged over the 7 nights ending on the newest one. A night is
  * a WHOOP cycle, which starts at sleep onset, so a nap never counts.
  */
 export const Bedtime = z.object({
   /** "23:42", on the clock of wherever each night was spent; null with no night to average. */
-  average: z
-    .string()
-    .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
-    .nullable(),
+  average: Clock.nullable(),
   /** How many nights the average is over: under 7 when WHOOP is missing some. */
   nights: z.number().int().min(0).max(7),
 })
@@ -145,6 +145,38 @@ export const days = defineAction({
   tool: false,
 })
 
+/** When the owner fell asleep one night, by the day they woke into from it. */
+export const Night = z.object({ date: z.iso.date(), bedtime: Clock })
+
+export const bedtimes = defineAction({
+  name: 'whoop.bedtimes',
+  description:
+    "The owner's bedtime over time: the average time they fell asleep in each of the last weeks, how many minutes earlier the newest week is than the one before, and the last 14 nights one by one. Use for progress on going to bed earlier, a bedtime trend, or when they fell asleep on a given night.",
+  input: z.object({
+    weeks: z
+      .int()
+      .min(2)
+      .max(52)
+      .default(8)
+      .describe('How many weeks back, 7 nights each, ending on the newest night'),
+  }),
+  output: z.object({
+    /** Oldest first, each 7 days; a week with no night is left out. */
+    weeks: z.array(
+      z.object({ from: z.iso.date(), to: z.iso.date(), average: Clock, nights: z.int() }),
+    ),
+    /**
+     * Minutes earlier the newest week's average is than the week's before; negative when later,
+     * null until both have 3 nights.
+     */
+    minutesEarlier: z.int().nullable(),
+    /** The nights of the last 14 days, oldest first, each on the day woken into. */
+    nights: z.array(Night),
+    /** The first night kept; null with none. */
+    keptSince: z.iso.date().nullable(),
+  }),
+})
+
 export const Dashboard = z.object({
   /** What the widget shows; null before the first fetch. */
   snapshot: Snapshot.nullable(),
@@ -152,6 +184,8 @@ export const Dashboard = z.object({
   source: z.enum(['v0.1', 'core']).nullable(),
   /** False when a sign-in is needed: no tokens, or WHOOP refused them. */
   connected: z.boolean(),
+  /** The bedtimes the body's trend draws, oldest first: 12 weeks, and the week that leads in. */
+  nights: z.array(Night),
 })
 
 export const dashboard = defineAction({

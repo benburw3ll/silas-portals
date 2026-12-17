@@ -13,7 +13,7 @@ import { API, TOKEN_URL, type Fetch } from '../server/api.ts'
 import { daysOf } from '../server/days.ts'
 import { CONNECT_STEP, whoopPlugin } from '../server/index.ts'
 import { days, snapshots } from '../server/schema.ts'
-import { bedtimeOf, history, recentCycles, roundHalfEven } from '../server/snapshot.ts'
+import { bedtimeOf, history, nightsOf, recentCycles, roundHalfEven } from '../server/snapshot.ts'
 import { normalized } from './golden/normalized.ts'
 
 const NOW = new Date('2026-03-10T15:00:00.000Z')
@@ -135,9 +135,9 @@ function setup(
     if (found === undefined) throw new Error(name)
     return found
   }
-  const call = async (name: string, now?: Date) => {
+  const call = async (name: string, now?: Date, input: object = {}) => {
     const a = action(name)
-    return a.contract.output.parse(await a.run(a.contract.input.parse({}), make(now).ctx))
+    return a.contract.output.parse(await a.run(a.contract.input.parse(input), make(now).ctx))
   }
   const job = async (name: string) => {
     const j = plugin.jobs.find((x) => x.name === name)
@@ -212,6 +212,7 @@ describe('golden: the same snapshot as v0.1 from the same WHOOP answers', () => 
 
 describe('the average bedtime', () => {
   const night = (start: string, timezone_offset = '-03:00') => ({ start, timezone_offset })
+  const average = (cycles: ReturnType<typeof night>[]) => bedtimeOf(nightsOf(cycles))
 
   it('averages the local time each night began, across midnight', () => {
     // 23:30, 00:30 and 00:15, local: two of the three after midnight.
@@ -220,20 +221,20 @@ describe('the average bedtime', () => {
       night('2026-03-09T03:30:00.000Z'),
       night('2026-03-10T03:15:00.000Z'),
     ]
-    expect(bedtimeOf(nights)).toEqual({ average: '00:05', nights: 3 })
+    expect(average(nights)).toEqual({ average: '00:05', nights: 3 })
     // Each on its own night's clock: 23:30 at home and 23:30 five and a half hours east.
     expect(
-      bedtimeOf([night('2026-03-08T02:30:00.000Z'), night('2026-03-08T18:00:00.000Z', '+05:30')]),
+      average([night('2026-03-08T02:30:00.000Z'), night('2026-03-08T18:00:00.000Z', '+05:30')]),
     ).toEqual({ average: '23:30', nights: 2 })
-    expect(bedtimeOf([])).toEqual({ average: null, nights: 0 })
+    expect(average([])).toEqual({ average: null, nights: 0 })
   })
 
   it('counts two nights begun on one date, one night a day, and only the last seven', () => {
     // 00:30 and 23:30 on the 9th, local: the 9th's night and the 10th's.
     const same = [night('2026-03-09T03:30:00.000Z'), night('2026-03-10T02:30:00.000Z')]
-    expect(bedtimeOf(same)).toEqual({ average: '00:00', nights: 2 })
+    expect(average(same)).toEqual({ average: '00:00', nights: 2 })
     // A nap at 14:00 on the 9th read as a cycle: the night after it is the one that counts.
-    expect(bedtimeOf([night('2026-03-09T17:00:00.000Z'), ...same])).toEqual({
+    expect(average([night('2026-03-09T17:00:00.000Z'), ...same])).toEqual({
       average: '00:00',
       nights: 2,
     })
@@ -241,7 +242,7 @@ describe('the average bedtime', () => {
     const nine = Array.from({ length: 9 }, (_, i) =>
       night(`2026-03-${String(10 - i).padStart(2, '0')}T${i < 7 ? '02' : '00'}:00:00.000Z`),
     )
-    expect(bedtimeOf(nine)).toEqual({ average: '23:00', nights: 7 })
+    expect(average(nine)).toEqual({ average: '23:00', nights: 7 })
   })
 
   it('reaches whoop.data from the cycles the history already reads, with no other request', async () => {
@@ -252,6 +253,116 @@ describe('the average bedtime', () => {
     // Six nights of the last seven days: 22:40, 23:10, 22:30, 09:00, 02:45 and 23:00.
     expect(out.bedtime).toEqual({ average: '01:11', nights: 6 })
     expect(whoop.apiPaths()).toEqual(golden('typical.requests.json'))
+  })
+})
+
+describe('the bedtimes kept', () => {
+  const typical = () => golden('typical.api.json') as ApiScenario
+  const MIN = 60_000
+  const kept = async (s: ReturnType<typeof setup>) =>
+    new Map(
+      (await s.make().ctx.db.select({ date: days.date, ms: days.bedtimeMs }).from(days)).map(
+        (r) => [r.date, r.ms === null ? null : r.ms / MIN],
+      ),
+    )
+
+  it('keeps each fetch’s nights for good, with WHOOP’s newest word for a night read again', async () => {
+    const s = setup(fakeWhoop(typical()).http)
+    await s
+      .make()
+      .ctx.db.insert(days)
+      .values([
+        { date: '2026-02-01', bedtimeMs: 800 * MIN, updatedAt: NOW.toISOString() },
+        { date: '2026-03-10', bedtimeMs: 700 * MIN, updatedAt: NOW.toISOString() },
+      ])
+    await s.job('whoop.fetch')
+    const all = await kept(s)
+    // A night long out of the fetch's 9 days stays; the 10th's began at 22:40, 640 past noon.
+    expect(all.get('2026-02-01')).toBe(800)
+    expect(all.get('2026-03-10')).toBe(640)
+    // A day kept for its bedtime alone is no day of scores.
+    const range = { from: '2026-02-01', to: '2026-02-28' }
+    expect(await s.call('whoop.days', NOW, range)).toEqual({ days: [] })
+  })
+
+  it('reads the past year once, filling only the nights it has none for', async () => {
+    const cycle = (start: string) => ({ start, timezone_offset: '-03:00' })
+    const past = {
+      records: [cycle('2025-12-02T03:30:00.000Z'), cycle('2026-03-10T05:00:00.000Z')],
+      next_token: null,
+    }
+    const asked: string[] = []
+    let down = true
+    const whoop = fakeWhoop(typical(), {
+      before: (path) => {
+        // The year's read starts in 2025; a fetch's own 9 days don't.
+        if (!path.startsWith('/v2/cycle?start=2025')) return null
+        asked.push(path)
+        return down ? new Response('busy', { status: 503 }) : Response.json(past)
+      },
+    })
+    const s = setup(whoop.http)
+    // Nothing to do before a fetch has worked.
+    await s.job('whoop.pastNights')
+    expect(asked).toHaveLength(0)
+    await s.job('whoop.fetch')
+    await s.job('whoop.pastNights')
+    expect(asked).toHaveLength(1)
+    expect((await kept(s)).has('2025-12-02')).toBe(false)
+    // WHOOP is back: read, and never again, a later fetch between them or not.
+    down = false
+    const c = await s.job('whoop.pastNights')
+    await s.job('whoop.fetch')
+    await s.job('whoop.pastNights')
+    expect(asked).toHaveLength(2)
+    const all = await kept(s)
+    expect(all.get('2025-12-02')).toBe(750)
+    expect(all.get('2026-03-10')).toBe(640)
+    expect(c.timeline.metrics.filter((m) => m.day === '2025-12-02')).toEqual([
+      { metric: 'bedtime', subject: '', day: '2025-12-02', value: 750 * MIN, unit: 'ms' },
+    ])
+    expect(s.lines.join('\n')).not.toContain('750')
+  })
+
+  it('tells Silas the weeks, the change and the last nights', async () => {
+    const s = setup(fakeWhoop(golden('empty.api.json') as ApiScenario).http)
+    expect(await s.call('whoop.bedtimes')).toEqual({
+      weeks: [],
+      minutesEarlier: null,
+      nights: [],
+      keptSince: null,
+    })
+    // Three weeks: 01:30, then 01:30 with two nights only, then 00:45.
+    const at = (date: string, minutes: number) => ({
+      date,
+      bedtimeMs: minutes * MIN,
+      updatedAt: NOW.toISOString(),
+    })
+    const week = (first: number, minutes: number, nights = 7) =>
+      Array.from({ length: nights }, (_, i) =>
+        at(`2026-02-${String(first + i).padStart(2, '0')}`, minutes),
+      )
+    await s
+      .make()
+      .ctx.db.insert(days)
+      .values([...week(1, 810), ...week(8, 810, 2), ...week(15, 765)])
+    const out = (await s.call('whoop.bedtimes', NOW, { weeks: 4 })) as { nights: unknown[] }
+    expect(out).toMatchObject({
+      weeks: [
+        { from: '2026-02-01', to: '2026-02-07', average: '01:30', nights: 7 },
+        { from: '2026-02-08', to: '2026-02-14', average: '01:30', nights: 2 },
+        { from: '2026-02-15', to: '2026-02-21', average: '00:45', nights: 7 },
+      ],
+      // Two nights can't speak for the week before.
+      minutesEarlier: null,
+      keptSince: '2026-02-01',
+    })
+    expect(out.nights).toHaveLength(9)
+    await s
+      .make()
+      .ctx.db.insert(days)
+      .values(week(10, 840, 1))
+    expect(await s.call('whoop.bedtimes')).toMatchObject({ minutesEarlier: 55 })
   })
 })
 
@@ -430,18 +541,19 @@ describe('whoop.days', () => {
 describe('the shared timeline (#105)', () => {
   it('copies the days a fetch changed in the catalog’s units, and a backfill run twice copies every kept day', async () => {
     const s = setup(fakeWhoop(golden('typical.api.json') as ApiScenario).http)
-    // A day kept from an earlier snapshot, outside this one's 7: the fetch leaves it alone.
+    // A day kept from an earlier snapshot, outside this fetch's 9: the fetch leaves it alone.
     await s.make().ctx.db.insert(days).values({
-      date: '2026-03-01',
+      date: '2026-02-20',
       recovery: 70,
       strain: 8,
       sleepHours: 6.5,
       sleepPct: 75,
-      updatedAt: '2026-03-02T00:00:00.000Z',
+      updatedAt: '2026-02-21T00:00:00.000Z',
     })
     const c = await s.job('whoop.fetch')
     const fetched = c.timeline.metrics
-    expect([...new Set(fetched.map((r) => r.day))]).toEqual([
+    const scores = fetched.filter((r) => r.metric !== 'bedtime')
+    expect([...new Set(scores.map((r) => r.day))]).toEqual([
       '2026-03-04',
       '2026-03-06',
       '2026-03-08',
@@ -455,12 +567,15 @@ describe('the shared timeline (#105)', () => {
       value,
       unit,
     })
+    // Every night read has its bedtime, as the time past noon it came at: 22:40 is 10 h 40 min.
+    expect(fetched.filter((r) => r.metric === 'bedtime')).toHaveLength(9)
     expect(fetched.filter((r) => r.day === '2026-03-10')).toEqual([
+      row('bedtime', '2026-03-10', 38_400_000, 'ms'),
       row('recovery', '2026-03-10', 67, 'percent'),
       row('sleep', '2026-03-10', 25_632_000, 'ms'),
       row('sleep_performance', '2026-03-10', 88, 'percent'),
     ])
-    expect(fetched.filter((r) => r.day === '2026-03-08')).toEqual([
+    expect(scores.filter((r) => r.day === '2026-03-08')).toEqual([
       row('recovery', '2026-03-08', 33, 'percent'),
       row('strain', '2026-03-08', 10.8, 'score'),
     ])
@@ -473,10 +588,10 @@ describe('the shared timeline (#105)', () => {
     await hook.backfill(s.make().ctx, {})
     expect(c.timeline.metrics).toEqual(once)
     expect(once).toEqual([
-      row('recovery', '2026-03-01', 70, 'percent'),
-      row('sleep', '2026-03-01', 23_400_000, 'ms'),
-      row('sleep_performance', '2026-03-01', 75, 'percent'),
-      row('strain', '2026-03-01', 8, 'score'),
+      row('recovery', '2026-02-20', 70, 'percent'),
+      row('sleep', '2026-02-20', 23_400_000, 'ms'),
+      row('sleep_performance', '2026-02-20', 75, 'percent'),
+      row('strain', '2026-02-20', 8, 'score'),
       ...fetched,
     ])
   })
