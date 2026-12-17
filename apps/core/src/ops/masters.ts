@@ -5,6 +5,7 @@ import { pino } from 'pino'
 import { AssistantStore } from '../assistant/store.ts'
 import type { Config } from '../config.ts'
 import type { Db } from '../db/client.ts'
+import { CORE_ACTION_CONTRACTS } from '../masters/core-actions.ts'
 import {
   MasterPatch,
   MasterSettingError,
@@ -40,7 +41,7 @@ export function listMasters(
 ): Promise<MasterView[]> {
   return withDatabase(config, async (db) => {
     const { store, off, mastered } = await open(db, config, plugins)
-    return mastered.map((p) => store.view(p, off))
+    return mastered.map((p) => store.view(p, off, CORE_ACTION_CONTRACTS))
   })
 }
 
@@ -51,7 +52,7 @@ export function showMaster(
 ): Promise<MasterView> {
   return withDatabase(config, async (db) => {
     const { store, off, find } = await open(db, config, plugins)
-    return store.view(find(id), off)
+    return store.view(find(id), off, CORE_ACTION_CONTRACTS)
   })
 }
 
@@ -87,7 +88,11 @@ export function setMaster(
       throw err
     }
     const cleared = Object.keys(patch.data.may ?? {})
-    return store.view(plugin, new Set([...off].filter((k) => !cleared.includes(k))))
+    return store.view(
+      plugin,
+      new Set([...off].filter((k) => !cleared.includes(k))),
+      CORE_ACTION_CONTRACTS,
+    )
   })
 }
 

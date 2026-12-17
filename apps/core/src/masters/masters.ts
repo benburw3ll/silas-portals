@@ -441,7 +441,8 @@ export class MasterStore {
     return this.#values.get(id) ?? noValues()
   }
 
-  view(plugin: PluginDef, toolsOff: ReadonlySet<string>): MasterView {
+  /** `core`: core's own actions' contracts (CORE_ACTION_CONTRACTS), for their rows' words. */
+  view(plugin: PluginDef, toolsOff: ReadonlySet<string>, core: CoreContracts): MasterView {
     const master = plugin.manifest.master ?? {}
     const values = this.values(plugin.manifest.id)
     const wants = wantsOf(master, values)
@@ -472,11 +473,16 @@ export class MasterStore {
             toolOff: toolsOff.has(c.name),
           }),
         })),
-        ...coreActionsOf(plugin).map((name) => ({
-          action: name,
-          mutates: true,
-          may: coreActionMay(values.may[name]),
-        })),
+        // By their contracts' labels, and a read marked as one; the may stays coreActionMay's.
+        ...coreActionsOf(plugin).map((name) => {
+          const c = core.get(name)
+          return {
+            action: name,
+            ...(c?.label === undefined ? {} : { label: c.label }),
+            mutates: c?.mutates ?? true,
+            may: coreActionMay(values.may[name]),
+          }
+        }),
       ],
       nudges: (master.nudges ?? []).map((n) => {
         const v = values.nudges[n.name] ?? nudgeOff()
@@ -707,6 +713,12 @@ export class MasterStore {
     return next
   }
 }
+
+/** Core's own actions' contracts by name: what their rows read as (masters/core-actions.ts). */
+export type CoreContracts = ReadonlyMap<
+  string,
+  { readonly label?: string; readonly mutates: boolean }
+>
 
 /**
  * Core's actions this portal names (ADR-0037): `nudges` has no master, so the owner's `may` for

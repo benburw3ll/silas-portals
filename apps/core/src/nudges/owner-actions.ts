@@ -210,6 +210,18 @@ const removeGoal = defineAction({
   automatable: false,
 })
 
+/** These actions' contracts: their labels and `mutates` name their rows in the master (#1492). */
+export const NUDGE_OWNER_CONTRACTS = [
+  list,
+  setTime,
+  switchOff,
+  clearLight,
+  setLight,
+  allowLock,
+  setBack,
+  removeGoal,
+]
+
 /** The refusal for a rule outside the calling portal's own (ADR-0094 decision 8). */
 const notOwn = (what: string): ActionError =>
   new ActionError('not_allowed', `${what} isn't one of this portal's own rules`, 409)

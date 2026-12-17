@@ -649,7 +649,12 @@ async function run(args: readonly string[]): Promise<number> {
   }
 
   if (command === 'coach' && rest.length === 0) {
-    const show = { run: briefRun, preview: briefPreview, notices: noticesList }[sub ?? '']
+    // A Map: "constructor" or "toString" would find the object's own methods.
+    const show = new Map([
+      ['run', briefRun],
+      ['preview', briefPreview],
+      ['notices', noticesList],
+    ]).get(sub ?? '')
     if (show !== undefined) {
       console.log(await show(config))
       return 0

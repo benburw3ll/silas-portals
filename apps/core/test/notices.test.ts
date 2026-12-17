@@ -8,7 +8,10 @@ import {
   definePlugin,
   SDK_API_VERSION,
 } from '@silas/sdk'
-import { describe, expect, it } from 'vitest'
+import { spawn } from 'node:child_process'
+import { join } from 'node:path'
+import { eq } from 'drizzle-orm'
+import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { NOTICED_ACTION } from '../src/assistant/prompt.ts'
 import { migrate } from '../src/db/migrate.ts'
@@ -87,6 +90,41 @@ const zorb = definePlugin({
     met: (_goal, day) => day <= addDays(TO, -14),
     // One gum has a name; the other was deleted.
     subjectLabel: (_entry, subject) => (subject === 'g1' ? 'Zest gum' : null),
+  },
+})
+
+/** An invented portal whose one want is its nudge's start time; `met` says "nothing due". */
+const chime = definePlugin({
+  manifest: defineManifest({
+    id: 'chime',
+    name: 'Chime Lab',
+    version: '0.1.0',
+    description: 'An invented portal.',
+    apiVersion: SDK_API_VERSION,
+    master: defineMaster({
+      wants: z.object({
+        ringAt: z
+          .string()
+          .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+          .nullable()
+          .default(null)
+          .describe('Ring at'),
+      }),
+      nudges: [
+        {
+          name: 'chime.ring',
+          title: 'Ring the chime',
+          description: 'Rings once at the set time.',
+          text: 'Ring.',
+          startAt: { want: 'ringAt' },
+          ladder: [{ kind: 'message', afterMinutes: 0 }],
+        },
+      ],
+    }),
+  }),
+  knows: {
+    dailyLine: () => null,
+    met: (_goal, day) => day <= addDays(TO, -14),
   },
 })
 
@@ -171,6 +209,41 @@ describe('the nightly look', () => {
     expect((await t.notices.list()).notices.map((n) => n.text)).toEqual([
       '“Hums a day” (Zorb Lab) was met on 0 of the last 14 days, against 42 of the 42 before.',
     ])
+  })
+
+  it('counts a dismissed run as ignored only when the owner pressed it (#1492)', async () => {
+    const t = await testApp({ plugins: [zorb], now: () => NOW })
+    await t.masters.update(zorb, { nudges: { 'zorb.dust': { on: true } } })
+    for (let i = 0; i < 20; i++) {
+      const day = addDays(TO, -i)
+      await t.db.orm.insert(nudgeOutcomes).values({
+        name: 'zorb.dust',
+        portal: 'zorb',
+        day,
+        weekday: 1,
+        steps: 1,
+        firstSentAt: `${day}T10:00:00.000Z`,
+        // The portal closed 19 days (#1216); one was acted on.
+        outcome: i === 0 ? 'acted' : 'dismissed',
+        resolvedBy: i === 0 ? 'event' : null,
+      })
+    }
+    await t.notices.run(NOW)
+    expect(kinds((await t.notices.list()).notices)).toEqual([])
+    await t.db.orm
+      .update(nudgeOutcomes)
+      .set({ resolvedBy: 'button' })
+      .where(eq(nudgeOutcomes.outcome, 'dismissed'))
+    await t.notices.run(NOW)
+    expect(kinds((await t.notices.list()).notices)).toEqual(['reminder-ignored'])
+  })
+
+  it("asks no goal of a want that is only a nudge's start time (#1492)", async () => {
+    const t = await testApp({ plugins: [chime], now: () => NOW })
+    await t.masters.update(chime, { wants: { ringAt: '09:00' } })
+    expect((await t.notices.gather(NOW)).goals).toEqual([])
+    await t.notices.run(NOW)
+    expect((await t.notices.list()).notices).toEqual([])
   })
 
   it('is the job core.notices: nightly, caught up, and only there with something to look with', async () => {
@@ -273,6 +346,15 @@ describe('what Silas may say', () => {
     expect(none).toMatchObject({ ok: true, output: { notices: [] } })
     expect((none as { output: { missing?: string } }).output.missing ?? '').toMatch(/glow|^$/)
   })
+
+  it("stops the quiet week's second look on the report's signal (#1492)", async () => {
+    const t = await testApp({ plugins: [zorb], now: () => NOW })
+    await expect(t.notices.missing(NOW, false, AbortSignal.abort())).rejects.toThrow()
+    const missing = vi.spyOn(t.notices, 'missing')
+    const signal = new AbortController().signal
+    await t.brief.preview(NOW, signal)
+    expect(missing).toHaveBeenCalledWith(NOW, false, signal)
+  })
 })
 
 describe('cli coach (#1482)', () => {
@@ -302,4 +384,32 @@ describe('cli coach (#1482)', () => {
       await cleanup()
     }
   })
+
+  it('answers a word that is not one of its commands with the usage, never the config (#1492)', async () => {
+    const { home: folder, cleanup } = await tempHome()
+    try {
+      const cli = join(import.meta.dirname, '..', 'src', 'cli.ts')
+      // Long enough for the config; made here, so no token-like text is in the file.
+      const word = 'synthetic'.repeat(4)
+      const run = spawn(process.execPath, [cli, 'coach', 'constructor'], {
+        env: {
+          ...process.env,
+          SILAS_HOME: folder,
+          SILAS_KEY_PROVIDER: 'file',
+          SILAS_BOOTSTRAP_TOKEN: word,
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      let out = ''
+      run.stdout.on('data', (d: Buffer) => (out += d.toString()))
+      run.stderr.on('data', (d: Buffer) => (out += d.toString()))
+      const code = await new Promise<number | null>((resolve) => run.once('exit', resolve))
+      expect(code, out).toBe(2)
+      expect(out).toContain('Usage:')
+      expect(out).not.toContain(word)
+      expect(out).not.toContain('bootstrapToken')
+    } finally {
+      await cleanup()
+    }
+  }, 30_000)
 })

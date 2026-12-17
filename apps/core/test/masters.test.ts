@@ -18,6 +18,7 @@ import { pino } from 'pino'
 import { HELD_KIND, heldHandler } from '../src/confirm/held.ts'
 import type { Logger } from '../src/log.ts'
 import { startCore } from '../src/core.ts'
+import { CORE_ACTION_CONTRACTS } from '../src/masters/core-actions.ts'
 import { MASTERS_CHARS, MasterStore, todayPart } from '../src/masters/masters.ts'
 import { setMaster, showMaster } from '../src/ops/masters.ts'
 import { tempHome, testApp, testConfig } from './helpers.ts'
@@ -175,6 +176,27 @@ describe('the owner’s side', () => {
     expect(text).toMatch(/not run, the owner set it to Never/)
     expect(call).not.toHaveBeenCalled()
     expect(HELD_KIND).toBe('held')
+  })
+
+  it("shows core's own actions by their contracts' labels, and a read as a read (#1492)", () => {
+    const lights = definePlugin({
+      manifest: defineManifest({
+        id: 'hue',
+        name: 'Glowbulbs',
+        version: '0.1.0',
+        description: 'An invented lights portal on the core-action pairs.',
+        apiVersion: 1,
+        uses: ['automations.ownFor', 'automations.saveOwn'],
+        master: defineMaster({}),
+      }),
+      knows: { dailyLine: () => null },
+    })
+    const rows = new MasterStore(null).view(lights, new Set(), CORE_ACTION_CONTRACTS).may
+    // Their `may` is still core's own default.
+    expect(rows).toEqual([
+      { action: 'automations.ownFor', label: 'List the light rules', mutates: false, may: 'auto' },
+      { action: 'automations.saveOwn', label: 'Save a light rule', mutates: true, may: 'auto' },
+    ])
   })
 
   it('lets only admins read or change the masters', async () => {

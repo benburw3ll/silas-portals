@@ -66,20 +66,23 @@ export function reportText(notices: readonly NoticeView[]): string {
     .join('\n\n')
 }
 
-/** Number words as digits; "one" stays out, since it is mostly a pronoun. */
-const WORDS: Readonly<Record<string, string>> = {
-  two: '2',
-  three: '3',
-  four: '4',
-  five: '5',
-  six: '6',
-  seven: '7',
-  eight: '8',
-  nine: '9',
-  ten: '10',
-  eleven: '11',
-  twelve: '12',
-}
+/**
+ * Number words as digits; "one" stays out, since it is mostly a pronoun. A Map, so a word such as
+ * "constructor" finds nothing.
+ */
+const WORDS: ReadonlyMap<string, string> = new Map([
+  ['two', '2'],
+  ['three', '3'],
+  ['four', '4'],
+  ['five', '5'],
+  ['six', '6'],
+  ['seven', '7'],
+  ['eight', '8'],
+  ['nine', '9'],
+  ['ten', '10'],
+  ['eleven', '11'],
+  ['twelve', '12'],
+])
 /** Sums in words, which no notice gives: refused unless its own words have them. */
 const SUMS =
   /\b(?:half|halves|halved|third|thirds|quarter|quarters|twice|double|doubled|triple|tripled|dozen|dozens)\b/gi
@@ -94,7 +97,7 @@ const OFFER = /\b(?:want me to|shall i|should i|i can|i could)\b/i
 function numbersIn(text: string): string[] {
   const plain = text
     .toLowerCase()
-    .replace(/\b[a-z]+\b/g, (w) => WORDS[w] ?? w)
+    .replace(/\b[a-z]+\b/g, (w) => WORDS.get(w) ?? w)
     .replace(/(\d)\s*(?:percent|per cent)\b/g, '$1%')
   return plain.match(/\d+(?:[.:,]\d+)*%?/g) ?? []
 }
