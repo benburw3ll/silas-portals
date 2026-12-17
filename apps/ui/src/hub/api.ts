@@ -503,33 +503,6 @@ export const AlertsView = z.object({
   alerts: z.array(AlertView),
 })
 
-/** What assistant.ask answers (POST /v1/actions/assistant.ask). */
-export const AskOutput = z.object({
-  output: z.object({
-    text: z.string(),
-    tools: z.array(z.string()),
-    rounds: z.number(),
-    usd: z.number(),
-    stop: z.string(),
-    /** The model that answered and why (#139); null when no AI ran. */
-    model: z.string().nullable(),
-    reason: z.string().nullable(),
-    /** The portals whose tools the message carried, and why (#140). */
-    portals: z.array(z.string()).optional(),
-    allPortals: z.boolean().optional(),
-    portalReason: z.string().nullable().optional(),
-    /** Questions the turn left (#290): a rule's edit or removal, waiting for Confirm. */
-    confirms: z
-      .array(
-        z.object({ id: z.number(), title: z.string(), change: z.string(), detail: z.string() }),
-      )
-      .optional(),
-  }),
-})
-
-/** POST /v1/confirms/<id>/press (admins only, #290): what the press did, in words. */
-export const ConfirmPressed = z.object({ result: z.string() })
-
 /**
  * GET /v1/daily (admins only, #108): the daily summary, newest day first. Today is live; a day
  * never built has no lines and `builtAt` null.
