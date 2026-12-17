@@ -69,20 +69,6 @@ export const TgAttachment = z.object({
 })
 export type TgAttachment = z.output<typeof TgAttachment>
 
-/**
- * A shared location. No portal reads one (places left Presence in ADR-0087, and Presence itself
- * is gone, ADR-0093): its fields go nowhere, never to a log, the journal or chat memory.
- */
-export const TgLocation = z.object({
-  latitude: z.number().min(-90).max(90),
-  longitude: z.number().min(-180).max(180),
-  /** How far off it may be, in metres. */
-  horizontal_accuracy: opt(z.number().min(0)),
-  /** Set on a live share, in seconds. */
-  live_period: opt(z.number()),
-})
-export type TgLocation = z.output<typeof TgLocation>
-
 export const TgMessage = z.object({
   message_id: z.number(),
   chat: Chat,
@@ -111,8 +97,12 @@ export const TgMessage = z.object({
   dice: present,
   /** A file, kept when a portal keeps files (ADR-0078); null when it doesn't read as one. */
   document: opt(TgAttachment.nullable().catch(null)),
-  /** A location (#509); null when it doesn't read as one, so it is still known to be there. */
-  location: opt(TgLocation.nullable().catch(null)),
+  /**
+   * A shared location, kept only as there (#1493): no portal reads one (places left Presence in
+   * ADR-0087, and Presence itself is gone, ADR-0093), so its coordinates are dropped as it is read
+   * and reach no log, journal or chat memory.
+   */
+  location: flag,
   poll: present,
   sticker: present,
   /** A venue: a place someone picked, not where the owner is; its fields are never kept. */

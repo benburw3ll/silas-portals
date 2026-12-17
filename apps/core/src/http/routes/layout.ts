@@ -7,8 +7,6 @@ import { publishScene } from '../../layout/scene.ts'
 import {
   Cluster,
   DEFAULT_CLUSTERS,
-  DEFAULT_COMPACT,
-  DEFAULT_DOCK,
   DesktopShow,
   HotkeysReport,
   KeptPlace,
@@ -104,8 +102,8 @@ export function layoutRoutes(
   const hubShell = requireScope(ADMIN)
 
   // Every scene write is admin's or `layout`'s, and each publishes the retained
-  // core.sceneChanged; none restarts core. `mode` isn't a part since ADR-0039, so PATCH
-  // /scene/mode answers 404. Before /:widget/..., so "scene" is never read as a widget id.
+  // core.sceneChanged; none restarts core. A part it doesn't name (`mode` since ADR-0039, `focus`
+  // since #1493) answers 404. Before /:widget/..., so "scene" is never read as a widget id.
   r.patch('/scene/:part', async (c) => {
     const part = ScenePart.safeParse(c.req.param('part'))
     if (!part.success) return c.json({ error: 'not_found' }, 404)
@@ -124,15 +122,11 @@ export function layoutRoutes(
 
   r.get('/', async (c) =>
     c.json({
-      // Each portal's cluster; `locked` and `positions` fixed, and the dock and compact as their
-      // defaults, so a hub or shell built before ADR-0039 parses it unchanged. None of them is
-      // read from the rows widget windows left.
+      // Each portal's cluster.
       widgets: await store.list(portals()),
-      dock: DEFAULT_DOCK,
       monitors: await store.monitors(),
       // For a widget with nothing saved yet: its cluster is this, else body.
       defaultClusters: DEFAULT_CLUSTERS,
-      compact: DEFAULT_COMPACT,
       // #387: the desktop scene, as GET /scene answers it, with which slots hold a card (ADR-0032).
       scene: await sceneWithCards(),
       // ADR-0069: the sizes each portal on with a body declares, by id, so the shell sizes the

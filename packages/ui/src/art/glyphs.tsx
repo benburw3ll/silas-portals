@@ -1,8 +1,9 @@
 // The orb glyphs (#394, docs/design/desktop-scene.md section 11): one silhouette for each of the
 // manifest's names (GLYPHS in @silas/sdk), re-authored from the designer's 48 px study of
-// 2026-11-08; `bulb` (#491) is drawn in the lamp's style, and so are the eight of 2026-11-26
-// (`monitor` to `house`) and `banknote`, so no two portals share one. One colour (currentColor), no status
-// colour, main marks 3.5 to 5 px on the 48 grid.
+// 2026-11-08; `bulb` (#491) is drawn in the lamp's style, and so are those of 2026-11-26
+// (`speaker` to `figure`) and `banknote`, so no two portals share one. One colour
+// (currentColor), no status colour, main marks 3.5 to 5 px on the 48 grid. The four no portal
+// wore (`jar`, `monitor`, `parcel`, `house`) are gone (#1493): an old name draws `generic`.
 // Any use under 40 px draws the separate simplified 24 grid drawing, never a shrink.
 import type { Glyph } from '@silas/sdk'
 import type { ReactNode } from 'react'
@@ -74,27 +75,12 @@ const FULL: Record<Glyph, ReactNode> = {
       <path d="m18 7 3 5m13 24 3 5" {...S(3.5)} />
     </>
   ),
-  jar: (
-    <>
-      <path d="M13 10h22M15 15h18v23a4 4 0 0 1-4 4H19a4 4 0 0 1-4-4z" {...S(3.5)} />
-      <path d="m24 20 2 5 5 .3-4 3.3 1.4 5.2-4.4-2.8-4.4 2.8 1.4-5.2-4-3.3 5-.3z" {...F} />
-    </>
-  ),
   hourglass: (
     <g {...F}>
       <rect x="10" y="5" width="28" height="4" rx="2" />
       <rect x="10" y="39" width="28" height="4" rx="2" />
       <path d="M15 11h18c0 6-4 9-7 12 3 3 7 6 7 14H15c0-8 4-11 7-14-3-3-7-6-7-12z" />
     </g>
-  ),
-  monitor: (
-    <>
-      <rect x="5" y="7" width="38" height="25" rx="4" {...S(4)} />
-      <g {...F}>
-        <path d="M21 32h6l1.5 6h-9z" />
-        <rect x="13" y="38" width="22" height="4" rx="2" />
-      </g>
-    </>
   ),
   speaker: (
     <>
@@ -123,12 +109,6 @@ const FULL: Record<Glyph, ReactNode> = {
       <path d="M26.6 23.6c1.6-1 3.4-1.6 5.4-1.6 6.1 0 11 4.9 11 11v2h-9.7c-.6-4.6-3.2-8.7-6.7-11.4z" />
     </g>
   ),
-  parcel: (
-    <>
-      <path d="M24 5 41 14v20L24 43 7 34V14z" {...S(4)} />
-      <path d="m7 14 17 9 17-9M24 23v20M15.5 9.5l17 9" {...S(4)} />
-    </>
-  ),
   tag: (
     <>
       <path d="M7 7h16l18 18-16 16L7 23z" {...S(4)} />
@@ -140,12 +120,6 @@ const FULL: Record<Glyph, ReactNode> = {
       <circle cx="24" cy="9.5" r="5" />
       <path d="M13 18.5h22a6 6 0 0 1 5.8 7.5L32 41.5a2.5 2.5 0 0 1-2.4 2H18.4a2.5 2.5 0 0 1-2.4-2L7.2 26A6 6 0 0 1 13 18.5z" />
     </g>
-  ),
-  house: (
-    <>
-      <path d="M7 20 24 6l17 14v20a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2z" {...S(4)} />
-      <rect x="19.5" y="28" width="9" height="14" rx="1.5" {...F} />
-    </>
   ),
   banknote: (
     <>
@@ -164,8 +138,8 @@ const FULL: Record<Glyph, ReactNode> = {
 }
 
 /** The simplified 24 grid drawings: thin details dropped (the dish's knob, the chain's break
- * marks, the scale's needle, the star's points, the speaker's ring and outer arc, the parcel's
- * tape, the banknote's corner marks), marks 2 to 2.5 units. */
+ * marks, the scale's needle, the star's points, the speaker's ring and outer arc, the
+ * banknote's corner marks), marks 2 to 2.5 units. */
 const SMALL: Record<Glyph, ReactNode> = {
   lamp: (
     <g {...F}>
@@ -216,27 +190,12 @@ const SMALL: Record<Glyph, ReactNode> = {
       <path d="m14 15 1.5 1.5a3.5 3.5 0 0 0 5-5L17 8a3.5 3.5 0 0 0-5 0" {...S(2.5)} />
     </>
   ),
-  jar: (
-    <>
-      <path d="M6 4h12M7 7h10v12a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2z" {...S(2)} />
-      <circle cx="12" cy="14" r="2.5" {...F} />
-    </>
-  ),
   hourglass: (
     <g {...F}>
       <rect x="4" y="2" width="16" height="2.5" rx="1.25" />
       <rect x="4" y="19.5" width="16" height="2.5" rx="1.25" />
       <path d="M7 5.5h10c0 3-2 5-4 6.5 2 1.5 4 3.5 4 6.5H7c0-3 2-5 4-6.5-2-1.5-4-3.5-4-6.5z" />
     </g>
-  ),
-  monitor: (
-    <>
-      <rect x="2.5" y="3.5" width="19" height="13" rx="2" {...S(2)} />
-      <g {...F}>
-        <path d="M10.5 16.5h3l.5 3h-4z" />
-        <rect x="6.5" y="19.5" width="11" height="2.5" rx="1.25" />
-      </g>
-    </>
   ),
   speaker: (
     <>
@@ -262,12 +221,6 @@ const SMALL: Record<Glyph, ReactNode> = {
       <path d="M13.6 12.6c.8-.4 1.6-.6 2.4-.6 3.3 0 5.5 2.6 5.5 6v1h-4.1c-.3-2.6-1.6-4.7-3.8-6.4z" />
     </g>
   ),
-  parcel: (
-    <>
-      <path d="M12 2.5 20.5 7v10L12 21.5 3.5 17V7z" {...S(2)} />
-      <path d="M3.5 7 12 11.5 20.5 7M12 11.5v10" {...S(2)} />
-    </>
-  ),
   tag: (
     <>
       <path d="M3.5 3.5h8l9 9-8 8-9-9z" {...S(2)} />
@@ -279,12 +232,6 @@ const SMALL: Record<Glyph, ReactNode> = {
       <circle cx="12" cy="4.75" r="2.75" />
       <path d="M6.5 9.5h11a3 3 0 0 1 2.9 3.8l-4.3 7.2a1.5 1.5 0 0 1-1.4 1H9.3a1.5 1.5 0 0 1-1.4-1l-4.3-7.2a3 3 0 0 1 2.9-3.8z" />
     </g>
-  ),
-  house: (
-    <>
-      <path d="M4 10.5 12 3.5l8 7V20a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z" {...S(2)} />
-      <rect x="10" y="14.5" width="4" height="6.5" {...F} />
-    </>
   ),
   banknote: (
     <>

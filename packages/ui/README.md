@@ -4,11 +4,11 @@ The design system: v0.1's look, measured from its WPF widgets and made into toke
 
 ## Families
 
-| Family    | Look                                                                                                 | v0.1 widgets                                |
-| --------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------- |
-| `glass`   | Translucent dark card (87% opaque, radius 20), soft white text, iOS-style accents, Segoe UI Variable | usage, hue, meal, gratitude, physique, ring |
-| `panel`   | Opaque dashboard (#111217 window, #181B1F tiles, radius 6 and 3), Cascadia Mono numbers              | weight, whoop                               |
-| `console` | Near-black instrument (94% opaque, hairlines, radius 10 and 8), flat tones, Cascadia Mono numbers    | none: the page sets it (O22's console)      |
+| Family    | Look                                                                                                 | Portals' widgets                                                                   |
+| --------- | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `glass`   | Translucent dark card (87% opaque, radius 20), soft white text, iOS-style accents, Segoe UI Variable | echo, hue, meal, photos, physique, quit-that, red-light, ring, todo, weight, whoop |
+| `panel`   | Opaque dashboard (#111217 window, #181B1F tiles, radius 6 and 3), Cascadia Mono numbers              | deals, github, money, people                                                       |
+| `console` | Near-black instrument (94% opaque, hairlines, radius 10 and 8), flat tones, Cascadia Mono numbers    | none: the page sets it (O22's console)                                             |
 
 `WidgetFrame` sets the family. Every component inside reads only `--wb-*` CSS variables, so the same `Stat` or `ProgressBar` takes on whichever family it sits in. A plugin picks `glass` or `panel`; a page that shows a body can wrap it in `<WidgetFamilyOverride value="console">`, and every frame under it takes that family instead (`useWidgetFamily(family)` reads it).
 

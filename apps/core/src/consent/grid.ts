@@ -5,8 +5,8 @@
 //
 // The destinations are the ones that exist today: the AI (every model call), Telegram (the one
 // chat door, which rests on Telegram's servers, ADR-0022) and the export folders (ADR-0013). The
-// hub PC's own screens are never limited, and MCP (ADR-0064, no door yet) carries `general` only.
-// `secret` goes nowhere: it is not a cell, and no stored value or request can make it one.
+// hub PC's own screens are never limited. MCP is no destination (ADR-0064, #1493). `secret` goes
+// nowhere: it is not a cell, and no stored value or request can make it one.
 import { DATA_CLASSES, type DataClass } from '@silas/sdk'
 
 /** The classes the owner sets: every class but `secret`, least to most sensitive. */
@@ -19,8 +19,8 @@ export const CONSENT_CLASSES: readonly ConsentClass[] = DATA_CLASSES.filter(
 export const CONSENT_DESTINATIONS = ['ai', 'telegram', 'exports'] as const
 export type ConsentDestination = (typeof CONSENT_DESTINATIONS)[number]
 
-/** What the policy answers for besides the grid: the hub PC's screens and MCP (memory's seam). */
-export type PolicyDestination = ConsentDestination | 'screen' | 'mcp'
+/** What the policy answers for besides the grid: the hub PC's screens. */
+export type PolicyDestination = ConsentDestination | 'screen'
 
 /** One yes or no per class and destination. */
 export type ConsentGrid = Readonly<
@@ -84,12 +84,11 @@ export function readGrid(saved: unknown): ConsentGrid {
 
 /**
  * Whether data of class `cls` may go to `to` under `grid`. `secret`, a class or destination that
- * isn't one, and anything not a string are never allowed; the hub PC's screens always are; MCP
- * takes `general` only (ADR-0022), until it is a door with cells of its own.
+ * isn't one, and anything not a string are never allowed (`mcp` among them, #1493); the hub PC's
+ * screens always are.
  */
 export function gridAllows(grid: ConsentGrid, cls: unknown, to: unknown): boolean {
   if (!isConsentClass(cls)) return false
   if (to === 'screen') return true
-  if (to === 'mcp') return cls === 'general'
   return isConsentDestination(to) && grid[cls][to]
 }

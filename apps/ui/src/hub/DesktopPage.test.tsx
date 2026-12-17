@@ -44,18 +44,16 @@ function fakeCore({ hold = Promise.resolve() } = {}) {
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
   const layout = () => ({
-    ...{ widgets: [], dock: { monitor: 'primary', edge: 'right', gap: 0 }, defaultClusters: {} },
+    ...{ widgets: [], defaultClusters: {} },
     monitors: {
       monitors: [
         { key: 'mon-a1', primary: true, work: { w: 1000, h: 800 } },
         { key: 'mon-b2', primary: false, work: { w: 800, h: 600 } },
       ],
     },
-    compact: { default: 'on', widgets: {} },
     scene: {
-      mode: 'scene',
-      gate: { monitor, corner: 'bottom-left', style: 'console', idleSize: 620, entryScale: 1.11 },
-      belt: { limit: 12, order },
+      gate: { monitor },
+      belt: { order },
       slots: {
         count: order.filter((id) => glance.has(id) && !kept.has(id)).length,
         views: order
@@ -63,7 +61,6 @@ function fakeCore({ hold = Promise.resolve() } = {}) {
           .map((id) => ({ portal: id, view: glance.get(id) ?? '' })),
       },
       kept: { ids: order.filter((id) => kept.has(id)) },
-      focus: { open: 'click' },
     },
   })
   const fetch: typeof globalThis.fetch = async (input, init) => {
@@ -124,7 +121,7 @@ function fakeCore({ hold = Promise.resolve() } = {}) {
     }
     if (path === '/v1/layout/scene/belt' && method === 'PATCH') {
       order = (body as { order: string[] }).order
-      return json({ belt: { limit: 12, order } })
+      return json({ belt: { order } })
     }
     if (path === '/v1/layout/scene/gate' && method === 'PATCH') {
       await hold

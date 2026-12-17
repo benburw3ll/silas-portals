@@ -11,8 +11,9 @@ import type { PortalStatus } from './status.ts'
 import { oneLine } from './text.ts'
 
 /**
- * The orbs' silhouettes (the designer's ten, 2026-11-08, `bulb` for Red Light, #491, eight of
- * 2026-11-26 so no two portals share one, and `banknote` for Money); `generic` for a portal with none.
+ * The orbs' silhouettes (the designer's of 2026-11-08, `bulb` for Red Light, #491, those of
+ * 2026-11-26 so no two portals share one, and `banknote` for Money); `generic` for a portal with
+ * none. The four no portal wore (`jar`, `monitor`, `parcel`, `house`) are gone (#1493).
  */
 export const GLYPHS = [
   'lamp',
@@ -23,16 +24,12 @@ export const GLYPHS = [
   'band',
   'frame',
   'chain',
-  'jar',
   'hourglass',
-  'monitor',
   'speaker',
   'branch',
   'people',
-  'parcel',
   'tag',
   'figure',
-  'house',
   'banknote',
   'generic',
 ] as const

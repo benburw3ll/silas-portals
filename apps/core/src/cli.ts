@@ -136,9 +136,9 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
                                        portal writes plain copies there (Photos: each photo).
   layout list                          Each portal with a widget.
   layout scene show                    The desktop scene's settings: the gate's monitor, the
-                                       portal order, slots, focus and kept bodies.
-  layout scene set <part> <json>       Change one part (gate, belt, slots or focus), such as
-                                       focus '{"open":"hover"}'; a value out of bounds is
+                                       portal order, slots and kept bodies.
+  layout scene set <part> <json>       Change one part (gate, belt or slots), such as gate
+                                       '{"monitor":"primary"}'; a value out of bounds is
                                        refused and nothing is saved.
   layout keep | unkeep <portal>        Keep a portal's body open beside the console, or let it
                                        go (six at most).
@@ -398,7 +398,7 @@ async function run(args: readonly string[]): Promise<number> {
     try {
       body = JSON.parse(rest[2] ?? '')
     } catch {
-      console.error('The value is not JSON, such as \'{"open":"hover"}\'.')
+      console.error('The value is not JSON, such as \'{"monitor":"primary"}\'.')
       return 1
     }
     const saved = await setScene(config, part.data, body)

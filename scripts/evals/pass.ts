@@ -125,10 +125,6 @@ function logSince(file: string, from: number): LogLine[] {
   })
 }
 
-/** The "assistant answered" lines core logged since `from` bytes into its log file. */
-export const answeredSince = (file: string, from: number): Answered[] =>
-  logSince(file, from).filter((l) => l.msg === 'assistant answered')
-
 /**
  * One turn as core logged it since `from`: its last answer's tools, model, rounds and stop. A
  * turn a cap refused before Silas answered (the door's "telegram message" line has the code

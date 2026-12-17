@@ -148,9 +148,8 @@ export type Cluster = z.infer<typeof Cluster>
 /**
  * The desktop scene (#387; core's apps/core/src/layout/settings.ts), the parts the hub shows: the
  * console's monitor, the portals at a glance, the kept bodies and the portal order. The console is
- * the only desktop (ADR-0039), so the rest core may still answer (`mode`, the gate's corner, style
- * and sizes, the belt's limit, `focus`) is optional and unused: a zod object drops a key it does
- * not name, so the scene parses with them or without them.
+ * the only desktop (ADR-0039); what an older core still sent (`mode`, the gate's style and sizes,
+ * the belt's limit, `focus`) is not named, and a zod object drops a key it does not name.
  */
 export const Gate = z.object({ monitor: z.string() })
 export type Gate = z.infer<typeof Gate>
@@ -197,7 +196,7 @@ export const HotkeyState = z.enum(['ok', 'taken'])
 
 /**
  * GET /v1/layout, the parts the hub shows: clusters, the shell's monitors and the scene. The dock
- * and the compact widgets went with the widget windows (ADR-0039): unused, so not named.
+ * and the compact widgets went with the widget windows (ADR-0039), and core answers neither.
  */
 export const Layout = z.object({
   widgets: z.array(z.object({ widget: z.string(), cluster: Cluster })),
