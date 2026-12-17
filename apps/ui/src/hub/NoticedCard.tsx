@@ -4,7 +4,7 @@
 // takes that back. Two of one kind rest the kind, which the foot names.
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { CoreError } from '@silas/sdk/client'
-import { useCore } from '@silas/sdk/react'
+import { useCore, useOwner } from '@silas/sdk/react'
 import { Button, Card } from '@silas/ui'
 import { z } from 'zod'
 import { coreKey, useCoreGet } from './api.ts'
@@ -32,10 +32,18 @@ type NoticesView = z.output<typeof NoticesView>
 const dateOf = (day: string): string =>
   new Date(`${day}T12:00:00`).toLocaleDateString([], { dateStyle: 'medium' })
 
+/**
+ * The owner's day of an instant ("2030-01-06"), in their time zone once it is read (#1497): core
+ * stamps a report in UTC, so its own first ten characters are tomorrow for an evening one.
+ */
+const ownerDay = (iso: string, timeZone: string | undefined): string =>
+  new Intl.DateTimeFormat('en-CA', { timeZone }).format(new Date(iso))
+
 export function NoticedCard() {
   const client = useCore()
   const queryClient = useQueryClient()
   const view = useCoreGet(NOTICES, NoticesView)
+  const zone = useOwner()?.timeZone
   const save = useMutation<NoticesView, CoreError, { id: number; answer: Notice['answer'] }>({
     mutationFn: ({ id, answer }) =>
       client.request('POST', `${NOTICES}/${String(id)}`, NoticesView, { body: { answer } }),
@@ -67,7 +75,7 @@ export function NoticedCard() {
                   </details>
                   <span className={styles.hint}>
                     {off ? 'Not useful. ' : ''}Found {dateOf(n.first)}
-                    {n.toldAt === null ? '' : `, told ${dateOf(n.toldAt.slice(0, 10))}`}
+                    {n.toldAt === null ? '' : `, told ${dateOf(ownerDay(n.toldAt, zone))}`}
                   </span>
                   <Button
                     disabled={save.isPending}

@@ -75,11 +75,10 @@ const viewFor = (s: AssistantSettings): AssistantView => ({
 })
 
 /** core's routes the page uses, in memory. */
-function fakeCore(initial: AssistantSettings = SETTINGS, callerDailyUsd = 0.5) {
+/** `telegram`: the poller's state while Telegram is on; off when not given. */
+function fakeCore(initial: AssistantSettings = SETTINGS, callerDailyUsd = 0.5, telegram?: string) {
   let settings = structuredClone(initial)
   const patches: unknown[] = []
-  const asks: unknown[] = []
-  const presses: unknown[] = []
   const masterPatches: unknown[] = []
   let telegramReads = 0
   const master = {
@@ -159,71 +158,13 @@ function fakeCore(initial: AssistantSettings = SETTINGS, callerDailyUsd = 0.5) {
       telegramReads++
       return Promise.resolve(
         json({
-          mode: 'off',
+          mode: telegram === undefined ? 'off' : 'on',
           chatSet: false,
           bot: { key: 'live', client: 'telegram' },
-          state: 'off',
+          state: telegram ?? 'off',
           reason: null,
           lastUpdateAt: null,
           lastErrorCode: null,
-        }),
-      )
-    }
-    if (url.pathname === '/v1/confirms/7/press') {
-      presses.push(body)
-      return Promise.resolve(json({ result: '✅ Rule 3 removed' }))
-    }
-    if (url.pathname === '/v1/actions/assistant.ask') {
-      asks.push(body)
-      if ((body as { text?: string }).text === 'From now on, answer in haiku.') {
-        // As the rules tool does from a chat: the rule is added at once, with no question.
-        const rule = { id: 'r2', text: 'Answer in haiku.', on: true, from: 'chat' as const }
-        settings = { ...settings, rules: [...settings.rules, { ...rule, added: '2026-11-03' }] }
-        return Promise.resolve(
-          json({
-            output: {
-              ...{ text: 'Noted.', tools: ['assistant_rules'], rounds: 2, usd: 0.001 },
-              ...{ stop: 'answered', model: null, reason: null },
-            },
-          }),
-        )
-      }
-      if ((body as { text?: string }).text === 'Forget the haiku rule.') {
-        return Promise.resolve(
-          json({
-            output: {
-              text: 'Press Confirm to remove it.',
-              tools: ['assistant_rules'],
-              rounds: 2,
-              usd: 0.001,
-              stop: 'answered',
-              model: null,
-              reason: null,
-              confirms: [
-                {
-                  id: 7,
-                  kind: 'rule-change',
-                  title: 'Remove rule 3',
-                  change: 'remove it',
-                  detail: 'Zorbulon answers in haiku.',
-                  buttons: [],
-                },
-              ],
-            },
-          }),
-        )
-      }
-      return Promise.resolve(
-        json({
-          output: {
-            text: 'The kitchen is on.',
-            tools: ['lights_status'],
-            rounds: 2,
-            usd: 0.0123,
-            stop: 'answered',
-            model: 'claude-sonnet-5-5',
-            reason: 'explicit',
-          },
         }),
       )
     }
@@ -235,7 +176,7 @@ function fakeCore(initial: AssistantSettings = SETTINGS, callerDailyUsd = 0.5) {
     settings = change(settings)
   }
   return {
-    ...{ client, patches, asks, presses, masterPatches, elsewhere },
+    ...{ client, patches, masterPatches, elsewhere },
     telegramReads: () => telegramReads,
   }
 }
@@ -244,8 +185,8 @@ afterEach(() => {
   cleanup()
 })
 
-function show(initial?: AssistantSettings, callerDailyUsd?: number) {
-  const core = fakeCore(initial, callerDailyUsd)
+function show(initial?: AssistantSettings, callerDailyUsd?: number, telegram?: string) {
+  const core = fakeCore(initial, callerDailyUsd, telegram)
   const queryClient = createQueryClient()
   render(
     <CoreProvider client={core.client} queryClient={queryClient}>
@@ -257,7 +198,7 @@ function show(initial?: AssistantSettings, callerDailyUsd?: number) {
 
 const prompt = () => screen.getByLabelText('System prompt')
 
-/** Every section the page opens, each by its name (a tile's, or a button's under "Try it"). */
+/** Every section the page opens, each by its name (a tile's, or a button's under the band). */
 const SECTIONS = [
   'Name, tone and voice',
   'Your rules',
@@ -277,7 +218,7 @@ async function open(name: string) {
 }
 
 describe('the Silas page', () => {
-  it('opens on the band and “Try it”, with no section open; the inbox and alerts are elsewhere', async () => {
+  it('opens on the band with no section open and no “Try it” box; the inbox and alerts are elsewhere', async () => {
     show()
     const band = await screen.findByRole('group', { name: 'Silas at a glance' })
     expect(
@@ -285,7 +226,9 @@ describe('the Silas page', () => {
         .getAllByRole('button')
         .map((b) => b.getAttribute('aria-label')),
     ).toEqual(['Name, tone and voice', 'Your rules', 'Days', 'Exact prompt'])
-    expect(screen.getByRole('region', { name: 'Try it' })).toBeTruthy()
+    // The console's prompt and Telegram are where Silas is asked (#1497).
+    expect(screen.queryByRole('region', { name: 'Try it' })).toBeNull()
+    expect(screen.queryByLabelText('Message to the assistant')).toBeNull()
     for (const name of SECTIONS) expect(screen.queryByRole('region', { name })).toBeNull()
     expect(screen.queryByRole('region', { name: 'Waiting for your yes' })).toBeNull()
     expect(screen.queryByRole('region', { name: 'Alerts' })).toBeNull()
@@ -515,73 +458,6 @@ describe('the Assistant tab', () => {
     expect((first as HTMLInputElement).value).toBe('Keep it short.')
   })
 
-  it('asks the assistant from “Try it”, and shows the answer, model, reason, tools and cost', async () => {
-    const core = show()
-    fireEvent.change(await screen.findByLabelText('Message to the assistant'), {
-      target: { value: 'Kitchen?' },
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'Ask' }))
-    const answer = await screen.findByRole('region', { name: 'Answer' })
-    expect(answer.textContent).toContain('The kitchen is on.')
-    expect(answer.textContent).toContain('claude-sonnet-5-5 (you picked it)')
-    expect(answer.textContent).toContain('Tools: lights_status · 2 rounds · $0.0123')
-    fireEvent.change(screen.getByLabelText('Model for this message'), {
-      target: { value: 'claude-sonnet-5-5' },
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'Ask' }))
-    await waitFor(() => {
-      expect(core.asks).toEqual([
-        { text: 'Kitchen?' },
-        { text: 'Kitchen?', model: 'claude-sonnet-5-5' },
-      ])
-    })
-  })
-
-  it('reads the settings again after “Try it”, so a rule it added shows and a later Save keeps it', async () => {
-    const core = show()
-    await open('Your rules')
-    fireEvent.change(screen.getByLabelText('Message to the assistant'), {
-      target: { value: 'From now on, answer in haiku.' },
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'Ask' }))
-    await screen.findByRole('region', { name: 'Answer' })
-    await waitFor(() => {
-      expect(screen.getByLabelText<HTMLTextAreaElement>('Rule 2').value).toBe('Answer in haiku.')
-    })
-    fireEvent.click(screen.getByRole('switch', { name: 'Rule 1 on' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    await waitFor(() => {
-      expect(core.patches).toHaveLength(1)
-    })
-    const sent = core.patches[0] as AssistantSettings
-    expect(sent.rules.map((r) => r.text)).toEqual(['Keep it short.', 'Answer in haiku.'])
-  })
-
-  it('adds a rule “Try it” made to unsaved edits, so Save keeps both', async () => {
-    const core = show()
-    await open('Your rules')
-    // An edit waits unsaved: rule 1 switched off.
-    fireEvent.click(screen.getByRole('switch', { name: 'Rule 1 on' }))
-    expect(await screen.findByRole('region', { name: 'Unsaved changes' })).toBeTruthy()
-    fireEvent.change(screen.getByLabelText('Message to the assistant'), {
-      target: { value: 'From now on, answer in haiku.' },
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'Ask' }))
-    await screen.findByRole('region', { name: 'Answer' })
-    await waitFor(() => {
-      expect(screen.getByLabelText<HTMLTextAreaElement>('Rule 2').value).toBe('Answer in haiku.')
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    await waitFor(() => {
-      expect(core.patches).toHaveLength(1)
-    })
-    const sent = core.patches[0] as AssistantSettings
-    expect(sent.rules.map((r) => [r.text, r.on])).toEqual([
-      ['Keep it short.', false],
-      ['Answer in haiku.', true],
-    ])
-  })
-
   it('keeps the rules a chat changed while a draft was open: Save sends them as core has them', async () => {
     const rule = (id: string, text: string) =>
       ({ id, text, on: true, from: 'chat', added: '2026-11-01' }) as const
@@ -648,21 +524,13 @@ describe('the Assistant tab', () => {
     ])
   })
 
-  it('shows a rule change the answer left, with Confirm and Cancel, and presses it (#290)', async () => {
-    const core = show()
-    fireEvent.change(await screen.findByLabelText('Message to the assistant'), {
-      target: { value: 'Forget the haiku rule.' },
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'Ask' }))
-    const block = await screen.findByRole('region', { name: 'Remove rule 3' })
-    expect(block.textContent).toContain('Change: remove it')
-    expect(block.textContent).toContain('Zorbulon answers in haiku.')
-    fireEvent.click(within(block).getByRole('button', { name: 'Confirm' }))
-    await waitFor(() => {
-      expect(block.textContent).toContain('✅ Rule 3 removed')
-    })
-    expect(core.presses).toEqual([{ button: 'confirm' }])
-    expect(within(block).queryByRole('button', { name: 'Cancel' })).toBeNull()
+  it('says the poller works, or that another copy of the bot holds it, in plain words (#1497)', async () => {
+    show(undefined, undefined, 'polling')
+    expect(await within(await open('Telegram')).findByText('Working')).toBeTruthy()
+    cleanup()
+    show(undefined, undefined, 'conflict')
+    const card = await open('Telegram')
+    expect(await within(card).findByText('Another copy of the bot is running')).toBeTruthy()
   })
 
   it('makes a pairing code from the Telegram card while no chat is set (#297)', async () => {

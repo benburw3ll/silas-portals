@@ -99,6 +99,13 @@
   cursor: default;
 }
 
+/* Silas's own alerts have no ×: its room keeps their switches in line with the others. */
+.removeSlot {
+  flex: none;
+  width: 24px;
+  height: 24px;
+}
+
 /* An open row's options, in one wrapping line. */
 .options {
   display: flex;

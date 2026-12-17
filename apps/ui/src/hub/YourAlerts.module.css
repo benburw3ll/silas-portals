@@ -261,14 +261,11 @@
   font-size: 12px;
 }
 
+/* Its look is the kit's one text-field rule; only its size is set here. */
 .inline input {
   width: 72px;
   min-width: 0;
   padding: 5px 8px;
-  border: 1px solid rgb(255 255 255 / 0.15);
-  border-radius: 8px;
-  background: #15151a;
-  color: #eeeeee;
   font: inherit;
   font-size: 13px;
 }

@@ -48,15 +48,16 @@
   height: calc(100vh - 2px);
 }
 
-/* Telegram has failed for a while (#195): the phone can't say so, so every hub page does. */
+/* Telegram has failed for a while (#195): the phone can't say so, so every hub page does, in the
+   console's red for a failure (desktop-console.md, decision 2) on a card's hairline. */
 .notice {
   max-width: 1320px;
   margin: 12px 28px 0;
   padding: 8px 12px;
-  border: 1px solid #6b5a2a;
-  border-radius: 8px;
-  background: #2a2417;
-  color: #f0d78c;
+  border: 1px solid var(--wb-card-border);
+  border-radius: var(--wb-card-radius);
+  background: var(--wb-card-bg);
+  color: var(--wb-tone-bad);
   box-sizing: border-box;
 }
 
@@ -138,7 +139,7 @@
 
 .lead {
   margin: 0 0 16px;
-  color: #9a9aa8;
+  color: var(--wb-text-muted);
 }
 
 .list {
@@ -223,22 +224,20 @@
   color: var(--wb-text-secondary);
 }
 
+/* A text field's colours, border and radius are the kit's one rule (@silas/ui styles); a select's
+   colours are its one select rule, and its shape here matches the text fields'. */
 .field input,
 .field select,
 .field textarea {
   padding: 7px 10px;
-  border: 1px solid rgb(255 255 255 / 0.15);
-  border-radius: 8px;
   font: inherit;
   font-size: 13px;
   min-width: 0;
 }
 
-/* A select takes its colours from the one select rule (@silas/ui styles, the menu tokens). */
-.field input,
-.field textarea {
-  background: #15151a;
-  color: #eeeeee;
+.field select {
+  border: 1px solid var(--wb-control-border);
+  border-radius: var(--wb-control-radius);
 }
 
 .field textarea {
@@ -263,26 +262,6 @@
   gap: 10px;
 }
 
-/* The Silas page's "Try it" row: the message, the model, Ask and Forget. The message takes its
-   own line when the row is narrow, so it never shrinks to a sliver, and the model's select is
-   dark like every select (the menu tokens). */
-.ask {
-  flex-wrap: wrap;
-}
-
-.ask > .grow {
-  flex-basis: 220px;
-}
-
-.ask select {
-  min-width: 0;
-  padding: 7px 10px;
-  border: 1px solid rgb(255 255 255 / 0.15);
-  border-radius: 8px;
-  font: inherit;
-  font-size: 13px;
-}
-
 .error {
   color: var(--wb-tone-bad-to);
 }
@@ -294,15 +273,11 @@
   white-space: pre-line;
 }
 
-/* A field that takes the rest of its row (the Silas page's rules live in AssistantPage.module.css). */
+/* A text field that takes the rest of its row; its look is the kit's one text-field rule. */
 .grow {
   flex: 1;
   min-width: 0;
   padding: 7px 10px;
-  border: 1px solid rgb(255 255 255 / 0.15);
-  border-radius: 8px;
-  background: #15151a;
-  color: #eeeeee;
   font: inherit;
   font-size: 13px;
 }
@@ -350,19 +325,13 @@
   margin: 6px 0 10px;
   padding: 10px 12px;
   overflow: auto;
-  border-radius: 8px;
-  background: #0e0e12;
-  color: #d6d6e0;
-  font:
-    12px / 1.5 'Cascadia Mono',
-    Consolas,
-    monospace;
+  border: 1px solid var(--wb-card-border);
+  border-radius: var(--wb-control-radius);
+  background: var(--wb-menu-bg);
+  color: var(--wb-text-secondary);
+  font: 12px / 1.5 var(--wb-font-number);
   white-space: pre-wrap;
   word-break: break-word;
-}
-
-.answer {
-  white-space: pre-wrap;
 }
 
 .savebar {
@@ -373,9 +342,10 @@
   gap: 10px;
   margin-top: 12px;
   padding: 10px 14px;
-  border: 1px solid #3a3a45;
-  border-radius: 10px;
-  background: #23232c;
+  border: 1px solid var(--wb-menu-border);
+  border-radius: var(--wb-card-radius);
+  background: var(--wb-menu-bg);
+  box-shadow: var(--wb-window-shadow);
 }
 
 .savebar > span:first-child {
@@ -423,20 +393,21 @@
   font-size: 12px;
 }
 
-/* A link inside a card's text: the parchment of a panel's aside link (PortalParts.module.css,
-   "All automations"), underlined, never the browser's blue on the dark card. */
+/* A link inside a card's text: the text's own colour, underlined, never the browser's blue on the
+   dark card; the focus ring is the console's violet (desktop-console.md, decision 2). */
 .link {
-  color: #f6e9c8;
+  color: var(--wb-text);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 
 .link:hover {
-  color: #fff;
+  color: var(--wb-text);
+  text-decoration-thickness: 2px;
 }
 
 .link:focus-visible {
-  outline: 2px solid var(--wb-control-primary, #5b8cff);
+  outline: 2px solid var(--wb-tone-info);
   outline-offset: 2px;
 }
 

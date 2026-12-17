@@ -327,8 +327,11 @@ function AlertRow(props: {
               props.onChange({ on })
             }}
           />
-          {/* Core refuses to remove its own alerts, so they have no ×. */}
-          {a.owner !== 'core' && (
+          {/* Core refuses to remove its own alerts: they have no ×, only its room, so every switch
+              on the page lines up (#1497). */}
+          {a.owner === 'core' ? (
+            <span className={own.removeSlot} aria-hidden="true" />
+          ) : (
             <button
               type="button"
               className={own.remove}

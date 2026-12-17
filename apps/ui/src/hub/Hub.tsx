@@ -34,6 +34,7 @@ import { ScreenHome } from './ScreenHome.tsx'
 import { hubRoute, type OwnerPageId, type PageId } from './route.ts'
 import { SettingsPage } from './SettingsPage.tsx'
 import { SystemPage } from './SystemPage.tsx'
+import { short } from './time.ts'
 import { UsagePage } from './UsagePage.tsx'
 
 interface HubPage {
@@ -75,8 +76,7 @@ function Build() {
   const health = useCoreGet('/v1/health', Health)
   if (health.data?.build === undefined) return null
   const { version, build } = health.data
-  const committed =
-    build.commitTime === null ? '' : `, committed ${new Date(build.commitTime).toLocaleString()}`
+  const committed = build.commitTime === null ? '' : `, committed ${short(build.commitTime)}`
   return (
     <span className={sk.build} title={`Silas Portals ${version}${committed}`}>
       build {build.id}
@@ -146,12 +146,10 @@ export function TelegramNotice() {
   if (telegram === 'polling' || telegram === 'off') return null
   const since = Date.parse(telegramSince)
   if (health.dataUpdatedAt - since < TELEGRAM_NOTICE_AFTER_MS) return null
-  const at = new Date(since)
-  const today = at.toDateString() === new Date(health.dataUpdatedAt).toDateString()
   return (
     <p className={styles.notice} role="status">
       Telegram isn&apos;t working ({telegramReason ?? telegram}) since{' '}
-      {today ? at.toLocaleTimeString() : at.toLocaleString()}. Messages to the bot wait until it is
+      {short(telegramSince, new Date(health.dataUpdatedAt))}. Messages to the bot wait until it is
       back.
     </p>
   )

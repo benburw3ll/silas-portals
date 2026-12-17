@@ -11,6 +11,7 @@ import { z } from 'zod'
 import { coreKey, ProposalAnswer, ProposalsView, useCoreGet, type ProposalView } from './api.ts'
 import styles from './Hub.module.css'
 import { MEMORY_KEY } from './memoryApi.ts'
+import { short } from './time.ts'
 
 export const INBOX = '/v1/proposals'
 
@@ -345,9 +346,7 @@ export function InboxCard({ name, now: fixedNow }: { name: string; now?: number 
                     <li key={p.id}>
                       <span className={styles.historyHead}>
                         <Chip tone={o.tone}>{o.word}</Chip>
-                        <span className={styles.muted}>
-                          {new Date(p.decidedAt ?? p.created).toLocaleDateString()}
-                        </span>
+                        <span className={styles.muted}>{short(p.decidedAt ?? p.created)}</span>
                       </span>
                       <span>{p.change}</span>
                       {p.reason !== null && (

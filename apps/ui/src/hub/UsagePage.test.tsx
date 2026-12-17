@@ -1,7 +1,13 @@
+// @vitest-environment jsdom
 // The Usage page's pure rules: a cap's bar (#818), a refused cap in the form's words (#865), and
-// a caller by its name (#867).
-import { describe, expect, it } from 'vitest'
-import { callerName, capBar, capsRefusal, outOfRange } from './UsagePage.tsx'
+// a caller by its name (#867); and the page's reserved line, only while money is held (#1497).
+import { CoreClient } from '@silas/sdk/client'
+import { CoreProvider } from '@silas/sdk/react'
+import { cleanup, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it } from 'vitest'
+import { callerName, capBar, capsRefusal, outOfRange, UsagePage } from './UsagePage.tsx'
+
+afterEach(cleanup)
 
 describe('a cap bar', () => {
   it('is empty and quiet with nothing spent', () => {
@@ -50,5 +56,34 @@ describe('a caller', () => {
     expect(callerName('core:zorb-scale', names)).toBe('Example Scale')
     expect(callerName('core:assistant', names)).toBe('Silas')
     expect(callerName('core:zorbulon', names)).toBeNull()
+  })
+})
+
+describe('the Usage page', () => {
+  /** The page against an in-memory core whose ledger holds `reservedUsd` (invented figures). */
+  function show(reservedUsd: number) {
+    const caps = { dailyUsd: 1, monthlyUsd: 15, totalUsd: null, callerDailyUsd: 0.5, warnPct: 80 }
+    const spend = { today: 0.1, month: 0.4, total: 2, calls: 12, todayBySource: {} }
+    const fetch: typeof globalThis.fetch = (input) => {
+      const path = new URL(input instanceof Request ? input.url : String(input)).pathname
+      const body =
+        path === '/v1/plugins' ? { plugins: [] } : { ledger: 'x', spend, caps, reservedUsd }
+      return Promise.resolve(Response.json(body))
+    }
+    const client = new CoreClient({ baseUrl: 'http://core.test', token: 't', fetch })
+    render(
+      <CoreProvider client={client}>
+        <UsagePage />
+      </CoreProvider>,
+    )
+  }
+
+  it('shows the reserved line only while a call holds money against the caps', async () => {
+    show(0)
+    expect(await screen.findByText(/Silas is saving his pennies/)).toBeTruthy()
+    expect(screen.queryByText('In progress')).toBeNull()
+    cleanup()
+    show(0.02)
+    expect(await screen.findByText('In progress')).toBeTruthy()
   })
 })

@@ -102,11 +102,9 @@ export function WeeklyBriefCard() {
             </p>
           )}
           <p className={styles.muted}>
-            Once a week at this day and time (your time zone), Silas sends one message to Telegram
-            and the desktop chat: at most three things he noticed by himself that you haven&apos;t
-            heard yet, each with a button when there is a change to make. Nothing new is one line.
-            One AI call, counted against your caps; with a cap reached or no Claude key, the same in
-            plain sentences. Skipped when the PC was off more than 2 hours past the time.
+            Once a week at this time, Silas sends Telegram and the desktop chat up to three new
+            things he noticed, in one AI call within your caps. Skipped if the PC was off more than
+            2 hours past it.
           </p>
         </>
       )}

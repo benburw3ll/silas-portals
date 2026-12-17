@@ -333,11 +333,11 @@ test('the built hub has no Design page', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Silas Portals design system' })).toHaveCount(0)
 })
 
-test('the Silas page shows the exact prompt, and “Try it” answers through core', async ({
+test('the Silas page shows the exact prompt and Telegram, a section at a time', async ({
   page,
 }) => {
   // The Assistant tab's old address lands on the Silas page (#613), which opens on its band of
-  // tiles and "Try it", a section at a time.
+  // tiles, a section at a time; it has no "Try it" box of its own (#1497).
   await page.goto('/hub.html#/assistant')
   const band = page.getByRole('group', { name: 'Silas at a glance' })
   await band.getByRole('button', { name: 'Exact prompt' }).click()
@@ -348,10 +348,7 @@ test('the Silas page shows the exact prompt, and “Try it” answers through co
   await expect(page.getByRole('region', { name: 'Telegram' })).toContainText(
     'Switched with cli telegram enable and disable.',
   )
-  // The dev core answers with the fake AI client, so nothing is spent.
-  await page.getByLabel('Message to the assistant').fill('Hello?')
-  await page.getByRole('button', { name: 'Ask' }).click()
-  await expect(page.getByRole('region', { name: 'Answer' })).toContainText('This is a fake reply.')
+  await expect(page.getByLabel('Message to the assistant')).toHaveCount(0)
   // A fresh home has no proposals, so the inbox at the top of Automations says so (#148).
   await page
     .getByRole('navigation', { name: 'Hub pages' })

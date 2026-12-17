@@ -7,19 +7,7 @@ import { Jobs, useCoreGet } from './api.ts'
 import { FindingsCard } from './FindingsCard.tsx'
 import styles from './Hub.module.css'
 import { LoadLine } from './LoadLine.tsx'
-
-const dayOf = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
-
-/** A time, short: the time alone today, a word for the day either side, else the date. */
-function short(iso: string, now: Date): string {
-  const at = new Date(iso)
-  const time = at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-  const days = Math.round((dayOf(at) - dayOf(now)) / 86_400_000)
-  if (days === 0) return time
-  if (days === 1) return `tomorrow ${time}`
-  if (days === -1) return `yesterday ${time}`
-  return `${at.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${time}`
-}
+import { short } from './time.ts'
 
 /**
  * A job's next run, short (#821): the time alone today, "tomorrow" and the time for the next day,

@@ -11,6 +11,7 @@ import { z } from 'zod'
 import { coreKey, useCoreGet } from './api.ts'
 import styles from './Hub.module.css'
 import { LoadLine } from './LoadLine.tsx'
+import { short } from './time.ts'
 
 const DEVICES = '/v1/devices'
 
@@ -41,13 +42,16 @@ const STATE: Record<z.output<typeof DevicesView>['devices'][number]['state'], st
   idle: ' · unused for 30 days: pair it again',
 }
 
-/** "4:59" until the code runs out, then null. */
+/** "4:59" until the code runs out, then null; the tick that finds it run out is the last. */
 function useTimeLeft(until: string | null): string | null {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     if (until === null) return
+    const end = Date.parse(until)
     const timer = setInterval(() => {
-      setNow(Date.now())
+      const t = Date.now()
+      setNow(t)
+      if (t >= end) clearInterval(timer)
     }, 1_000)
     return () => {
       clearInterval(timer)
@@ -59,8 +63,8 @@ function useTimeLeft(until: string | null): string | null {
   return `${String(Math.floor(left / 60))}:${String(left % 60).padStart(2, '0')}`
 }
 
-const day = (iso: string | null): string =>
-  iso === null ? 'never' : new Date(iso).toLocaleDateString()
+/** When a device was paired or last used, in the hub's one short form (time.ts). */
+const day = (iso: string | null): string => (iso === null ? 'never' : short(iso))
 
 export function DevicesCard() {
   const client = useCore()
