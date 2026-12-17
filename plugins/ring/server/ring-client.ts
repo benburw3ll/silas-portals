@@ -74,6 +74,12 @@ export const restartWaitMs = (restarts: number): number =>
  */
 const NETWORK_CODE = /\bCode: ([A-Z][A-Z0-9_]{1,40})\b/
 const NETWORK_FRESH_MS = 60_000
+/**
+ * The least time between clients while this PC is offline (#1501): a body open on a wired camera
+ * asks for a snapshot every 30 s, and each would make a client without it. A client lives at least
+ * its 30 s read, so this keeps it near one a minute.
+ */
+const OFFLINE_WAIT_MS = 25_000
 
 const RING_ID = /^[0-9]{1,24}$/
 
@@ -304,6 +310,8 @@ export class CoreRing implements RingSource {
   #restarts = 0
   /** No new client before this (ctx.now() milliseconds), while Ring keeps failing. */
   #retryAt: number | null = null
+  /** The wait is this PC being offline, not Ring failing (#1501). */
+  #offlineWait = false
   #cameras = new Map<string, RingCameraLike>()
   #sessions = new Map<string, { session: RingWebRtcLike; startedAt: number }>()
   #rotation: Promise<void> = Promise.resolve()
@@ -394,6 +402,7 @@ export class CoreRing implements RingSource {
     this.#failures = 0
     this.#restarts = 0
     this.#retryAt = null
+    this.#offlineWait = false
   }
 
   /**
@@ -404,8 +413,9 @@ export class CoreRing implements RingSource {
   #restart(ctx: PluginContext, offline = false): void {
     this.#drop()
     this.#failures = 0
+    this.#offlineWait = offline
     if (offline) {
-      this.#retryAt = null
+      this.#retryAt = ctx.now().getTime() + OFFLINE_WAIT_MS
       return
     }
     this.#restarts++
@@ -453,9 +463,10 @@ export class CoreRing implements RingSource {
     const retryAt = this.#retryAt
     if (this.#creating === null && retryAt !== null && ctx.now().getTime() < retryAt) {
       const minutes = Math.max(1, Math.ceil((retryAt - ctx.now().getTime()) / 60_000))
-      throw new SourceError('down', `Ring keeps failing; trying again in ${String(minutes)} min.`, {
-        waiting: true,
-      })
+      const line = this.#offlineWait
+        ? "This PC can't reach Ring; trying again shortly."
+        : `Ring keeps failing; trying again in ${String(minutes)} min.`
+      throw new SourceError('down', line, { waiting: true })
     }
     this.#creating ??= this.#create(ctx, token).finally(() => {
       this.#creating = null

@@ -1,8 +1,9 @@
 // The product was called WidgetButler until ADR-0018 renamed it Silas Portals. A data home made
 // before that is adopted once, first thing in core's start and in the CLI, before anything opens
 // a file in the home or loads the master key:
-//   1. the old default home %LOCALAPPDATA%\WidgetButler moves to the new default home (the
-//      shell's own copy of this move was removed in #1502);
+//   1. the old default home %LOCALAPPDATA%\WidgetButler moves to the new default home, only
+//      while that doesn't exist yet: the shell makes it for its log first and no longer moves the
+//      folder (#1502), so this step acts only when the CLI or core runs before the shell;
 //   2. widgetbutler.db becomes silas-portals.db, with its -wal and -shm, and the database
 //      backups take the new prefix;
 //   3. the master key is copied from the old Credential Manager entry to the new one, read back

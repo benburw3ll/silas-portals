@@ -867,6 +867,11 @@ describe('the Ring plugin', () => {
           message: "This PC can't reach Ring (ENOTFOUND).",
         })
       }
+      // A read within 25 s of an offline restart (a body's snapshot) makes no client.
+      expect(await pollAt(2.25)).toEqual({
+        made: 3,
+        message: "This PC can't reach Ring (ENOTFOUND).",
+      })
       const offline = { timeout: true, failures: 1, restarts: 0, code: 'ENOTFOUND' }
       expect(restarts).toEqual([offline, offline, offline])
       // The network is back: the first read makes a new client, and works.
