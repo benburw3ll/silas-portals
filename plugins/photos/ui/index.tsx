@@ -3,8 +3,9 @@
 // its time and size, and Copy (to the clipboard), Save (a download) and Delete. Videos and files
 // are rows: a click opens one, a video playing in place, a file with Save only (its contents are
 // never shown here). Select turns the tab's items into checkboxes for deleting several at once,
-// with one confirm. "Show more" pages on. A photo is added here too (ADR-0081): Add photo, a paste
-// or a drop stages it (ui/add.tsx), and Send to Telegram puts a kept photo in the chat.
+// with one confirm. "Show more" pages on. A photo is added here too (ADR-0081): Paste image (the
+// screenshot on the clipboard), Add photo, Ctrl+V or a drop stages it (ui/add.tsx), and Send to
+// Telegram puts a kept photo in the chat.
 import { useAction, useConnection, useOwner, useQuery } from '@silas/sdk/react'
 import {
   Button,
@@ -31,6 +32,8 @@ import {
 import { manifest } from '../manifest.ts'
 import {
   AddStep,
+  canReadClipboard,
+  clipboardImage,
   imagesOf,
   MAX_STAGED,
   release,
@@ -53,7 +56,7 @@ const tabOf = (kind: Kind) =>
   TABS.find((t) => t.kind === kind) ?? { kind, label: '', one: kind, many: `${kind}s` }
 const EMPTY: Record<Kind, string> = {
   photo:
-    'No photos yet. Send the bot a photo with no caption and it lands here, or add one: Add photo, paste (Ctrl+V) or drop it here.',
+    'No photos yet. Send the bot a photo with no caption and it lands here, or add one: paste a screenshot (Ctrl+V), choose a photo or drop it here.',
   video: 'No videos yet. Send the bot a video and it lands here.',
   file: 'No files yet. Send the bot a file (up to 20 MB) and it lands here.',
 }
@@ -557,15 +560,41 @@ export default function Widget() {
       release(waiting.current)
     }
   }, [])
-  const addButton = (
-    <Button
-      title="Or paste one (Ctrl+V), or drop it here"
-      onClick={() => {
-        chooser.current?.click()
-      }}
-    >
-      Add photo
-    </Button>
+  // Ctrl+V anywhere in this portal's window takes a copied image, with no click on it first. Set
+  // again on each render, so it stages against what is on screen now.
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      if (stage(e.clipboardData?.files)) e.preventDefault()
+    }
+    document.addEventListener('paste', onPaste)
+    return () => {
+      document.removeEventListener('paste', onPaste)
+    }
+  })
+  const pasteImage = async () => {
+    const got = await clipboardImage()
+    if (got.ok) stage([got.file])
+    else setNote(got.line)
+  }
+  const addButtons = (
+    <>
+      {canReadClipboard() ? (
+        <Button
+          title="Adds the screenshot or picture you copied (Ctrl+V does too)"
+          onClick={() => void pasteImage()}
+        >
+          Paste image
+        </Button>
+      ) : null}
+      <Button
+        title="Or paste one (Ctrl+V), or drop it here"
+        onClick={() => {
+          chooser.current?.click()
+        }}
+      >
+        Add photo
+      </Button>
+    </>
   )
   const deleteIds = (ids: string[]) => {
     del.mutate(
@@ -596,13 +625,9 @@ export default function Widget() {
         />
       }
     >
-      {/* A copied image pasted with the widget in focus, or image files dropped on it, are staged. */}
+      {/* Image files dropped on it are staged, as a paste anywhere in the window is (above). */}
       <div
-        tabIndex={-1}
-        style={{ display: 'grid', gap: 8, outline: 'none' }}
-        onPaste={(e) => {
-          if (stage(e.clipboardData.files)) e.preventDefault()
-        }}
+        style={{ display: 'grid', gap: 8 }}
         onDragOver={(e) => {
           if (e.dataTransfer.types.includes('Files')) e.preventDefault()
         }}
@@ -668,7 +693,7 @@ export default function Widget() {
         ) : data.total === 0 ? (
           <>
             <p style={{ margin: 0 }}>{EMPTY[tab]}</p>
-            {tab === 'photo' ? <div>{addButton}</div> : null}
+            {tab === 'photo' ? <div style={{ display: 'flex', gap: 6 }}>{addButtons}</div> : null}
           </>
         ) : (
           <>
@@ -678,7 +703,7 @@ export default function Widget() {
               </span>
               {!selecting ? (
                 <>
-                  {tab === 'photo' ? addButton : null}
+                  {tab === 'photo' ? addButtons : null}
                   <Button
                     onClick={() => {
                       setSelecting(true)

@@ -571,7 +571,11 @@ pub(crate) fn open_widget_at(
         if let Some(owner) = owner {
             b = b.parent(owner)?;
         }
-        b.title(format!("Silas Portals: {plugin}"))
+        // A body may read the clipboard when the owner presses for it (Files' Paste image) with no
+        // WebView2 prompt. WebView2 may keep the answer for the app's origin, where only the app's
+        // own pages ever load (own_page).
+        b.enable_clipboard_access()
+            .title(format!("Silas Portals: {plugin}"))
             .inner_size(320.0, 200.0)
             .decorations(false)
             .transparent(true)
