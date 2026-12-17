@@ -156,6 +156,28 @@
   font-size: 13px;
 }
 
+/* The reads Silas may do (#1498), under the writes: one muted line with their count, closed. */
+.reads {
+  border-top: 1px solid rgb(255 255 255 / 0.08);
+}
+
+.reads + .row {
+  border-top: 1px solid rgb(255 255 255 / 0.08);
+}
+
+.reads > summary {
+  padding: 10px 0;
+  color: var(--wb-text-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.reads > summary:focus-visible {
+  border-radius: 4px;
+  box-shadow: var(--wb-focus);
+  outline: none;
+}
+
 .fields {
   display: grid;
   gap: 10px;

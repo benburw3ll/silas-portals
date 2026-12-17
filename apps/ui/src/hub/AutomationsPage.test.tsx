@@ -263,10 +263,12 @@ describe('the Automations page', () => {
   it('keeps the hub screen in its links to Settings (UG-2)', async () => {
     location.hash = '#/automations?scene=1'
     try {
+      // Switched on before the location went: not waiting, so the page warns.
       show([
         auto({
           id: 'zorbulon.dusk',
           title: 'Zorbulon dusk',
+          on: true,
           available: false,
           reason: 'Needs a location for sunset. Set it in Settings.',
           spec: { trigger: { sun: 'sunset' }, conditions: [], params: {} },
@@ -307,7 +309,8 @@ describe('the Automations page', () => {
       within(screen.getByRole('region', { name: 'Home' })).queryByText('Zorbulon dusk'),
     ).toBeNull()
     expect(screen.getAllByRole('link', { name: 'Settings' }).length).toBeGreaterThan(0)
-    expect(screen.getByText(/A sun automation needs a location/)).toBeTruthy()
+    // Waiting in the fold, it is no warning: a fresh home's page has none (#1498).
+    expect(screen.queryByText(/A sun automation needs a location/)).toBeNull()
     fireEvent.click(dusk)
     fireEvent.click(screen.getByRole('switch', { name: 'Zorbulon glow' }))
     await waitFor(() => {

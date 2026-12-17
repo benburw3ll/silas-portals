@@ -300,10 +300,51 @@ export function AutomationsSection(p: SectionProps) {
   )
 }
 
-/** What Silas may do: Auto, Ask or Never per action, and the memory switch. */
+/** One action Silas may run: its words, and Auto, Ask or Never. */
+function MayRow(props: {
+  a: MasterView['may'][number]
+  disabled: boolean
+  onSave: (may: string) => void
+}) {
+  const { a } = props
+  return (
+    <label className={page.row}>
+      <span title={a.action}>{actionWords(a.action, a.label)}</span>
+      <select
+        value={a.may}
+        disabled={props.disabled}
+        onChange={(e) => {
+          props.onSave(e.currentTarget.value)
+        }}
+      >
+        <option value="auto">Auto</option>
+        <option value="ask">Ask</option>
+        <option value="never">Never</option>
+      </select>
+    </label>
+  )
+}
+
+/**
+ * What Silas may do: Auto, Ask or Never per action, and the memory switch. The writes are listed;
+ * the reads, which change nothing and are nearly always Auto, fold under their count, closed
+ * (#1498). Each keeps its select: only how the rows are grouped changed.
+ */
 export function MaySection(p: SectionProps) {
   const { masters, master, save } = useMaster(p.id)
   const none = masters.data !== undefined && master === undefined
+  const writes = master?.may.filter((a) => a.mutates) ?? []
+  const reads = master?.may.filter((a) => !a.mutates) ?? []
+  const row = (a: MasterView['may'][number]) => (
+    <MayRow
+      key={a.action}
+      a={a}
+      disabled={save.isPending}
+      onSave={(may) => {
+        save.mutate({ may: { [a.action]: may } })
+      }}
+    />
+  )
   return (
     <Panel
       title="What Silas may do"
@@ -319,22 +360,15 @@ export function MaySection(p: SectionProps) {
             : offLine(p.name, 'what Silas may do', p.on)}
         </p>
       )}
-      {master?.may.map((a) => (
-        <label key={a.action} className={page.row}>
-          <span title={a.action}>{actionWords(a.action, a.label)}</span>
-          <select
-            value={a.may}
-            disabled={save.isPending}
-            onChange={(e) => {
-              save.mutate({ may: { [a.action]: e.currentTarget.value } })
-            }}
-          >
-            <option value="auto">Auto</option>
-            <option value="ask">Ask</option>
-            <option value="never">Never</option>
-          </select>
-        </label>
-      ))}
+      {writes.map(row)}
+      {reads.length > 0 && (
+        <details className={page.reads}>
+          <summary>
+            {reads.length} {reads.length === 1 ? 'read' : 'reads'}
+          </summary>
+          {reads.map(row)}
+        </details>
+      )}
       {master !== undefined && (
         <div className={page.row}>
           <span>
@@ -389,9 +423,11 @@ export function DesktopSection(p: SectionProps) {
   })
   if (!p.widget) {
     return (
-      <Panel title="On the desktop" id="desktop" empty="No widget: it works in the background">
-        <p className={styles.muted}>This portal has no widget: it works in the background.</p>
-      </Panel>
+      <Panel
+        title="On the desktop"
+        id="desktop"
+        empty="Not on the desktop: it works in the background"
+      />
     )
   }
   const data = layout.data

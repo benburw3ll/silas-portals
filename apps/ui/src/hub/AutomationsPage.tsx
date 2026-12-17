@@ -88,7 +88,9 @@ export function AutomationsPage() {
       groups: [{ key: 'yours', name: null, items: yours }],
     },
   ].filter((col) => col.groups.some((g) => g.items.length > 0))
-  const needsLocation = profile.data?.profile.location === null && all.some(usesSun)
+  // A rule still waiting in the fold is not one the owner runs: no warning for it (#1498).
+  const needsLocation =
+    profile.data?.profile.location === null && all.some((a) => usesSun(a) && !waiting(a))
   const toggle = (id: string) => {
     setOpen((o) => (o === id ? null : id))
   }

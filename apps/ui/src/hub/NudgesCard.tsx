@@ -22,6 +22,7 @@ import {
   NudgeSettings,
   NudgesView,
   NudgeStatsView,
+  PortalStates,
   PortalSwitches,
   ReleasedOutput,
   useCoreGet,
@@ -73,13 +74,21 @@ function useNudges(shows: (n: NudgeView) => boolean) {
   const portal = (id: string) => switches.data?.plugins.find((p) => p.id === id)
   const lights = lightsId === undefined ? undefined : portal(lightsId)
   const lightsOn = lights?.running === true
-  // Read only while a shown nudge has a lock step, the one step that needs a room: the Silas
-  // page's card shows no row, and a home with no bridge stored answers 503 (#1275).
+  // Whether the lights portal is set up, as the Portals page reads it (#1498). A status that
+  // can't be read (an older core) leaves the rooms to be read as before.
+  const statuses = useCoreGet('/v1/portals/status', PortalStates)
+  const statusRead = statuses.data !== undefined || statuses.error !== null
+  const lightsNeedsSetup =
+    lightsOn &&
+    statuses.data?.portals.find((s) => s.id === lightsId)?.status.state === 'needs-setup'
+  // Read only while a shown nudge has a lock step, the one step that needs a room, and the lights
+  // are set up: the Silas page's card shows no row, and a home with no bridge stored answers 503
+  // (#1275), so nothing is asked until the status says it can answer (#1498).
   const rooms = useQuery<z.output<typeof ChoicesOutput>, CoreError>({
     queryKey: coreKey(`/v1/actions/${ROOMS}#choices`),
     queryFn: ({ signal }) =>
       client.request('POST', `/v1/actions/${ROOMS}`, ChoicesOutput, { body: {}, signal }),
-    enabled: lightsOn && shown.some((n) => n.lockStep),
+    enabled: lightsOn && statusRead && !lightsNeedsSetup && shown.some((n) => n.lockStep),
   })
   // The voice step (#495): the say action's portal lists its sayings as `<portal>.sayings`
   // (`echo.sayings`), read only while that portal runs and a shown nudge has a voice step.
@@ -132,6 +141,7 @@ function useNudges(shows: (n: NudgeView) => boolean) {
     lightsId,
     lights,
     lightsOn,
+    lightsNeedsSetup,
     rooms,
     sayings,
     voice,
@@ -154,6 +164,7 @@ export function NudgeRows({ portal: only }: { portal?: string }) {
     lights,
     lightsId,
     lightsOn,
+    lightsNeedsSetup,
     rooms,
     sayings,
     voice,
@@ -183,6 +194,11 @@ export function NudgeRows({ portal: only }: { portal?: string }) {
             stats.data === undefined ? null : stats.data.nudges.find((s) => s.name === n.name)
           }
           lightsOn={lightsOn}
+          lightsSetup={
+            lightsNeedsSetup
+              ? `Locks need ${lights?.name ?? lightsId ?? 'the lights'} set up.`
+              : null
+          }
           rooms={rooms.data?.output.choices ?? []}
           voice={voice}
           disabled={saveNudge.isPending}
@@ -365,6 +381,8 @@ function NudgeRow(props: {
   portalName: string | null
   last14: Last14 | null
   lightsOn: boolean
+  /** While the lights portal needs setup, the one line that stands for the lock and its room. */
+  lightsSetup: string | null
   rooms: readonly Choice[]
   voice: Voice
   disabled: boolean
@@ -409,7 +427,11 @@ function NudgeRow(props: {
       </div>
       {props.last14 !== null && <p className={styles.muted}>{last14Line(props.last14)}</p>}
       {start !== null && <p className={styles.muted}>{start}</p>}
-      {n.lockStep && (
+      {/* No lock runs and no room can be read until the lights are set up (#1498). */}
+      {n.lockStep && props.lightsSetup !== null && (
+        <p className={styles.muted}>{props.lightsSetup}</p>
+      )}
+      {n.lockStep && props.lightsSetup === null && (
         <div className={styles.row}>
           <label className={styles.line}>
             <Toggle
