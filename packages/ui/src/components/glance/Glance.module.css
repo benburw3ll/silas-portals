@@ -51,6 +51,18 @@
   color: var(--wb-text-secondary);
 }
 
+/* A `rings` view's note beside the name: the name keeps its width, the note is cut first. */
+.note {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--wb-text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .chip {
   flex: none;
 }

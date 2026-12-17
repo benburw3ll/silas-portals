@@ -129,6 +129,22 @@ describe("the console tile's rings", () => {
     ])
   })
 
+  it('notes the average bedtime, and nothing without one', async () => {
+    const { ctx, rings, save } = setup()
+    const noteAt = async (average: string | null) => {
+      await ctx.db.delete(snapshots)
+      await save({ ...data(72, 81, 10.5), bedtime: { average, nights: average === null ? 0 : 7 } })
+      return (await rings()).note
+    }
+    expect(await noteAt('23:42')).toBe('Avg bedtime 11:42 PM')
+    expect(await noteAt('00:05')).toBe('Avg bedtime 12:05 AM')
+    expect(await noteAt(null)).toBeUndefined()
+    // A snapshot stored before the average was added.
+    await ctx.db.delete(snapshots)
+    await save(data(72, 81, 10.5))
+    expect((await rings()).note).toBeUndefined()
+  })
+
   it('keeps showing the last good scores while WHOOP is failing', async () => {
     const { rings, save } = setup()
     await save({

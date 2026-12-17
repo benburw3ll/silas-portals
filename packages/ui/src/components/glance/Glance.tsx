@@ -88,9 +88,12 @@ export function glanceTime(at: Date, now: Date = new Date()): string {
 function Frame({
   shape,
   base,
+  note = null,
   children,
 }: {
   shape: GlanceShape
+  /** A short fact beside the name (a `rings` view's note); cut, never wrapped, whole on hover. */
+  note?: string | null
   /** A null rect fills its parent: a card slot's own window (SlotCardFrame). */
   base: Omit<GlanceBase, 'rect'> & { rect: GlanceRect | null }
   children: ReactNode
@@ -112,6 +115,11 @@ function Frame({
     >
       <header className={styles.top}>
         <span className={styles.name}>{portalName}</span>
+        {note !== null && (
+          <span className={styles.note} title={note}>
+            {note}
+          </span>
+        )}
         {state === 'offline' ? (
           // The shared word with the age of the last data: never shown as current.
           <StaleBadge
@@ -301,13 +309,15 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * RING_R
 
 /**
  * `rings` (ADR-0048): up to three ring gauges side by side, each filled by its fraction in its
- * tone, with its value and label beside it, as a fitness band's app shows its scores.
+ * tone, with its value and label beside it, as a fitness band's app shows its scores. The view's
+ * note, when it has one, sits beside the portal's name, so the rings keep their whole row.
  */
 export function GlanceRings({ payload, ...base }: GlanceRingsProps) {
   const rings = Array.isArray(payload?.rings) ? payload.rings : []
+  const ready = base.state === 'ready' && rings.length > 0
   return (
-    <Frame shape="rings" base={base}>
-      {base.state === 'ready' && rings.length > 0 ? (
+    <Frame shape="rings" base={base} note={ready ? (payload?.note ?? null) : null}>
+      {ready ? (
         <div className={styles.rings}>
           {rings.map((r, i) => {
             const f = r.fraction === null ? 0 : Math.min(1, Math.max(0, r.fraction))

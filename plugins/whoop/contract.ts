@@ -65,6 +65,21 @@ export const Sleep = z.object({
   cycle_id: id.optional(),
 })
 
+/**
+ * The time the owner falls asleep, averaged over the 7 nights ending on the newest one. A night is
+ * a WHOOP cycle, which starts at sleep onset, so a nap never counts.
+ */
+export const Bedtime = z.object({
+  /** "23:42", on the clock of wherever each night was spent; null with no night to average. */
+  average: z
+    .string()
+    .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+    .nullable(),
+  /** How many nights the average is over: under 7 when WHOOP is missing some. */
+  nights: z.number().int().min(0).max(7),
+})
+export type Bedtime = z.infer<typeof Bedtime>
+
 /** WHOOP's API v2 has no stress data, which the snapshot says so the assistant can explain. */
 export const Stress = z.object({ available: z.literal(false), score: z.null(), note: z.string() })
 
@@ -76,6 +91,8 @@ export const Data = z.object({
   history: z.array(HistoryDay),
   stress: Stress,
   sleep: Sleep,
+  /** None in a snapshot stored before it was added. */
+  bedtime: Bedtime.optional(),
 })
 export type Data = z.infer<typeof Data>
 
@@ -95,7 +112,7 @@ export type Snapshot = z.infer<typeof Snapshot>
 export const data = defineAction({
   name: 'whoop.data',
   description:
-    'WHOOP widget: latest recovery %, HRV, resting heart rate, day strain, sleep (hours, performance, efficiency) and the last 7 days. Use for recovery, strain, sleep or HRV questions.',
+    'WHOOP widget: latest recovery %, HRV, resting heart rate, day strain, sleep (hours, performance, efficiency), the 7-day average time the owner falls asleep (bedtime) and the last 7 days. Use for recovery, strain, sleep, bedtime or HRV questions.',
   input: z.object({}),
   output: z.intersection(z.object({ ok: z.literal(true) }), Snapshot),
 })

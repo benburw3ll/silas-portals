@@ -149,9 +149,13 @@ export const GlanceRing = z.object({
     .transform((f) => (f === null || Number.isNaN(f) ? null : Math.min(1, Math.max(0, f)))),
   tone: z.enum(GLANCE_TONES),
 })
-/** `rings` (ADR-0048): up to MAX_GLANCE_RINGS rings, the first kept; none reads as empty. */
+/**
+ * `rings` (ADR-0048): up to MAX_GLANCE_RINGS rings, the first kept; none reads as empty. `note` is
+ * one short fact that isn't a score ("Avg bedtime 11:42 PM"), drawn beside the portal's name.
+ */
 export const RingsPayload = z.object({
   rings: z.array(GlanceRing).transform((r) => r.slice(0, MAX_GLANCE_RINGS)),
+  note: text().optional(),
 })
 
 export const GLANCE_PAYLOADS = {

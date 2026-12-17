@@ -13,7 +13,7 @@ import { API, TOKEN_URL, type Fetch } from '../server/api.ts'
 import { daysOf } from '../server/days.ts'
 import { CONNECT_STEP, whoopPlugin } from '../server/index.ts'
 import { days, snapshots } from '../server/schema.ts'
-import { history, roundHalfEven } from '../server/snapshot.ts'
+import { bedtimeOf, history, recentCycles, roundHalfEven } from '../server/snapshot.ts'
 import { normalized } from './golden/normalized.ts'
 
 const NOW = new Date('2026-03-10T15:00:00.000Z')
@@ -157,11 +157,12 @@ const withoutTime = (s: unknown) => {
 }
 
 /**
- * A snapshot without what v0.1 never had: its history days' `day` (#1296) and its sleep's
- * `cycle_id`.
+ * A snapshot without what v0.1 never had: its history days' `day` (#1296), its sleep's
+ * `cycle_id` and its average bedtime.
  */
 const withoutDay = (s: Record<string, unknown>) => {
   const out = { ...s }
+  delete out.bedtime
   if (s.sleep !== null && typeof s.sleep === 'object') {
     const sleep = { ...(s.sleep as Record<string, unknown>) }
     delete sleep.cycle_id
@@ -206,6 +207,51 @@ describe('golden: the same snapshot as v0.1 from the same WHOOP answers', () => 
     // No refresh: the token had an hour left.
     expect(whoop.calls.filter((c) => c.url === TOKEN_URL)).toEqual([])
     expect(whoop.calls.every((c) => c.auth === `Bearer ${fake('access')}`)).toBe(true)
+  })
+})
+
+describe('the average bedtime', () => {
+  const night = (start: string, timezone_offset = '-03:00') => ({ start, timezone_offset })
+
+  it('averages the local time each night began, across midnight', () => {
+    // 23:30, 00:30 and 00:15, local: two of the three after midnight.
+    const nights = [
+      night('2026-03-08T02:30:00.000Z'),
+      night('2026-03-09T03:30:00.000Z'),
+      night('2026-03-10T03:15:00.000Z'),
+    ]
+    expect(bedtimeOf(nights)).toEqual({ average: '00:05', nights: 3 })
+    // Each on its own night's clock: 23:30 at home and 23:30 five and a half hours east.
+    expect(
+      bedtimeOf([night('2026-03-08T02:30:00.000Z'), night('2026-03-08T18:00:00.000Z', '+05:30')]),
+    ).toEqual({ average: '23:30', nights: 2 })
+    expect(bedtimeOf([])).toEqual({ average: null, nights: 0 })
+  })
+
+  it('counts two nights begun on one date, one night a day, and only the last seven', () => {
+    // 00:30 and 23:30 on the 9th, local: the 9th's night and the 10th's.
+    const same = [night('2026-03-09T03:30:00.000Z'), night('2026-03-10T02:30:00.000Z')]
+    expect(bedtimeOf(same)).toEqual({ average: '00:00', nights: 2 })
+    // A nap at 14:00 on the 9th read as a cycle: the night after it is the one that counts.
+    expect(bedtimeOf([night('2026-03-09T17:00:00.000Z'), ...same])).toEqual({
+      average: '00:00',
+      nights: 2,
+    })
+    // Nine nights, newest first as WHOOP sends them: 23:00 for seven, 21:00 for the two before.
+    const nine = Array.from({ length: 9 }, (_, i) =>
+      night(`2026-03-${String(10 - i).padStart(2, '0')}T${i < 7 ? '02' : '00'}:00:00.000Z`),
+    )
+    expect(bedtimeOf(nine)).toEqual({ average: '23:00', nights: 7 })
+  })
+
+  it('reaches whoop.data from the cycles the history already reads, with no other request', async () => {
+    const whoop = fakeWhoop(golden('typical.api.json') as ApiScenario)
+    const { job, call } = setup(whoop.http)
+    await job('whoop.fetch')
+    const out = (await call('whoop.data')) as { bedtime?: unknown }
+    // Six nights of the last seven days: 22:40, 23:10, 22:30, 09:00, 02:45 and 23:00.
+    expect(out.bedtime).toEqual({ average: '01:11', nights: 6 })
+    expect(whoop.apiPaths()).toEqual(golden('typical.requests.json'))
   })
 })
 
@@ -297,7 +343,7 @@ describe('whoop.days', () => {
             }
           : { records: [], next_token: null },
       )
-    const week = await history(get, NOW)
+    const week = await history(get, NOW, await recentCycles(get, NOW))
     expect(week.filter((d) => d.cycle_id !== null).map((d) => [d.date, d.day])).toEqual([
       ['2026-03-09', '2026-03-10'],
       ['2026-03-11', '2026-03-11'],

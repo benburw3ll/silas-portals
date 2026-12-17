@@ -178,7 +178,7 @@ describe('glance renderers', () => {
       <Glance
         shape="rings"
         state="ready"
-        payload={{ rings }}
+        payload={{ rings, note: 'Avg glow 11:42 PM' }}
         portalName={PORTAL}
         rect={RECT}
         updatedAt={BEFORE}
@@ -188,6 +188,10 @@ describe('glance renderers', () => {
     expect(meters.map((m) => m.getAttribute('aria-label'))).toEqual(['Shine: 72%', 'Wobble: --'])
     expect(meters[0]?.getAttribute('aria-valuenow')).toBe('72')
     expect(meters[1]?.hasAttribute('aria-valuenow')).toBe(false)
+    // Its note sits in the top row, before the chip, which a console tile hides as the last child.
+    const note = screen.getByTitle('Avg glow 11:42 PM')
+    expect(note.parentElement?.tagName).toBe('HEADER')
+    expect(note.parentElement?.lastElementChild).not.toBe(note)
     cleanup()
     // No rings at all reads as empty, in the shape's own words.
     expect(glanceStateOf({ shape: 'rings', state: 'ready', payload: { rings: [] } }, 'rings')).toBe(

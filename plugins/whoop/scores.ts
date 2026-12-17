@@ -1,6 +1,7 @@
 // WHOOP's three scores as the console tile's rings and the daily line say them (ADR-0048): sleep,
 // recovery and strain from a stored snapshot, in the order WHOOP's own app shows them. Shared by
-// the server (the glance hook, the daily line) and the widget (the zones' tones). No server code.
+// the server (the glance hook, the daily line) and the widget (the zones' tones). The average
+// bedtime is worded here too, so the tile and the body can't differ. No server code.
 import type { GlanceTone, RingsGlance } from '@silas/sdk'
 import type { Data, Snapshot } from './contract.ts'
 
@@ -34,14 +35,24 @@ export function dataOf(snap: Snapshot | null): Data | null {
 
 const pct = (v: number | null) => (v === null ? '--' : `${v.toFixed(0)}%`)
 
-/** The three rings; none when the snapshot has no score at all yet. */
+/** The 7-day average bedtime as "11:42 PM", or null when WHOOP has no night to average. */
+export function bedtimeText(data: Data | null): string | null {
+  const average = data?.bedtime?.average ?? null
+  if (average === null) return null
+  const hour = Number(average.slice(0, 2))
+  return `${String(hour % 12 === 0 ? 12 : hour % 12)}${average.slice(2)} ${hour < 12 ? 'AM' : 'PM'}`
+}
+
+/** The three rings, and the average bedtime as their note; no ring without any score yet. */
 export function ringsOf(data: Data | null): RingsGlance {
   if (data === null) return { rings: [] }
   const sleep = data.sleep.performance_pct
   const recovery = data.recovery.score
   const strain = data.strain.day_strain
   if (sleep === null && recovery === null && strain === null) return { rings: [] }
+  const bedtime = bedtimeText(data)
   return {
+    ...(bedtime === null ? {} : { note: `Avg bedtime ${bedtime}` }),
     rings: [
       {
         label: 'Sleep',
