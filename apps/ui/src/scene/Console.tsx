@@ -309,8 +309,18 @@ export function Console({
   const trouble = rail.some((p) => p.state.tone === 'bad' || p.state.setup === true)
   // While core is away every tone is neutral, so nothing is listed as wanting the owner.
   const wants = wanting(rail)
-  // "Next" says what the ticker would: a timed item still to come, else the first open one.
+  // "Next" says what the ticker would: a timed item still to come, else the first open one; only
+  // when it isn't already one of Today's lines, so no due line shows twice (#1496).
   const next = nextItem(dues, now)
+  const nextShown =
+    next !== undefined &&
+    !today.some(
+      (d) =>
+        d.portal === next.portal &&
+        d.title === next.title &&
+        d.state === next.state &&
+        d.at?.getTime() === next.at?.getTime(),
+    )
   // A body in the console (the pane, or the console grown round it): its window is clear over the
   // pane, so until it has painted the pane says it is on its way, never blank (ADR-0069).
   const inConsole = rects.focusPlace === 'pane' || rects.focusPlace === 'grown'
@@ -562,8 +572,8 @@ export function Console({
                   <LineText text={parts.join(' · ')} />
                 </p>
               )}
-              <h4 className={styles.cap}>Wants something</h4>
-              {wants.length === 0 && <p className={styles.quiet}>Nothing.</p>}
+              {/* Only while something wants something: a quiet day draws no empty heading. */}
+              {wants.length > 0 && <h4 className={styles.cap}>Wants something</h4>}
               {wants.slice(0, WANTS_SHOWN).map((p) => (
                 <p key={p.id} className={styles.line}>
                   <b>{p.name}</b>
@@ -577,15 +587,15 @@ export function Console({
                   and <Num>{String(wants.length - WANTS_SHOWN)}</Num> more
                 </p>
               )}
-              <h4 className={styles.cap}>Next</h4>
-              {next === undefined ? (
-                <p className={styles.quiet}>Nothing due.</p>
-              ) : (
-                <p className={styles.line}>
-                  <b>{next.title}</b>
-                  {next.at !== null && <span className={styles.num}>{clockTime(next.at)}</span>}
-                  {next.state !== '' && <span>{next.state}</span>}
-                </p>
+              {nextShown && (
+                <>
+                  <h4 className={styles.cap}>Next</h4>
+                  <p className={styles.line}>
+                    <b>{next.title}</b>
+                    {next.at !== null && <span className={styles.num}>{clockTime(next.at)}</span>}
+                    {next.state !== '' && <span>{next.state}</span>}
+                  </p>
+                </>
               )}
             </>
           )}

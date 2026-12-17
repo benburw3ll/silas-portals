@@ -5,7 +5,7 @@
 // person.test.tsx's: here it is a stand-in that says whose card is open. Invented people only.
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
-import { MockCore } from '@silas/sdk/testing'
+import { MockActionError, MockCore } from '@silas/sdk/testing'
 import { SlotCardContext, WidgetPageContext } from '@silas/ui'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createElement, type ReactElement } from 'react'
@@ -354,6 +354,18 @@ describe("People's body", () => {
     expect(within(again).getByRole('button', { name: 'Recent' }).getAttribute('aria-pressed')).toBe(
       'true',
     )
+  })
+
+  it('says why the first read failed, with no Loading… left (#1496)', async () => {
+    show(
+      coreWith([]).handle(list, () => {
+        throw new MockActionError('example_refused', 'The people could not be read.', 409)
+      }),
+    )
+    const failed = await screen.findByRole('alert')
+    expect(failed.textContent).toBe('The people could not be read.')
+    expect(failed.style.color).toBe('var(--wb-tone-bad)')
+    expect(screen.queryByText('Loading…')).toBeNull()
   })
 
   it('says the empty home in one line, with the add row and no search', async () => {

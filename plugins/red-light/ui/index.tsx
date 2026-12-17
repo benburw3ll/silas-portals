@@ -14,6 +14,7 @@ import {
   StaleBadge,
   Stat,
   useNow,
+  useOpenPortal,
   useWidgetPage,
   WidgetFrame,
   type CompactLine,
@@ -30,7 +31,7 @@ import {
 } from '../contract.ts'
 import { redTime, scoreLine } from '../line.ts'
 import { manifest } from '../manifest.ts'
-import { plainChip, quiet, Rules, viewOf } from './rules.tsx'
+import { plainChip, quiet, Rules, useBulbs, viewOf } from './rules.tsx'
 
 /** Core's nudge list as a portal that listens to core's nudge events reads it (#145, #588). */
 const NudgeList = z.object({
@@ -257,20 +258,25 @@ function goalsOf(runs: readonly OpenRun[], nudges: readonly Nudge[] | null): str
  * The alarm (#701): while a light is red, what is overdue, since when, the time since in the
  * number face counting every second, and what ends it, or with no goal's run open that a rule holds
  * it (#1418); a goal overdue with no light held, the same without the clock and never called red;
- * else the next deadline counting down; else all clear.
+ * else the next deadline counting down; else all clear, unless no bulb can be read: then that
+ * Lights isn't set up yet, with the way to its page, never all clear (#1496).
  */
 function Alarm({
   s,
   nudges,
   next,
   clock,
+  noLights,
 }: {
   s: Score
   nudges: readonly Nudge[] | null
   next: { at: number; nudge: Nudge } | undefined
   clock: Intl.DateTimeFormat
+  /** The lights portal can't list its bulbs (not set up, off or failing). */
+  noLights: boolean
 }) {
   const now = useSeconds().getTime()
+  const openPortal = useOpenPortal()
   const card = (tone: 'bad' | 'warn' | null): CSSProperties => ({
     display: 'grid',
     gap: 6,
@@ -338,6 +344,30 @@ function Alarm({
           <span style={pre}>in</span>
           {hms(now, next.at)}
         </p>
+      </section>
+    )
+  }
+  if (noLights) {
+    return (
+      <section aria-label="Alarm" data-alarm="no-lights" style={card(null)}>
+        <p style={capStyle}>Can't see a bulb</p>
+        <h3 style={h}>Lights isn't set up yet</h3>
+        <p style={{ ...muted, color: 'var(--wb-text-secondary)' }}>
+          Red Light turns bulbs red through Lights.
+          {openPortal === null && " Set it up on Lights' page."}
+        </p>
+        {openPortal !== null && (
+          <span>
+            <Button
+              variant="primary"
+              onClick={() => {
+                openPortal('hue')
+              }}
+            >
+              Open Lights
+            </Button>
+          </span>
+        )}
       </section>
     )
   }
@@ -627,6 +657,8 @@ export default function Widget() {
   const [nudges, reloadNudges, lock] = useNudges()
   const now = useNow()
   const s = q.data
+  // The bulbs, read once the score is in and again with it: the alarm and the rules share them.
+  const [bulbs, rereadBulbs] = useBulbs(s === undefined ? null : s.at)
   const empty = s !== undefined && !s.anyRuns && s.red === null && s.overdue.length === 0
   const line = s === undefined ? null : scoreLine(s, now)
   const compact: CompactLine = offline
@@ -691,11 +723,13 @@ export default function Widget() {
         ))}
       {s !== undefined && (
         <div ref={watch} data-rl-body="" style={{ display: 'grid', gap: 16, minWidth: 0 }}>
-          <Alarm s={s} nudges={nudges} next={next} clock={clock} />
+          <Alarm s={s} nudges={nudges} next={next} clock={clock} noLights={bulbs === 'none'} />
           <Rules
             nudges={nudges}
             lock={lock}
             changed={reloadNudges}
+            bulbs={bulbs}
+            rereadBulbs={rereadBulbs}
             refreshKey={s.at}
             redSince={s.red?.since ?? null}
             focus={focus}

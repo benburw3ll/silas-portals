@@ -183,6 +183,25 @@ export default function Widget() {
     else look.mutate({}, { onSuccess: setAnswered })
   }
   const waits = boardsData?.boards.some((b) => b.waitsOnOwner) === true
+  // No token stored (#1244): one set-up state on every view, with no data controls (Pulls, Board,
+  // ↻, the badge) and no line of core's words over the steps, which say the same (#1496).
+  const noToken =
+    data === undefined &&
+    !offline &&
+    (q.error?.code === NOT_SET_UP || boardsQ.error?.code === NOT_SET_UP)
+  if (noToken) {
+    return (
+      <WidgetFrame
+        family="panel"
+        title={manifest.name}
+        width={kept ? KEPT_WIDTH : WIDTH}
+        page={page ? 'wide' : undefined}
+        subtitle="Not connected"
+      >
+        <TokenSetup need="token" />
+      </WidgetFrame>
+    )
+  }
   return (
     <WidgetFrame
       family="panel"
@@ -254,8 +273,8 @@ export default function Widget() {
         ) : (
           <div data-gh-body="" style={{ display: 'grid', gap: 16, minWidth: 0 }}>
             {problem?.code === NOT_SET_UP ? (
-              // No token stored: core's step, then the steps that store one (#1244).
-              <TokenSetup need="token" words={problem.message} />
+              // No token stored: the steps that store one (#1244).
+              <TokenSetup need="token" />
             ) : (
               problem !== null && <ErrorLine error={problem} />
             )}

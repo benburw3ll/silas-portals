@@ -130,15 +130,16 @@ const problemOf = (err: unknown): Problem =>
     : { tone: 'bad', words: err instanceof Error ? err.message : String(err) }
 
 /**
- * The three steps. `words` is the amber line above them: core's own step while no token is
- * stored, else what the stored one lacks (NEED_WORDS). A stored token of the wrong kind or scope
- * is made again and stored again, so the steps start at the first either way.
+ * The three steps. `words` is the amber line above them: what the stored token lacks
+ * (NEED_WORDS) or why the first look failed; none while no token is stored, as the steps say that
+ * themselves (#1496). A stored token of the wrong kind or scope is made again and stored again, so
+ * the steps start at the first either way.
  */
 export function TokenSetup({
   words,
   need,
 }: {
-  words: string
+  words?: string
   need: 'token' | keyof typeof NEED_WORDS
 }) {
   const [opened, setOpened] = useState(false)
@@ -164,7 +165,7 @@ export function TokenSetup({
       data-gh-setup={need}
       style={{ display: 'grid', gap: 12, minWidth: 0, maxWidth: 560 }}
     >
-      <StateLine tone="warn">{words}</StateLine>
+      {words !== undefined && <StateLine tone="warn">{words}</StateLine>}
       <ol style={stepsStyle}>
         <Step
           n={1}

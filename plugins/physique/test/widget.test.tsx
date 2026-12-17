@@ -250,9 +250,11 @@ describe('the Physique widget', () => {
 
   it('before the first check-in: one line, Add check-in as the primary, no Judge me (#842)', async () => {
     show(new MockCore().handle(dashboard, () => data({ checkins: [], inspiration: [] })))
-    await screen.findByText(
+    const line = await screen.findByText(
       'Add a check-in: a few photos. Your weight comes from the Weight portal by itself.',
     )
+    // At the body's small text, as every other line (#1496).
+    expect(line.style.fontSize).toBe('12px')
     expect(screen.queryByText('No photos')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Judge me' })).toBeNull()
     // No inspiration saved: no Compare switch either (#906).

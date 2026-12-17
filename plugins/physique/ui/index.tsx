@@ -68,6 +68,10 @@ export function focusFor(data: Data, index: number): string[] {
 }
 
 const tone = (t: Tone): CSSProperties => ({ color: `var(--wb-tone-${t}-to)`, fontSize: 11 })
+/** A plain line in the body's small secondary text: the empty body's next step (#1496). */
+const plain: CSSProperties = { margin: 0, fontSize: 12, color: 'var(--wb-text-secondary)' }
+/** A failed read in Money's style (plugins/money/ui): one red line. */
+const failed: CSSProperties = { margin: 0, fontSize: 13, color: 'var(--wb-tone-bad)' }
 const unitWord = (u: Data['unit']) => (u === 'lb' ? 'lb' : 'kg')
 /** A score as the mockup writes it: one decimal, "8.0" rather than "8". */
 const score = (v: number) => v.toFixed(1)
@@ -170,7 +174,14 @@ export default function Widget() {
       width={WIDTH}
       page={page ? 'wide' : undefined}
       compact={compactLine(data, query.error !== null, offline, today)}
-      subtitle={data === undefined ? 'Loading…' : statusLine(current, today)}
+      // Loading… only while the first read is on its way: a failed one says so in the body.
+      subtitle={
+        data !== undefined
+          ? statusLine(current, today)
+          : query.error === null
+            ? 'Loading…'
+            : undefined
+      }
       actions={
         <StaleBadge
           updatedAt={data === undefined ? null : new Date(query.dataUpdatedAt)}
@@ -181,7 +192,11 @@ export default function Widget() {
       }
     >
       <div ref={watch}>
-        {query.error !== null && <p role="alert">{query.error.message}</p>}
+        {query.error !== null && (
+          <p role="alert" style={failed}>
+            {query.error.message}
+          </p>
+        )}
         {data !== undefined && adding !== null && (
           // On the page the add card keeps the narrow body's width, centred, as before the wide frame.
           <div style={page ? { maxWidth: WIDTH, margin: '0 auto' } : undefined}>
@@ -286,7 +301,7 @@ function Main(props: {
       {current === undefined ? (
         // Before the first check-in: the one next step, not an empty tile and pending chips (#842).
         <Card>
-          <p style={{ margin: 0 }}>
+          <p style={plain}>
             Add a check-in: a few photos. Your weight comes from the Weight portal by itself.
           </p>
         </Card>

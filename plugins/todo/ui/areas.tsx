@@ -125,50 +125,57 @@ export function AreasPanel({ areas }: { areas: Area[] }): ReactElement {
  * 8 px square, its name and what is open in it. It is the legend for the rows' colour bars, and a
  * press narrows the day, the Backlog and the week to that category; a second press shows the rest
  * again. The choice is the screen's only: nothing is saved or sent. "Edit" opens the editor under
- * the strip, where a category is added, renamed, recoloured, timed and deleted.
+ * the strip, where a category is added, renamed, recoloured, timed and deleted. With no category
+ * yet the strip shows nothing until the editor is open: "Add a category" sits in the add line's
+ * row then, beside Photo to list (index.tsx, #1496), so whether it is open is the body's.
  */
 export function CategoryStrip(props: {
   areas: Area[]
   /** The pressed chip's category, or null for every task. */
   only: string | null
   onOnly: (id: string | null) => void
-}): ReactElement {
-  const { areas, only, onOnly } = props
-  const [editing, setEditing] = useState(false)
+  /** The editor is open. */
+  editing: boolean
+  onEditing: (open: boolean) => void
+}): ReactElement | null {
+  const { areas, only, onOnly, editing, onEditing } = props
   const sorted = [...areas].sort((a, b) => a.sort - b.sort)
+  if (areas.length === 0 && !editing) return null
   return (
     <section aria-label="Categories" data-categories="" style={{ display: 'grid', gap: 8 }}>
-      <div style={{ ...row, gap: 6 }}>
-        {sorted.map((a) => {
-          const on = only === a.id
-          return (
-            <Button
-              key={a.id}
-              aria-pressed={on}
-              data-category={a.id}
-              title={on ? 'Show every category' : `Show only ${a.name}`}
-              // The pressed chip keeps the chip's fill and takes a brighter hairline.
-              style={{ ...chip(on), ...(on ? { borderColor: 'var(--wb-text-secondary)' } : {}) }}
-              onClick={() => {
-                onOnly(on ? null : a.id)
-              }}
-            >
-              <Square color={AREA_HEX[a.color]} />
-              <span style={cut}>{a.name}</span>
-              <Num>{a.open}</Num>
-            </Button>
-          )
-        })}
-        <Button
-          style={{ ...quiet, marginLeft: 'auto' }}
-          aria-expanded={editing}
-          onClick={() => {
-            setEditing(!editing)
-          }}
-        >
-          {editing ? 'Done' : areas.length === 0 ? 'Add a category' : 'Edit'}
-        </Button>
-      </div>
+      {areas.length > 0 && (
+        <div style={{ ...row, gap: 6 }}>
+          {sorted.map((a) => {
+            const on = only === a.id
+            return (
+              <Button
+                key={a.id}
+                aria-pressed={on}
+                data-category={a.id}
+                title={on ? 'Show every category' : `Show only ${a.name}`}
+                // The pressed chip keeps the chip's fill and takes a brighter hairline.
+                style={{ ...chip(on), ...(on ? { borderColor: 'var(--wb-text-secondary)' } : {}) }}
+                onClick={() => {
+                  onOnly(on ? null : a.id)
+                }}
+              >
+                <Square color={AREA_HEX[a.color]} />
+                <span style={cut}>{a.name}</span>
+                <Num>{a.open}</Num>
+              </Button>
+            )
+          })}
+          <Button
+            style={{ ...quiet, marginLeft: 'auto' }}
+            aria-expanded={editing}
+            onClick={() => {
+              onEditing(!editing)
+            }}
+          >
+            {editing ? 'Done' : 'Edit'}
+          </Button>
+        </div>
+      )}
       {editing && <AreasPanel areas={areas} />}
     </section>
   )

@@ -225,10 +225,19 @@ describe('Daily at the top of the List view (#1474)', () => {
 
   it('adds with + Daily item, renames in place, and removes after one question', async () => {
     const t = show([])
-    // With no items only "+ Daily item" shows.
+    // With no items, and no category, the two add buttons sit in the add line's row beside Photo
+    // to list, not a row each under it (#1496); Daily shows nothing until its field opens.
+    const addDaily = await screen.findByRole('button', { name: '+ Daily item' })
+    const photo = screen.getByRole('button', { name: 'Photo to list' })
+    expect(addDaily.parentElement).toBe(photo.parentElement)
+    expect(screen.getByRole('button', { name: 'Add a category' }).parentElement).toBe(
+      photo.parentElement,
+    )
+    expect(screen.queryByRole('region', { name: 'Daily' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Categories' })).toBeNull()
+    fireEvent.click(addDaily)
     const empty = await section()
     expect(within(empty).queryByRole('heading')).toBeNull()
-    fireEvent.click(within(empty).getByRole('button', { name: '+ Daily item' }))
     const field = screen.getByRole('textbox', { name: 'New Daily item' })
     fireEvent.change(field, { target: { value: 'Item A' } })
     fireEvent.keyDown(field, { key: 'Enter' })

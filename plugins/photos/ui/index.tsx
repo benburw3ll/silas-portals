@@ -45,6 +45,8 @@ import {
 const WIDTH = 360
 /** Small text in the family's muted colour, as the other bodies write it (#895). */
 const muted: CSSProperties = { fontSize: 11, color: 'var(--wb-text-muted)' }
+/** A plain line in the body's small secondary text: an empty tab's, the loading line (#1496). */
+const plain: CSSProperties = { margin: 0, fontSize: 12, color: 'var(--wb-text-secondary)' }
 const PAGE = 24
 
 const TABS: readonly { kind: Kind; label: string; one: string; many: string }[] = [
@@ -665,7 +667,14 @@ export default function Widget() {
             onCancel={unstage}
           />
         ) : data === undefined ? (
-          <p>{query.isError ? "Couldn't load them." : 'Loading…'}</p>
+          query.isError ? (
+            // A failed read in Money's style (plugins/money/ui): one red line.
+            <p role="alert" style={{ margin: 0, fontSize: 13, color: 'var(--wb-tone-bad)' }}>
+              Couldn't load them.
+            </p>
+          ) : (
+            <p style={plain}>Loading…</p>
+          )
         ) : openItem !== undefined ? (
           openItem.kind === 'photo' ? (
             <Enlarged
@@ -692,7 +701,7 @@ export default function Widget() {
           )
         ) : data.total === 0 ? (
           <>
-            <p style={{ margin: 0 }}>{EMPTY[tab]}</p>
+            <p style={plain}>{EMPTY[tab]}</p>
             {tab === 'photo' ? <div style={{ display: 'flex', gap: 6 }}>{addButtons}</div> : null}
           </>
         ) : (
@@ -806,7 +815,11 @@ export default function Widget() {
             {note}
           </p>
         )}
-        {del.isError ? <p style={{ margin: 0 }}>Couldn't delete: {del.error.message}</p> : null}
+        {del.isError ? (
+          <p role="alert" style={{ margin: 0, fontSize: 13, color: 'var(--wb-tone-bad)' }}>
+            Couldn't delete: {del.error.message}
+          </p>
+        ) : null}
       </div>
     </WidgetFrame>
   )

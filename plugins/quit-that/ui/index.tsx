@@ -414,9 +414,12 @@ export default function Widget() {
       width={340}
       page={page ? 'wide' : undefined}
       compact={compact}
+      // Loading… only while the first read is on its way: a failed one says so in the body.
       subtitle={
         data === undefined
-          ? 'Loading…'
+          ? query.error === null
+            ? 'Loading…'
+            : undefined
           : rows.length === 0
             ? 'Nothing tracked yet'
             : rows.map((r) => r.habit.name).join(' · ')
@@ -437,7 +440,12 @@ export default function Widget() {
         </>
       }
     >
-      {query.error !== null && <p role="alert">{query.error.message}</p>}
+      {query.error !== null && (
+        // A failed read in Money's style (plugins/money/ui): one red line.
+        <p role="alert" style={{ margin: '0 0 8px', fontSize: 13, color: 'var(--wb-tone-bad)' }}>
+          {query.error.message}
+        </p>
+      )}
       {/* One tree in both places, so an open check-in, its undo or unsaved settings survive
           growing the console and shrinking it back: grown, the rows take the left column. */}
       <div data-testid="quit-that-body" style={page ? columns : undefined}>

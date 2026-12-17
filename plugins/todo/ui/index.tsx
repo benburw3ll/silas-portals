@@ -3,7 +3,8 @@
 // switched in its header and kept while the body is open (not a setting): List and Rooms.
 //
 // List, from the top: one add line with Photo to list beside Add (ui/photo.tsx: the step, tied to
-// no room), Daily (ui/daily.tsx: the every-day items, folded once all are ticked), the photo's
+// no room), and beside it "+ Daily item" while Daily has no items and "Add a category" while there
+// is no category (#1496), Daily (ui/daily.tsx: the every-day items, folded once all are ticked), the photo's
 // loose list while one is open (ui/loose.tsx), the timer strip while a timer
 // runs, the categories as a strip of chips that narrows the lists (ui/areas.tsx), then the day
 // (‹ and › step one day at a time) and the Backlog, two columns from 520 px (the console's pane is
@@ -26,13 +27,13 @@ import {
   useWidgetPage,
   WidgetFrame,
 } from '@silas/ui'
-import { useId, useState, type ReactNode } from 'react'
+import { useId, useState, type CSSProperties, type ReactNode } from 'react'
 import type { Board, Finding } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { AddLine } from './add.tsx'
 import { CategoryStrip } from './areas.tsx'
 import { OverviewCard } from './card.tsx'
-import { DailySection } from './daily.tsx'
+import { DailySection, useDaily } from './daily.tsx'
 import { BacklogColumn, DayColumn } from './day.tsx'
 import { DragProvider } from './drag.tsx'
 import { useBoard, useShopping, useWidth } from './hooks.ts'
@@ -73,20 +74,52 @@ function Body(props: {
   const [pointed, setPointed] = useState<string | null>(null)
   // The Photo to list step, open under the add line.
   const [photo, setPhoto] = useState(false)
+  // Daily's add field and the categories' editor, open: theirs, or the add line's buttons'.
+  const [dailyAdding, setDailyAdding] = useState(false)
+  const [editingAreas, setEditingAreas] = useState(false)
   const finding = useOneFinding(b)
   const shop = useShopping()
+  const dailyEmpty = useDaily(props.view === 'list').data?.items.length === 0
+  const besideAdd: CSSProperties = { ...quiet, flex: 'none', whiteSpace: 'nowrap' }
 
-  const photoButton = (
-    <Button
-      style={{ ...quiet, flex: 'none', whiteSpace: 'nowrap' }}
-      aria-expanded={photo}
-      title="A photo becomes a loose list of small tasks."
-      onClick={() => {
-        setPhoto(!photo)
-      }}
-    >
-      Photo to list
-    </Button>
+  // Beside Add: Photo to list, and the add buttons of a section that has nothing yet, so neither
+  // takes a row of its own under the add line (#1496).
+  const beside = (
+    <>
+      <Button
+        style={besideAdd}
+        aria-expanded={photo}
+        title="A photo becomes a loose list of small tasks."
+        onClick={() => {
+          setPhoto(!photo)
+        }}
+      >
+        Photo to list
+      </Button>
+      {dailyEmpty && (
+        <Button
+          style={besideAdd}
+          aria-expanded={dailyAdding}
+          title="Something to do every day, ticked off each day."
+          onClick={() => {
+            setDailyAdding(!dailyAdding)
+          }}
+        >
+          + Daily item
+        </Button>
+      )}
+      {b.areas.length === 0 && (
+        <Button
+          style={besideAdd}
+          aria-expanded={editingAreas}
+          onClick={() => {
+            setEditingAreas(!editingAreas)
+          }}
+        >
+          Add a category
+        </Button>
+      )}
+    </>
   )
   const adding =
     cols === 'week' ? (
@@ -99,10 +132,10 @@ function Body(props: {
           const monday = weekOf(shown ?? b.day)
           setWeek(monday === weekOf(b.day) ? null : monday)
         }}
-        aside={photoButton}
+        aside={beside}
       />
     ) : (
-      <AddLine b={b} viewDay={day} onPoint={setPointed} onShow={setViewing} aside={photoButton} />
+      <AddLine b={b} viewDay={day} onPoint={setPointed} onShow={setViewing} aside={beside} />
     )
   const strip = <TimerStrip b={b} timeZone={timeZone} />
   // The category the lists are narrowed to (the strip's pressed chip): the screen's only, and
@@ -111,7 +144,15 @@ function Body(props: {
   const only = chosen !== null && b.areas.some((a) => a.id === chosen) ? chosen : null
   // What the day, the Backlog and the week draw: the board, with only that category's tasks.
   const shown = only === null ? b : { ...b, tasks: b.tasks.filter((t) => t.areaId === only) }
-  const categories = <CategoryStrip areas={b.areas} only={only} onOnly={setChosen} />
+  const categories = (
+    <CategoryStrip
+      areas={b.areas}
+      only={only}
+      onOnly={setChosen}
+      editing={editingAreas}
+      onEditing={setEditingAreas}
+    />
+  )
   const dayCol = <DayColumn b={shown} day={day} onStep={setViewing} pointed={pointed} />
   const backlog = <BacklogColumn b={shown} pointed={pointed} />
 
@@ -169,7 +210,7 @@ function Body(props: {
           }}
         />
       )}
-      <DailySection />
+      <DailySection adding={dailyAdding} onAdding={setDailyAdding} />
       <LooseList b={b} />
       {strip}
       {categories}

@@ -2,8 +2,9 @@
 // today's list. A heading with how many are done ("2 of 3 done"), a row per item in its order (a
 // tick box, the title and, for an item with a red light, its quiet chip, ui/daily-light.tsx),
 // then "+ Daily item". Once every item is ticked it folds to one line, "Daily · all 3 done", which
-// opens on a click; a new Daily day (it turns at 04:00) opens it again. With no items only
-// "+ Daily item" shows. A row's ⋯: Rename in place, Red light (#1475) and Remove, which asks once
+// opens on a click; a new Daily day (it turns at 04:00) opens it again. With no items the section
+// shows nothing until its field is open: "+ Daily item" sits in the add line's row then, beside
+// Photo to list (index.tsx, #1496). A row's ⋯: Rename in place, Red light (#1475) and Remove, which asks once
 // in the row.
 //
 // It reads todo.daily on mount, on every todo.updated and every five minutes (the 04:00 turn
@@ -55,8 +56,8 @@ export const DAILY_TITLE_CHARS = MAX_DAILY_TITLE_CHARS
 // ---------------------------------------------------------------------------------------------
 
 /** The Daily list, read again on every todo.updated, and every five minutes for the 04:00 turn. */
-function useDaily() {
-  return useQuery(daily, {}, { refreshOn: [updated], refetchIntervalMs: 5 * 60_000 })
+export function useDaily(enabled = true) {
+  return useQuery(daily, {}, { refreshOn: [updated], refetchIntervalMs: 5 * 60_000, enabled })
 }
 /** A change to the Daily list: the list is read again once it lands. */
 function useDailyChange<C extends ActionContract>(action: C) {
@@ -360,9 +361,11 @@ function DailyRow({ item, rules }: { item: DailyItem; rules: DailyRules }) {
   )
 }
 
-/** `+ Daily item`: one field, Enter adds (and stays open for the next), Escape closes. */
-function AddDaily() {
-  const [open, setOpen] = useState(false)
+/**
+ * `+ Daily item`: one field, Enter adds (and stays open for the next), Escape closes. Whether it
+ * is open is the body's, so the add line's "+ Daily item" opens it too.
+ */
+function AddDaily({ open, setOpen }: { open: boolean; setOpen: (open: boolean) => void }) {
   const [text, setText] = useState('')
   const adding = useDailyChange(dailySet)
   const input = useRef<HTMLInputElement>(null)
@@ -432,9 +435,17 @@ function AddDaily() {
 
 /**
  * The Daily section, at the top of the List view. Folded to one line while every item is ticked,
- * unless the owner opened it on this Daily day.
+ * unless the owner opened it on this Daily day. With no items, nothing until `adding` opens its
+ * field (the add line's "+ Daily item").
  */
-export function DailySection() {
+export function DailySection({
+  adding,
+  onAdding,
+}: {
+  /** The add field is open. */
+  adding: boolean
+  onAdding: (open: boolean) => void
+}) {
   const q = useDaily()
   const rules = useDailyRules()
   // The Daily day the owner opened the folded section on: the next day folds again only once all
@@ -449,6 +460,7 @@ export function DailySection() {
     ) : null
   }
   const total = d.items.length
+  if (total === 0 && !adding) return null
   const done = d.items.filter((i) => i.done).length
   const all = total > 0 && done === total
   if (all && openedOn !== d.day) {
@@ -522,7 +534,7 @@ export function DailySection() {
           ))}
         </ul>
       )}
-      <AddDaily />
+      <AddDaily open={adding} setOpen={onAdding} />
     </section>
   )
 }

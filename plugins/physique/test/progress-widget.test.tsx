@@ -4,7 +4,7 @@ import { cleanup, render, screen, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
-import { MockCore } from '@silas/sdk/testing'
+import { MockActionError, MockCore } from '@silas/sdk/testing'
 import { WidgetPageContext } from '@silas/ui'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
@@ -228,5 +228,35 @@ describe('the Progress section', () => {
         input: { on: false },
       })
     })
+  })
+
+  it('says under the switch why the weekly read could not change, as it snaps back (#1496)', async () => {
+    const mock = new MockCore()
+      .handle(dashboard, () => board())
+      .handle(progress, () => data())
+      .handle(setProgressAuto, () => {
+        throw new MockActionError('example_refused', 'The setting could not be saved.', 409)
+      })
+    show(mock)
+    await userEvent.click(await screen.findByRole('switch', { name: 'Automatic weekly read' }))
+    const failed = await screen.findByRole('alert')
+    expect(failed.textContent).toBe(
+      "Couldn't change the weekly read: The setting could not be saved.",
+    )
+    expect(
+      screen.getByRole('switch', { name: 'Automatic weekly read' }).getAttribute('aria-checked'),
+    ).toBe('true')
+  })
+
+  it('says why the first read failed, with no Loading… left (#1496)', async () => {
+    show(
+      new MockCore().handle(dashboard, () => {
+        throw new MockActionError('example_refused', 'The check-ins could not be read.', 409)
+      }),
+    )
+    const failed = await screen.findByRole('alert')
+    expect(failed.textContent).toBe('The check-ins could not be read.')
+    expect(failed.style.color).toBe('var(--wb-tone-bad)')
+    expect(screen.queryByText('Loading…')).toBeNull()
   })
 })

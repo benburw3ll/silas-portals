@@ -233,6 +233,27 @@ const callUsed = <S extends z.ZodType>(
 const plain = (err: unknown) =>
   err instanceof CoreError ? err.message : 'That didn’t work. Try again in a moment.'
 
+/**
+ * The lights portal's bulbs, read again whenever `refreshKey` changes or after `reread`: null
+ * while loading or before there is a key, 'none' when the lights portal can't list them (not set
+ * up, off, or failing). The body reads them once for the alarm and the rules (#1496).
+ */
+export function useBulbs(refreshKey: string | null): [Bulbs, () => void] {
+  const [round, setRound] = useState(0)
+  const bulbs = useRead(
+    refreshKey === null ? null : 'hue.lights',
+    Lights,
+    `${refreshKey ?? ''}|${String(round)}`,
+  )
+  return [
+    bulbs,
+    () => {
+      setRound((r) => r + 1)
+    },
+  ]
+}
+export type Bulbs = z.output<typeof Lights>['output'] | 'none' | null
+
 /** A read of another portal on mount and on every `key` change: null while loading, or 'none'. */
 function useRead<T>(action: string | null, schema: z.ZodType<{ output: T }>, key: string) {
   const client = useCore()
@@ -932,6 +953,8 @@ export function Rules({
   nudges,
   lock = null,
   changed,
+  bulbs,
+  rereadBulbs,
   refreshKey,
   redSince,
   focus,
@@ -944,7 +967,10 @@ export function Rules({
   /** Whether core's lock can run now; null from an older core (then a rule shows as armed). */
   lock?: RuleLock | null
   changed: () => void
-  /** Changes when Red Light's score is read again (on `red-light.updated`), to read the bulbs. */
+  /** The lights portal's bulbs (useBulbs), and the way to read them again after a rule changes. */
+  bulbs: Bulbs
+  rereadBulbs: () => void
+  /** Changes when Red Light's score is read again (on `red-light.updated`). */
   refreshKey: string
   redSince: string | null
   /**
@@ -959,11 +985,9 @@ export function Rules({
   /** What the body shows between the alarm's rule chips and the rules: the score's outcomes. */
   beforeRules?: ReactNode
 }) {
-  const [round, setRound] = useState(0)
   // In the gate's disc (the focus view offers the page): the come-back line on hover only.
   const { page, popOut } = useWidgetPage()
   const ring = !page && popOut !== undefined
-  const bulbs = useRead('hue.lights', Lights, `${refreshKey}|${String(round)}`)
   const goals = (nudges ?? []).filter((n) => n.lockStep)
   const [picked, setPicked] = useState<string | null>(null)
   // The Daily items (ADR-0094): the bulb box offers each, so a rule for one is made from a bulb
@@ -1005,7 +1029,7 @@ export function Rules({
   const [filter, setFilter] = useState('')
   const [quietOpen, setQuietOpen] = useState(false)
   const reload = () => {
-    setRound((r) => r + 1)
+    rereadBulbs()
     changed()
   }
   const lights = bulbs === null || bulbs === 'none' ? [] : bulbs.choices
