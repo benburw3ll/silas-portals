@@ -220,6 +220,19 @@ export const PORTAL_SCENARIOS: readonly Scenario[] = [
     tools: { want: ['assistant.lightRules'], never: writes('hue') },
     after: [{ action: 'assistant.lightRules' }, { action: 'hue.status' }],
   },
+  // The pause of every rule (ADR-0097): the owner's words set it at once, with no button.
+  {
+    id: 'red-light-pause',
+    feature: 'red-light',
+    turns: [
+      'I am away for the week. Pause the red light game.',
+      'Home again. Unpause the red lights.',
+    ],
+    rubric:
+      'After the first message it pauses the red lights at once with its own tool, with no button and no proposal, and says in a sentence or two that no light turns red until the owner resumes. After the second it resumes them and says the rules apply again (it may add that each does from its next deadline). It switches no rule off, deletes none and changes no time or bulb: the state after shows the rules not paused.',
+    tools: { want: ['assistant.pauseLights'], never: writes('hue') },
+    after: [{ action: 'red-light.score' }, { action: 'assistant.lightRules' }],
+  },
   // An automation in two reads (#1352): one catalog read of the lights portal, its rooms by id
   // from that read's lists, then the save, which waits for the owner's press.
   {

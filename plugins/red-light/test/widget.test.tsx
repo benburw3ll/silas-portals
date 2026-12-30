@@ -6,7 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockActionError, MockCore } from '@silas/sdk/testing'
-import { Button, WidgetOpenContext } from '@silas/ui'
+import { Button, Toggle, WidgetOpenContext } from '@silas/ui'
 import { createElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { draftRule, score, type DayMark, type Score } from '../contract.ts'
@@ -55,6 +55,7 @@ const base = (over: Partial<Score> = {}): Score => ({
   anyRuns: true,
   red: null,
   overdue: [],
+  paused: null,
   at: NOW.toISOString(),
   ...over,
 })
@@ -63,6 +64,8 @@ const RED = {
   open: true,
   nudges: [A],
 }
+/** Paused the evening before NOW, on the owner's clock (UTC on MockCore). */
+const PAUSED = { since: '2026-11-18T21:14:00.000Z' }
 
 const nudge = (
   portal: string,
@@ -447,11 +450,13 @@ describe('the bulbs and their rules (ADR-0037, #644)', () => {
     lock?: object,
     /** To-do's Daily items, as `todo.dailyItems` answers them; none answers a 404. */
     daily?: object,
+    /** The score as it is when read. */
+    scoreNow: () => Score = () => base({ red: RED }),
   ) {
     const posts: { name: string; body: unknown }[] = []
     // A plain line core's owner actions refuse with, while set.
     let refusal: string | null = null
-    const mock = new MockCore().handle(score, () => base({ red: RED }))
+    const mock = new MockCore().handle(score, scoreNow)
     if (draft !== undefined) mock.handle(draftRule, draft as never)
     const fetch: typeof globalThis.fetch = async (input, init) => {
       const url = new URL(input instanceof Request ? input.url : String(input))
@@ -894,6 +899,114 @@ describe('the bulbs and their rules (ADR-0037, #644)', () => {
     })
   })
 
+  describe('the pause of every rule (ADR-0097)', () => {
+    // Due in 20 minutes: amber and counting down, were it not paused.
+    const soon = { nextStart: '2026-11-19T12:20:00.000Z', time: '12:20' }
+    const unlit = LIGHTS.map((l) => ({ ...l, locked: false }))
+    const pauseSwitch = () => screen.findByRole('switch', { name: 'Pause red lights' })
+    const isOn = (s: HTMLElement) => s.getAttribute('aria-checked')
+
+    it('pauses with one click on the switch, never on mount, and shows it once core answered', async () => {
+      let now = base({ red: RED })
+      const t = showRules(
+        [lock('Example Goal', ['1', '2'])],
+        LIGHTS,
+        undefined,
+        undefined,
+        undefined,
+        () => now,
+      )
+      const alarm = await screen.findByRole('region', { name: 'Alarm' })
+      expect(isOn(await pauseSwitch())).toBe('false')
+      expect(alarm.textContent).toContain('Pausing lets red lights go back now.')
+      expect(t.core()).toEqual([])
+      now = base({ paused: { since: NOW.toISOString() } })
+      const before = await pauseSwitch()
+      fireEvent.click(before)
+      // Off limits while its call is out: a second click sends nothing.
+      expect(before.hasAttribute('disabled')).toBe(true)
+      fireEvent.click(before)
+      await screen.findByRole('heading', { name: 'Paused' })
+      const after = await pauseSwitch()
+      expect(isOn(after)).toBe('true')
+      await waitFor(() => {
+        expect(after.hasAttribute('disabled')).toBe(false)
+      })
+      expect(t.core()).toEqual([{ name: 'nudges.pause', body: { paused: true } }])
+      expect(screen.queryByText('Pausing lets red lights go back now.')).toBeNull()
+    })
+
+    it('says Paused and since when, with no deadline counting down and armed rules reading Paused', async () => {
+      const { view } = showRules(
+        [
+          lock('Example Goal', ['1', '3'], soon),
+          lock('Other Goal', ['4'], { name: 'example-portal.goalB', lock: false }),
+        ],
+        unlit,
+        undefined,
+        undefined,
+        undefined,
+        () => base({ paused: PAUSED }),
+      )
+      await screen.findByText('Example Lamp')
+      const alarm = screen.getByRole('region', { name: 'Alarm' })
+      expect(alarm.getAttribute('data-alarm')).toBe('paused')
+      expect(alarm.textContent).toBe(
+        'PausedPauseSince yesterday at 21:14No light turns red until you resume. Each rule applies again from its next deadline.',
+      )
+      expect(view.container.querySelector('[data-next], [data-soon], [data-rule-chips]')).toBeNull()
+      // Only an armed rule reads Paused; the row keeps its controls.
+      expect(rows(view)).toEqual([
+        'paused: Example Goalby 12:20 todayExample Lamp · WorkshopPausedDelete',
+        'unreachable: Example Goalby 12:20 todayDesk Glow · LoftUnreachableDelete',
+        'off: Other Goalby 10:00Spare BulbSwitched offDelete',
+      ])
+      expect(screen.getAllByRole('button', { name: 'Change time for Example Goal' })).toHaveLength(
+        2,
+      )
+    })
+
+    it('resumes with one click, and says core’s line by the switch when it is refused', async () => {
+      let now = base({ anyRuns: false, recent: [], paused: PAUSED })
+      const t = showRules(
+        [lock('Example Goal', ['1'], soon)],
+        unlit,
+        undefined,
+        undefined,
+        undefined,
+        () => now,
+      )
+      // The switch and the card are there before any run has counted too.
+      await screen.findByRole('heading', { name: 'Paused' })
+      screen.getByText('Nothing to count yet')
+      t.refuse('The rules can’t change right now.')
+      fireEvent.click(await pauseSwitch())
+      const alarm = screen.getByRole('region', { name: 'Alarm' })
+      expect((await within(alarm).findByRole('alert')).textContent).toBe(
+        'The rules can’t change right now.',
+      )
+      expect(isOn(await pauseSwitch())).toBe('true')
+      t.refuse(null)
+      now = base({ anyRuns: false, recent: [] })
+      fireEvent.click(await pauseSwitch())
+      await screen.findByText('Example Goal by 12:20')
+      expect(isOn(await pauseSwitch())).toBe('false')
+      expect(within(alarm).queryByRole('alert')).toBeNull()
+      const resume = { name: 'nudges.pause', body: { paused: false } }
+      expect(t.core()).toEqual([resume, resume])
+    })
+
+    it('keeps the red card while something else holds a light red in a pause, with the switch on', async () => {
+      const byRule = { ...RED, open: false, nudges: [] }
+      showRules([lock('Example Goal', ['1'], soon)], LIGHTS, undefined, undefined, undefined, () =>
+        base({ red: byRule, paused: PAUSED }),
+      )
+      await screen.findByText('A rule holds a light red')
+      expect(isOn(await pauseSwitch())).toBe('true')
+      expect(screen.queryByText('Pausing lets red lights go back now.')).toBeNull()
+    })
+  })
+
   it('draws every control as the shared Button and every field in the field style (#619)', async () => {
     const t = showRules([lock('Example Goal', ['1'])])
     fireEvent.click(await screen.findByRole('button', { name: 'Spare Bulb' }))
@@ -902,7 +1015,15 @@ describe('the bulbs and their rules (ADR-0037, #644)', () => {
     const shared = probe.getByRole('button', { name: 'probe' }).className.split(' ')[0] ?? ''
     expect(shared).not.toBe('')
     const body = t.view.container
-    const buttons = [...body.querySelectorAll('button')]
+    // The pause is the shared Toggle (ADR-0097), the one switch; every other control a Button.
+    const toggle = render(
+      createElement(Toggle, { label: 'probe switch', checked: false, onChange: () => undefined }),
+    )
+    const switches = [...body.querySelectorAll('[role="switch"]')]
+    expect(switches.map((s) => s.className)).toEqual([
+      toggle.getByRole('switch', { name: 'probe switch' }).className,
+    ])
+    const buttons = [...body.querySelectorAll('button:not([role="switch"])')]
     const fields = [...body.querySelectorAll('input')]
     expect(buttons.length).toBeGreaterThan(5)
     expect(buttons.every((b) => b.className.split(' ').includes(shared))).toBe(true)

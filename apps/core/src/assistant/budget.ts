@@ -194,6 +194,7 @@ export function coreActions(): readonly ActionImpl[] {
       lock: notRun,
       nudges: notRun,
       pending: notRun,
+      pause: { get: notRun, set: notRun },
     },
     automations: {
       engine: notRun,

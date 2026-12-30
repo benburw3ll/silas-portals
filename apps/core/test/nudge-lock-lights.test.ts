@@ -1,7 +1,8 @@
 // A lock nudge's lights in the engine (ADR-0037 decision 7, condition 12): the lock step sends the
 // lights under one key, recorded on the run's row before the call; a pending lock goes again to
 // the recorded lights, never today's; deleting a light's rule while it is red ends the run and
-// releases it. A synthetic lights portal on a fake clock; invented ids only.
+// releases it. The pause (ADR-0097) lets every held light go and starts no lock until the owner
+// resumes. A synthetic lights portal on a fake clock; invented ids only.
 import {
   defineAction,
   defineManifest,
@@ -12,12 +13,16 @@ import {
   SDK_API_VERSION,
 } from '@silas/sdk'
 import { eq } from 'drizzle-orm'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
+import type { FakeResponder } from '../src/ai/fake-client.ts'
+import { PAUSE_LIGHTS_ACTION } from '../src/assistant/prompt.ts'
 import { nudges } from '../src/db/schema/core.ts'
 import { stepActionFits } from '../src/nudges/settings.ts'
+import { toolName } from '../src/plugins/tools.ts'
 import { fakeLights } from '../../../plugins/example/server/lights.ts'
 import { examplePlugin, testApp, type TestApp } from './helpers.ts'
+import { script, use } from './outside-door.ts'
 
 const DAY = '2030-01-02'
 let clock = new Date(`${DAY}T10:00:00.000Z`)
@@ -89,11 +94,13 @@ const row = async (t: TestApp) =>
   (await t.db.orm.select().from(nudges).where(eq(nudges.name, 'example.noteDue')))[0]
 const tick = (t: TestApp) => t.nudges?.tick() ?? Promise.reject(new Error('no engine'))
 
-async function setup(lockAction = 'zorblamp.lock'): Promise<TestApp> {
+async function setup(lockAction = 'zorblamp.lock', respond?: FakeResponder): Promise<TestApp> {
   const t = await testApp({
     plugins: [examplePlugin, lamp, backLamp],
     nudges: true,
     now: () => clock,
+    // Silas's pause tool, only where a test scripts him.
+    ...(respond === undefined ? {} : { respond, lockPause: true }),
   })
   const unlockAction = lockAction.startsWith('example.')
     ? 'example.fakeUnlock'
@@ -216,5 +223,110 @@ describe('a lock step with lights', () => {
     expect(fakeLights.calls.map((c) => c.input)).toEqual([
       { room: 'room-1', key: KEY, fadeMinutes: 10, colour: '#ff0000' },
     ])
+  })
+})
+
+describe('the pause of the lock rules (ADR-0097)', () => {
+  const rows = (t: TestApp) =>
+    t.db.orm.select().from(nudges).where(eq(nudges.name, 'example.noteDue')).orderBy(nudges.id)
+
+  it('lets a red light go at once, and the rule applies again from its next deadline', async () => {
+    const t = await setup()
+    await tick(t)
+    expect(await row(t)).toMatchObject({ state: 'open', locks: true, lockOpen: true })
+    clock = new Date(`${DAY}T10:05:00.000Z`)
+    await t.nudgeSettings?.setPaused(true, clock)
+    expect(await t.nudges?.pauseLocks()).toBe(1)
+    expect(await row(t)).toMatchObject({ state: 'ended', outcome: 'dismissed', endedBy: 'off' })
+    expect(unlocks).toEqual([{ key: KEY }])
+    // Resumed the same day: that deadline has had its run, so no light turns red for it.
+    await t.nudgeSettings?.setPaused(false, clock)
+    clock = new Date(`${DAY}T11:00:00.000Z`)
+    await tick(t)
+    expect(calls).toHaveLength(1)
+    // The next day's deadline holds the lights again.
+    clock = new Date('2030-01-03T10:00:00.000Z')
+    await tick(t)
+    expect(calls).toHaveLength(2)
+    expect((await rows(t)).at(-1)).toMatchObject({ state: 'open', locks: true, lockOpen: true })
+  })
+
+  it('starts a run with no lock while paused, and a resume turns no light red for it', async () => {
+    const t = await setup()
+    await t.nudgeSettings?.setPaused(true, clock)
+    await tick(t)
+    expect(calls).toEqual([])
+    expect(await row(t)).toMatchObject({ state: 'open', locks: false, lockOpen: false })
+    await t.nudgeSettings?.setPaused(false, clock)
+    clock = new Date(`${DAY}T10:30:00.000Z`)
+    await tick(t)
+    expect(calls).toEqual([])
+    expect(await rows(t)).toHaveLength(1)
+  })
+
+  it('turns no light red when the pause lands while a tick is under way', async () => {
+    const t = await setup()
+    const store = t.nudgeSettings
+    if (store === undefined) throw new Error('no settings')
+    const read = store.get.bind(store)
+    let reads = 0
+    // The pause is written right after the tick read its settings, before its lock step.
+    vi.spyOn(store, 'get').mockImplementation(async () => {
+      const s = await read()
+      if (++reads === 1) await store.setPaused(true, clock)
+      return s
+    })
+    await tick(t)
+    expect(calls).toEqual([])
+    expect(await row(t)).toMatchObject({ state: 'open', locks: true, lockOpen: false })
+    // The next tick ends the run the pause missed; it held no light, so nothing is released.
+    clock = new Date(`${DAY}T10:01:00.000Z`)
+    await tick(t)
+    expect(await row(t)).toMatchObject({ state: 'ended', outcome: 'dismissed', endedBy: 'off' })
+    expect(calls).toEqual([])
+    expect(unlocks).toEqual([])
+  })
+
+  it('pauses and resumes on the owner’s Telegram message, with no button', async () => {
+    const pause = toolName(PAUSE_LIGHTS_ACTION)
+    const t = await setup(
+      'zorblamp.lock',
+      script(
+        { content: [use(pause, { paused: true })] },
+        { text: 'Paused.' },
+        { content: [use(pause, { paused: false })] },
+        { text: 'Resumed.' },
+      ),
+    )
+    await tick(t)
+    const ask = (text: string) => t.assistant.ask('telegram', '1', text, AbortSignal.timeout(5000))
+    const paused = await ask('Pause the red light game.')
+    expect(paused.held).toBeUndefined()
+    expect(await t.nudgeSettings?.get()).toMatchObject({
+      lockPaused: true,
+      lockPausedSince: clock.toISOString(),
+    })
+    expect(await row(t)).toMatchObject({ state: 'ended', outcome: 'dismissed', endedBy: 'off' })
+    expect(unlocks).toEqual([{ key: KEY }])
+    // Silas is told how many red lights went back.
+    expect(JSON.stringify(t.fakeAi.requests[1]?.messages)).toContain('released\\":1')
+    const resumed = await ask('Unpause the red lights.')
+    expect(resumed.held).toBeUndefined()
+    expect(await t.nudgeSettings?.get()).toMatchObject({ lockPaused: false, lockPausedSince: null })
+  })
+
+  it('refuses the pause in a turn Silas started', async () => {
+    const t = await setup(
+      'zorblamp.lock',
+      script({ content: [use(toolName(PAUSE_LIGHTS_ACTION), { paused: true })] }, { text: 'No.' }),
+    )
+    await tick(t)
+    const result = await t.assistant.ask('telegram', '1', 'Brief.', AbortSignal.timeout(5000), {
+      started: true,
+    })
+    expect(result.held).toBeUndefined()
+    expect(await t.nudgeSettings?.get()).toMatchObject({ lockPaused: false })
+    expect(await row(t)).toMatchObject({ state: 'open', lockOpen: true })
+    expect(JSON.stringify(t.fakeAi.requests[1]?.messages)).toContain('never in a turn you started')
   })
 })

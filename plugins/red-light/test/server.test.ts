@@ -462,6 +462,34 @@ describe('red-light on the server', () => {
     expect(await old.plugin.glance?.('next', old.at(THU).ctx)).toBeNull()
   })
 
+  it('says Paused while core’s rules are paused, counts down to nothing, and reads again on the news (ADR-0097)', async () => {
+    const since = '2026-11-18T20:00:00.000Z'
+    let paused: { since: string } | null = { since }
+    const nextStart = '2026-11-19T14:00:00.000Z'
+    const rules = [{ name: A, goal: 'Goal A', time: '14:00', nextStart, on: true }]
+    const t = setup({ 'nudges.list': () => ({ rules, paused }) })
+    expect((await t.scoreAt()).paused).toEqual({ since })
+    // The line shows from the first day, before any run has counted; nothing is armed.
+    expect(LinePayload.parse(await t.plugin.glance?.('line', t.at(THU).ctx))).toEqual({
+      value: 'Paused',
+      state: 'no light turns red',
+      tone: 'neutral',
+    })
+    expect(await t.plugin.glance?.('next', t.at(THU).ctx)).toBeNull()
+    // Core's news of a change has the widget read again; resumed, the rule counts down again.
+    const news = await t.send('core.lockPauseChanged', { paused: false, at: THU.toISOString() })
+    expect(news.map((e) => e.topic)).toEqual(['red-light.updated'])
+    paused = null
+    expect((await t.scoreAt()).paused).toBeNull()
+    expect(DuePayload.parse(await t.plugin.glance?.('next', t.at(THU).ctx))).toMatchObject({
+      title: 'Goal A',
+      at: nextStart,
+      state: 'Armed',
+    })
+    // A core that doesn't answer the list: nothing is known to be paused.
+    expect((await setup().scoreAt()).paused).toBeNull()
+  })
+
   it('offers its due view: what is red and since when, and nothing while no light is red (#701)', async () => {
     const lamp = { id: '11', label: 'Example Lamp', room: null, kind: 'color', reachable: true }
     let lit = [{ ...lamp, locked: false }]

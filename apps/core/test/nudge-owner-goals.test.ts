@@ -239,6 +239,10 @@ describe('nudges.removeGoal (ADR-0094, #1472)', () => {
       lock: () => Promise.resolve({ action: 'zorblamp.lock', why: null }),
       nudges: () => Promise.resolve([]),
       engine: () => t.nudges,
+      pause: {
+        get: () => Promise.resolve({ paused: false, since: null }),
+        set: (paused) => Promise.resolve({ paused, since: null, released: 0 }),
+      },
       log: silentLogger(),
     })
     // As the owner's door serves it: the admin token's caller.

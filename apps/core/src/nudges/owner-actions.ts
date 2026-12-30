@@ -54,6 +54,7 @@ import {
   type LockState,
 } from './light-rule.ts'
 import { findLockNudge, HHMM, timeProblem, type LockNudge } from './lock-rules.ts'
+import type { LockPauseDoor } from './pause.ts'
 
 export const SET_TIME = 'nudges.setTime'
 export const SWITCH_OFF = 'nudges.switchOff'
@@ -63,6 +64,7 @@ export const ALLOW_LOCK = 'nudges.allowLock'
 export const SET_BACK = 'nudges.setBack'
 export const LIST = 'nudges.list'
 export const REMOVE_GOAL = 'nudges.removeGoal'
+export const PAUSE = 'nudges.pause'
 
 /**
  * The portal that keeps the lock rules (ADR-0037): with the admin token, it reaches every lock rule
@@ -96,13 +98,20 @@ const LockReady = z.strictObject({
   why: z.enum(['ask', 'never', 'missing']).nullable(),
 })
 
+/** The pause of the lock rules (ADR-0097): since when, or null while they apply. */
+const Paused = z.strictObject({ since: z.iso.datetime() })
+
 const list = defineAction({
   name: LIST,
   label: 'List the lock rules',
   description:
-    "The lock rules (a lock nudge that holds a light or a room, or an owner goal): each one's nudge, goal, time, next start, switch, key and lights, and whether a lock can run now; nothing else.",
+    "The lock rules (a lock nudge that holds a light or a room, or an owner goal): each one's nudge, goal, time, next start, switch, key and lights, whether a lock can run now, and whether the rules are paused; nothing else.",
   input: z.strictObject({}),
-  output: z.object({ rules: z.array(LockRule), lock: LockReady.nullable() }),
+  output: z.object({
+    rules: z.array(LockRule),
+    lock: LockReady.nullable(),
+    paused: Paused.nullable(),
+  }),
   mutates: false,
   tool: false,
   automatable: false,
@@ -210,6 +219,22 @@ const removeGoal = defineAction({
   automatable: false,
 })
 
+const pause = defineAction({
+  name: PAUSE,
+  label: 'Pause or resume the lock rules',
+  description:
+    'Pauses every lock rule (ADR-0097): no light turns red until it is resumed, and each light held red goes back at once. Resuming clears the pause, and each rule applies again from its next deadline. It changes no rule, time or bulb.',
+  input: z.strictObject({ paused: z.boolean() }),
+  output: z.object({
+    paused: z.boolean(),
+    since: z.iso.datetime().nullable(),
+    released: z.int().min(0),
+  }),
+  mutates: true,
+  tool: false,
+  automatable: false,
+})
+
 /** These actions' contracts: their labels and `mutates` name their rows in the master (#1492). */
 export const NUDGE_OWNER_CONTRACTS = [
   list,
@@ -220,6 +245,7 @@ export const NUDGE_OWNER_CONTRACTS = [
   allowLock,
   setBack,
   removeGoal,
+  pause,
 ]
 
 /** The refusal for a rule outside the calling portal's own (ADR-0094 decision 8). */
@@ -262,6 +288,8 @@ export class NudgeOwnerActions implements ActionSource {
     nudges: () => Promise<readonly NudgeView[]>
     /** The nudge engine, read at call time: a removed goal's open run ends at once (ADR-0094). */
     engine?: () => { endGoal: (name: string, key: string) => Promise<boolean> } | undefined
+    /** The pause of the lock rules (ADR-0097): read for the list, set by `nudges.pause`. */
+    pause: LockPauseDoor
     log: Logger
   }) {
     const log = deps.log.child({ component: 'nudges' })
@@ -441,7 +469,14 @@ export class NudgeOwnerActions implements ActionSource {
           ({ why }) => ({ ready: why === null, why }),
           () => null,
         )
-        return { rules, lock }
+        // The pause is the whole home's (ADR-0097): every portal that lists its rules reads it.
+        const { paused, since } = await deps.pause.get()
+        return { rules, lock, paused: paused && since !== null ? { since } : null }
+      }),
+      // The whole home's switch, so only the lock rules' keeper and the admin token reach it.
+      implement(pause, async ({ paused }, ctx) => {
+        if (scopeOf(ctx, PAUSE) !== null) throw notOwn('the pause')
+        return await deps.pause.set(paused)
       }),
     ]
   }

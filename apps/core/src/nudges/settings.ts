@@ -5,8 +5,12 @@
 // saved before that still holds them reads without them, and the next change drops them. The
 // cue, every lock and every voice step ship off; the actions they name must be declared writes
 // whose input fits the step's shape (`actionFits`), never core's own.
+//
+// Beside it one more row (key "pause", ADR-0097): the pause of every lock rule. It is read with
+// the settings, so the engine and each lock step see it wherever they see the settings, and it
+// is written only by `setPaused`, never by a change of the settings.
 import { ownerOf } from '@silas/sdk'
-import { and, eq } from 'drizzle-orm'
+import { eq } from 'drizzle-orm'
 import { z } from 'zod'
 import type { Db } from '../db/client.ts'
 import { settings } from '../db/schema/core.ts'
@@ -14,6 +18,8 @@ import type { PluginHost } from '../plugins/host.ts'
 import { RESERVED_IDS } from '../plugins/registry.ts'
 
 const ROW = { owner: 'nudges', key: 'settings' } as const
+/** The lock rules' pause (ADR-0097): its own row, so a change of the settings never writes it. */
+const PAUSE_ROW = { owner: 'nudges', key: 'pause' } as const
 
 export interface NudgeSettings {
   /** The most nudges started in a day, across every portal. */
@@ -40,7 +46,17 @@ export interface NudgeSettings {
   sayAction: string
   fadeMinutes: number
   colour: string
+  /**
+   * The lock rules are paused (ADR-0097): no run locks, and none holds a light, until the owner
+   * resumes them. Never part of a settings change: `setPaused` alone writes it.
+   */
+  lockPaused: boolean
+  /** When the pause began, or null while the rules apply. */
+  lockPausedSince: string | null
 }
+
+/** The pause as its own row holds it. */
+const Pause = z.object({ paused: z.boolean(), since: z.iso.datetime().nullable() })
 
 export const NUDGE_DEFAULTS: NudgeSettings = {
   daily: 5,
@@ -55,6 +71,8 @@ export const NUDGE_DEFAULTS: NudgeSettings = {
   sayAction: 'echo.say',
   fadeMinutes: 10,
   colour: '#ff0000',
+  lockPaused: false,
+  lockPausedSince: null,
 }
 
 const Action = z.string().regex(/^[a-z][a-z0-9-]*\.[a-zA-Z][a-zA-Z0-9_]*$/)
@@ -109,10 +127,11 @@ export class NudgeSettingsStore {
   }
 
   async get(): Promise<NudgeSettings> {
-    const [row] = await this.#db.orm
-      .select({ value: settings.value })
+    const rows = await this.#db.orm
+      .select({ key: settings.key, value: settings.value })
       .from(settings)
-      .where(and(eq(settings.owner, ROW.owner), eq(settings.key, ROW.key)))
+      .where(eq(settings.owner, ROW.owner))
+    const row = rows.find((r) => r.key === ROW.key)
     const value: NudgeSettings = { ...NUDGE_DEFAULTS }
     const saved = (typeof row?.value === 'object' && row.value !== null ? row.value : {}) as Record<
       string,
@@ -122,7 +141,29 @@ export class NudgeSettingsStore {
       const v = schema.safeParse(saved[field])
       if (v.success && v.data !== undefined) Object.assign(value, { [field]: v.data })
     }
+    // The pause's own row; a value that doesn't read is no pause.
+    const pause = Pause.safeParse(rows.find((r) => r.key === PAUSE_ROW.key)?.value)
+    if (pause.success && pause.data.paused) {
+      value.lockPaused = true
+      value.lockPausedSince = pause.data.since
+    }
     return value
+  }
+
+  /**
+   * Pauses or resumes the lock rules (ADR-0097): one write of the pause's own row. Answers the
+   * settings as they are then. A pause that is already on keeps the time it began.
+   */
+  async setPaused(paused: boolean, at: Date): Promise<NudgeSettings> {
+    const before = await this.get()
+    if (before.lockPaused === paused) return before
+    const updatedAt = at.toISOString()
+    const value = { paused, since: paused ? updatedAt : null }
+    await this.#db.orm
+      .insert(settings)
+      .values({ ...PAUSE_ROW, value, updatedAt })
+      .onConflictDoUpdate({ target: [settings.owner, settings.key], set: { value, updatedAt } })
+    return { ...before, lockPaused: paused, lockPausedSince: value.since }
   }
 
   /**
@@ -164,7 +205,8 @@ export class NudgeSettingsStore {
         `"sayAction": "${say}" isn't a portal's write that takes { sayingId } and answers whether it said it.`,
       )
     }
-    const value = { ...(await this.get()), ...stripUndefined(parsed.data) }
+    const { lockPaused, lockPausedSince, ...saved } = await this.get()
+    const value = { ...saved, ...stripUndefined(parsed.data) }
     // A lock is released by its own portal: the unlock action must be the lock action's neighbour.
     if (ownerOf(value.unlockAction) !== ownerOf(value.lockAction)) {
       throw new NudgeSettingError('"unlockAction": it must be in the same portal as "lockAction".')
@@ -174,11 +216,14 @@ export class NudgeSettingsStore {
       .insert(settings)
       .values({ ...ROW, value, updatedAt })
       .onConflictDoUpdate({ target: [settings.owner, settings.key], set: { value, updatedAt } })
-    return value
+    return { ...value, lockPaused, lockPausedSince }
   }
 }
 
-const stripUndefined = (o: Record<string, unknown>): Partial<NudgeSettings> =>
+/** The settings a change may write: every one but the pause, which has its own row. */
+type Saved = Omit<NudgeSettings, 'lockPaused' | 'lockPausedSince'>
+
+const stripUndefined = (o: Record<string, unknown>): Partial<Saved> =>
   Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined))
 
 /**

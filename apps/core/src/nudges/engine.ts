@@ -553,7 +553,10 @@ export class NudgeEngine {
       met = await this.#met(d, want, wants[want], day)
     }
     if (met === null && from === 'time') return null
-    const locks = hasLockStep(nudge) && values.lock.on
+    // While the lock rules are paused (ADR-0097) a run starts as one whose lock is off does: its
+    // messages go, no light turns red, and its events say `lock: false`, so no score counts it.
+    // It keeps that for its day: a deadline that passed in a pause never locks after it.
+    const locks = hasLockStep(nudge) && values.lock.on && !s.lockPaused
     const tracked = this.#tracking.tracks(d.plugin, nudge.name)
     const base = {
       name: nudge.name,
@@ -718,7 +721,10 @@ export class NudgeEngine {
       d?.nudge.ownerGoals === true &&
       (goalOf(values, row.key) === undefined ||
         (row.lockOpen && (await this.#itemGone(d, row.key, row.day))))
-    if (d === undefined || !values.on || (row.locks && !values.lock.on) || lightGone || goalGone) {
+    // A pause of the lock rules (ADR-0097) ends a run that locks as its lock switched off does:
+    // `pauseLocks` ends them at once, and this catches one that slipped past it.
+    const lockOff = row.locks && (!values.lock.on || s.lockPaused)
+    if (d === undefined || !values.on || lockOff || lightGone || goalGone) {
       await this.#end(row, 'dismissed', 'off', now)
       return
     }
@@ -798,9 +804,14 @@ export class NudgeEngine {
       step === undefined || next === undefined
         ? null
         : new Date(now.getTime() + (next.afterMinutes - step.afterMinutes) * 60_000).toISOString()
-    let refused = step?.kind === 'lock' ? await this.#steps.lockRefusal(values, row.locks, s) : ''
+    // A lock step reads the settings again (ADR-0097): this tick's were read before its portals'
+    // hooks ran, and a pause set meanwhile must stop the lock. The switch is written before the
+    // pause ends the open runs, so a run it missed sees it here.
+    const live = step?.kind === 'lock' ? await this.#settings.get() : s
+    let refused =
+      step?.kind === 'lock' ? await this.#steps.lockRefusal(values, row.locks, live) : ''
     const target =
-      step?.kind === 'lock' && refused === null ? this.#steps.lockTargets(row, values, s) : null
+      step?.kind === 'lock' && refused === null ? this.#steps.lockTargets(row, values, live) : null
     if (step?.kind === 'lock' && refused === null && target === null) refused = 'no target'
     // The lock is on record, with its room and lights, before its action is called: every end
     // path releases it, and a resend goes to these targets.
@@ -1056,6 +1067,24 @@ export class NudgeEngine {
       .where(and(eq(nudges.name, name), eq(nudges.key, key), eq(nudges.state, 'open')))
     if (row === undefined) return false
     return await this.#end(row, 'dismissed', 'off', this.#now())
+  }
+
+  /**
+   * The lock rules were paused (ADR-0097): every open run that locks ends now, `dismissed` by
+   * `off` as a lock switched off ends it, and each lock lets its lights go. A run with no lock
+   * goes on. Answers how many of them held a light. One run's failure is logged and never stops
+   * another's release; the next tick ends any run this missed, since the pause is on by then.
+   */
+  async pauseLocks(): Promise<number> {
+    const now = this.#now()
+    let held = 0
+    for (const row of await this.#rows(eq(nudges.state, 'open'))) {
+      if (!row.locks) continue
+      await this.#guarded(row.name, async () => {
+        if ((await this.#end(row, 'dismissed', 'off', now)) && row.lockOpen) held++
+      })
+    }
+    return held
   }
 
   /** A press on a nudge's message: Done and Not today end it, Snooze pauses its ladder. */

@@ -73,6 +73,8 @@ export const PORTAL_CORE_ACTIONS: ReadonlyMap<string, ReadonlySet<string>> = new
   // A read (#740, ADR-0037's note): the lock rules' next starts, for Red Light's due view.
   ['nudges.list', new Set(['red-light', 'todo'])],
   ['nudges.removeGoal', new Set(['red-light', 'todo'])],
+  // ADR-0097: the pause of every lock rule, from the lock rules' keeper's window alone.
+  ['nudges.pause', new Set(['red-light'])],
   ['automations.checkOwn', new Set(['hue'])],
   ['automations.saveOwn', new Set(['hue'])],
   ['automations.switchOwn', new Set(['hue'])],
