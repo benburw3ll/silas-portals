@@ -58,6 +58,7 @@ import {
   MEMORY_ACTION,
   needsNaming,
   offeredTools,
+  PAUSE_LIGHTS_ACTION,
   RULES_ACTION,
   SET_TILES_ACTION,
 } from './prompt.ts'
@@ -312,7 +313,11 @@ export const refusalText = (category: string | null): string => {
  * turn Silas started they are refused, not held, so no Run button of its own making asks for them.
  */
 const ownerAskedOnly = (action: string, input: unknown): boolean =>
-  action === SET_TILES_ACTION || changesAutomation(action, input) || memoryChange(action, input)
+  action === SET_TILES_ACTION ||
+  // The pause of the lock rules (ADR-0097): the owner's word, never Silas's own idea.
+  action === PAUSE_LIGHTS_ACTION ||
+  changesAutomation(action, input) ||
+  memoryChange(action, input)
 
 /** The tools that may leave a question of core's, each with the one kind it may leave. */
 const ASKING: ReadonlyMap<string, string> = new Map([

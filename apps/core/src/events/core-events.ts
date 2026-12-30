@@ -99,6 +99,19 @@ export const NUDGE_DODGED = defineEvent({
   retain: false,
 })
 
+/**
+ * The lock rules were paused or resumed (ADR-0097): the switch as it is now and when it changed.
+ * Nothing else: no rule, no light and not who changed it. Not retained: it is news, and a portal
+ * that shows the pause reads it from core.
+ */
+export const LOCK_PAUSE_CHANGED = defineEvent({
+  topic: 'core.lockPauseChanged',
+  description:
+    'The lock rules were paused or resumed: whether they are paused now, and when it changed.',
+  payload: z.object({ paused: z.boolean(), at: z.iso.datetime() }),
+  retain: false,
+})
+
 /** Every event core publishes that portals, listeners and automations may name. */
 export const CORE_EVENT_CONTRACTS: readonly EventContract[] = [
   ALERT_ANSWERED,
@@ -106,6 +119,7 @@ export const CORE_EVENT_CONTRACTS: readonly EventContract[] = [
   NUDGE_STARTED,
   NUDGE_ENDED,
   NUDGE_DODGED,
+  LOCK_PAUSE_CHANGED,
 ]
 
 /** Core's event by its topic. */

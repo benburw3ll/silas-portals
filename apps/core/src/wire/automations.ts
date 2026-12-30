@@ -15,6 +15,7 @@ import { nudgeViews } from '../http/routes/nudges.ts'
 import { NudgeEngine, nudgeAlerts } from '../nudges/engine.ts'
 import type { LockState } from '../nudges/light-rule.ts'
 import { NudgeOwnerActions } from '../nudges/owner-actions.ts'
+import { LockPauseSwitch, type LockPauseDoor } from '../nudges/pause.ts'
 import { lockReadiness, NudgeSettingsStore } from '../nudges/settings.ts'
 import type { CallAudit } from '../plugins/audit.ts'
 import type { PluginHost } from '../plugins/host.ts'
@@ -32,6 +33,8 @@ export interface LightReads {
   lock: LockState
   /** The lock action, its portal's name and its `may` now: a lock runs only at `auto`. */
   lockMay: () => Promise<{ action: string; portal: string; may: May }>
+  /** The pause of every lock rule (ADR-0097): the owner's window and Silas set the same one. */
+  pause: LockPauseDoor
 }
 
 export interface Engines {
@@ -96,6 +99,8 @@ export function wireAutomations(
     }
     return Array.isArray(choices) ? choices : null
   }
+  // The one pause of the lock rules (ADR-0097); the engine is made by `engines` below.
+  const pause = new LockPauseSwitch({ settings: nudgeSettings, engine: deps.nudges, bus, log })
   const lights: LightReads = {
     rooms: async () => {
       const choices = await lightsRead('rooms')
@@ -127,6 +132,7 @@ export function wireAutomations(
       const portal = registry.plugins.find((p) => p.manifest.id === owner)?.manifest.name
       return { action, portal: portal ?? owner, may: await deps.host().mayFor(action) }
     },
+    pause,
   }
   const nudgeDefs = nudgeAlerts(
     registry.plugins,
@@ -158,6 +164,7 @@ export function wireAutomations(
       ),
     // A removed goal's open run ends at once (ADR-0094); the engine is made below.
     engine: deps.nudges,
+    pause,
     log,
   })
   // The engine is made by `engines` below, after the host: read at call time.

@@ -21,6 +21,7 @@ import type { NudgeView } from '../http/routes/nudges.ts'
 import { LightId } from '../masters/masters.ts'
 import { checkLightRule, LightRuleError, type LockState } from '../nudges/light-rule.ts'
 import { HHMM } from '../nudges/lock-rules.ts'
+import type { LockPauseDoor } from '../nudges/pause.ts'
 import type { ActionSource } from '../plugins/host.ts'
 import type { ProposalRow } from '../proposals/store.ts'
 import { toolName } from '../plugins/tools.ts'
@@ -36,6 +37,7 @@ import {
   AUTOMATIONS_ACTION,
   LIGHT_RULE_ACTION,
   LIGHT_RULES_ACTION,
+  PAUSE_LIGHTS_ACTION,
   MEMORY_ACTION,
   PLAN_EDIT_ACTION,
   PROPOSE_ACTION,
@@ -581,6 +583,39 @@ export const lightRuleAction = defineAction({
   automatable: false,
 })
 
+/**
+ * The pause of every lock rule, on the owner's ask (ADR-0097). Unlike a rule, it needs no button:
+ * a pause can only stop lights from turning red and let go of the ones held, and a resume only
+ * puts back the rules the owner set. It makes no rule and changes no time or bulb. Never in a
+ * turn Silas started (loop.ts `ownerAskedOnly`), and never an automation's.
+ */
+export const pauseLightsAction = defineAction({
+  name: PAUSE_LIGHTS_ACTION,
+  label: 'Pause or resume the red lights',
+  description:
+    'Pauses or resumes the Red Light game: every rule that turns a light red when a goal is not ' +
+    'done by its time. With paused true no light turns red until it is resumed, and each light ' +
+    'that is red now goes back to how it was. With paused false the rules apply again, each from ' +
+    'its next deadline. Call it when the owner asks to pause, stop, unpause or resume the red ' +
+    'lights or the red light game, for a holiday or a trip. It answers whether they are paused ' +
+    'now, since when, and how many red lights went back; asked for what they already are, it ' +
+    'changes nothing and says so.',
+  input: z.object({
+    paused: z.boolean().describe('true to pause the red lights, false to resume them'),
+  }),
+  output: z.object({
+    paused: z.boolean(),
+    /** When the pause began, or null while the rules apply. */
+    since: z.iso.datetime().nullable(),
+    /** How many red lights' runs ended and went back with this pause. */
+    released: z.int().min(0),
+    /** False when they already were as asked: nothing changed. */
+    changed: z.boolean(),
+  }),
+  mutates: true,
+  automatable: false,
+})
+
 /** One line of 1 to `max` characters, cut with an ellipsis, as Red Light's draft cuts them. */
 const short = (s: string, max: number): string => {
   const one = s.replace(/\s+/g, ' ').trim()
@@ -736,6 +771,11 @@ export interface LightRuleReads {
   nudges: () => Promise<readonly NudgeView[]>
   /** The inbox's pending proposals, for the cap on Silas's waiting light rules. */
   pending: () => Promise<readonly ProposalRow[]>
+  /**
+   * The pause of every lock rule (ADR-0097), the one thing here that writes: the home's switch,
+   * never a master. Left out, the pause tool isn't offered.
+   */
+  pause?: LockPauseDoor
 }
 
 /** Light rules from Silas waiting at once (#671): one injected turn can't fill the inbox. */
@@ -828,7 +868,14 @@ function lightRuleActions(
       throw err
     }
   })
-  return [read, write]
+  const { pause } = lr
+  if (pause === undefined) return [read, write]
+  const pauseLights = implement(pauseLightsAction, async ({ paused }) => {
+    const before = await pause.get()
+    if (before.paused === paused) return { ...before, released: 0, changed: false }
+    return { ...(await pause.set(paused)), changed: true }
+  })
+  return [read, write, pauseLights]
 }
 
 /** The hub's "Try it" box is one chat on the hub channel. */

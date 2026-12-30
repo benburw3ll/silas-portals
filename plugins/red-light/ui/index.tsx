@@ -1,6 +1,7 @@
 // Red Light's widget (#491, #588; the console's Red Light pane, #701): first the alarm (what is
 // red, since when, the time since counting every second, and what ends it; with nothing red, what
-// is next and when) with its rule as three chips, then the last 7 days' outcomes (dodged, late and
+// is next and when; while the rules are paused, that and since when) with the Pause switch in its
+// corner and its rule as three chips, then the last 7 days' outcomes (dodged, late and
 // failed, the 14 days' strip and the newest runs), the rules as a table, every bulb by room as a
 // lamp, and all time folded under one button. The same body from a 340 px widget to the console's
 // 656 px pane. It never ends a lock and has no Not today: giving up lives in Telegram and the hub.
@@ -19,7 +20,7 @@ import {
   WidgetFrame,
   type CompactLine,
 } from '@silas/ui'
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { z } from 'zod'
 import {
   score,
@@ -31,7 +32,7 @@ import {
 } from '../contract.ts'
 import { redTime, scoreLine } from '../line.ts'
 import { manifest } from '../manifest.ts'
-import { plainChip, quiet, Rules, useBulbs, viewOf } from './rules.tsx'
+import { PauseSwitch, plainChip, quiet, Rules, useBulbs, viewOf } from './rules.tsx'
 
 /** Core's nudge list as a portal that listens to core's nudge events reads it (#145, #588). */
 const NudgeList = z.object({
@@ -219,6 +220,16 @@ const addDays = (day: string, days: number) =>
 const dayWord = (day: string, today: string) =>
   day === today ? 'Today' : day === addDays(today, -1) ? 'Yesterday' : weekdayOf.format(utc(day))
 
+/** "today", "yesterday", else "Mon 23 Nov": a time's calendar day on the owner's clock. */
+function dayWordsOf(iso: string, now: number, timeZone: string | undefined): string {
+  const date = new Intl.DateTimeFormat('en-CA', { timeZone })
+  const today = date.format(now)
+  const day = date.format(Date.parse(iso))
+  return day === today || day === addDays(today, -1)
+    ? dayWord(day, today).toLowerCase()
+    : dayWord(day, today)
+}
+
 const muted: CSSProperties = { color: 'var(--wb-text-muted)', margin: 0, fontSize: 12 }
 const capStyle: CSSProperties = {
   margin: 0,
@@ -257,23 +268,30 @@ function goalsOf(runs: readonly OpenRun[], nudges: readonly Nudge[] | null): str
 /**
  * The alarm (#701): while a light is red, what is overdue, since when, the time since in the
  * number face counting every second, and what ends it, or with no goal's run open that a rule holds
- * it (#1418); a goal overdue with no light held, the same without the clock and never called red;
+ * it (#1418); else, while the rules are paused (ADR-0097), that and since when, with no deadline;
+ * else a goal overdue with no light held, the same as red without the clock and never called red;
  * else the next deadline counting down; else all clear, unless no bulb can be read: then that
- * Lights isn't set up yet, with the way to its page, never all clear (#1496).
+ * Lights isn't set up yet, with the way to its page, never all clear (#1496). Every card has the
+ * Pause switch at the right of its first line.
  */
 function Alarm({
   s,
   nudges,
   next,
   clock,
+  timeZone,
   noLights,
+  pause,
 }: {
   s: Score
   nudges: readonly Nudge[] | null
   next: { at: number; nudge: Nudge } | undefined
   clock: Intl.DateTimeFormat
+  timeZone: string | undefined
   /** The lights portal can't list its bulbs (not set up, off or failing). */
   noLights: boolean
+  /** The Pause switch: the same one on every card, so it keeps its state as the card changes. */
+  pause: ReactNode
 }) {
   const now = useSeconds().getTime()
   const openPortal = useOpenPortal()
@@ -287,6 +305,13 @@ function Alarm({
       tone === null ? 'transparent' : `color-mix(in srgb, var(--wb-tone-${tone}) 7%, transparent)`,
   })
   const h: CSSProperties = { margin: 0, fontSize: 19, fontWeight: 600, overflowWrap: 'anywhere' }
+  // The card's first line: its words, wrapping on their own, and the Pause switch at the right.
+  const top = (words: ReactNode) => (
+    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 12px' }}>
+      <div style={{ flex: '1 1 0', minWidth: 0 }}>{words}</div>
+      {pause}
+    </div>
+  )
   const big: CSSProperties = { ...number, margin: '8px 0 0', fontSize: 34, lineHeight: 1 }
   const pre: CSSProperties = {
     ...number,
@@ -303,7 +328,11 @@ function Alarm({
     const since = Date.parse(s.red.since)
     return (
       <section aria-label="Alarm" data-alarm="red" style={card('bad')}>
-        <p style={{ ...capStyle, color: 'var(--wb-tone-bad)' }}>Red since {clock.format(since)}</p>
+        {top(
+          <p style={{ ...capStyle, color: 'var(--wb-tone-bad)' }}>
+            Red since {clock.format(since)}
+          </p>,
+        )}
         <h3 style={h}>{byRule ? 'A rule holds a light red' : `${goal} ${isAre(open)} overdue`}</h3>
         <p style={big} data-time-since="">
           <span style={pre}>for</span>
@@ -311,6 +340,26 @@ function Alarm({
         </p>
         <p style={{ ...muted, color: 'var(--wb-text-secondary)' }}>
           {byRule ? 'Ends when its rule lets go.' : `Ends when ${goal} is done.`}
+        </p>
+        {/* Only for a goal's red light: a pause lets those go, never one another rule holds. */}
+        {!byRule && s.paused === null && (
+          <p style={muted} data-pause-hint="">
+            Pausing lets red lights go back now.
+          </p>
+        )}
+      </section>
+    )
+  }
+  if (s.paused !== null) {
+    return (
+      <section aria-label="Alarm" data-alarm="paused" style={card(null)}>
+        {top(<h3 style={h}>Paused</h3>)}
+        <p style={muted} data-paused-since="">
+          Since {dayWordsOf(s.paused.since, now, timeZone)} at{' '}
+          <Num>{clock.format(Date.parse(s.paused.since))}</Num>
+        </p>
+        <p style={{ ...muted, color: 'var(--wb-text-secondary)' }}>
+          No light turns red until you resume. Each rule applies again from its next deadline.
         </p>
       </section>
     )
@@ -320,7 +369,7 @@ function Alarm({
     const goal = goalsOf(open, nudges)
     return (
       <section aria-label="Alarm" data-alarm="overdue" style={card('warn')}>
-        <p style={{ ...capStyle, color: 'var(--wb-tone-warn)' }}>Overdue</p>
+        {top(<p style={{ ...capStyle, color: 'var(--wb-tone-warn)' }}>Overdue</p>)}
         <h3 style={h}>
           {goal} {isAre(open)} overdue
         </h3>
@@ -334,9 +383,14 @@ function Alarm({
     const soon = next.at - now <= SOON_MS
     return (
       <section aria-label="Alarm" data-alarm="next" style={card(soon ? 'warn' : null)}>
-        <p style={{ ...capStyle, ...(soon ? { color: 'var(--wb-tone-warn)' } : {}) }} data-next="">
-          Next at {clock.format(next.at)}
-        </p>
+        {top(
+          <p
+            style={{ ...capStyle, ...(soon ? { color: 'var(--wb-tone-warn)' } : {}) }}
+            data-next=""
+          >
+            Next at {clock.format(next.at)}
+          </p>,
+        )}
         <h3 style={h}>
           {next.nudge.goal} by {next.nudge.time ?? clock.format(next.at)}
         </h3>
@@ -350,7 +404,7 @@ function Alarm({
   if (noLights) {
     return (
       <section aria-label="Alarm" data-alarm="no-lights" style={card(null)}>
-        <p style={capStyle}>Can't see a bulb</p>
+        {top(<p style={capStyle}>Can't see a bulb</p>)}
         <h3 style={h}>Lights isn't set up yet</h3>
         <p style={{ ...muted, color: 'var(--wb-text-secondary)' }}>
           Red Light turns bulbs red through Lights.
@@ -373,7 +427,7 @@ function Alarm({
   }
   return (
     <section aria-label="Alarm" data-alarm="clear" style={card(null)}>
-      <p style={capStyle}>All clear</p>
+      {top(<p style={capStyle}>All clear</p>)}
       <h3 style={h}>No light is red</h3>
     </section>
   )
@@ -660,6 +714,7 @@ export default function Widget() {
   // The bulbs, read once the score is in and again with it: the alarm and the rules share them.
   const [bulbs, rereadBulbs] = useBulbs(s === undefined ? null : s.at)
   const empty = s !== undefined && !s.anyRuns && s.red === null && s.overdue.length === 0
+  const paused = s !== undefined && s.paused !== null
   const line = s === undefined ? null : scoreLine(s, now)
   const compact: CompactLine = offline
     ? { value: '--', state: COMPACT_STATE_TEXT.offline, tone: COMPACT_STATE_TONE.offline }
@@ -667,11 +722,11 @@ export default function Widget() {
       ? q.isError
         ? { value: '--', state: COMPACT_STATE_TEXT.failing, tone: COMPACT_STATE_TONE.failing }
         : { value: '--' }
-      : empty
+      : empty && !paused
         ? { value: '--', state: COMPACT_STATE_TEXT.empty, tone: COMPACT_STATE_TONE.empty }
         : line
-  // The next deadline of a nudge whose lock is on, and its goal.
-  const next = (nudges ?? [])
+  // The next deadline of a nudge whose lock is on, and its goal; none while the rules are paused.
+  const next = (paused ? [] : (nudges ?? []))
     .filter((n) => n.lock && n.nextStart !== null)
     .map((nudge) => ({ at: Date.parse(nudge.nextStart ?? ''), nudge }))
     .filter((n) => n.at > now.getTime())
@@ -684,12 +739,12 @@ export default function Widget() {
     timeZone: owner?.timeZone,
   })
   // The goal the alarm names (its nudge and, for an owner goal, its key), whose rule shows as
-  // chips under it.
+  // chips under it; the paused card names none.
   const focus: OpenRun | null =
     s === undefined
       ? null
       : (openOf(s.red?.runs, s.red?.nudges ?? [])[0] ??
-        openOf(s.overdueRuns, s.overdue)[0] ??
+        (paused ? undefined : openOf(s.overdueRuns, s.overdue)[0]) ??
         (next === undefined
           ? null
           : {
@@ -723,10 +778,27 @@ export default function Widget() {
         ))}
       {s !== undefined && (
         <div ref={watch} data-rl-body="" style={{ display: 'grid', gap: 16, minWidth: 0 }}>
-          <Alarm s={s} nudges={nudges} next={next} clock={clock} noLights={bulbs === 'none'} />
+          <Alarm
+            s={s}
+            nudges={nudges}
+            next={next}
+            clock={clock}
+            timeZone={owner?.timeZone}
+            noLights={bulbs === 'none'}
+            pause={
+              <PauseSwitch
+                paused={paused}
+                changed={() => {
+                  reloadNudges()
+                  return q.refetch()
+                }}
+              />
+            }
+          />
           <Rules
             nudges={nudges}
             lock={lock}
+            paused={paused}
             changed={reloadNudges}
             bulbs={bulbs}
             rereadBulbs={rereadBulbs}

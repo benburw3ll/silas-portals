@@ -142,6 +142,12 @@ export const Score = z.object({
   overdue: z.array(EventId),
   /** The same open runs one by one, by nudge and goal key (#1476). [] while a light is red. */
   overdueRuns: z.array(OpenRun).optional(),
+  /**
+   * The pause of every lock rule (ADR-0097): since when, or null while the rules apply. While it
+   * is on no light turns red and no run is counted. Core keeps the switch: this is what it said
+   * when the score was read, and null too when core couldn't be asked.
+   */
+  paused: z.object({ since: z.iso.datetime() }).nullable(),
   at: z.iso.datetime(),
   /** Present only when the caller sent `week`: the calendar week's numbers, as before. */
   ...WeekScore.partial().shape,
@@ -153,7 +159,7 @@ export const score = defineAction({
   name: 'red-light.score',
   label: 'Show the score',
   description:
-    'How the red lights went in the last 7 days (today and the six days before): dodged (the goal was done before its time, so no light went red), late (done after the light went red, with how long it was red) and failed (never done), against the 7 days before, with each of the last 14 days, the newest runs, the all-time counts, and whether a light is red now. Call it when the owner asks how the red lights are going, and say dodged, late and failed, with the period.',
+    'How the red lights went in the last 7 days (today and the six days before): dodged (the goal was done before its time, so no light went red), late (done after the light went red, with how long it was red) and failed (never done), against the 7 days before, with each of the last 14 days, the newest runs, the all-time counts, whether a light is red now, and whether the red lights are paused (paused, with since when: no light turns red and nothing is counted until the owner resumes them). Call it when the owner asks how the red lights are going or whether they are paused, and say dodged, late and failed, with the period.',
   input: z.object({
     week: z.iso
       .date()

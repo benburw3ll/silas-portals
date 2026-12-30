@@ -29,11 +29,14 @@ export function redTime(seconds: number): string {
 
 /** The period the line's counts are for: its muted state text. */
 const PERIOD = 'last 7 days'
+/** What a pause means: the paused line's muted state text. */
+const PAUSED = 'no light turns red'
 
 /**
- * "Red light · 12 min" while a light is red, "Overdue" while a goal's time passed with no light
- * held (#673), else the last 7 days' outcomes, all three always so the owner learns them ("2
- * dodged · 1 late · 0 failed"), or "Nothing came due" when no run ended in them, with the period
+ * "Red light · 12 min" while a light is red, "Paused" while the rules are paused (ADR-0097),
+ * "Overdue" while a goal's time passed with no light held (#673), else the last 7 days' outcomes,
+ * all three always so the owner learns them ("2 dodged · 1 late · 0 failed"), or "Nothing came
+ * due" when no run ended in them, with the period
  * as the state text. A red light is a goal overdue, so its tone is `bad`: red in the line and the
  * compact dot, and red in the console's strip (desktop-console.md sections 3 and 6, #701).
  */
@@ -42,6 +45,9 @@ export function scoreLine(s: Score, now: Date): { value: string; state: string; 
     const value = `Red light · ${redTime(elapsedSeconds(s.red.since, now))}`
     return { value, state: '', tone: 'bad' }
   }
+  // Paused (ADR-0097): the one thing to know, since nothing comes due while it is on. Before
+  // Overdue, as the body's card is.
+  if (s.paused !== null) return { value: 'Paused', state: PAUSED, tone: 'neutral' }
   if (s.overdue.length > 0) return { value: 'Overdue', state: '', tone: 'neutral' }
   const { dodged, late, failed, unlit } = s.last7
   const value =

@@ -62,7 +62,8 @@ const Ended = Nudge.extend({
 const LockChanged = z.object({ roomId: EventId, locked: z.boolean(), at: z.iso.datetime() })
 /**
  * Core's `nudges.list` (#740): the lock rules only, five fields each. A rule with no time set,
- * or switched off, has no next start.
+ * or switched off, has no next start. With them, whether the rules are paused (ADR-0097) and
+ * since when; absent from a core before the pause.
  */
 const LockRules = z.object({
   rules: z.array(
@@ -74,7 +75,11 @@ const LockRules = z.object({
       on: z.boolean(),
     }),
   ),
+  paused: z.object({ since: z.iso.datetime() }).nullish(),
 })
+type LockRules = z.infer<typeof LockRules>
+/** The pause's event (ADR-0097): only that it changed is used; core is asked how it is. */
+const PauseChanged = z.object({ paused: z.boolean(), at: z.iso.datetime() })
 
 /** A fresh Red Light, with its own memory of which rooms are locked. */
 export function redLightPlugin() {
@@ -219,10 +224,30 @@ export function redLightPlugin() {
       : { red: null, overdue: nudges, overdueRuns: named }
   }
 
-  /** The score: the rolling 7 days always, and a calendar week's numbers only for a `week`. */
-  const scoreOf = async (ctx: PluginContext, week?: string): Promise<Score> => {
+  /**
+   * Core's lock rules and their pause, or null when core doesn't answer the action (an older
+   * core, or its `may` set to Never): then nothing is known to be paused, and no deadline shows.
+   */
+  const lockRules = async (ctx: PluginContext): Promise<LockRules | null> => {
+    try {
+      return await ctx.call('nudges.list', {}, { output: LockRules })
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * The score: the rolling 7 days always, and a calendar week's numbers only for a `week`. The
+   * pause comes from core each time (`read`, or asked here): it is core's switch, never kept.
+   */
+  const scoreOf = async (
+    ctx: PluginContext,
+    week?: string,
+    read?: LockRules | null,
+  ): Promise<Score> => {
     const today = ctx.dayOf()
     const openFrom = openFromOf(ctx)
+    const rules = read === undefined ? await lockRules(ctx) : read
     const rows = await ctx.db.select().from(runs)
     // Whether a light is red now comes first: an open run marks its day red only then (#685).
     const now = await redNow(ctx)
@@ -231,6 +256,7 @@ export function redLightPlugin() {
       ...rolling,
       anyRuns: rows.length > 0,
       ...now,
+      paused: rules?.paused ?? null,
       at: ctx.now().toISOString(),
       ...(week === undefined
         ? {}
@@ -241,17 +267,13 @@ export function redLightPlugin() {
   /**
    * The nearest deadline among the lock rules that are on (#740), from core's `nudges.list`: the
    * goal's name and its next start, which the strip counts down to (T-). Null with no such rule,
-   * or when core doesn't answer the action (an older core).
+   * when core doesn't answer the action (an older core), and while the rules are paused
+   * (ADR-0097): nothing is armed then.
    */
-  const nextDeadline = async (ctx: PluginContext) => {
-    let rules: z.infer<typeof LockRules>['rules']
-    try {
-      rules = (await ctx.call('nudges.list', {}, { output: LockRules })).rules
-    } catch {
-      return null
-    }
+  const nextDeadline = (ctx: PluginContext, read: LockRules | null) => {
+    if (read === null || read.paused != null) return null
     const now = ctx.now().getTime()
-    const armed = rules
+    const armed = read.rules
       .flatMap((r) => (r.on && r.nextStart !== null ? [{ goal: r.goal, at: r.nextStart }] : []))
       .filter((r) => Date.parse(r.at) > now)
       .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))[0]
@@ -266,13 +288,16 @@ export function redLightPlugin() {
    */
   const glance: GlanceHook = async (viewId, ctx) => {
     if (viewId !== 'line' && viewId !== 'next') return null
-    const s = await scoreOf(ctx)
+    const read = await lockRules(ctx)
+    const s = await scoreOf(ctx, undefined, read)
     if (viewId === 'next') {
       return s.red === null
-        ? await nextDeadline(ctx)
+        ? nextDeadline(ctx, read)
         : { title: redTitle(), at: s.red.since, state: 'Red' }
     }
-    return s.anyRuns || s.red !== null || s.overdue.length > 0 ? scoreLine(s, ctx.now()) : null
+    // A pause shows from the first day (ADR-0097), before any run has counted.
+    const some = s.anyRuns || s.red !== null || s.overdue.length > 0 || s.paused !== null
+    return some ? scoreLine(s, ctx.now()) : null
   }
 
   return definePlugin({
@@ -378,6 +403,14 @@ export function redLightPlugin() {
               set: closed,
               setWhere: isNull(runs.outcome),
             })
+          touched(ctx)
+        },
+      }),
+      defineListener({
+        topic: 'core.lockPauseChanged',
+        description: 'Tells the widget the lock rules were paused or resumed, so it reads again.',
+        run: (event, ctx) => {
+          PauseChanged.parse(event.payload)
           touched(ctx)
         },
       }),

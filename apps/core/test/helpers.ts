@@ -16,6 +16,7 @@ import { FakeTranscriber } from '../src/ai/fake-transcribe.ts'
 import { VoiceStore } from '../src/ai/transcribe.ts'
 import { AlertService } from '../src/alerts/service.ts'
 import { NudgeEngine, nudgeAlerts } from '../src/nudges/engine.ts'
+import { LockPauseSwitch } from '../src/nudges/pause.ts'
 import { NudgeSettingsStore } from '../src/nudges/settings.ts'
 import { AssistantActions } from '../src/assistant/actions.ts'
 import { desktopPlanHooks, desktopTools } from '../src/assistant/desktop.ts'
@@ -310,6 +311,8 @@ export async function testApp(
     automations?: boolean
     /** Wires the nudge engine (#145) and its hidden alerts; its clock and the plugins' are `now`. */
     nudges?: boolean
+    /** Offers Silas the lock rules' pause (ADR-0097), as core wires it; with `nudges`. */
+    lockPause?: boolean
     /** Where core logs; silent by default. */
     log?: Logger
     /** The plugins with a widget; the example plugin's alone by default. */
@@ -378,6 +381,7 @@ export async function testApp(
   }
   registerAutomationChange(confirms, automationChanges)
   let nudges: NudgeEngine | undefined
+  let lockPause: LockPauseSwitch | undefined
   const nudgeDefs =
     opts.nudges === true
       ? nudgeAlerts(
@@ -501,6 +505,23 @@ export async function testApp(
           log,
         },
         noticed: { notices, log },
+        // The pause of the lock rules (ADR-0097): the switch is made below, with the engine.
+        ...(opts.lockPause === true
+          ? {
+              lightRules: {
+                plugins: () => registry.plugins,
+                lights: () => Promise.resolve(null),
+                lock: () => Promise.resolve({ action: 'example.fakeLock', why: null }),
+                nudges: () => Promise.resolve([]),
+                pending: () => proposals.pending(),
+                pause: {
+                  get: () => lockPause?.get() ?? Promise.reject(new Error('no pause')),
+                  set: (paused: boolean) =>
+                    lockPause?.set(paused) ?? Promise.reject(new Error('no pause')),
+                },
+              },
+            }
+          : {}),
         ruleChanges: { confirms, log },
         // Silas's memory tool (#152), as core wires it.
         memory: { store: memory, confirms, log },
@@ -585,6 +606,13 @@ export async function testApp(
       ...(opts.now === undefined ? {} : { now: opts.now }),
     })
     nudges.start()
+    lockPause = new LockPauseSwitch({
+      settings: nudgeSettings,
+      engine: () => nudges,
+      bus,
+      log,
+      ...(opts.now === undefined ? {} : { now: opts.now }),
+    })
   }
   const layout = new LayoutStore(db)
   // The chats' open plans (#975, #999), on the test's clock, as core builds them.

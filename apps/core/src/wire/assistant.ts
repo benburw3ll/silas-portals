@@ -317,6 +317,8 @@ export function wireAssistant(
           { goals: true },
         ),
       pending: () => proposals.pending(),
+      // The one write here (ADR-0097): the home's pause of the lock rules, never a master.
+      pause: lights.pause,
     },
   })
 

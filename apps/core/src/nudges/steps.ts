@@ -198,12 +198,14 @@ export class NudgeSteps {
   }
 
   /**
-   * Why a lock can't run now, or null: its switch, a target (a room or lights), the lock action
-   * fit and at `may: auto`, and an unlock action that fits, so no lock starts that nothing could
-   * end.
+   * Why a lock can't run now, or null: its switch, the pause of every lock rule, a target (a room
+   * or lights), the lock action fit and at `may: auto`, and an unlock action that fits, so no
+   * lock starts that nothing could end.
    */
   async lockRefusal(values: NudgeValues, locks: boolean, s: NudgeSettings): Promise<string | null> {
     if (!locks || !values.lock.on) return 'lock off'
+    // The lock rules are paused (ADR-0097): nothing locks, a lock sent again after a restart too.
+    if (s.lockPaused) return 'paused'
     if (values.lock.room === null && values.lock.lights.length === 0) return 'no target'
     if (!this.#fits(s.unlockAction, STEP_INPUTS.unlockAction)) return 'no unlock action'
     // The one answer the view, a rule's write and `nudges.allowLock` read too (#673).

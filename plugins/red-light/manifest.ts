@@ -10,8 +10,15 @@ export const manifest = defineManifest({
   tabOf: 'hue',
   sizes: { compact: { width: 380 }, wide: { width: 656, height: 760 }, tile: 1 },
   keywords: ['red light', 'red lights', 'dodged'],
-  // Core's lock nudge events and the lights portal's lock event (#491): it listens to them.
-  listens: ['core.nudgeStarted', 'core.nudgeEnded', 'core.nudgeDodged', 'hue.lockChanged'],
+  // Core's lock nudge events and the lights portal's lock event (#491): it listens to them, and
+  // to the pause of the lock rules (ADR-0097), so its body shows a pause Silas made at once.
+  listens: [
+    'core.nudgeStarted',
+    'core.nudgeEnded',
+    'core.nudgeDodged',
+    'core.lockPauseChanged',
+    'hue.lockChanged',
+  ],
   // ADR-0037 decision 5: the lights portal's rooms (a read, for an old room rule's name) and
   // bulbs (a read, for the list and a rule's bulb), and core's owner actions on lock rules,
   // which only its widget calls, on the owner's click. It never locks, unlocks or starts a nudge.
@@ -24,6 +31,8 @@ export const manifest = defineManifest({
     'nudges.setLight',
     'nudges.allowLock',
     'nudges.setBack',
+    // The pause of every lock rule (ADR-0097): the switch at the top of its body, on a click.
+    'nudges.pause',
     // A read its server makes for the due view's next deadline (#740).
     'nudges.list',
     // The bulb box's Daily items (ADR-0094): a rule there can name one, keyed by its id.

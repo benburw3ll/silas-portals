@@ -23,6 +23,8 @@ import { EventBus } from '../src/events/bus.ts'
 import { nudgeViews } from '../src/http/routes/nudges.ts'
 import { MasterStore } from '../src/masters/masters.ts'
 import { NudgeOwnerActions } from '../src/nudges/owner-actions.ts'
+import { LockPauseSwitch } from '../src/nudges/pause.ts'
+import { NudgeSettingsStore } from '../src/nudges/settings.ts'
 import type { AuditRow, CallAudit } from '../src/plugins/audit.ts'
 import { ownersDoorCaller, PluginHost, type Caller } from '../src/plugins/host.ts'
 import {
@@ -100,8 +102,22 @@ async function setup(
     },
   } as unknown as CallAudit
   const registry = new PluginRegistry([goal, scorePortal(), lamp, ...extra])
+  const bus = new EventBus(silentLogger())
+  // The pause of the lock rules (ADR-0097), with an engine that only counts what it was asked.
+  const paused = { runs: 0 }
+  const pause = new LockPauseSwitch({
+    settings: new NudgeSettingsStore(db),
+    engine: () => ({
+      pauseLocks: () => {
+        paused.runs++
+        return Promise.resolve(2)
+      },
+    }),
+    bus,
+    log: silentLogger(),
+  })
   const host = new PluginHost(registry, {
-    bus: new EventBus(silentLogger()),
+    bus,
     log: silentLogger(),
     ai: fakeAi({ ledger: new MemoryLedger() }).ai,
     profile: () => testProfile(),
@@ -124,11 +140,12 @@ async function setup(
             { db, plugins: () => registry.plugins, masters, timeZone: () => 'UTC' },
             { goals: true },
           ),
+        pause,
         log: silentLogger(),
       }),
     ],
   })
-  return { db, host, masters, rows }
+  return { db, host, masters, rows, bus, paused }
 }
 
 const door = ownersDoorCaller('red-light')
@@ -175,6 +192,7 @@ describe('nudges.setTime and nudges.switchOff in the host', () => {
       'nudges.setLight',
       'nudges.allowLock',
       'nudges.setBack',
+      'nudges.pause',
     ]) {
       for (const caller of callers) {
         let read = false
@@ -188,6 +206,10 @@ describe('nudges.setTime and nudges.switchOff in the host', () => {
             read = true
             return '11'
           },
+          get paused() {
+            read = true
+            return true
+          },
         }
         const outcome = await t.host.call(name, input, caller === undefined ? {} : { caller })
         expect(outcome, `${name} ${caller?.kind ?? 'none'}`).toMatchObject({
@@ -197,8 +219,10 @@ describe('nudges.setTime and nudges.switchOff in the host', () => {
         expect(read).toBe(false)
       }
     }
-    expect(t.rows).toHaveLength(66)
+    expect(t.rows).toHaveLength(77)
     expect(t.rows.every((r) => r.outcome === 'not_allowed')).toBe(true)
+    // Nothing was paused, and no run was ended.
+    expect(t.paused.runs).toBe(0)
     expect(t.rows[1]).toMatchObject({ callerKind: 'plugin', callerId: 'red-light' })
     await t.masters.refresh()
     expect(t.masters.values('zorbgoal').wants).toEqual({})
@@ -462,6 +486,61 @@ describe('nudges.setTime and nudges.switchOff in the host', () => {
   })
 })
 
+describe('nudges.pause (ADR-0097)', () => {
+  it('pauses and resumes from Red Light’s window, ends the runs once, says so in the list, and is audited', () =>
+    at('2026-11-19T08:00:00.000Z', async () => {
+      const t = await setup()
+      const news: unknown[] = []
+      t.bus.subscribe(['core.lockPauseChanged'], (e) => news.push(e.payload))
+      const since = '2026-11-19T08:00:00.000Z'
+      const on = await t.host.call('nudges.pause', { paused: true }, { caller: door })
+      expect(on).toMatchObject({ ok: true, output: { paused: true, since, released: 2 } })
+      expect(t.paused.runs).toBe(1)
+      expect(await t.host.call('nudges.list', {}, { caller: door })).toMatchObject({
+        ok: true,
+        output: { paused: { since } },
+      })
+      // Asked again it changes nothing: the time it began stays, and no run is ended twice.
+      vi.setSystemTime(new Date('2026-11-19T09:00:00.000Z'))
+      const again = await t.host.call('nudges.pause', { paused: true }, { caller: door })
+      expect(again).toMatchObject({ ok: true, output: { paused: true, since, released: 0 } })
+      expect(t.paused.runs).toBe(1)
+      const off = await t.host.call('nudges.pause', { paused: false }, { caller: door })
+      expect(off).toMatchObject({ ok: true, output: { paused: false, since: null, released: 0 } })
+      expect(await t.host.call('nudges.list', {}, { caller: door })).toMatchObject({
+        ok: true,
+        output: { paused: null },
+      })
+      // One piece of news per change, with the switch and the time only.
+      expect(news).toEqual([
+        { paused: true, at: since },
+        { paused: false, at: '2026-11-19T09:00:00.000Z' },
+      ])
+      // Each write is audited, never with its input; no master was touched.
+      const writes = t.rows.filter((r) => r.action === 'nudges.pause')
+      expect(writes).toHaveLength(3)
+      expect(writes.every((r) => r.outcome === 'ok' && r.callerId === 'red-light')).toBe(true)
+      await t.masters.refresh()
+      expect(t.masters.values('zorbgoal')).toMatchObject({ wants: {}, nudges: {} })
+      t.db.close()
+    }))
+
+  it('is refused to To-do’s window: the pause is the whole home’s', async () => {
+    const t = await setup()
+    const todo = await t.host.call(
+      'nudges.pause',
+      { paused: true },
+      { caller: ownersDoorCaller('todo') },
+    )
+    expect(todo).toMatchObject({ ok: false, error: 'not_allowed' })
+    expect(t.paused.runs).toBe(0)
+    expect(await t.host.call('nudges.list', {}, { caller: door })).toMatchObject({
+      output: { paused: null },
+    })
+    t.db.close()
+  })
+})
+
 describe('nudges.list (#740)', () => {
   it("answers Red Light's own code the lock rules only, eight fields each, and the lock, as a read", () =>
     at('2026-11-19T08:00:00.000Z', async () => {
@@ -502,6 +581,7 @@ describe('nudges.list (#740)', () => {
           },
         ],
         lock: { ready: true, why: null },
+        paused: null,
       })
       // Its window reads it too; a read that succeeds leaves no audit row.
       expect(await t.host.call('nudges.list', {}, { caller: door })).toMatchObject({ ok: true })
@@ -626,6 +706,7 @@ describe('owner goals from a portal’s window (ADR-0094)', () => {
           },
         ],
         lock: { ready: true, why: null },
+        paused: null,
       })
       t.db.close()
     }))
@@ -687,7 +768,8 @@ describe('the allow-list', () => {
   // `nudges.*` but `switchOff`); thirteen since #1262 (`automations.eventsFor`, a read); twelve
   // since #740: `nudges.list`, a read for Red Light's due view (ADR-0037's note), the one pair
   // its portal's own code may call too.
-  it('is these pairs, and grows only with an ADR (ADR-0037, ADR-0068, ADR-0094)', () => {
+  // Fifteen since ADR-0097: `nudges.pause`, the pause of every lock rule, Red Light's alone.
+  it('is these pairs, and grows only with an ADR (ADR-0037, ADR-0068, ADR-0094, ADR-0097)', () => {
     expect([...PORTAL_CODE_READS]).toEqual(['nudges.list'])
     expect([...PORTAL_CORE_ACTIONS].map(([n, p]) => [n, [...p]])).toEqual([
       ['nudges.setTime', ['red-light', 'todo']],
@@ -698,6 +780,7 @@ describe('the allow-list', () => {
       ['nudges.setBack', ['red-light', 'todo']],
       ['nudges.list', ['red-light', 'todo']],
       ['nudges.removeGoal', ['red-light', 'todo']],
+      ['nudges.pause', ['red-light']],
       ['automations.checkOwn', ['hue']],
       ['automations.saveOwn', ['hue']],
       ['automations.switchOwn', ['hue']],

@@ -3,12 +3,13 @@
 // one row per bulb's rule (its goal, when, the bulb and room, its state as a chip, and its
 // controls), then every colour bulb by room as a small lamp: lit red while red, a violet edge
 // with a rule, plain when free, and picking a free one opens the box for it; bulbs that can't show
-// red sit behind one quiet line; an old room rule is one quiet row. Core's owner actions are
-// called only from click handlers here, never on mount or from an effect (condition 3). Every
-// name is rendered as text.
+// red sit behind one quiet line; an old room rule is one quiet row. The pause of every rule
+// (ADR-0097) is one switch in the alarm's card; while it is on, an armed rule reads Paused. Core's
+// owner actions are called only from click handlers here, never on mount or from an effect
+// (condition 3). Every name is rendered as text.
 import { CoreError, type CoreClient } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
-import { Button, Num, useWidgetPage } from '@silas/ui'
+import { Button, Num, Toggle, useWidgetPage } from '@silas/ui'
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { z } from 'zod'
 import { draftRule, RuleGoal } from '../contract.ts'
@@ -277,9 +278,10 @@ function useRead<T>(action: string | null, schema: z.ZodType<{ output: T }>, key
   return value
 }
 
-export type BulbState = 'armed' | 'red' | 'off' | 'unreachable' | 'blocked'
+export type BulbState = 'armed' | 'paused' | 'red' | 'off' | 'unreachable' | 'blocked'
 const STATE_WORD: Record<BulbState, string> = {
   armed: 'Armed',
+  paused: 'Paused',
   red: 'Red now',
   off: 'Switched off',
   unreachable: 'Unreachable',
@@ -287,10 +289,11 @@ const STATE_WORD: Record<BulbState, string> = {
 }
 
 /** A bulb's mark: its shape says its state, beside the word, never colour alone. Armed is the
- * rule's violet, never green or amber: nothing waits on the owner. */
+ * rule's violet, never green or amber: nothing waits on the owner. Paused is two quiet bars. */
 function Mark({ state }: { state: BulbState | 'free' | 'none' }) {
   const look: Record<typeof state, CSSProperties> = {
     armed: { border: '2px solid var(--wb-tone-info)' },
+    paused: { width: 10, borderRadius: 0, borderInline: '3px solid var(--wb-text-muted)' },
     red: {
       background: 'var(--wb-tone-bad)',
       boxShadow: '0 0 8px var(--wb-tone-bad)',
@@ -318,23 +321,32 @@ function Mark({ state }: { state: BulbState | 'free' | 'none' }) {
   )
 }
 
-/** Runs one of core's owner actions on a click, then reads the lists again. */
-function useOwnerAction(changed: () => void) {
+/**
+ * Runs one of core's owner actions on a click, then reads the lists again: `busy` from the click
+ * until core answered and what `changed` reads is in.
+ */
+function useOwnerAction(changed: () => unknown) {
   const client = useCore()
   const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
   const run = (action: string, body: object, after: () => void) => {
     setError(null)
-    callUsed(client, action, body, Done).then(
-      () => {
-        after()
-        changed()
-      },
-      (err: unknown) => {
-        setError(plain(err))
-      },
-    )
+    setBusy(true)
+    callUsed(client, action, body, Done)
+      .then(
+        async () => {
+          after()
+          await changed()
+        },
+        (err: unknown) => {
+          setError(plain(err))
+        },
+      )
+      .finally(() => {
+        setBusy(false)
+      })
   }
-  return { error, run }
+  return { error, busy, run }
 }
 
 const Alert = ({ error }: { error: string | null }) =>
@@ -343,6 +355,39 @@ const Alert = ({ error }: { error: string | null }) =>
       {error}
     </span>
   )
+
+/**
+ * The pause of every rule (ADR-0097), at the right of the alarm's first line: "Pause" and its
+ * switch, on while paused. One click pauses or resumes (`nudges.pause`), never on mount; it is
+ * off limits until the score is read again, and a refusal's line shows under it.
+ */
+export function PauseSwitch({ paused, changed }: { paused: boolean; changed: () => unknown }) {
+  const { error, busy, run } = useOwnerAction(changed)
+  return (
+    <>
+      {/* A label, so the word flips the switch too. */}
+      <label
+        data-pause=""
+        style={{ ...text, display: 'inline-flex', alignItems: 'center', gap: 8, flex: 'none' }}
+      >
+        Pause
+        <Toggle
+          label="Pause red lights"
+          checked={paused}
+          disabled={busy}
+          onChange={(on) => {
+            run('nudges.pause', { paused: on }, () => undefined)
+          }}
+        />
+      </label>
+      {error !== null && (
+        <span style={{ flexBasis: '100%', textAlign: 'right' }}>
+          <Alert error={error} />
+        </span>
+      )}
+    </>
+  )
+}
 
 interface Row {
   light: string
@@ -413,6 +458,7 @@ function BackLine({ row, ring, changed }: { row: Row; ring: boolean; changed: ()
 /** The colour a state chip's word takes: red only for red, amber only for what waits on the owner. */
 const CHIP_TONE: Record<BulbState, string> = {
   armed: 'var(--wb-text-secondary)',
+  paused: 'var(--wb-text-muted)',
   red: 'var(--wb-tone-bad)',
   off: 'var(--wb-text-muted)',
   unreachable: 'var(--wb-tone-warn)',
@@ -952,6 +998,7 @@ function LampText({ label, sub, red }: { label: string; sub: string; red: boolea
 export function Rules({
   nudges,
   lock = null,
+  paused,
   changed,
   bulbs,
   rereadBulbs,
@@ -966,6 +1013,8 @@ export function Rules({
   nudges: readonly RuleNudge[] | null
   /** Whether core's lock can run now; null from an older core (then a rule shows as armed). */
   lock?: RuleLock | null
+  /** Every rule is paused (ADR-0097): one that would read Armed reads Paused. */
+  paused: boolean
   changed: () => void
   /** The lights portal's bulbs (useBulbs), and the way to read them again after a rule changes. */
   bulbs: Bulbs
@@ -1053,7 +1102,9 @@ export function Rules({
               ? 'unreachable'
               : blocked
                 ? 'blocked'
-                : 'armed'
+                : paused
+                  ? 'paused'
+                  : 'armed'
         const saved = n.backAfter ?? {}
         const back = Object.hasOwn(saved, id) ? (saved[id] ?? null) : 5
         return { light: id, label: l?.label ?? `Light ${id}`, room: l?.room ?? null, state, back }
