@@ -2,7 +2,10 @@
 // replies, owner-day arithmetic and a median. No database, no AI.
 import { squash, type AiModel } from '@silas/sdk'
 
-/** Every To-do AI call runs on Haiku, the cheapest model: short, structured answers only. */
+/**
+ * To-do's AI calls run on Haiku, the cheapest model: short, structured answers only. The one
+ * exception is a photo's list (photo.ts PHOTO_MODEL), which has to read a real room.
+ */
 export const SMARTS_MODEL: AiModel = 'claude-haiku-5-5'
 
 /**

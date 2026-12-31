@@ -37,6 +37,7 @@ const LIST = {
     { title: 'Sort the papers', minutes: 10, area: null },
     { title: 'Wipe the desk', minutes: 5, area: null },
     { title: 'Shelve the books', minutes: 15, area: null },
+  space: 'desk',
   ],
 }
 

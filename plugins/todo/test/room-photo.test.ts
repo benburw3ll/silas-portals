@@ -34,6 +34,7 @@ const DAY_MS = 86_400_000
 const REPLY = {
   summary: 'A desk with papers on it.',
   tips: ['Start with the papers on the left.'],
+  space: 'desk',
   tasks: [
     { title: 'Sort the papers', minutes: 10, area: null },
     { title: 'Wipe the desk', minutes: 5, area: null },

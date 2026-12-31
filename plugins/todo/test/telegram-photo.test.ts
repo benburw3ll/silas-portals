@@ -22,6 +22,7 @@ vi.mock('../server/patterns.ts', () => ({
 
 const NOW = new Date('2026-03-02T09:00:00.000Z')
 const REPLY = {
+  space: 'desk',
   summary: 'A desk with papers on it.',
   tips: ['Start with the papers on the left.'],
   tasks: [

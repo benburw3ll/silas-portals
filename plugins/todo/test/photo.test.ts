@@ -2,9 +2,9 @@ import type { PluginLogger } from '@silas/sdk'
 import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
-import { PhotoAdvice } from '../contract.ts'
+import { MAX_PHOTO_TASKS, PhotoAdvice } from '../contract.ts'
 import { photoToList } from '../server/photo.ts'
-import { areas, roomPhotos, suggestions } from '../server/schema.ts'
+import { areas, roomPhotos, rooms, suggestions } from '../server/schema.ts'
 import { markSuggestionAdded, suggestionById, toAdvice } from '../server/suggestions.ts'
 import { base64, png } from './synthetic-image.ts'
 
@@ -16,6 +16,7 @@ const PHOTO = png(4, 3)
 const IMAGE = base64(PHOTO)
 
 const reply = {
+  space: 'kitchen',
   summary: '  A kitchen counter with dishes\nand a stack of mail. ',
   tips: [
     'Start with the sink.',
@@ -74,13 +75,19 @@ describe('todo photo advice', () => {
       addedAt: null,
     })
 
-    // One Haiku call: the photo first, then the area names and the question as data.
+    // One Sonnet call (#1509): the photo first, then the area names and the question as data.
     expect(asked).toHaveLength(1)
     expect(asked[0]).toMatchObject({
-      model: 'claude-haiku-5-5',
-      maxTokens: 1200,
+      model: 'claude-sonnet-5-5',
+      // Thinking counts in the limit: low effort, and room for the list after it.
+      effort: 'low',
+      maxTokens: 4000,
       aboutOwner: false,
     })
+    // The prompt has it name the space and cover that space's usual jobs.
+    for (const words of ['- space:', 'scrub the sink and tap', 'sweep and mop the floor']) {
+      expect(asked[0]?.system).toContain(words)
+    }
     const content = asked[0]?.messages[0]?.content
     const parts = typeof content === 'string' || content === undefined ? [] : content
     expect(parts[0]).toEqual({ type: 'image', mediaType: 'image/png', data: IMAGE })
@@ -88,6 +95,8 @@ describe('todo photo advice', () => {
     const text = second?.type === 'text' ? second.text : ''
     expect(text).toContain('"Home", "Desk"')
     expect(text).toContain('The owner asks: "Where do I start?"')
+    // No room was named, so none is sent.
+    expect(text).not.toContain('this room is')
 
     // The photo is a blob with its own row; the list's row never holds it; the logs carry ids,
     // counts and sizes only.
@@ -105,6 +114,36 @@ describe('todo photo advice', () => {
     const stored = await suggestionById(ctx, advice.id)
     expect(stored === null ? null : toAdvice(stored)).toEqual(advice)
     expect(await suggestionById(ctx, 'missing')).toBeNull()
+  })
+
+  it('sends the room the owner named, and keeps up to ten tasks of a longer reply (#1509)', async () => {
+    const db = testDb(MIGRATIONS)
+    const at = NOW.toISOString()
+    await db
+      .insert(rooms)
+      .values({ id: 'r-1', name: 'Example Room', sort: 0, createdAt: at, updatedAt: at })
+    const long = {
+      ...reply,
+      tasks: Array.from({ length: MAX_PHOTO_TASKS + 3 }, (_, i) => ({
+        title: `Example job ${String(i + 1)}`,
+        minutes: 10,
+        area: null,
+      })),
+    }
+    const { ctx, asked } = fakeContext({ now: NOW, db, json: () => long })
+    const out = await photoToList(ctx, {
+      data: PHOTO,
+      question: '',
+      source: 'telegram',
+      roomId: 'r-1',
+    })
+    expect(out.advice?.tasks.map((t) => t.n)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+    expect(out.advice?.roomName).toBe('Example Room')
+    const content = asked[0]?.messages[0]?.content
+    const parts = typeof content === 'string' || content === undefined ? [] : content
+    const words = parts[1]?.type === 'text' ? parts[1].text : ''
+    // The room is the owner's word, sent as data beside the areas: never read from the picture.
+    expect(words).toContain('The owner says this room is: "Example Room"')
   })
 
   it('answers the same photo sent again with its open list, and asks again only with a question', async () => {

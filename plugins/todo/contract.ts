@@ -520,8 +520,10 @@ export const Insights = z.object({
 })
 export type Insights = z.infer<typeof Insights>
 
-/** The most tasks a photo's list holds while it is worked out: Claude's six and the owner's own. */
-export const MAX_SUGGESTED_TASKS = 12
+/** The most tasks Claude's reading of a photo gives (#1509). */
+export const MAX_PHOTO_TASKS = 10
+/** The most tasks a photo's list holds while it is worked out: Claude's ten and the owner's own. */
+export const MAX_SUGGESTED_TASKS = 16
 /** A photo's list stays open to work on this long after its last change. */
 export const SUGGESTION_OPEN_HOURS = 24
 /** The most room photos one read answers. */
@@ -550,7 +552,7 @@ export const PhotoAdvice = z.object({
   summary: z.string(),
   /** At most three, each short: where to start, or one change that makes next time easier. */
   tips: z.array(z.string()).max(3),
-  /** Claude gives three to six, easiest win first; the owner's changes may leave none or more. */
+  /** Claude gives up to ten, easiest win first; the owner's changes may leave none or more. */
   tasks: z.array(SuggestedTask).max(MAX_SUGGESTED_TASKS),
   /** The kept photo it was made from; null when the owner removed it, or for a list from before photos were kept. */
   photoId: z.string().nullable(),
