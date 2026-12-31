@@ -72,11 +72,11 @@ function fakeCore(lifeMs = 300_000, setup: Setup = READY) {
     )
   }
   /** The device that traded the code. */
-  const arrive = (name: string) => {
+  const arrive = (name: string, id: string) => {
     devices = [
       ...devices,
       {
-        id: 'tok_new',
+        id,
         name,
         pairedAt: '2026-05-03T12:00:00.000Z',
         lastUsedAt: '2026-05-03T12:00:00.000Z',
@@ -187,7 +187,11 @@ describe('Add a Mac (#1515)', () => {
       'POST /v1/devices/setup',
       'POST /v1/devices/pair',
     ])
-    core.arrive('Mac')
+    // Another device with a code of its own isn't the Mac.
+    core.arrive('Zorbulon tablet', 'tok_tablet')
+    expect(await screen.findByText('Zorbulon tablet', {}, { timeout: 4_000 })).toBeTruthy()
+    expect(screen.getByRole('status', { name: 'Pairing code' })).toBeTruthy()
+    core.arrive('Mac', 'tok_mac')
     expect(await screen.findByText('Mac is paired.', {}, { timeout: 4_000 })).toBeTruthy()
     expect(screen.queryByRole('status', { name: 'Pairing code' })).toBeNull()
   })

@@ -28,8 +28,9 @@ export const TAILSCALE_DNS_PAGE = 'https://login.tailscale.com/admin/dns'
 const SIGN_IN_ORIGIN = 'https://login.tailscale.com'
 
 /**
- * Runs Tailscale's command line: by its name, then from its install folder, since a core that
- * started before the install has the PATH of before.
+ * Runs Tailscale's command line: from its install folder, by its full path, then by its name.
+ * The folder comes first since a core that started before the install has the PATH of before, and
+ * since Windows looks for a bare name in the working folder before the PATH.
  */
 export async function runTailscale(
   run: RunCommand,
@@ -37,12 +38,14 @@ export async function runTailscale(
   timeoutMs: number = READ_TIMEOUT_MS,
   programFiles: string | undefined = process.env.ProgramFiles,
 ): Promise<CommandResult> {
-  try {
-    return await run('tailscale', args, { timeoutMs })
-  } catch (err) {
-    if ((err as { code?: unknown }).code !== 'ENOENT' || programFiles === undefined) throw err
-    return await run(join(programFiles, 'Tailscale', 'tailscale.exe'), args, { timeoutMs })
+  if (programFiles !== undefined) {
+    try {
+      return await run(join(programFiles, 'Tailscale', 'tailscale.exe'), args, { timeoutMs })
+    } catch (err) {
+      if ((err as { code?: unknown }).code !== 'ENOENT') throw err
+    }
   }
+  return await run('tailscale', args, { timeoutMs })
 }
 
 /** The first step still missing; `ready` when a device can pair. */
@@ -180,17 +183,13 @@ export class PrivateNetwork {
     }
     const before = await this.#beforeServe()
     if (before.step !== 'serve' || before.host === null || open === null) return before
-    // Set by hand to a port of its own (`cli screens set --host <name>:8443`): left as it is.
-    if (open.host.startsWith(`${before.host}:`)) {
-      return { step: 'ready', host: open.host, link: null }
-    }
-    if (open.host !== before.host) return before
     const serve = await this.#serve()
-    return serve !== null &&
-      !funnelOpen(serve) &&
-      servedOn443(serve, open.host, open.port) === 'ours'
-      ? { step: 'ready', host: open.host, link: null }
-      : before
+    // Funnel on any port: never ready, whatever else is right (ADR-0100).
+    if (serve === null || funnelOpen(serve)) return before
+    // Set by hand to a port of its own (`cli screens set --host <name>:8443`): left as it is.
+    const byHand = open.host.startsWith(`${before.host}:`)
+    const ours = open.host === before.host && servedOn443(serve, open.host, open.port) === 'ours'
+    return byHand || ours ? { step: 'ready', host: open.host, link: null } : before
   }
 
   /** Takes core's own step, when it is the one missing; two presses at once share it. */

@@ -54,7 +54,7 @@ export const tokens = sqliteTable('tokens', {
     .default('api'),
   /** A child's device; null for the other kinds. */
   parentId: text('parent_id'),
-  /** A device's end, 90 days after pairing; null for the other kinds (a child ends with it). */
+  /** A device's end, 90 days after its last use; null for the other kinds (a child ends with it). */
   expiresAt: text('expires_at'),
   /** When a device or child was last used, to the hour at most (no write per request). */
   lastUsedAt: text('last_used_at'),

@@ -88,7 +88,8 @@ export function DevicesCard() {
   const left = useTimeLeft(made?.expiresAt ?? null)
   const list = useCoreGet(DEVICES, DevicesView, left === null ? {} : { refetchMs: WAIT_MS })
   const devices = list.data?.devices ?? []
-  const paired = made !== null && devices.some((d) => !made.before.includes(d.id))
+  const paired =
+    made !== null && devices.some((d) => d.name === made.name && !made.before.includes(d.id))
   const refresh = () => queryClient.invalidateQueries({ queryKey: coreKey(DEVICES), exact: true })
   const pair = useMutation<z.output<typeof PairCode>, CoreError, { name: string; mac: boolean }>({
     mutationFn: (device) =>

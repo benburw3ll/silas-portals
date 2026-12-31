@@ -30,6 +30,9 @@ import type { Stores } from './storage.ts'
 /** Incoming event-socket messages are small subscribe/unsubscribe requests. */
 const MAX_SOCKET_MESSAGE_BYTES = 64 * 1024
 
+/** How long a closing screens listener waits for the requests it still has. */
+const SCREENS_CLOSE_MS = 1_500
+
 /** Every part the routes serve. */
 export interface HttpDeps {
   portals: Pick<
@@ -92,23 +95,34 @@ export async function wireHttp(base: CoreBase, deps: HttpDeps): Promise<HttpWiri
   // network passes requests to. Open from the start when config.json sets both the port and the
   // private name; the hub's set-up opens it on a running core (#1515).
   let screens: { setting: ScreensConfig; server: ServerType; wss: WebSocketServer } | null = null
+  // One app per private name, however many ports are tried: each listens for revoked tokens.
+  const screensApps = new Map<string, ReturnType<typeof createApp>>()
   let stopping = false
   const isStopping = () => stopping
   const closeScreens = async () => {
     const was = screens
     screens = null
-    if (was !== null) await closeServer(was.server, was.wss)
+    if (was === null) return
+    // A request that stalls half way would hold the close, and the set-up with it, for good.
+    const cut = setTimeout(() => {
+      if ('closeAllConnections' in was.server) was.server.closeAllConnections()
+    }, SCREENS_CLOSE_MS)
+    await closeServer(was.server, was.wss)
+    clearTimeout(cut)
   }
   const openScreens = async (setting: ScreensConfig): Promise<boolean> => {
     if (screens?.setting.host === setting.host && screens.setting.port === setting.port) return true
     if (isStopping()) return false
     await closeScreens()
-    const screensApp = createApp({
-      ...appDeps,
-      glance,
-      uiKey: null,
-      screens: { host: setting.host, pairing, throttles: screensThrottle(now), now },
-    })
+    const screensApp =
+      screensApps.get(setting.host) ??
+      createApp({
+        ...appDeps,
+        glance,
+        uiKey: null,
+        screens: { host: setting.host, pairing, throttles: screensThrottle(now), now },
+      })
+    screensApps.set(setting.host, screensApp)
     const screensWss = socketServer()
     // A screens port that is taken costs the screens only: the hub keeps its own listener, the
     // log says why, and RunningCore.screensPort is null.

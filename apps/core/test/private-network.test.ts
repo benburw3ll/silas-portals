@@ -2,7 +2,7 @@
 // step opens the screens listener on a running core and points Tailscale at it, and what Tailscale
 // serves already is never replaced. Tailscale is always a fake; synthetic names only.
 import { request } from 'node:http'
-import { createServer } from 'node:net'
+import { connect, createServer } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 import { loadConfig } from '../src/config.ts'
 import { startCore } from '../src/core.ts'
@@ -30,9 +30,11 @@ function fakeTailscale(status: object | null, serve: object = {}) {
     if (args[0] === 'status') return answer(0, at.status)
     if (args[1] === 'status') return answer(0, at.serve)
     if (at.refuses) return answer(1, {})
+    const { DNSName } = (at.status as typeof RUNNING).Self
+    const name = DNSName.replace(/\.$/, '').toLowerCase()
     at.serve = {
       TCP: { '443': { HTTPS: true } },
-      Web: { [`${NAME}:443`]: { Handlers: { '/': { Proxy: args.at(-1) } } } },
+      Web: { [`${name}:443`]: { Handlers: { '/': { Proxy: args.at(-1) } } } },
     }
     return answer(0, {})
   }
@@ -132,16 +134,21 @@ describe('GET /v1/devices/setup (#1515)', () => {
     })
   })
 
-  it('looks in the install folder when the PATH is from before the install', async () => {
+  it('runs the installed program by its full path first, then by its name', async () => {
     const ran: string[] = []
+    let installed = true
     const run: RunCommand = (file) => {
       ran.push(file)
-      return file === 'tailscale'
-        ? Promise.reject(Object.assign(new Error('probe failed'), { code: 'ENOENT' }))
-        : Promise.resolve({ code: 0, stdout: '{}', stderr: '' })
+      return file === 'tailscale' || installed
+        ? Promise.resolve({ code: 0, stdout: '{}', stderr: '' })
+        : Promise.reject(Object.assign(new Error('probe failed'), { code: 'ENOENT' }))
     }
     expect((await runTailscale(run, ['status'], 100, 'Zorb')).code).toBe(0)
-    expect(ran[1]).toMatch(/^Zorb[\\/]Tailscale[\\/]tailscale\.exe$/)
+    expect(ran).toHaveLength(1)
+    expect(ran[0]).toMatch(/^Zorb[\\/]Tailscale[\\/]tailscale\.exe$/)
+    installed = false
+    await runTailscale(run, ['status'], 100, 'Zorb')
+    expect(ran.slice(2)).toEqual(['tailscale'])
     // A command that hangs is not a missing one.
     const hangs: RunCommand = () => Promise.reject(Object.assign(new Error('x'), { killed: true }))
     await expect(runTailscale(hangs, ['status'], 100, 'Zorb')).rejects.toThrow('x')
@@ -169,6 +176,27 @@ describe('POST /v1/devices/setup (#1515)', () => {
     // Again, ready: nothing more is run that changes anything.
     expect((await call('POST', '/setup')).status).toBe(200)
     expect(tailscale.changed()).toHaveLength(1)
+  })
+
+  it("follows a renamed PC, and a request that stalls doesn't hold it", async () => {
+    const tailscale = fakeTailscale(RUNNING)
+    const { core, call } = await hub(tailscale)
+    await call('POST', '/setup')
+    const port = core.screensPort ?? 0
+    const stalled = connect(port, '127.0.0.1')
+    const closed = new Promise((resolve) => stalled.once('close', resolve))
+    stalled.on('error', () => undefined)
+    await new Promise((resolve) => stalled.once('connect', resolve))
+    stalled.write(`POST /v1/pair HTTP/1.1\r\nHost: ${NAME}\r\nContent-Length: 10\r\n\r\n{}`)
+
+    const renamed = 'zorbulon-two.example-tail.ts.net'
+    tailscale.at.status = { ...RUNNING, Self: { DNSName: `${renamed}.` }, CertDomains: [renamed] }
+    expect((await call('GET', '/setup')).body).toMatchObject({ step: 'serve', host: renamed })
+    expect((await call('POST', '/setup')).body).toMatchObject({ step: 'ready', host: renamed })
+    expect((await call('GET', '')).body.screens).toEqual({ host: renamed, port })
+    await closed
+    // The old name is refused now.
+    expect(await pairThrough(port, 'ABCD-EFGH')).toBe(403)
   })
 
   it('takes the next port when the first is taken', async () => {
