@@ -8,8 +8,10 @@ import { testDb } from '@silas/sdk/testing/db'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
 import {
+  addMany,
   board,
   fromPhoto,
+  lookAtRoomPhoto,
   removeRoomPhoto,
   roomPhoto,
   roomPhotos,
@@ -32,9 +34,9 @@ vi.mock('../server/patterns.ts', () => ({
 const MONDAY = Date.parse('2026-03-02T09:00:00.000Z')
 const DAY_MS = 86_400_000
 const REPLY = {
+  space: 'desk',
   summary: 'A desk with papers on it.',
   tips: ['Start with the papers on the left.'],
-  space: 'desk',
   tasks: [
     { title: 'Sort the papers', minutes: 10, area: null },
     { title: 'Wipe the desk', minutes: 5, area: null },
@@ -122,6 +124,55 @@ describe("a room's photos", () => {
       code: 'unknown_room',
     })
     expect(blobs.size).toBe(3)
+  })
+
+  it('hands a kept photo back to look at, with what was made of it and what is open in its room (#1510)', async () => {
+    await run(setRooms, { rooms: ['Example Room', 'Study'] })
+    const first = await run(fromPhoto, photo(1, 'Study'), on(0))
+    const second = await run(fromPhoto, photo(2, 'Study'), on(1))
+    const loose = await run(fromPhoto, photo(3), on(2))
+    // The first list is added in its room; one more task is open there, and one elsewhere.
+    await run(suggestionAdd, { id: first.id }, on(2))
+    await run(addMany, { tasks: [{ title: 'Dust the shelf' }], room: 'Study' }, on(2))
+    await run(addMany, { tasks: [{ title: 'Example task' }], room: 'Example Room' }, on(2))
+
+    // By id: the picture itself, its room, the list's tasks and the room's open tasks, once each.
+    const byId = await run(lookAtRoomPhoto, { id: first.photoId ?? '' }, on(3))
+    expect(byId.lookPhoto).toEqual({ type: 'image/png', data: base64(png(8, 6, 1)) })
+    expect([byId.photo.id, byId.roomName, byId.photo.summary]).toEqual([
+      first.photoId,
+      'Study',
+      'A desk with papers on it.',
+    ])
+    expect(byId.made).toEqual(['Sort the papers', 'Wipe the desk', 'Shelve the books'])
+    // The room's open tasks, in the list's own order: never the other room's.
+    expect([...byId.open].sort()).toEqual([
+      'Dust the shelf',
+      'Shelve the books',
+      'Sort the papers',
+      'Wipe the desk',
+    ])
+
+    // A room's newest, in any case; no id and no room is the newest of all, in no room here.
+    const newest = await run(lookAtRoomPhoto, { room: 'study' }, on(3))
+    expect(newest.photo.id).toBe(second.photoId)
+    const last = await run(lookAtRoomPhoto, {}, on(3))
+    expect([last.photo.id, last.roomName, last.open]).toEqual([loose.photoId, null, []])
+
+    // A room with no photo, a name that is no room and a photo that is gone are said plainly.
+    await expect(run(lookAtRoomPhoto, { room: 'Example Room' }, on(3))).rejects.toMatchObject({
+      code: 'no_photo',
+    })
+    await expect(run(lookAtRoomPhoto, { room: 'Example Attic' }, on(3))).rejects.toMatchObject({
+      code: 'unknown_room',
+    })
+    await run(removeRoomPhoto, { id: loose.photoId ?? '' }, on(3))
+    await expect(run(lookAtRoomPhoto, { id: loose.photoId ?? '' }, on(3))).rejects.toMatchObject({
+      code: 'not_found',
+    })
+    // Looking changes nothing and asks Claude nothing: it is a read tool.
+    expect(lookAtRoomPhoto.mutates).toBe(false)
+    expect(blobs.size).toBe(2)
   })
 
   it('keeps the photo when Claude cannot be asked, and deletes a photo and its picture for good', async () => {

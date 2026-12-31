@@ -45,6 +45,7 @@ From then on each new item is also written there as `2026-01-02 09.05.07-3fa1c2d
 
 - `photos.list` (a tool): `{ kind?, limit, offset }` → `{ items, total, counts }`, newest first; `kind` is `photo`, `video` or `file`, every kind when left out; `total` is that kind's, `counts` each kind's. Each item has `id`, `kind`, `at`, `day`, `mediaType`, `name`, `width`, `height`, `seconds`, `bytes`, `caption`, `fileName` and `inFolder`, never bytes.
 - `photos.image` (not a tool): one photo as base64, for the widget.
+- `photos.look` (a tool, ADR-0098): `{ id? }` → `{ item, lookPhoto }`: one kept photo put back in front of Silas when the owner asks him to look at it again, by its id or the newest photo. Never a video or a file. After it, every change of that turn waits for Run. Not offered while the owner keeps media from the AI.
 - `photos.file` (not a tool, not automatable): one video or file as base64 with its name, for the widget to play an MP4 or save it.
 - `photos.add` (not a tool, not automatable): `{ data, width?, height? }` → `{ id, added, total }`; `data` is base64, a JPEG, PNG, GIF or WebP of at most 20 MB. The same bytes as a kept photo answer its `id` with `added: false`.
 - `photos.send` (not a tool, not automatable): `{ id, copy? }` → `{ status }`, the alert's status (`sent`, `off`, `no-telegram`, `cooldown`, `failed`); `copy` is the widget's JPEG of a photo Telegram would not take as it is. A video or a file is refused.

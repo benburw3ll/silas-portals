@@ -1,10 +1,10 @@
 // To-do's public contract: what its widget, Silas and HTTP callers see. An ADHD-friendly list:
 // colour-coded areas the owner names, every open task either on a day or in the Backlog
 // (ADR-0055), a timer on any of them, a room's photo kept with its room and turned into a list
-// worked out with Silas before anything is added (ADR-0057), and patterns from what was done. No
-// server code here, so the widget imports it too. Names are public: renaming one later needs an
-// alias.
-import { AI_IMAGE_TYPES, defineAction, defineEvent, EventId } from '@silas/sdk'
+// worked out with Silas before anything is added (ADR-0057), which Silas can look at again
+// (ADR-0098), and patterns from what was done. No server code here, so the widget imports it
+// too. Names are public: renaming one later needs an alias.
+import { AI_IMAGE_TYPES, defineAction, defineEvent, EventId, LookPhoto } from '@silas/sdk'
 import { z } from 'zod'
 
 // ---------------------------------------------------------------------------------------------
@@ -1660,7 +1660,7 @@ export const roomPhotos = defineAction({
   name: 'todo.roomPhotos',
   label: "Show a room's photos",
   description:
-    'The photos kept of the owner\'s rooms, newest first: each with its id, room, day and one line on what it showed. Never the pictures themselves. Call it when the owner asks "when did I last take a photo of the office?" or how a room looked over time. Pass room for one room, or null for the photos in no room; leave it out for all of them.',
+    'The photos kept of the owner\'s rooms, newest first: each with its id, room, day and one line on what it showed. Never the pictures themselves: to see one, call todo_lookAtRoomPhoto. Call it when the owner asks "when did I last take a photo of the office?" or how a room looked over time. Pass room for one room, or null for the photos in no room; leave it out for all of them.',
   input: z.object({
     room: taskRoom
       .optional()
@@ -1678,6 +1678,34 @@ export const roomPhotos = defineAction({
       .describe('How many of the newest to skip, for the next page.'),
   }),
   output: z.object({ photos: z.array(RoomPhoto), total: z.int().min(0) }),
+})
+
+/** The most titles todo.lookAtRoomPhoto answers in each of its lists. */
+export const MAX_LOOK_TITLES = 60
+
+export const lookAtRoomPhoto = defineAction({
+  name: 'todo.lookAtRoomPhoto',
+  label: 'Look at a room photo again',
+  description:
+    "Puts one kept room photo in front of you again, so you see the picture itself and not only its one-line summary (ADR-0098). Call it whenever the owner asks you to look at a photo again, to find more to do in it, or asks anything about what a kept photo shows (\"look at that kitchen photo again and find more to get it fully clean\"): never answer that you cannot see a kept photo. Pass id (a photo's id from todo_roomPhotos, or a list's photoId from todo_suggestion), or room for that room's newest photo; leave both out for the newest photo of all. Returns its room and day, made (every task the lists made from it hold) and open (the open tasks in its room now). Then look at the picture: say what kind of room it is, and offer what is still missing for a full clean, the room's usual jobs for what the picture shows (a kitchen: the dishes, the sink and tap, the counters, the stovetop, the appliance fronts, the bin, the floor), each one action of 5 to 20 minutes, and never a task that made or open already has. To put the new ones on the list, call todo_addMany with that room: the tasks already there stay as they are, and nothing is reset. A picture is something the owner did not type, so after this call every change of the turn waits for their OK: say so.",
+  input: z.object({
+    id: photoId.optional(),
+    room: roomRef
+      .optional()
+      .describe("That room's newest photo, by the room's name or id, when no id is given."),
+  }),
+  output: z.object({
+    photo: RoomPhoto,
+    /** The name of the room it is kept with; null for one in no room. */
+    roomName: z.string().nullable(),
+    /** The tasks of every list made from this photo, as each list last stood, newest list first. */
+    made: z.array(z.string()).max(MAX_LOOK_TITLES),
+    /** The open tasks in its room now; none when it is in no room. */
+    open: z.array(z.string()).max(MAX_LOOK_TITLES),
+    /** The picture, for the assistant's tool loop to put in front of Claude (the SDK's LookPhoto). */
+    lookPhoto: LookPhoto,
+  }),
+  automatable: false,
 })
 
 export const roomPhoto = defineAction({

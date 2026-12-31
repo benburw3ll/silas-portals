@@ -5,7 +5,7 @@ import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { randomBytes } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { add, file, list, ListOutput, remove, send } from '../contract.ts'
+import { add, file, list, ListOutput, look, remove, send } from '../contract.ts'
 import plugin, { extensionOf, fileNameOf, keep } from '../server/index.ts'
 import { items } from '../server/schema.ts'
 
@@ -238,6 +238,56 @@ describe('photos on the server', () => {
       alertsOff: ['photos.toPhone'],
     })
     expect(await action(send).run({ id }, off.ctx)).toEqual({ status: 'off' })
+  })
+
+  it('hands a kept photo back to look at: by its id or the newest, never a video or a file (ADR-0098)', async () => {
+    const fake = fakeContext({ now: NOW, db: testDb(plugin.migrations) })
+    await expect(action(look).run({}, fake.ctx)).rejects.toMatchObject({ code: 'not_found' })
+    const first = photoOf('a shelf')
+    await plugin.keepPhoto?.(first, fake.ctx)
+    const later = fakeContext({
+      now: new Date(NOW.getTime() + 60_000),
+      db: fake.ctx.db,
+      blobs: fake.blobs,
+    })
+    const second = photoOf('a desk')
+    await plugin.keepPhoto?.(second, later.ctx)
+    // A file kept after them is never what 'the newest photo' means, and is never opened.
+    const pdf = new Uint8Array([...Buffer.from('%PDF-1.7\n'), ...randomBytes(64)])
+    const newest = fakeContext({
+      now: new Date(NOW.getTime() + 120_000),
+      db: fake.ctx.db,
+      blobs: fake.blobs,
+    })
+    await plugin.keepFile?.(
+      {
+        kind: 'file',
+        data: pdf,
+        name: 'example form.pdf',
+        mediaType: 'application/pdf',
+        width: 0,
+        height: 0,
+        seconds: 0,
+        caption: '',
+      },
+      newest.ctx,
+    )
+    const all = ListOutput.parse(await action(list).run({ limit: 24, offset: 0 }, newest.ctx))
+    const idOf = (caption: string) => all.items.find((i) => i.caption === caption)?.id
+    const b64 = (data: Uint8Array) => Buffer.from(data).toString('base64')
+
+    expect(await action(look).run({}, newest.ctx)).toMatchObject({
+      item: { id: idOf('a desk'), kind: 'photo' },
+      lookPhoto: { type: 'image/jpeg', data: b64(second.data) },
+    })
+    expect(await action(look).run({ id: idOf('a shelf') }, newest.ctx)).toMatchObject({
+      lookPhoto: { type: 'image/jpeg', data: b64(first.data) },
+    })
+    const fileId = all.items.find((i) => i.kind === 'file')?.id
+    await expect(action(look).run({ id: fileId }, newest.ctx)).rejects.toMatchObject({
+      code: 'not_a_photo',
+    })
+    expect(look.mutates).toBe(false)
   })
 
   it('names a file by when it came, in the owner’s time zone, with 8 random hex characters', () => {

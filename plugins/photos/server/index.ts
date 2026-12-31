@@ -5,7 +5,8 @@
 // was saved. A file that isn't a photo or an MP4 is kept as opaque bytes: never opened, only
 // handed back to be saved. A photo the owner adds in the widget is kept the same way, and one
 // press there sends a kept photo to the chat, as the portal's own alert with the photo
-// (ADR-0081). No AI anywhere here.
+// (ADR-0081). photos.look hands one kept photo back for Silas to look at again (ADR-0098): data
+// only, as every tool's result is. No AI anywhere here.
 import {
   ActionError,
   ANY_BLOB_TYPES,
@@ -15,6 +16,9 @@ import {
   FILE_BLOB_TYPE,
   IMAGE_BLOB_TYPES,
   implement,
+  isImageBlobType,
+  MAX_LOOK_PHOTO_BYTES,
+  MAX_LOOK_PHOTO_SIDE,
   OWN_FOLDER,
   READY,
   sniffImageType,
@@ -34,6 +38,7 @@ import {
   Kind,
   kept,
   list,
+  look,
   MAX_ADD_BYTES,
   MAX_SEND_BYTES,
   remove,
@@ -323,6 +328,45 @@ export default definePlugin({
       const blob = row === undefined ? null : await ctx.blobs.get(row.blobId)
       if (blob === null) throw new ActionError('not_found', 'That photo is gone.', 404)
       return { type: blob.type, data: Buffer.from(blob.data).toString('base64') }
+    }),
+    // One kept photo back in front of Silas (ADR-0098): by its id, else the newest photo. Never
+    // a video or a file: those are not opened by anyone but the owner.
+    implement(look, async ({ id }, ctx) => {
+      const [row] = await ctx.db
+        .select()
+        .from(items)
+        .where(id === undefined ? eq(items.kind, 'photo') : eq(items.id, id))
+        .orderBy(desc(items.createdAt), desc(items.id))
+        .limit(1)
+      if (row === undefined) {
+        throw new ActionError(
+          'not_found',
+          id === undefined ? 'No photo is kept yet.' : 'That photo is gone.',
+          404,
+        )
+      }
+      if (row.kind !== 'photo') {
+        throw new ActionError(
+          'not_a_photo',
+          'Only a photo can be looked at: a video or a file is never opened.',
+          400,
+        )
+      }
+      if (
+        row.bytes > MAX_LOOK_PHOTO_BYTES ||
+        Math.max(row.width, row.height) > MAX_LOOK_PHOTO_SIDE
+      ) {
+        throw new ActionError('photo_too_large', 'That photo is too large to look at again.', 422)
+      }
+      const blob = await ctx.blobs.get(row.blobId)
+      if (blob === null || !isImageBlobType(blob.type)) {
+        throw new ActionError('not_found', 'That photo is gone.', 404)
+      }
+      ctx.log.info({ photo: row.id, bytes: blob.bytes }, 'photo looked at')
+      return {
+        item: toItem(row),
+        lookPhoto: { type: blob.type, data: Buffer.from(blob.data).toString('base64') },
+      }
     }),
     implement(file, async ({ id }, ctx) => {
       const [row] = await ctx.db

@@ -23,6 +23,12 @@
 // run, `never` is still refused, and the log says only that it held and why. No call is let
 // through (ADR-0091 ended ADR-0080's one exception).
 //
+// A picture to look at (ADR-0098): an action's `lookPhoto` (a kept room photo, a photo sent
+// earlier) leaves the JSON and goes back as an image inside the same tool result, in the photo's
+// outside wrapper (look-photo.ts). It is a photo like one sent with the message: from then on the
+// turn holds every change for Run. It goes only while the owner lets media reach the AI and the
+// turn's door.
+//
 // Deferred tools (ADR-0058): a turn that would send every portal sends most of their tools with
 // `defer_loading`, and Claude finds one with the API's search tool. The search runs on the API's
 // side: its two blocks (`server_tool_use`, `tool_search_tool_result`) go back unchanged with the
@@ -45,6 +51,7 @@ import {
   type HandedOver,
   type PhotoSender,
 } from './chat-photo.ts'
+import { takeLookPhoto, type Looked } from './look-photo.ts'
 import { RULE_CHANGE_KIND, ruleChangeButtons, TurnConfirm } from './rule-change.ts'
 import type { Remembered } from './memory.ts'
 import { callShape, deletesByOp, namedBy, switchKeys } from './named.ts'
@@ -413,8 +420,11 @@ export async function runTurn(
     ai: AiService
     host: PluginHost
     log: Logger
-    /** The owner's consent (#112): each call is checked again as it runs. */
-    consent?: Pick<Consent, 'forTool'>
+    /**
+     * The owner's consent (#112): each call is checked again as it runs, and a picture a tool
+     * hands over to look at goes only while media may (ADR-0098).
+     */
+    consent?: Pick<Consent, 'forTool' | 'allows'>
   },
   input: TurnInput,
 ): Promise<TurnResult> {
@@ -550,6 +560,8 @@ export async function runTurn(
     let result: unknown
     let failed: boolean
     let photo: HandedOver | null = null
+    /** The picture this call's action handed over to look at (ADR-0098), if any. */
+    let looked: Looked | null = null
     let kept = false
     const impl = tool === undefined ? undefined : deps.host.action(tool.action)
     // A tool whose result carries a class the owner keeps from the AI or this turn's door (#112):
@@ -791,7 +803,20 @@ export async function runTurn(
           input.sendPhoto ?? null,
           input.sendAlbum ?? null,
         )
-        result = photo.output ?? null
+        // A picture for Claude's own eyes (ADR-0098) leaves the JSON and goes after it, while
+        // media may go to the AI and to this turn's door (#112).
+        const consent = deps.consent
+        looked = takeLookPhoto(
+          photo.output,
+          consent === undefined || doors.every((d) => consent.allows('media', d)),
+        )
+        result = looked.output ?? null
+        // A picture is outside text (#306), as one sent with the message is: from now on every
+        // change of this turn waits for the owner.
+        if (looked.image !== null && !outside) {
+          outside = true
+          deps.log.info({ tool: call.name }, 'a tool showed a picture: later changes are held')
+        }
         // Only the rules tool's and the automations tool's own question, each of its one kind,
         // with its buttons built here from its id: no other tool's output can put a button of
         // core's into the chat.
@@ -824,13 +849,27 @@ export async function runTurn(
         ...(sent.length === 0 ? {} : { chatPhotos: sent, photoBytes: photo?.bytes }),
         ...(photo?.album == null ? {} : { album: photo.album }),
         ...(photo?.error === undefined ? {} : { err: photo.error }),
+        ...(looked?.note == null ? {} : { lookPhoto: looked.note, lookBytes: looked.bytes }),
       },
       'assistant tool',
     )
+    const seen = looked?.image ?? null
     return {
       type: 'tool_result',
       tool_use_id: call.id,
-      content,
+      content:
+        seen === null
+          ? content
+          : [
+              { type: 'text', text: content },
+              // The picture sits inside the photo's wrapper, as one sent with a message does.
+              { type: 'text', text: PHOTO_OPEN },
+              {
+                type: 'image',
+                source: { type: 'base64', media_type: seen.mediaType, data: seen.data },
+              },
+              { type: 'text', text: PHOTO_CLOSE },
+            ],
       ...(failed ? { is_error: true } : {}),
     }
   }

@@ -1,6 +1,6 @@
 # 0059. Outside content is data: its turn asks before a change
 
-- Status: Accepted (2026-11-22, in the pull request that builds it)
+- Status: Accepted (2026-11-22, in the pull request that builds it); one more source by [0098](0098-silas-can-look-at-a-kept-photo-again.md) (a picture in a tool's result)
 - Date: 2026-11-22
 - Deciders: Benny (owner: filed #306 and moved it into the brain check-up, O35); drafted by Claude from #306 and its security review
 - Amends: [0056](0056-a-telegram-message-runs-the-changes-it-names.md) decision 1, for the turns after one that read outside text. The rest of 0056 stands.

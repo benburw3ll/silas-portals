@@ -48,6 +48,7 @@ import {
   extend,
   forget,
   fromPhoto,
+  lookAtRoomPhoto,
   history,
   insights,
   itemBought,
@@ -142,7 +143,7 @@ import { addNote, listNotes, removeNote } from './notes.ts'
 import { findPatterns } from './patterns.ts'
 import { lookUpPrices, shopPrices as priceTheList } from './prices.ts'
 import { photoToList } from './photo.ts'
-import { listPhotos, photoBytes, placePhoto, removePhoto } from './room-photos.ts'
+import { listPhotos, lookAtPhoto, photoBytes, placePhoto, removePhoto } from './room-photos.ts'
 import { listReviewAlert, reviewList, weeklyReview } from './review.ts'
 import { tasks } from './schema.ts'
 import { muteKind, updateSettings } from './settings.ts'
@@ -423,6 +424,8 @@ export default definePlugin({
       }
     }),
     implement(roomPhotos, async (input, ctx) => await listPhotos(ctx, input)),
+    // One kept photo back in front of Silas (ADR-0098): data only, so #138 holds.
+    implement(lookAtRoomPhoto, async (input, ctx) => await lookAtPhoto(ctx, input)),
     implement(roomPhoto, async ({ id }, ctx) => await photoBytes(ctx, id)),
     implement(placeRoomPhoto, async ({ id, room }, ctx) => await placePhoto(ctx, id, room)),
     implement(removeRoomPhoto, async ({ id }, ctx) => ({ removed: await removePhoto(ctx, id) })),

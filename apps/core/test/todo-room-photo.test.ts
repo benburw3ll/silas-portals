@@ -3,6 +3,10 @@
 // stored list through todo_suggestionEdit and adds nothing; only a message that says to add it
 // puts the tasks on the list, in that room. Core's scripted fake AI, the fake Telegram client, the
 // real To-do portal, a made-up house and a synthetic picture only.
+//
+// #1510 (ADR-0098): days later Silas looks at the kept photo again (todo_lookAtRoomPhoto puts the
+// picture itself in the tool's result), and what he then adds waits for Run and lands beside the
+// tasks already there.
 import type Anthropic from '@anthropic-ai/sdk'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -10,6 +14,8 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import todoPlugin from '../../../plugins/todo/server/index.ts'
 import type { FakeReply } from '../src/ai/fake-client.ts'
+import { registerHeld } from '../src/confirm/held.ts'
+import { ConfirmService } from '../src/confirm/service.ts'
 import { toolName } from '../src/plugins/tools.ts'
 import type { TgPhotoSize } from '../src/telegram/client.ts'
 import { PluginCommands } from '../src/telegram/commands.ts'
@@ -31,13 +37,13 @@ function png(): Uint8Array {
 
 /** What the photo's one capped call answers, as structured output. */
 const LIST = {
+  space: 'desk',
   summary: 'A desk with papers on it.',
   tips: ['Start with the papers on the left.'],
   tasks: [
     { title: 'Sort the papers', minutes: 10, area: null },
     { title: 'Wipe the desk', minutes: 5, area: null },
     { title: 'Shelve the books', minutes: 15, area: null },
-  space: 'desk',
   ],
 }
 
@@ -121,5 +127,111 @@ describe("a room's photo worked out with Silas (#1099)", () => {
       { title: 'Shelve the books', room_id: study, source: 'photo' },
     ])
     expect(client.delivered.at(-1)?.text).toBe('Added two tasks in the Study.')
+  })
+
+  it('looks at the kept photo again, and what it adds waits for Run beside the tasks there (#1510)', async () => {
+    blobsDir = mkdtempSync(join(tmpdir(), 'todo-room-photo-'))
+    const turns: FakeReply[] = []
+    const t = await testApp({
+      plugins: [todoPlugin],
+      blobsDir,
+      respond: (params) =>
+        params.output_config?.format === undefined
+          ? (turns.shift() ?? { text: 'Noted.' })
+          : { text: JSON.stringify(LIST) },
+    })
+    expect((await t.host.call('todo.setRooms', { rooms: ['Example Room', 'Study'] })).ok).toBe(true)
+    const client = new FakeTelegramClient()
+    const log = silentLogger()
+    const confirms = new ConfirmService({ db: t.db, client, log })
+    registerHeld(confirms, { host: t.host, may: (a) => t.assistant.may(a), log })
+    const dispatch = new TelegramDispatch({
+      client,
+      assistant: t.assistant,
+      log,
+      commands: new PluginCommands(t.host, log),
+      confirms,
+    })
+    const data = png()
+    client.files.set('p', { data, reportedSize: data.length })
+    const size: TgPhotoSize = { file_id: 'p', width: 8, height: 6, file_size: data.length }
+    const rows = (sql: string) => t.db.sqlite.prepare(sql).all() as Record<string, unknown>[]
+
+    // The photo's list is made and added, as the owner's press on "Add these" does.
+    await dispatch.photo(CHAT, { sizes: [size], caption: 'todo Study' }, signal())
+    expect((await t.host.call('todo.suggestionAdd', {})).ok).toBe(true)
+    const before = rows('select id, title from todo_tasks order by created_at')
+    expect(before.map((r) => r.title)).toEqual([
+      'Sort the papers',
+      'Wipe the desk',
+      'Shelve the books',
+    ])
+
+    // Silas looks again, then adds one more job in that room.
+    turns.push(
+      { content: [use('todo.lookAtRoomPhoto', { room: 'Study' })] },
+      {
+        content: [
+          use('todo.addMany', {
+            tasks: [{ title: 'Vacuum the floor', minutes: 10 }],
+            room: 'Study',
+          }),
+        ],
+      },
+      { text: 'I looked again: vacuuming the floor is missing. It waits for your OK.' },
+    )
+    const first = t.fakeAi.requests.length
+    await dispatch.message(CHAT, 'look at the Study photo again and find more', signal())
+
+    // The look's result: what was made and what is open, then the picture itself.
+    const result = (
+      t.fakeAi.requests[first + 1]?.messages.at(-1)?.content as Anthropic.ToolResultBlockParam[]
+    )[0]?.content
+    if (!Array.isArray(result)) throw new Error('the result has no picture')
+    const json = result[0]?.type === 'text' ? (JSON.parse(result[0].text) as unknown) : null
+    expect(json).toMatchObject({
+      roomName: 'Study',
+      made: ['Sort the papers', 'Wipe the desk', 'Shelve the books'],
+      lookPhoto: expect.stringContaining('right after this result') as unknown,
+    })
+    expect(result[2]).toEqual({
+      type: 'image',
+      source: {
+        type: 'base64',
+        media_type: 'image/png',
+        data: Buffer.from(data).toString('base64'),
+      },
+    })
+
+    // Nothing was added by the turn itself: a picture is not the owner's words.
+    expect(rows('select count(*) as n from todo_tasks')).toEqual([{ n: 3 }])
+    const run = client.delivered
+      .at(-1)
+      ?.reply_markup?.inline_keyboard.flat()
+      .find((k) => k.text.includes('Run'))?.callback_data
+    if (run === undefined) throw new Error('no Run button')
+    await dispatch.callback(
+      CHAT,
+      {
+        update_id: 1,
+        callback_query: {
+          id: 'cb1',
+          data: run,
+          message: { message_id: 77, chat: { id: CHAT, type: 'private' } },
+        },
+      },
+      run,
+      signal(),
+    )
+    // The new task is beside the three that were there: none was touched, none repeated.
+    const study = rows(`select id from todo_rooms where name = 'Study'`)[0]?.id
+    const after = rows('select id, title, room_id from todo_tasks order by created_at')
+    expect(after.slice(0, 3).map((r) => r.id)).toEqual(before.map((r) => r.id))
+    expect(after.map((r) => [r.title, r.room_id])).toEqual([
+      ['Sort the papers', study],
+      ['Wipe the desk', study],
+      ['Shelve the books', study],
+      ['Vacuum the floor', study],
+    ])
   })
 })
