@@ -343,6 +343,7 @@ jobs:
             screen:
               - 'apps/screen/**'
               - 'scripts/screen.ts'
+              - 'scripts/screen-boot.ts'
               - '.github/workflows/ci.yml'
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: code
@@ -412,9 +413,11 @@ jobs:
 
   # The screen app (apps/screen, ADR-0092), the small app a Mac uses to reach the hub: rustfmt,
   # clippy with warnings as errors and the Rust tests, then the release build, which assembles the
-  # app, signs it ad hoc and zips it (`pnpm screen check`, `pnpm screen build`). The zip is the
-  # artifact silas-portals-mac. GitHub's Apple silicon runner only: the owner's own runners are
-  # Windows. `.github/workflows/screen-app.yml` builds the same artifact on demand.
+  # app, signs it ad hoc and zips it (`pnpm screen check`, `pnpm screen build`). Then the built app
+  # runs against a dev core started here (`pnpm screen boot`): it pairs, the Mac's web view shows the
+  # hub's page, the page comes back after an outage, and no window token is left when the app quits.
+  # The zip is the artifact silas-portals-mac. GitHub's Apple silicon runner only: the owner's own
+  # runners are Windows. `.github/workflows/screen-app.yml` builds the same artifact on demand.
   screen:
     name: screen app (macOS)
     needs: changes
@@ -444,6 +447,8 @@ jobs:
           cache-bin: 'false'
       - run: pnpm screen check
       - run: pnpm screen build
+      - run: pnpm screen boot
+        timeout-minutes: 15
       # Never an app built from a stranger's pull request (the repo is public): only this repo's
       # own branches upload it. The one to install comes from the "Mac app" workflow on main.
       - if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository

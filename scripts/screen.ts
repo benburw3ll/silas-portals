@@ -1,4 +1,4 @@
-// `pnpm screen <check|dev|real-hub|build> [app arguments]`: the screen app (apps/screen,
+// `pnpm screen <check|dev|real-hub|build|boot> [app arguments]`: the screen app (apps/screen,
 // ADR-0092), the small app a Mac uses to reach the hub. It builds on macOS and Windows.
 //   check     cargo fmt --check, clippy with warnings as errors, and the Rust tests (as CI does).
 //   dev       runs the app from source; `pnpm screen dev --hub <url>` sets the hub for this run,
@@ -6,6 +6,8 @@
 //             <code> pairs at start and --memory-store keeps the token out of the OS key store.
 //   real-hub  the ignored test against a running core: SILAS_SCREEN_TEST_HUB and
 //             SILAS_SCREEN_TEST_CODE (apps/screen/README.md).
+//   boot   the built app against a dev core it starts on a throwaway home: paired, the hub's page
+//          up, back after an outage, no window token left (scripts/screen-boot.ts, as CI does).
 //   build  a release build. On macOS it assembles apps/screen/dist/Silas Portals.app (the binary,
 //          an Info.plist with LSUIElement, an .icns from the placeholder icon), signs it ad hoc
 //          and zips it to apps/screen/dist/Silas-Portals-mac.zip; on Windows it stages the .exe.
@@ -16,6 +18,7 @@ import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { boot } from './screen-boot.ts'
 
 const repo = fileURLToPath(new URL('..', import.meta.url))
 const tauriDir = join(repo, 'apps', 'screen', 'src-tauri')
@@ -63,7 +66,14 @@ async function writeIconPng(): Promise<void> {
   await writeFile(iconPng, best.data)
 }
 
-/** The bundle's Info.plist: no Dock icon (LSUIElement), the app's own identifier. */
+/** Plain HTTP for one host, which macOS refuses in a bundled app unless it is named here. */
+const httpFor = (host: string): string =>
+  `<key>${host}</key><dict><key>NSExceptionAllowsInsecureHTTPLoads</key><true/></dict>`
+
+/**
+ * The bundle's Info.plist: no Dock icon (LSUIElement), the app's own identifier, and plain HTTP to
+ * this machine only, for a dev core here (hub.rs has the same rule).
+ */
 const infoPlist = (version: string): string => `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -80,6 +90,13 @@ const infoPlist = (version: string): string => `<?xml version="1.0" encoding="UT
   <key>CFBundleVersion</key><string>${version}</string>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>LSUIElement</key><true/>
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSExceptionDomains</key>
+    <dict>
+      ${['127.0.0.1', '::1', 'localhost'].map(httpFor).join('\n      ')}
+    </dict>
+  </dict>
   <key>NSHighResolutionCapable</key><true/>
 </dict>
 </plist>
@@ -138,6 +155,10 @@ switch (command) {
     run('cargo', ['test', '--', '--ignored', 'real_hub', '--nocapture'])
     break
   }
+  case 'boot': {
+    await boot(repo, appArgs)
+    break
+  }
   case 'build': {
     run('cargo', ['build', '--release'])
     await rm(out, { recursive: true, force: true })
@@ -155,6 +176,6 @@ switch (command) {
     break
   }
   default:
-    console.error('Usage: pnpm screen <check|dev|real-hub|build> [app arguments]')
+    console.error('Usage: pnpm screen <check|dev|real-hub|build|boot> [app arguments]')
     process.exit(2)
 }

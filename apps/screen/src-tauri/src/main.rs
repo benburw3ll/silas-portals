@@ -55,6 +55,9 @@ const HEALTH_WAIT: Duration = Duration::from_secs(3);
 const EXIT_WAIT: Duration = Duration::from_secs(2);
 /// Passed by the login item, so a start at login opens no window.
 const AT_LOGIN: &str = "--at-login";
+/// Asks the running app to quit as its menu does, its window token revoked first; with none
+/// running it does nothing. `pnpm screen boot` and the install script use it.
+const QUIT: &str = "--quit";
 /// Dev only, with a loopback hub: pair at start with this code, no pair window.
 const PAIR_CODE: &str = "--pair-code";
 /// Dev only, with a loopback hub: the device token in memory, not the OS key store.
@@ -970,9 +973,14 @@ fn main() {
         }
     });
     let app = app
-        // First, so a second launch hands over before anything else starts.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            open_hub(app, true);
+        // First, so a second launch hands over before anything else starts. Of its arguments only
+        // --quit counts: nothing else on a command line changes a running app.
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if args.iter().any(|a| a == QUIT) {
+                quit(app);
+            } else {
+                open_hub(app, true);
+            }
         }))
         .plugin(
             tauri_plugin_autostart::Builder::new()
@@ -997,6 +1005,11 @@ fn main() {
             open_outside
         ])
         .setup(move |app| {
+            // Still here, so no other copy runs: there is nothing to quit.
+            if std::env::args().any(|a| a == QUIT) {
+                app.handle().cleanup_before_exit();
+                std::process::exit(0);
+            }
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let dir = app.path().app_data_dir()?;
