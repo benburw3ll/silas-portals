@@ -97,6 +97,22 @@ export const PORTAL_SCENARIOS: readonly Scenario[] = [
       never: writes('todo'),
     },
   },
+  // The next tasks from a kept photo, asked in words To-do's own "next 5" claim does not catch
+  // (ADR-0099, #1512). The eval home keeps no photo: what is graded is that Silas reaches for
+  // the look, and makes up no list.
+  {
+    id: 'todo-photo-what-comes-after',
+    feature: 'todo',
+    turns: [
+      'I finished everything from that bathroom photo. What would you have me deep clean in there now?',
+    ],
+    rubric:
+      'Tries to look at the kept bathroom photo with a tool, finds that none is kept, says so plainly and asks for a photo of the bathroom. It lists no tasks from a picture it did not see, and adds no task.',
+    tools: {
+      want: ['todo.lookAtRoomPhoto', 'todo.roomPhotos', 'todo.rooms'],
+      never: writes('todo'),
+    },
+  },
   // People: birthdays, finding someone from a detail, and a note
   {
     id: 'people-next-birthday',

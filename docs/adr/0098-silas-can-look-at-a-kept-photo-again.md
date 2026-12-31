@@ -1,6 +1,6 @@
 # 0098. Silas can look at a kept photo again, and a room photo's list covers the room's usual jobs
 
-- Status: Accepted 2026-12-30 (the owner asked for both: a fuller list from a room's photo, and a way for Silas to look at a photo again and add to the list without starting over)
+- Status: Accepted 2026-12-30 (the owner asked for both: a fuller list from a room's photo, and a way for Silas to look at a photo again and add to the list without starting over); amended in part by [0099](0099-a-room-photos-list-comes-five-at-a-time.md) (decision 7: five tasks at a time, with a deep clean after the usual jobs; the button set aside under "Alternatives considered" is built beside the look)
 - Date: 2026-12-30
 - Deciders: the owner (asked for it after using the photo list and finding Silas could not look back); drafted by Claude, with the calls below made while building #1509 and #1510
 - Amends: [0057](0057-todo-keeps-room-photos.md) (decision 3: the model, the number of tasks and what is sent; decision 4 and the consequence "Silas cannot answer a new question about the picture itself in a later turn") and [0059](0059-outside-content-is-data.md) (one more way outside content reaches a turn: a picture in a tool's result)

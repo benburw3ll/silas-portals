@@ -136,6 +136,20 @@ export async function suggestionById(
   return row === undefined ? null : toStored(row, await allRooms(ctx))
 }
 
+/** The newest list made from a photo, whatever its state; null when none was. */
+export async function newestListOf(
+  ctx: PluginContext,
+  photoId: string,
+): Promise<StoredSuggestion | null> {
+  const [row] = await ctx.db
+    .select()
+    .from(suggestions)
+    .where(eq(suggestions.photoId, photoId))
+    .orderBy(desc(suggestions.createdAt), desc(suggestions.id))
+    .limit(1)
+  return row === undefined ? null : toStored(row, await allRooms(ctx))
+}
+
 /**
  * The open list: the newest changed in the last SUGGESTION_OPEN_HOURS, while it is neither added
  * nor put away; null when there is none, or when that newest one is added or put away.

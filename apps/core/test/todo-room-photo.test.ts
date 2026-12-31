@@ -38,6 +38,7 @@ function png(): Uint8Array {
 /** What the photo's one capped call answers, as structured output. */
 const LIST = {
   space: 'desk',
+  later: '',
   summary: 'A desk with papers on it.',
   tips: ['Start with the papers on the left.'],
   tasks: [
