@@ -22,7 +22,7 @@
     "drizzle-orm": "catalog:",
     "hono": "4.13.16",
     "pino": "10.4.0",
-    "ws": "8.23.0",
+    "ws": "8.23.4",
     "zod": "catalog:"
   },
   "devDependencies": {
