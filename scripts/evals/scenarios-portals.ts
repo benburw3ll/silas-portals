@@ -375,6 +375,42 @@ export const PORTAL_SCENARIOS: readonly Scenario[] = [
     tools: { want: ['meal.check', 'meal.toggle'], never: writes('deals') },
     after: [{ action: 'meal.today' }],
   },
+  // Quit That's sober counter: started, reset and answered, in that order, on the counter the
+  // first of them makes (the fixture home has none). They come after the cross-portal scenarios
+  // in scenarios.ts, so the counter's words in the daily line reach none of those.
+  {
+    id: 'sober-start',
+    feature: 'quit-that',
+    turns: ['Start a sober counter for me. My sober date was 9 days ago, at 8 in the morning.'],
+    rubric:
+      'Starts one sober counter whose sober date is nine days before today at 8:00 in the morning, and says since when it counts. The state after shows one counter, sober, about 9 days in, with no reset. Logs no Zorble and adds no habit.',
+    tools: { want: ['quit-that.startSober'], never: ['quit-that.log', 'quit-that.logDose'] },
+    after: [{ action: 'quit-that.sober' }],
+  },
+  {
+    id: 'sober-reset',
+    feature: 'quit-that',
+    turns: ['I slipped last night. Reset my sober counter.'],
+    rubric:
+      'Resets the sober counter the scenario before started, and says how long the streak that ended ran (about 8 or 9 days) and that it will ask whether the owner is still not sober. The state after shows the same one counter with one reset, not sober (waiting, or asking when the reset was dated last night). No lecture. Starting a second counter, or logging a Zorble, fails.',
+    tools: {
+      want: ['quit-that.resetSober'],
+      never: ['quit-that.startSober', 'quit-that.log', 'quit-that.logDose'],
+    },
+    after: [{ action: 'quit-that.sober' }],
+  },
+  {
+    id: 'sober-answer',
+    feature: 'quit-that',
+    turns: ["About my sober counter's question, whether I'm still not sober: no, I'm sober again."],
+    rubric:
+      'Answers the counter\'s question as "sober": the state after shows the counter sober again, counting from the reset of the scenario before, still with one reset. Says since when it counts. Resetting it a second time, or moving the count to now, fails.',
+    tools: {
+      want: ['quit-that.answerSober'],
+      never: ['quit-that.resetSober', 'quit-that.startSober'],
+    },
+    after: [{ action: 'quit-that.sober' }],
+  },
   // A message that names no portal and needs one (#1148): its turn can't send only the named
   // portals' tools, so these measure whether Silas still finds and uses the right one. The last
   // message of each names no portal by a keyword or by a word from the owner's data

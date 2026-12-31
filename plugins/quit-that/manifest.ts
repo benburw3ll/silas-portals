@@ -13,6 +13,19 @@ const before = {
   window: 60,
 } satisfies Partial<MasterNudge>
 
+/** Every action that reads the sober counters' tables. */
+const SOBER_ACTIONS = [
+  'quit-that.sober',
+  'quit-that.soberBoard',
+  'quit-that.startSober',
+  'quit-that.setSoberDate',
+  'quit-that.resetSober',
+  'quit-that.answerSober',
+  'quit-that.undoSoberReset',
+  'quit-that.renameSober',
+  'quit-that.archiveSober',
+]
+
 export const manifest = defineManifest({
   id: 'quit-that',
   name: 'Quit That',
@@ -22,8 +35,28 @@ export const manifest = defineManifest({
   apiVersion: SDK_API_VERSION,
   // Wide: the graphs board, 900 px.
   sizes: { compact: { width: 380 }, wide: { width: 940, height: 800 }, tile: 1 },
-  scene: { glyph: 'chain' },
-  keywords: ['habit', 'quit', 'craving', 'urge', 'cut down', 'check in'],
+  // The console tile: the sober counter's card (its clock, the next milestone, its numbers, and
+  // the day after a reset its question), and a line of the portal's own that says the same.
+  scene: {
+    glyph: 'chain',
+    glance: [
+      { id: 'sober', label: 'Sober counter', shape: 'card' },
+      { id: 'line', label: 'At a glance', shape: 'line' },
+    ],
+  },
+  keywords: [
+    'habit',
+    'quit',
+    'craving',
+    'urge',
+    'cut down',
+    'check in',
+    'sober',
+    'sobriety',
+    'relapse',
+    'relapsed',
+    'slipped',
+  ],
   // The portal master (ADR-0025): no goals; the cue before the usual hours as two nudges that ship
   // off (#514); reads are auto and writes ask, until the owner says otherwise, so
   // quit-that.startCheckIn needs the owner's Auto for a one-press check-in.
@@ -120,6 +153,23 @@ export const manifest = defineManifest({
           granularity: 'latest',
           class: 'health',
           readBy: ['quit-that.checkIn', 'quit-that.evidence', 'quit-that.dashboard'],
+        },
+        {
+          name: 'quit_that_sober_counters',
+          kind: 'table',
+          about: 'The sober counters: what each is called and the order they show in',
+          granularity: 'latest',
+          class: 'health',
+          readBy: SOBER_ACTIONS,
+        },
+        {
+          name: 'quit_that_sober_streaks',
+          kind: 'table',
+          about:
+            'Every sober streak: its sober date, the reset that ended it, and whether the day-after question is answered',
+          granularity: 'moment',
+          class: 'health',
+          readBy: SOBER_ACTIONS,
         },
         // The shared timeline (#105, ADR-0086): numbers per habit, by its id, never its name.
         {

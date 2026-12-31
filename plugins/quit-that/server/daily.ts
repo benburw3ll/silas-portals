@@ -9,6 +9,7 @@ import { and, count, eq, isNull } from 'drizzle-orm'
 import { dayStanding, toThousandth } from '../shared.ts'
 import { active as tracked, daysOf, habitsByIds } from './habits.ts'
 import { entries, habits } from './schema.ts'
+import { soberDayWords } from './sober.ts'
 
 /** A past day with nothing logged. */
 export const NOTHING_LOGGED = 'Nothing logged.'
@@ -17,7 +18,24 @@ export const NOTHING_LOGGED_YET = 'Nothing logged yet.'
 /** The lines `/day` counts as nothing (#1452). */
 export const EMPTY_LINES: readonly string[] = [NOTHING_LOGGED, NOTHING_LOGGED_YET]
 
+/** A daily line's longest (ADR-0025). */
+const LINE_MAX = 140
+
+/**
+ * The day's line: what the log holds, then what the sober counters say of that day ("Sober 12
+ * days."). With nothing logged the sober words stand alone; they are left off a line they would
+ * make too long.
+ */
 export async function dailyLine(day: string, ctx: PluginContext): Promise<string | null> {
+  const logLine = await loggedLine(day, ctx)
+  const soberWords = await soberDayWords(day, ctx)
+  if (soberWords === null) return logLine
+  if (EMPTY_LINES.includes(logLine)) return soberWords.length <= LINE_MAX ? soberWords : logLine
+  const both = `${logLine} ${soberWords}`
+  return both.length <= LINE_MAX ? both : logLine
+}
+
+async function loggedLine(day: string, ctx: PluginContext): Promise<string> {
   const rows = await ctx.db
     .select({ habitId: entries.habitId })
     .from(entries)

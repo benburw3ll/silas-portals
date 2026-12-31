@@ -9,17 +9,21 @@ import {
   ActionError,
   defineJob,
   definePlugin,
+  freeLine,
   implement,
   READY,
   type AiJsonReply,
+  type GlanceHook,
   type PluginContext,
 } from '@silas/sdk'
 import type { z } from 'zod'
 import {
   addHabit,
   addProduct,
+  answerSober,
   archiveHabit,
   archiveProduct,
+  archiveSober,
   catalog,
   checkedIn,
   checkIn,
@@ -36,14 +40,22 @@ import {
   logDose,
   logged,
   products,
+  renameSober,
+  resetSober,
   restoreProduct,
   reviewEvidence,
   series,
   setBenefits,
+  setSoberDate,
   settleDose,
+  sober,
+  soberBoard,
+  soberReset,
   startCheckIn,
+  startSober,
   todayCheck,
   undo,
+  undoSoberReset,
   updated,
   updateHabit,
   updateProduct,
@@ -103,6 +115,27 @@ import {
   type ProductRow,
 } from './products.ts'
 import { buildSeries, seriesFrom } from './series.ts'
+import {
+  answerCheck,
+  answerLine,
+  archiveCounter,
+  askDue,
+  counters,
+  dateLine,
+  renameCounter,
+  resetCounter,
+  resetLine,
+  resolveCounter,
+  setDate,
+  soberCheck,
+  soberCommand,
+  soberLine,
+  soberViews,
+  startCounter,
+  startLine,
+  undoReset,
+  undoResetLine,
+} from './sober.ts'
 import { quitCommand } from './telegram.ts'
 import { backfill, catchUp } from './timeline.ts'
 
@@ -182,8 +215,22 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
     if (caughtUpOn !== today && (await catchUp(ctx))) caughtUpOn = today
   }
 
+  // The sober counter's next-day question: what the quit-that.soberChecks job asked and told the
+  // widgets today. A restart forgets it, and core's one open alert a counter keeps it from doubling.
+  const soberMemory = { asked: new Set<string>(), told: new Set<string>() }
+
+  /**
+   * The portal's own `line` view: the first sober counter's clock and numbers, and with no counter
+   * the line every portal gets (its daily line).
+   */
+  const glance: GlanceHook = async (viewId, ctx) => {
+    if (viewId !== 'line') return null
+    return (await soberLine(ctx)) ?? freeLine(READY, await dailyLine(ctx.dayOf(), ctx))
+  }
+
   return definePlugin({
     manifest,
+    glance,
     // `subjectLabel` names a tracked habit for a notice (ADR-0095); an archived one has none.
     knows: {
       dailyLine,
@@ -563,8 +610,63 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
           updatedAt: ctx.now().toISOString(),
         }
       }),
+
+      // The sober counter (sober.ts): counters with a sober date, a reset, and every streak kept.
+      implement(sober, async (_input, ctx) => ({
+        today: ctx.dayOf(),
+        asOf: ctx.now().toISOString(),
+        // The output schema leaves each counter's streak list out: the numbers say it shorter.
+        counters: await soberViews(ctx),
+      })),
+
+      implement(soberBoard, async (_input, ctx) => ({
+        today: ctx.dayOf(),
+        asOf: ctx.now().toISOString(),
+        counters: await soberViews(ctx),
+      })),
+
+      implement(startSober, async (input, ctx) => await startCounter(ctx, input), {
+        describe: (input, ctx) => startLine(ctx, input),
+      }),
+
+      implement(
+        setSoberDate,
+        async ({ counter, at }, ctx) => await setDate(ctx, await resolveCounter(ctx, counter), at),
+        { describe: async (input, ctx) => await dateLine(ctx, input) },
+      ),
+
+      implement(
+        resetSober,
+        async ({ counter, at }, ctx) =>
+          await resetCounter(ctx, await resolveCounter(ctx, counter), at),
+        { describe: async (input, ctx) => await resetLine(ctx, input) },
+      ),
+
+      implement(
+        answerSober,
+        async ({ counter, sober: isSober }, ctx) =>
+          await answerCheck(ctx, await resolveCounter(ctx, counter), isSober),
+        { describe: async (input, ctx) => await answerLine(ctx, input) },
+      ),
+
+      implement(
+        undoSoberReset,
+        async ({ counter }, ctx) => await undoReset(ctx, await resolveCounter(ctx, counter)),
+        { describe: async (input, ctx) => await undoResetLine(ctx, input) },
+      ),
+
+      implement(
+        renameSober,
+        async ({ counter, name }, ctx) =>
+          await renameCounter(ctx, await resolveCounter(ctx, counter), name),
+      ),
+
+      implement(
+        archiveSober,
+        async ({ counter }, ctx) => await archiveCounter(ctx, await resolveCounter(ctx, counter)),
+      ),
     ],
-    events: [updated, logged, checkedIn],
+    events: [updated, logged, checkedIn, soberReset],
     jobs: [
       defineJob({
         name: 'quit-that.cues',
@@ -592,15 +694,30 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
           await runNextLookup(ctx)
         },
       }),
+      defineJob({
+        name: 'quit-that.soberChecks',
+        description:
+          'The day after a sober counter was reset, asks whether the owner is still not sober: in the widget from the start of the day, and by the alert once its hour has come.',
+        schedule: '*/5 * * * *',
+        // A late question is asked by the next tick; nothing to make up for.
+        catchUp: false,
+        quiet: true,
+        run: async (ctx) => {
+          await askDue(ctx, soberMemory)
+        },
+      }),
     ],
-    alerts: [checkInPrompt, confirmDose],
-    // A message with a habit's or a product's name or alias gets this portal's tools (#140, #1356).
-    terms: async (ctx) =>
-      [...(await active(ctx)), ...(await trackedProducts(ctx))].flatMap((x) => [
+    alerts: [checkInPrompt, confirmDose, soberCheck],
+    // A message with a habit's or a product's name or alias gets this portal's tools (#140, #1356);
+    // so does a sober counter's name.
+    terms: async (ctx) => [
+      ...[...(await active(ctx)), ...(await trackedProducts(ctx))].flatMap((x) => [
         x.name,
         ...x.aliases,
       ]),
-    commands: [quitCommand({ freshTimeoutMs })],
+      ...(await counters(ctx)).map((c) => c.name),
+    ],
+    commands: [quitCommand({ freshTimeoutMs }), soberCommand],
     migrations: new URL('../migrations/', import.meta.url),
   })
 }
