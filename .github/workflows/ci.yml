@@ -479,7 +479,8 @@ jobs:
           before="$(pgrep -x silas-screen)"
           bash scripts/install-mac.sh --from apps/screen/dist
           sleep 3
-          test "$before" != "$(pgrep -x silas-screen)"
+          after="$(pgrep -x silas-screen)"
+          test "$before" != "$after"
           '/Applications/Silas Portals.app/Contents/MacOS/silas-screen' --quit
       # Never an app built from a stranger's pull request (the repo is public): only this repo's
       # own branches upload it. The one to install comes from the "Mac app" workflow on main.

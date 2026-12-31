@@ -179,19 +179,28 @@ pub fn revoke_child(client: &HubClient, store: &dyn TokenStore, id: &str) -> boo
 }
 
 /// Revokes the hub-window tokens an earlier run left (a crash, a forced quit), all but `keep`
-/// (the open window's). How many went.
-pub fn revoke_leftovers(client: &HubClient, store: &dyn TokenStore, keep: Option<&str>) -> usize {
+/// (the open window's). How many went, and whether that was all of them.
+pub fn revoke_leftovers(
+    client: &HubClient,
+    store: &dyn TokenStore,
+    keep: Option<&str>,
+) -> (usize, bool) {
     let Ok(Some(token)) = store.get() else {
-        return 0;
+        return (0, false);
     };
     let Ok(list) = client.children(&token) else {
-        return 0;
+        return (0, false);
     };
-    list.tokens
+    let left: Vec<_> = list
+        .tokens
         .iter()
         .filter(|t| t.name == contract::CHILD_NAME && Some(t.id.as_str()) != keep)
+        .collect();
+    let gone = left
+        .iter()
         .filter(|t| client.revoke(&token, &t.id).is_ok())
-        .count()
+        .count();
+    (gone, gone == left.len())
 }
 
 /// The script the hub window runs before the page's own, in the main frame only.
@@ -403,7 +412,7 @@ mod tests {
         assert!(!script.contains(&device_value()));
 
         revoke_child(&client, &store, "c-9");
-        assert_eq!(revoke_leftovers(&client, &store, Some("c-3")), 1);
+        assert_eq!(revoke_leftovers(&client, &store, Some("c-3")), (1, true));
 
         let seen = seen.lock().unwrap();
         assert!(seen.iter().all(|r| r.auth == bearer(&device_value())));
@@ -437,6 +446,19 @@ mod tests {
             ("DELETE", "/v1/auth/tokens/self")
         );
         assert_eq!(seen[0].auth, bearer(&device_value()));
+    }
+
+    #[test]
+    fn a_sweep_the_hub_cuts_short_is_not_taken_for_done() {
+        let (hub, _) = fake_hub(Box::new(|r| match r.method.as_str() {
+            "GET" => (502, String::new()),
+            _ => (200, String::new()),
+        }));
+        let store = MemoryStore::default();
+        let client = HubClient::new(hub);
+        assert_eq!(revoke_leftovers(&client, &store, None), (0, false));
+        store.set(&device_value()).unwrap();
+        assert_eq!(revoke_leftovers(&client, &store, None), (0, false));
     }
 
     #[test]

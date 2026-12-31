@@ -33,6 +33,8 @@ let looks = 0
 let busy = false
 /** The owner chose to type the address. */
 let typing = false
+/** The hubs on offer. One is added when it answers and never taken away or swapped under a code. */
+let offered = []
 
 function show(step) {
   for (const id of sections) $(id).hidden = id !== step
@@ -54,27 +56,32 @@ function showStep(found) {
     $('looking-text').textContent =
       'Your PC has not answered yet. Check that it is awake, that Silas Portals is running, and that it is signed in to the same Tailscale account. This window keeps looking.'
   }
-  if (found.step === 'found') {
-    const pick = $('found-hub')
-    pick.replaceChildren(
-      ...found.hubs.map((hub) => {
-        const option = document.createElement('option')
-        option.value = hub.address
-        option.textContent = `${hub.name} (${hub.address})`
-        return option
-      }),
-    )
-    const many = found.hubs.length > 1
-    $('found-pick').hidden = !many
-    $('found-name').hidden = many
-    $('found-name').textContent = found.hubs[0].name
-    $('found-name').title = found.hubs[0].address
-  }
   show(found.step)
-  if (found.step === 'found') $('found-code').focus()
 }
 
-/** Looks, and looks again until a hub is found or the owner types the address. */
+/** Offers what answered, by its whole address: the short name alone could be another machine's. */
+function offer(hubs) {
+  const fresh = hubs.filter((hub) => !offered.some((o) => o.address === hub.address))
+  if (fresh.length === 0) return
+  const first = offered.length === 0
+  offered.push(...fresh)
+  for (const hub of fresh) {
+    const option = document.createElement('option')
+    option.value = hub.address
+    option.textContent = hub.address.replace('https://', '')
+    $('found-hub').append(option)
+  }
+  $('found-pick').hidden = offered.length === 1
+  $('found-name').hidden = offered.length > 1
+  $('found-name').textContent = offered[0].address.replace('https://', '')
+  show('found')
+  if (first) $('found-code').focus()
+}
+
+/**
+ * Looks, and looks again until the owner types the address. Also once a hub is found: the PC may
+ * have been asleep while another machine answered.
+ */
 function look() {
   clearTimeout(timer)
   looks += 1
@@ -82,8 +89,10 @@ function look() {
     .catch(() => ({ step: 'looking' }))
     .then((found) => {
       if (typing) return
-      showStep(found)
-      if (found.step !== 'found') timer = setTimeout(look, AGAIN_MS)
+      if (found.step === 'found') offer(found.hubs)
+      else if (offered.length === 0) showStep(found)
+      clearTimeout(timer)
+      timer = setTimeout(look, AGAIN_MS)
     })
 }
 
@@ -129,6 +138,8 @@ $('switch').addEventListener('click', () => {
     $('typed-hub').focus()
   } else {
     looks = 0
+    offered = []
+    $('found-hub').replaceChildren()
     show('looking')
     look()
   }

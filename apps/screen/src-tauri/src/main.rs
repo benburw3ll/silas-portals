@@ -51,6 +51,8 @@ const HOTKEY: &str = "Ctrl+Alt+KeyH";
 const POLL: Duration = Duration::from_secs(20);
 /// How long one question about the hub's health may take while a window waits for it.
 const HEALTH_WAIT: Duration = Duration::from_secs(3);
+/// How long a page must stay up before earlier failures are forgotten.
+const LASTED: Duration = Duration::from_secs(60);
 /// How long the app waits at exit for the hub to revoke the hub window's token.
 const EXIT_WAIT: Duration = Duration::from_secs(2);
 /// Passed by the login item, so a start at login opens no window.
@@ -236,7 +238,9 @@ fn bring_hub(app: &AppHandle, hub: &Hub, failed: Option<(Why, Duration)>) {
             }
         }
         match end {
-            End::Hub | End::GivenUp => {}
+            // Only now, with nothing on its way: a hub that goes silent here holds no window up.
+            End::Hub => sweep(app, &client, &windows.store),
+            End::GivenUp => {}
             End::NotPaired => {
                 close(app, OFFLINE);
                 open_pair(app);
@@ -278,7 +282,6 @@ impl Stage for Windows {
         build_hub(&self.app, &self.hub, child, seen);
         close(&self.app, OFFLINE);
         set_status(&self.app, Status::Connected);
-        sweep(&self.app, &HubClient::new(self.hub.clone()), &self.store);
     }
 
     fn own_page(&self, why: &Why) {
@@ -388,8 +391,13 @@ fn watch_page(app: &AppHandle, hub: &Hub) {
         );
         match load {
             Load::Up => {
-                screen(&app).failures.store(0, Ordering::SeqCst);
                 log::line("hub page loaded");
+                // A page that comes up and goes again counts as failing, or it would reopen for good.
+                thread::sleep(LASTED);
+                let s = screen(&app);
+                if s.pages.load(Ordering::SeqCst) == turn && app.get_webview_window(HUB).is_some() {
+                    s.failures.store(0, Ordering::SeqCst);
+                }
             }
             Load::Over => {}
             Load::Failed(why) => page_failed(&app, why),
@@ -562,8 +570,14 @@ fn sweep(app: &AppHandle, client: &HubClient, store: &dyn TokenStore) {
         return;
     }
     let keep = lock(&s.child).as_ref().map(|c| c.0.clone());
-    let gone = session::revoke_leftovers(client, store, keep.as_deref());
-    log::line(&format!("revoked {gone} window token(s) left from before"));
+    let (gone, all) = session::revoke_leftovers(client, store, keep.as_deref());
+    if !all {
+        // The hub went away halfway: the next connected look takes the rest.
+        s.leftovers.store(true, Ordering::SeqCst);
+    }
+    if all || gone > 0 {
+        log::line(&format!("revoked {gone} window token(s) left from before"));
+    }
 }
 
 /// At the menu's Quit, and at exit (logout, restart, shutdown), where the process ends right after
@@ -645,7 +659,9 @@ fn unpair(app: &AppHandle) {
     let app = app.clone();
     thread::spawn(move || {
         stop_opening(&app);
-        if let Some((id, hub)) = lock(&screen(&app).child).take() {
+        // Taken first, so the lock is not held while the hub is asked.
+        let held = lock(&screen(&app).child).take();
+        if let Some((id, hub)) = held {
             session::revoke_child(&HubClient::new(hub.clone()), &store_for(&app, &hub), &id);
         }
         close(&app, HUB);

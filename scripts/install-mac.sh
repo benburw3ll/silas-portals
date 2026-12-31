@@ -56,6 +56,8 @@ main() {
   fi
   # The new copy goes beside the old one first, so the change itself is two renames.
   local new="$into/.$APP.new" old="$into/.$APP.old"
+  # An install cut off between the two left the app only under its other name: it goes back first.
+  if [ -e "$old" ] && [ ! -e "$into/$APP" ]; then mv "$old" "$into/$APP"; fi
   rm -rf "$new" "$old"
   ditto "$work/app/$APP" "$new"
 
@@ -74,11 +76,14 @@ main() {
     fi
   fi
 
-  if [ -e "$into/$APP" ]; then
-    mv "$into/$APP" "$old" || stop "Couldn't replace the app in $into. It is still the one that was there."
+  # A closed Terminal or Control+C waits until the renames are done.
+  trap '' HUP INT TERM
+  if [ -e "$into/$APP" ] && ! mv "$into/$APP" "$old"; then
+    open "$into/$APP" || true
+    stop "Couldn't replace the app in $into. It is still the one that was there."
   fi
   if ! mv "$new" "$into/$APP"; then
-    if [ -e "$old" ]; then mv "$old" "$into/$APP"; fi
+    if [ -e "$old" ] && mv "$old" "$into/$APP"; then open "$into/$APP" || true; fi
     stop "Couldn't put the app in $into."
   fi
   rm -rf "$old"
