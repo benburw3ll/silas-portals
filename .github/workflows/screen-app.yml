@@ -1,6 +1,8 @@
 # Builds the Mac app (apps/screen, ADR-0092) on demand, so a fresh copy needs no Mac toolchain:
-# Actions, "Mac app", "Run workflow", then the run's artifact silas-portals-mac
-# (apps/screen/README.md). CI's "screen app (macOS)" job builds the same on pull requests.
+# Actions, "Mac app", "Run workflow". A run on main then puts the zip and its SHA-256 on the one
+# rolling release "mac-app", which scripts/install-mac.sh downloads (apps/screen/README.md); a run
+# on any other branch only keeps its artifact silas-portals-mac. CI's "screen app (macOS)" job
+# builds the same on pull requests.
 name: Mac app
 
 # Run by hand only: GitHub lets only people with write access to the repo run a workflow_dispatch
@@ -44,6 +46,40 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: silas-portals-mac
-          path: apps/screen/dist/Silas-Portals-mac.zip
+          path: |
+            apps/screen/dist/Silas-Portals-mac.zip
+            apps/screen/dist/Silas-Portals-mac.zip.sha256
           if-no-files-found: error
           retention-days: 30
+
+  # The only job here that may write to the repository. It runs nothing from the repository and
+  # installs nothing: it takes this run's own artifact and puts it on the release.
+  publish:
+    name: put it on the release
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency: mac-app-release
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Take the app this run built, and check it
+        run: |
+          gh run download "$GITHUB_RUN_ID" --name silas-portals-mac --dir app
+          cd app
+          sha256sum --check --strict Silas-Portals-mac.zip.sha256
+      # Never the project's latest release: it is the Mac app's own. The tag stays where it was
+      # first put; the notes say which commit the files were built from.
+      - name: Put it on the release mac-app
+        working-directory: app
+        run: |
+          notes="Silas Portals for Apple silicon Macs, built from $GITHUB_SHA. How to install it: apps/screen/README.md."
+          gh release view mac-app > /dev/null ||
+            gh release create mac-app --latest=false --title 'Mac app' --notes "$notes"
+          gh release upload mac-app Silas-Portals-mac.zip Silas-Portals-mac.zip.sha256 --clobber
+          gh release edit mac-app --latest=false --notes "$notes"

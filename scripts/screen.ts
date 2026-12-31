@@ -10,10 +10,12 @@
 //          up, back after an outage, no window token left (scripts/screen-boot.ts, as CI does).
 //   build  a release build. On macOS it assembles apps/screen/dist/Silas Portals.app (the binary,
 //          an Info.plist with LSUIElement, an .icns from the placeholder icon), signs it ad hoc
-//          and zips it to apps/screen/dist/Silas-Portals-mac.zip; on Windows it stages the .exe.
+//          and zips it to apps/screen/dist/Silas-Portals-mac.zip, its SHA-256 beside it for
+//          scripts/install-mac.sh; on Windows it stages the .exe.
 // The Rust target folder: CARGO_TARGET_DIR, by default %LOCALAPPDATA%\cargo-target\silas-portals
 // (shared with the Windows shell, whose Tauri crates it reuses) or ~/Library/Caches on macOS.
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -41,6 +43,7 @@ function run(cmd: string, args: string[], cwd = tauriDir): void {
 }
 
 const APP = 'Silas Portals.app'
+const ZIP = 'Silas-Portals-mac.zip'
 const BIN = 'silas-screen'
 const iconPng = join(tauriDir, 'icons', 'icon.png')
 
@@ -133,8 +136,12 @@ async function bundleMac(): Promise<void> {
   // Ad hoc: Apple silicon runs nothing unsigned. Not notarized, so Gatekeeper still asks once.
   run('codesign', ['--force', '--deep', '--sign', '-', app])
   run('codesign', ['--verify', '--verbose', app])
-  const zip = join(out, 'Silas-Portals-mac.zip')
+  const zip = join(out, ZIP)
   run('ditto', ['-c', '-k', '--keepParent', app, zip])
+  const sha256 = createHash('sha256')
+    .update(await readFile(zip))
+    .digest('hex')
+  await writeFile(`${zip}.sha256`, `${sha256}  ${ZIP}\n`)
   console.log(`Built ${app} and ${zip}.`)
 }
 
