@@ -44,7 +44,7 @@ On the hub, once:
 tailscale serve --bg --https=443 http://127.0.0.1:47100
 ```
 
-Use the port `cli screens status` shows. **Add a Mac** never replaces something else Tailscale already serves on 443: it says so and changes nothing. `tailscale serve --https=443 off` frees it. `--bg` keeps it after a restart. **Never turn on Funnel**: it would put the hub on the public internet. `cli doctor` warns when `tailscale serve status` shows Funnel on.
+Use the port `cli screens status` shows. **Add a Mac** never replaces something else Tailscale already serves on 443: it says so and changes nothing. `tailscale serve --https=443 off` frees it. `--bg` keeps it after a restart. If Tailscale refuses, run it in a terminal opened as administrator. **Never turn on Funnel**: it would put the hub on the public internet. `cli doctor` warns when `tailscale serve status` shows Funnel on.
 
 If a device gets `forbidden_host`, the name the device asked for isn't the one in `config.json`: run `cli screens set` again with the name the device uses.
 

@@ -213,7 +213,10 @@ describe('POST /v1/devices/setup (#1515)', () => {
     const tailscale = fakeTailscale(RUNNING)
     const { call } = await hub(tailscale)
     tailscale.at.refuses = true
-    expect((await call('POST', '/setup')).body.error).toBe('serve_failed')
+    const refused = (await call('POST', '/setup')).body
+    expect(refused.error).toBe('serve_failed')
+    // The line to run by hand is the one core tried.
+    expect(refused.message).toContain(`tailscale ${tailscale.changed()[0] ?? 'nothing'}`)
     tailscale.at.refuses = false
     expect((await call('POST', '/setup')).body.step).toBe('ready')
   })

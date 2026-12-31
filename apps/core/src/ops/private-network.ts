@@ -244,7 +244,8 @@ export class PrivateNetwork {
     if (after.step !== 'ready') {
       throw new SetupError(
         'serve_failed',
-        "Tailscale didn't take the hub's address. Open Tailscale, check it is connected, then try again.",
+        // Windows may keep this for an administrator, which core never is: the owner can run it.
+        `Tailscale didn't take the hub's address. Open a terminal as administrator, run: tailscale serve --bg --https=443 ${target} and then try again.`,
       )
     }
     return after
