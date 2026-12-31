@@ -13,5 +13,6 @@ pnpm-lock.yaml
 **/*.gen.ts
 # tauri-build's capability schemas
 apps/desktop/src-tauri/gen/
+apps/screen/src-tauri/gen/
 # drizzle-kit output; merged migrations are never edited (their checksums are recorded)
 **/migrations/

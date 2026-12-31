@@ -57,7 +57,7 @@ Install Tailscale on the device and sign in with the same account. Only the owne
 On the hub, make a code: **Settings → Devices**, press **Add a Mac**, or for any other device type its name and press **Pair a device**, or `cli devices pair "Laptop"`. The code works once, for 5 minutes.
 
 - **A browser:** open the link the hub shows, `https://<hub>/pair#<code>`, on the device, or open `https://<hub>/pair` and type the code. Press **Pair this browser**. The hub page opens.
-- **The Mac app:** type the hub's name and the code when it asks.
+- **The Mac app** finds the hub by itself; type the code. **Type the address instead** takes the hub's name when it finds none.
 
 A paired device reaches every portal and the desktop's layout. It never reaches a portal's sign-in or connect (Ring's sign-in, WHOOP's connect), nor Silas, its rules and memory, or the hub's settings: those stay on the hub.
 
