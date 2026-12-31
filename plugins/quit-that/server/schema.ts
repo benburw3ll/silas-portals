@@ -270,3 +270,55 @@ export const lookups = sqliteTable(
     index('quit_that_lookups_habit').on(t.habitId, t.status),
   ],
 )
+
+/**
+ * A sober counter: a name over a list of streaks. Buttons, the alert's key and events carry its
+ * id, never its name.
+ */
+export const soberCounters = sqliteTable('quit_that_sober_counters', {
+  /** A UUIDv7 (ADR-0020 rule 4). */
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  /** The owner's order; the first active one is the console card's. */
+  sort: integer('sort').notNull(),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+  archivedAt: text('archived_at'),
+})
+
+/**
+ * One streak of a sober counter, from its sober date to the reset that ended it; the open one has
+ * no end. A reset ends the open streak and starts the next at the same moment, not yet confirmed:
+ * the day after, the owner is asked whether they are still not sober. "Yes" moves this streak's
+ * start to the answer's moment, "No" confirms it. Every streak is kept, so the history only grows.
+ */
+export const soberStreaks = sqliteTable(
+  'quit_that_sober_streaks',
+  {
+    /** A UUIDv7. */
+    id: text('id').primaryKey(),
+    counterId: text('counter_id')
+      .notNull()
+      .references(() => soberCounters.id),
+    /** The sober date and time (UTC), and the owner's day it fell on. */
+    startedAt: text('started_at').notNull(),
+    startDay: text('start_day').notNull(),
+    /** The reset that ended it (UTC) and its owner's day; null while it runs. */
+    endedAt: text('ended_at'),
+    endDay: text('end_day'),
+    /**
+     * When the owner confirmed it: at once for a date they set, on "No, I'm sober" for one a reset
+     * began; null while that question is still open.
+     */
+    confirmedAt: text('confirmed_at'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (t) => [
+    index('quit_that_sober_streaks_counter').on(t.counterId, t.startedAt),
+    // One open streak a counter: a second reset at the same moment can't start another.
+    uniqueIndex('quit_that_sober_streaks_open')
+      .on(t.counterId)
+      .where(sql`ended_at is null`),
+  ],
+)

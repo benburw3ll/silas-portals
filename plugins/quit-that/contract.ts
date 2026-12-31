@@ -1277,3 +1277,219 @@ export const logged = defineEvent({
   }),
   retain: false,
 })
+
+// ── The sober counter ───────────────────────────────────────────────────────────────────────
+// A counter the owner starts with a sober date and resets when they use. Every streak between two
+// resets is kept. The day after a reset it asks whether the owner is still not sober: "yes" moves
+// the open streak's start to that moment, "no" confirms it (../sober.ts has the rules).
+
+export const MAX_SOBER_COUNTERS = 6
+/** A counter's name when the owner gives none. */
+export const SOBER_DEFAULT_NAME = 'Sober'
+/** The most streaks the board lists, the newest kept. */
+export const MAX_SOBER_STREAKS = 400
+/** How far back a sober date may be set, in years. */
+export const MAX_SOBER_YEARS = 60
+
+const SoberRef = z
+  .string()
+  .min(1)
+  .max(64)
+  .describe('The sober counter: its name or its id. Leave it out when there is only one.')
+
+/** `sober` while it runs; after a reset `waiting` that day, then `asking` until answered. */
+export const SoberStateName = z.enum(['sober', 'waiting', 'asking'])
+
+const Minutes = z.number().int().min(0)
+
+export const SoberStats = z.object({
+  /** Streaks that ended in a reset. */
+  resets: Count,
+  /** The longest streak in minutes, the open one included, and whether that is the open one. */
+  bestMinutes: Minutes,
+  bestIsCurrent: z.boolean(),
+  bestEndedMinutes: Minutes.nullable(),
+  /** The mean and the median of the ended streaks; null before the first reset. */
+  averageMinutes: Minutes.nullable(),
+  medianMinutes: Minutes.nullable(),
+  /** Every streak's minutes together, the open one to now. */
+  totalMinutes: Minutes,
+  /** The owner's days since the first sober date, and those with no reset and outside a lapse. */
+  trackedDays: Count,
+  soberDays: Count,
+  resets30: Count,
+  resets90: Count,
+  /** The open streak's place among all by length: 1 is the longest. */
+  rank: z.number().int().min(1),
+  /** The last ended streaks' mean against the same number before them; null under two. */
+  trend: z
+    .object({ recentMinutes: Minutes, beforeMinutes: Minutes, count: z.number().int().min(1) })
+    .nullable(),
+  /** The mean days a lapse took, the reset's day counted; null before the first reset. */
+  lapseDays: z.number().min(0).nullable(),
+})
+
+export const SoberCounter = z.object({
+  id: z.string(),
+  name: z.string(),
+  state: SoberStateName,
+  /** The open streak's start: the sober date, or after a reset the last moment known not sober. */
+  since: At,
+  sinceDay: Day,
+  /** Whole minutes since `since`, when this was read. */
+  minutes: Minutes,
+  /** The last reset, and how long the streak it ended ran; null before the first. */
+  lastResetAt: At.nullable(),
+  lastStreakMinutes: Minutes.nullable(),
+  /** quit-that.undoSoberReset can still take the last reset back. */
+  undoable: z.boolean(),
+  /** The next milestone, the minutes to it and when it comes. */
+  next: z.object({
+    days: z.number().int().min(1),
+    label: z.string(),
+    minutesLeft: Minutes,
+    at: At,
+  }),
+  stats: SoberStats,
+  /** Resets per weekday, Monday first, and per hour of the owner's day. */
+  byWeekday: z.array(Count).length(7),
+  byHour: z.array(Count).length(24),
+  /** The patterns in plain sentences, most telling first; none before the first reset. */
+  patterns: z.array(z.string()),
+})
+
+export const SoberStreak = z.object({
+  id: z.string(),
+  startedAt: At,
+  startDay: Day,
+  endedAt: At.nullable(),
+  endDay: Day.nullable(),
+  /** Whole minutes it ran, to now for the open one. */
+  minutes: Minutes,
+})
+
+/** A change to a counter: how it stands after, and one plain line saying what happened. */
+export const SoberResult = z.object({ counter: SoberCounter, message: z.string() })
+
+export const sober = defineAction({
+  name: 'quit-that.sober',
+  description:
+    'Quit That: the sober counters (how long the owner has been sober). For each: its state (sober, or after a reset waiting or asking whether they are still not sober), the sober date (since), the minutes since, the next milestone, the last reset, and its numbers over every streak kept: resets, the longest, the average and median streak, sober days of days tracked, resets by weekday and hour, and its patterns in sentences. Use for "how long have I been sober", "what is my longest streak", "when do I usually slip".',
+  input: z.object({}),
+  output: z.object({ today: Day, asOf: At, counters: z.array(SoberCounter) }),
+})
+
+export const soberBoard = defineAction({
+  name: 'quit-that.soberBoard',
+  description:
+    "Quit That: everything the body and the console card draw for the sober counters: each counter as quit-that.sober gives it, with every streak's start, end and length, oldest first.",
+  input: z.object({}),
+  output: z.object({
+    today: Day,
+    asOf: At,
+    counters: z.array(SoberCounter.extend({ streaks: z.array(SoberStreak) })),
+  }),
+  tool: false,
+})
+
+export const startSober = defineAction({
+  name: 'quit-that.startSober',
+  label: 'Start a sober counter',
+  description: `Quit That: starts a new sober counter from a sober date, when the owner says they want to count sober time ("start a sober counter", "I have been sober since March 3"). At most ${String(MAX_SOBER_COUNTERS)} counters. For a counter that exists, change its date with quit-that.setSoberDate instead.`,
+  input: z.object({
+    name: Name.optional().describe(
+      `What the counter is called, such as what it counts; "${SOBER_DEFAULT_NAME}" when left out.`,
+    ),
+    at: At.optional().describe(
+      'The sober date and time (UTC ISO), if not now; never in the future.',
+    ),
+  }),
+  output: SoberResult,
+  mutates: true,
+})
+
+export const setSoberDate = defineAction({
+  name: 'quit-that.setSoberDate',
+  label: 'Set the sober date',
+  description:
+    "Quit That: moves a sober counter's sober date (the start of its running streak) to the date and time the owner gives, and confirms it. It must be after the counter's last reset and not in the future. Read the counters first with quit-that.sober.",
+  input: z.object({
+    counter: SoberRef.optional(),
+    at: At.describe('The new sober date and time (UTC ISO).'),
+  }),
+  output: SoberResult,
+  mutates: true,
+})
+
+export const resetSober = defineAction({
+  name: 'quit-that.resetSober',
+  label: 'Reset a sober counter',
+  description:
+    "Quit That: resets a sober counter when the owner says they used, slipped or relapsed. It ends the running streak, keeps it in the history and starts the count again from that moment; the next day the owner is asked whether they are still not sober. Only on the owner's plain word that they are no longer sober: never guess it from a logged use.",
+  input: z.object({
+    counter: SoberRef.optional(),
+    at: At.optional().describe(
+      'When the owner stopped being sober (UTC ISO), if not now: after the sober date, never in the future.',
+    ),
+  }),
+  output: SoberResult,
+  mutates: true,
+})
+
+export const answerSober = defineAction({
+  name: 'quit-that.answerSober',
+  label: 'Answer the sober check',
+  description:
+    'Quit That: answers the question a sober counter asks after a reset, "Still not sober?". sober: false when the owner says yes, they are still not sober (the count starts again from now, and it asks again tomorrow); sober: true when they say no, they are sober again (the count keeps running from the reset). Only while a counter is waiting or asking (quit-that.sober).',
+  input: z.object({
+    counter: SoberRef.optional(),
+    sober: z
+      .boolean()
+      .describe('true: sober again ("no, I am sober"). false: still not sober ("yes").'),
+  }),
+  output: SoberResult,
+  mutates: true,
+})
+
+export const undoSoberReset = defineAction({
+  name: 'quit-that.undoSoberReset',
+  label: 'Take back a sober reset',
+  description:
+    'Quit That: takes back the last reset of a sober counter when the owner says it was a mistake ("I pressed reset by accident"): the streak it ended runs again as if never reset. Only while that reset is not answered yet (undoable in quit-that.sober); later it answers that it is too late.',
+  input: z.object({ counter: SoberRef.optional() }),
+  output: SoberResult,
+  mutates: true,
+})
+
+export const renameSober = defineAction({
+  name: 'quit-that.renameSober',
+  description: 'Quit That: gives a sober counter another name. Its streaks stay as they are.',
+  input: z.object({ counter: SoberRef, name: Name.describe("The counter's new name.") }),
+  output: SoberResult,
+  mutates: true,
+  tool: false,
+})
+
+export const archiveSober = defineAction({
+  name: 'quit-that.archiveSober',
+  label: 'Remove a sober counter',
+  risk: 'delete',
+  description: 'Quit That: stops showing a sober counter. Its streaks stay in the database.',
+  input: z.object({ counter: SoberRef }),
+  output: z.object({ counterId: z.string() }),
+  mutates: true,
+  tool: false,
+})
+
+export const soberReset = defineEvent({
+  topic: 'quit-that.soberReset',
+  description:
+    "Sent when a sober counter is reset: a confirmed, running streak ended. Carries the counter's id, never its name, when it was, the owner's day, and the whole days the streak ran.",
+  payload: z.object({
+    counterId: EventId,
+    at: At,
+    day: Day,
+    streakDays: z.number().int().min(0),
+  }),
+  retain: false,
+})

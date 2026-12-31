@@ -93,6 +93,8 @@ import {
 } from './doses.tsx'
 import { Graphs, GraphStrip } from './graphs.tsx'
 import { num, Products } from './products.tsx'
+import { SoberCard } from './sober-card.tsx'
+import { headerWords, SoberBoard, SoberPanel, useSoberBoard } from './sober.tsx'
 
 type Data = z.output<(typeof dashboard)['output']>
 type Row = Data['habits'][number]
@@ -379,6 +381,13 @@ export default function Widget() {
   const [open, setOpen] = useState<string | null | undefined>(undefined)
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set())
   const [picked, setPicked] = useState<string | null>(null)
+  // The sober counters stand above the habits (./sober.tsx). Grown, a counter's graphs take the
+  // right column: the first counter's to start, until a habit's row or another counter is picked.
+  const sober = useSoberBoard()
+  const [soberPick, setSoberPick] = useState<string | null | undefined>(undefined)
+  const counters = sober.data?.counters ?? []
+  const soberShown =
+    soberPick === null ? undefined : (counters.find((c) => c.id === soberPick) ?? counters[0])
   const data = query.data
   const rows = data?.habits ?? []
   // One habit opens its card at first, so "I want one" is one press away; several start closed.
@@ -420,9 +429,9 @@ export default function Widget() {
           ? query.error === null
             ? 'Loading…'
             : undefined
-          : rows.length === 0
+          : rows.length === 0 && counters.length === 0
             ? 'Nothing tracked yet'
-            : rows.map((r) => r.habit.name).join(' · ')
+            : [...counters.map(headerWords), ...rows.map((r) => r.habit.name)].join(' · ')
       }
       actions={
         <>
@@ -450,6 +459,7 @@ export default function Widget() {
           growing the console and shrinking it back: grown, the rows take the left column. */}
       <div data-testid="quit-that-body" style={page ? columns : undefined}>
         <div style={page ? column(4) : undefined}>
+          <SoberPanel page={page} picked={soberShown?.id ?? null} onPick={setSoberPick} />
           {data?.habits.length === 0 && !adding && (
             <Card>
               <p style={{ margin: 0 }}>
@@ -469,11 +479,13 @@ export default function Widget() {
                     data={r}
                     days={daysOf(r.habit.id)}
                     open={shown === r.habit.id}
-                    picked={page && pick?.habit.id === r.habit.id}
+                    picked={page && soberShown === undefined && pick?.habit.id === r.habit.id}
                     onToggle={() => {
                       setOpen(shown === r.habit.id ? null : r.habit.id)
                       setOpened((ids) => new Set([...ids, r.habit.id]))
                       setPicked(r.habit.id)
+                      // The right column is this habit's now.
+                      setSoberPick(null)
                     }}
                   />
                   {/* A card stays mounted once opened, so a check-in, its undo or unsaved
@@ -528,16 +540,23 @@ export default function Widget() {
         </div>
         {page && (
           <div style={column(6)}>
-            <Board
-              habit={pick?.habit ?? null}
-              loading={data === undefined && query.error === null}
-            />
+            {soberShown !== undefined && sober.data !== undefined ? (
+              <SoberBoard c={soberShown} today={sober.data.today} />
+            ) : (
+              <Board
+                habit={pick?.habit ?? null}
+                loading={data === undefined && query.error === null}
+              />
+            )}
           </div>
         )}
       </div>
     </WidgetFrame>
   )
 }
+
+/** The cards this portal draws in a console slot, by glance view id (manifest.ts). */
+export const cards = { sober: SoberCard }
 
 /** One habit's row: its glyph, name and limit, 14 days of bars, today's count and its change. */
 function HabitRow({
