@@ -17,7 +17,7 @@ impl Hub {
     pub fn parse(input: &str) -> Result<Hub, String> {
         let text = input.trim();
         if text.is_empty() {
-            return Err("Type the hub's address.".into());
+            return Err("Type the PC's address.".into());
         }
         let with_scheme = if text.contains("://") {
             text.to_string()
@@ -96,7 +96,7 @@ fn from_link(link: &str) -> Result<(Hub, String), String> {
     let url = Url::parse(link).map_err(|_| "That isn't a pairing link.")?;
     let code = url.fragment().unwrap_or("").trim();
     if url.path() != contract::PAIR_PAGE || code.is_empty() {
-        return Err("That link has no pairing code in it: make a new one on the hub.".into());
+        return Err("That link has no pairing code in it: make a new one on the PC.".into());
     }
     Ok((hub, code.to_string()))
 }

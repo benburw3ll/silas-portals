@@ -1,7 +1,7 @@
 // The app's own page, in the hub window's place while the hub can't be reached. The app puts the
 // words here (window.__WORDS__, then say()) and keeps asking the hub by itself; this page can
 // call nothing.
-/* global window, document, setTimeout, clearTimeout */
+/* global window, document */
 const $ = (id) => document.getElementById(id)
 let timer = null
 

@@ -40,7 +40,7 @@ impl Status {
 pub fn pair(hub: &Hub, code: &str, store: &dyn TokenStore) -> Result<Device, String> {
     let code = code.trim();
     if code.is_empty() {
-        return Err("Type the pairing code the hub shows.".into());
+        return Err("Type the code the PC shows.".into());
     }
     let answer = HubClient::new(hub.clone()).pair(code).map_err(|e| {
         crate::log::line(&format!("pair: {e}"));
@@ -152,8 +152,8 @@ pub fn unpair_device(client: &HubClient, store: &dyn TokenStore) -> Result<(), S
             Err(e) => {
                 crate::log::line(&format!("unpair: {e}"));
                 Err(
-                    "This device is forgotten here, but the hub could not be told: \
-                     revoke it on the hub, in Settings → Devices."
+                    "This device is forgotten here, but the PC could not be told: \
+                     revoke it on the PC, in Settings → Devices."
                         .into(),
                 )
             }
@@ -311,7 +311,7 @@ mod tests {
         let hub = Hub::parse(&format!("http://127.0.0.1:{port}")).unwrap();
         let store = MemoryStore::default();
         let e = pair(&hub, "123-456", &store).unwrap_err();
-        assert!(e.starts_with("Can't reach the hub"), "{e}");
+        assert!(e.starts_with("Can't reach your PC"), "{e}");
         assert_eq!(store.get().unwrap(), None);
     }
 

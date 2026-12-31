@@ -2,7 +2,7 @@
 // shows the one thing to do next, and hands the hub and the code to Rust (`pair`). Its commands
 // are allowed to this window alone. The device token stays in Rust and the key store: what comes
 // back is the device's name, or what went wrong.
-/* global window, document, setTimeout, clearTimeout */
+/* global window, document */
 const invoke = (cmd, args) => window.__TAURI_INTERNALS__.invoke(cmd, args)
 const $ = (id) => document.getElementById(id)
 
@@ -14,7 +14,7 @@ const PATIENCE = 3
 const TURN_ON = {
   signedOut: [
     'Sign in to Tailscale',
-    'Use the account the hub uses. This window goes on by itself once you are in.',
+    'Use the same account as on the PC. This window goes on by itself once you are in.',
   ],
   stopped: [
     'Turn Tailscale on',
@@ -36,7 +36,7 @@ let typing = false
 
 function show(step) {
   for (const id of sections) $(id).hidden = id !== step
-  $('switch').textContent = typing ? 'Look for the hub instead' : 'Type the address instead'
+  $('switch').textContent = typing ? 'Look for the PC instead' : 'Type the address instead'
 }
 
 function say(text, error) {
@@ -52,7 +52,7 @@ function showStep(found) {
   }
   if (found.step === 'looking' && looks > PATIENCE) {
     $('looking-text').textContent =
-      'No hub has answered yet. Check that its PC is awake and signed in to the same Tailscale account. This window keeps looking.'
+      'Your PC has not answered yet. Check that it is awake, that Silas Portals is running, and that it is signed in to the same Tailscale account. This window keeps looking.'
   }
   if (found.step === 'found') {
     const pick = $('found-hub')

@@ -57,13 +57,13 @@ Then open it from Applications or Spotlight. Its icon appears in the menu bar, a
 The pair window opens by itself the first time, and later from the menu-bar icon → **Pair…**. It shows one thing at a time and goes on by itself:
 
 1. **Get Tailscale**, or **Sign in to Tailscale** (the account the hub uses), when the Mac isn't on the private network yet.
-2. **Looking for your hub…**, then **Found your hub**. On the hub, open **Settings → Devices** and press **Add a Mac**; type the code it shows and press **Pair**.
+2. **Looking for your PC…**, then **Found your PC**. On the PC, open **Settings → Devices** and press **Add a Mac**; type the code it shows and press **Pair**.
 
 The hub window opens. Menu-bar icon → **Open hub** or the hotkey brings it back later. Your portals stay signed in on the hub: there is nothing to sign in to on the Mac.
 
 How it looks: the app asks Tailscale's own command on the Mac (`status --json`) which machines of your own network are online, and asks each for `/v1/health`, with no token and no code. Only one that answers as a hub is shown, and nothing is sent to it until you type a code. If it finds none, **Type the address instead** takes the hub's address, such as `hub.example.test`, and the code. The code field also takes the hub's whole pairing link.
 
-**Can't reach the hub?** The window says so and shows the address it tries. Check that the hub's PC is awake and that Tailscale is on, on both. It keeps asking, and the hub's page comes back by itself.
+**Can't reach your PC?** The window says so and shows the address it tries. Check that the PC is awake, that Silas Portals is running on it, and that Tailscale is on, on both. It keeps asking, and the hub's page comes back by itself.
 
 ### 4. Open at login
 

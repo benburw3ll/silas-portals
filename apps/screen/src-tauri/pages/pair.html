@@ -14,8 +14,8 @@
       <section id="getTailscale" hidden>
         <h1>Get Tailscale</h1>
         <p class="lead">
-          Tailscale is the private network between this Mac and your hub. Install it, then sign in
-          with the account the hub uses.
+          Tailscale is the private network between this Mac and your PC. Install it, then sign in
+          with the same account as on the PC.
         </p>
         <button type="button" data-open="tailscaleDownload">Get Tailscale</button>
       </section>
@@ -27,12 +27,12 @@
       </section>
 
       <section id="looking" hidden>
-        <h1>Looking for your hub<span class="dots" aria-hidden="true"></span></h1>
+        <h1>Looking for your PC<span class="dots" aria-hidden="true"></span></h1>
         <p id="looking-text" class="lead">Asking the machines on your private network.</p>
       </section>
 
       <section id="found" hidden>
-        <h1>Found your hub</h1>
+        <h1>Found your PC</h1>
         <form id="found-form">
           <p id="found-name" class="hub-name"></p>
           <div id="found-pick" hidden>
@@ -40,8 +40,8 @@
             <select id="found-hub"></select>
           </div>
           <p class="lead">
-            On the hub, open <b>Settings → Devices</b> and press <b>Add a Mac</b>. Type the code it
-            shows.
+            On the PC, open <b>Settings → Devices</b> in Silas Portals and press <b>Add a Mac</b>.
+            Type the code it shows.
           </p>
           <label for="found-code">Code</label>
           <input
@@ -58,13 +58,13 @@
       </section>
 
       <section id="typed" hidden>
-        <h1>Pair with the hub</h1>
+        <h1>Pair with your PC</h1>
         <p class="lead">
-          On the hub, open <b>Settings → Devices</b> and press <b>Add a Mac</b>. Type the hub's
-          address and the code, or paste the whole pairing link as the code.
+          On the PC, open <b>Settings → Devices</b> in Silas Portals and press <b>Add a Mac</b>.
+          Type the PC's address and the code, or paste the whole pairing link as the code.
         </p>
         <form id="typed-form">
-          <label for="typed-hub">Hub address</label>
+          <label for="typed-hub">The PC's address</label>
           <input
             id="typed-hub"
             autocomplete="off"
@@ -87,7 +87,7 @@
       <p id="result" class="result" role="status"></p>
       <button id="switch" class="link" type="button">Type the address instead</button>
       <p class="promise">
-        Your portals stay signed in on the hub. There is nothing to sign in to here.
+        Your portals stay signed in on the PC. You won't need their passwords here.
       </p>
     </main>
   </body>

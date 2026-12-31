@@ -23,7 +23,7 @@ impl HubError {
     /// What the owner reads for a refusal, by core's error code.
     pub fn plain(&self, hub: &Hub) -> String {
         let code = match self {
-            HubError::Unreachable(_) => return format!("Can't reach the hub at {}.", hub.origin()),
+            HubError::Unreachable(_) => return format!("Can't reach your PC at {}.", hub.origin()),
             HubError::Unreadable(_) => {
                 return "The hub's answer can't be read: update this app.".into();
             }
@@ -34,7 +34,7 @@ impl HubError {
         };
         match code {
             Some(contract::INVALID_CODE) => {
-                "That code didn't work: it is wrong, used or expired. Make a new one on the hub."
+                "That code didn't work: it is wrong, used or expired. Make a new one on the PC."
                     .into()
             }
             Some(contract::TOO_MANY_ATTEMPTS) => {

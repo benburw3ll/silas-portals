@@ -159,7 +159,7 @@ fn open_pair(app: &AppHandle) {
         return;
     }
     let built = WebviewWindowBuilder::new(app, PAIR, WebviewUrl::App("pair.html".into()))
-        .title("Pair with the hub")
+        .title("Pair with your PC")
         .inner_size(460.0, 580.0)
         .resizable(false)
         .build();
@@ -470,8 +470,8 @@ struct Words {
 fn words(hub: &Hub, why: &Why) -> Words {
     let (title, text) = match why {
         Why::Unreachable => (
-            "Can't reach the hub",
-            "Check that its PC is awake, and that Tailscale is on here and on that PC.",
+            "Can't reach your PC",
+            "Check that it is awake, that Silas Portals is running, and that Tailscale is on here and there.",
         ),
         Why::NoPage => (
             "The hub's page didn't come up",
@@ -632,7 +632,7 @@ fn unpaired(app: &AppHandle) {
     stop_opening(app);
     close(app, HUB);
     *lock(&screen(app).notice) =
-        Some("This device was unpaired. Pair it again with a new code from the hub.".into());
+        Some("This device was unpaired. Pair it again with a new code from the PC.".into());
     set_status(app, Status::NotPaired);
     open_pair(app);
 }
@@ -1091,7 +1091,7 @@ mod tests {
         assert_eq!(goes("https://hub.example.test/again"), OwnPage::Elsewhere);
         let hub = Hub::parse("hub.example.test").unwrap();
         let said = words(&hub, &Why::Unreachable);
-        assert_eq!(said.title, "Can't reach the hub");
+        assert_eq!(said.title, "Can't reach your PC");
         assert_eq!(said.hub, "https://hub.example.test");
     }
 
