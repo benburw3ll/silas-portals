@@ -34,6 +34,7 @@ describe('loadConfig', () => {
       aiKey: 'live',
       telegramClient: 'telegram',
       devOverrides: [],
+      realHome: false,
       telegramKey: 'live',
       switchSettleMs: 3_000,
       syntheticPortals: 0,
@@ -187,6 +188,8 @@ describe('dev-only settings on the real data home', () => {
       expect(() => loadConfig(env)).toThrow(/SILAS_SYNTHETIC_PORTALS: dev-only, refused/)
     }
     expect(loadConfig({ LOCALAPPDATA: localAppData }).syntheticPortals).toBe(0)
+    // Only the real home sets up this machine's Tailscale (#1515).
+    expect(loadConfig({ LOCALAPPDATA: localAppData }).realHome).toBe(true)
     const devHome = join(localAppData, 'dev-home')
     for (const n of [0, 11, 30]) {
       const c = loadConfig({ SILAS_HOME: devHome, SILAS_SYNTHETIC_PORTALS: String(n) })
