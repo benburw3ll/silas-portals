@@ -1,6 +1,15 @@
 # Reach the hub from another device
 
-Another device, a laptop or a Mac, is a screen of the hub (ADR-0019). It reaches the hub over a private network, Tailscale, and only after it is paired. This page is the setup, once per hub and once per device. It needs the owner's hands at three points: installing Tailscale, signing in to it, and typing a pairing code.
+Another device, a laptop or a Mac, is a screen of the hub (ADR-0019). It reaches the hub over a private network, Tailscale, and only after it is paired. This page is the setup, once per hub and once per device. It needs the owner's hands at three points: installing Tailscale, signing in to it, and typing a pairing code. No portal's sign-in is ever asked for again: those stay on the hub.
+
+## The short way
+
+1. On the hub, open **Settings → Devices**. It names the one step that is missing, with a button for it: get Tailscale, sign in, then its certificates.
+2. On the Mac, install Tailscale and sign in with the same account.
+3. On the hub, press **Add a Mac**. It does the rest of the hub's side and shows a code.
+4. On the Mac, open Silas Portals and type the code.
+
+The rest of this page is what those steps do, and the same thing by hand.
 
 How it fits together:
 
@@ -18,7 +27,7 @@ How it fits together:
 
 ## 2. The screens listener
 
-In the owner's own PowerShell on the hub (from a dev checkout, `pnpm silas screens set`):
+**Add a Mac** does this step and the next one, with no restart (ADR-0100). By hand, in the owner's own PowerShell on the hub (from a dev checkout, `pnpm silas screens set`):
 
 ```powershell
 $app = "$env:LOCALAPPDATA\Programs\SilasPortals"
@@ -35,7 +44,7 @@ On the hub, once:
 tailscale serve --bg --https=443 http://127.0.0.1:47100
 ```
 
-Use the port `cli screens status` shows. `--bg` keeps it after a restart. **Never turn on Funnel**: it would put the hub on the public internet. `cli doctor` warns when `tailscale serve status` shows Funnel on.
+Use the port `cli screens status` shows. **Add a Mac** never replaces something else Tailscale already serves on 443: it says so and changes nothing. `tailscale serve --https=443 off` frees it. `--bg` keeps it after a restart. If Tailscale refuses, run it in a terminal opened as administrator. **Never turn on Funnel**: it would put the hub on the public internet. `cli doctor` warns when `tailscale serve status` shows Funnel on.
 
 If a device gets `forbidden_host`, the name the device asked for isn't the one in `config.json`: run `cli screens set` again with the name the device uses.
 
@@ -45,10 +54,10 @@ Install Tailscale on the device and sign in with the same account. Only the owne
 
 ## 5. Pair the device
 
-On the hub, make a code: **Settings → Devices**, type the device's name and press **Pair a device**, or `cli devices pair "Laptop"`. The code works once, for 5 minutes.
+On the hub, make a code: **Settings → Devices**, press **Add a Mac**, or for any other device type its name and press **Pair a device**, or `cli devices pair "Laptop"`. The code works once, for 5 minutes.
 
 - **A browser:** open the link the hub shows, `https://<hub>/pair#<code>`, on the device, or open `https://<hub>/pair` and type the code. Press **Pair this browser**. The hub page opens.
-- **The Mac app:** type the hub's name and the code when it asks.
+- **The Mac app** finds the hub by itself; type the code. **Type the address instead** takes the hub's name when it finds none.
 
 A paired device reaches every portal and the desktop's layout. It never reaches a portal's sign-in or connect (Ring's sign-in, WHOOP's connect), nor Silas, its rules and memory, or the hub's settings: those stay on the hub.
 
@@ -57,7 +66,7 @@ To leave portals out, name the ones the device may reach: `cli devices pair "Kit
 ## Paired devices
 
 - **Settings → Devices** or `cli devices list` shows each device: when it was paired, when it was last used, and whether it still works.
-- A device's token ends 90 days after pairing, and after 30 days without use. Pair it again then.
+- A device in use stays paired. One left unused for 30 days has to be paired again.
 - **Revoke** (or `cli devices revoke <id>`) ends a device at once, its window tokens with it, and closes its open connections. From the command line, a running core catches up within seconds.
 - The Mac app can also end its own token (**Unpair this device** in its menu), its window tokens with it; the hub then no longer lists it. A browser has no such button: revoke it on the hub.
 - A lost device: revoke it, then remove it from the tailnet in the Tailscale admin console.

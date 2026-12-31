@@ -28,6 +28,12 @@ pub fn token_path(id: &str) -> String {
 /// The page the hub window opens.
 pub const HUB_PAGE: &str = "/hub.html";
 
+/// The page a pairing link opens: `https://<hub>/pair#ABCD-EFGH`, the code in its fragment.
+pub const PAIR_PAGE: &str = "/pair";
+
+/// The element every page of the hub draws in (apps/ui/*.html): something in it means it is up.
+pub const PAGE_ROOT: &str = "root";
+
 /// What the app calls itself when it pairs.
 pub const CLIENT: &str = "shell";
 
@@ -61,6 +67,7 @@ pub struct PairAnswer {
 /// The screens listener answers only its status and `apiVersion`: the app reads nothing else.
 #[derive(Deserialize)]
 pub struct Health {
+    pub ok: Option<bool>,
     #[serde(rename = "apiVersion")]
     pub api_version: Option<i64>,
 }

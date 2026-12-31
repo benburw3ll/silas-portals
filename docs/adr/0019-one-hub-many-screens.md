@@ -1,6 +1,6 @@
 # 0019. One hub, many screens
 
-- Status: Accepted; "the hub's own windows keep the UI built into its shell" superseded by [0027](0027-the-shell-loads-its-ui-from-core.md); refined by [0092](0092-the-mac-app-starts-as-its-own-small-shell.md) (the Mac app)
+- Status: Accepted; "the hub's own windows keep the UI built into its shell" superseded by [0027](0027-the-shell-loads-its-ui-from-core.md); refined by [0092](0092-the-mac-app-starts-as-its-own-small-shell.md) (the Mac app) and [0100](0100-the-hub-sets-up-the-private-network-itself.md) (the set-up and a device's life)
 - Date: 2026-11-05
 - Deciders: Benny, drafted by Claude
 

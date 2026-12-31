@@ -8,27 +8,87 @@
   </head>
   <body>
     <main>
-      <h1>Pair with the hub</h1>
       <p id="notice" class="notice" hidden></p>
-      <p class="lead">
-        On the hub, make a pairing code for a new screen. Then type the hub's address and the code
-        here.
+
+      <!-- One of these shows at a time (pair.js). -->
+      <section id="getTailscale" hidden>
+        <h1>Get Tailscale</h1>
+        <p class="lead">
+          Tailscale is the private network between this Mac and your PC. Install it, then sign in
+          with the same account as on the PC.
+        </p>
+        <button type="button" data-open="tailscaleDownload">Get Tailscale</button>
+      </section>
+
+      <section id="turnOn" hidden>
+        <h1 id="turn-on-title"></h1>
+        <p id="turn-on-text" class="lead"></p>
+        <button type="button" data-open="tailscale">Open Tailscale</button>
+      </section>
+
+      <section id="looking" hidden>
+        <h1>Looking for your PC<span class="dots" aria-hidden="true"></span></h1>
+        <p id="looking-text" class="lead">Asking the machines on your private network.</p>
+      </section>
+
+      <section id="found" hidden>
+        <h1>Found your PC</h1>
+        <form id="found-form">
+          <p id="found-name" class="hub-name"></p>
+          <div id="found-pick" hidden>
+            <label for="found-hub">Which one?</label>
+            <select id="found-hub"></select>
+          </div>
+          <p class="lead">
+            On the PC, open <b>Settings → Devices</b> in Silas Portals and press <b>Add a Mac</b>.
+            Type the code it shows.
+          </p>
+          <label for="found-code">Code</label>
+          <input
+            id="found-code"
+            class="code"
+            autocomplete="off"
+            autocapitalize="characters"
+            spellcheck="false"
+            placeholder="ABCD-EFGH"
+            required
+          />
+          <button type="submit">Pair</button>
+        </form>
+      </section>
+
+      <section id="typed" hidden>
+        <h1>Pair with your PC</h1>
+        <p class="lead">
+          On the PC, open <b>Settings → Devices</b> in Silas Portals and press <b>Add a Mac</b>.
+          Type the PC's address and the code, or paste the whole pairing link as the code.
+        </p>
+        <form id="typed-form">
+          <label for="typed-hub">The PC's address</label>
+          <input
+            id="typed-hub"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="hub.example.test"
+          />
+          <label for="typed-code">Code</label>
+          <input
+            id="typed-code"
+            class="code"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="ABCD-EFGH"
+            required
+          />
+          <button type="submit">Pair</button>
+        </form>
+      </section>
+
+      <p id="result" class="result" role="status"></p>
+      <button id="switch" class="link" type="button">Type the address instead</button>
+      <p class="promise">
+        Your portals stay signed in on the PC. You won't need their passwords here.
       </p>
-      <form id="form">
-        <label for="hub">Hub address</label>
-        <input
-          id="hub"
-          name="hub"
-          autocomplete="off"
-          spellcheck="false"
-          placeholder="hub.example.test"
-          required
-        />
-        <label for="code">Pairing code</label>
-        <input id="code" name="code" autocomplete="off" spellcheck="false" required />
-        <button id="go" type="submit">Pair</button>
-        <p id="result" class="result" role="status"></p>
-      </form>
     </main>
   </body>
 </html>

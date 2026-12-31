@@ -65,6 +65,7 @@ import { portalRoutes } from './routes/portals.ts'
 import { profileRoutes } from './routes/profile.ts'
 import { telegramRoutes } from './routes/telegram.ts'
 import { serveUi, UI_DIR } from './ui.ts'
+import type { PrivateNetwork } from '../ops/private-network.ts'
 
 export interface AppDeps {
   log: Logger
@@ -126,8 +127,15 @@ export interface AppDeps {
   uiDir?: string
   /** The shell's bootstrap token, which signs the UI's answers for it (ui.ts); null without one. */
   uiKey?: string | null
-  /** The hub's Settings → Devices (#75): pairing codes, and the screens setting for the link. */
-  devices?: { pairing: PairingCodes; screens: ScreensSetting }
+  /**
+   * The hub's Settings → Devices (#75): pairing codes, the open screens listener for the link, and
+   * the private network's set-up (#1515).
+   */
+  devices?: {
+    pairing: PairingCodes
+    screens: () => ScreensSetting
+    setup: Pick<PrivateNetwork, 'view' | 'setUp'>
+  }
   /**
    * Set for the screens listener's app only (#75, ADR-0019): the hub's private name, the codes a
    * screen trades, and the throttles on pairing and failed credentials. Its clock is the tokens'.
@@ -240,7 +248,7 @@ export function createApp(deps: AppDeps): Hono {
     if (under(c.req.path, '/v1/findings')) return next()
     return under(c.req.path, '/v1/actions') ? actionBody(c, next) : smallBody(c, next)
   })
-  v1.route('/auth', authRoutes(deps.tokens))
+  v1.route('/auth', authRoutes(deps.tokens, screens?.now))
   v1.route(
     '/plugins',
     pluginRoutes(deps.host.registry.plugins, deps.widgets, deps.switches, deps.standIns),

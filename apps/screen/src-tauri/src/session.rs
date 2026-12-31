@@ -40,7 +40,7 @@ impl Status {
 pub fn pair(hub: &Hub, code: &str, store: &dyn TokenStore) -> Result<Device, String> {
     let code = code.trim();
     if code.is_empty() {
-        return Err("Type the pairing code the hub shows.".into());
+        return Err("Type the code the PC shows.".into());
     }
     let answer = HubClient::new(hub.clone()).pair(code).map_err(|e| {
         crate::log::line(&format!("pair: {e}"));
@@ -104,6 +104,8 @@ pub struct Child {
 pub enum OpenError {
     NotPaired,
     Unpaired,
+    /// The hub doesn't answer.
+    Unreachable,
     Other(String),
 }
 
@@ -120,7 +122,10 @@ pub fn mint_child(client: &HubClient, store: &dyn TokenStore) -> Result<Child, O
         }
         other => {
             crate::log::line(&format!("window token: {other}"));
-            OpenError::Other(other.plain(client.hub()))
+            match other {
+                HubError::Unreachable(_) => OpenError::Unreachable,
+                other => OpenError::Other(other.plain(client.hub())),
+            }
         }
     };
     let me = client.whoami(&token).map_err(refused)?;
@@ -147,8 +152,8 @@ pub fn unpair_device(client: &HubClient, store: &dyn TokenStore) -> Result<(), S
             Err(e) => {
                 crate::log::line(&format!("unpair: {e}"));
                 Err(
-                    "This device is forgotten here, but the hub could not be told: \
-                     revoke it on the hub, in Settings → Devices."
+                    "This device is forgotten here, but the PC could not be told: \
+                     revoke it on the PC, in Settings → Devices."
                         .into(),
                 )
             }
@@ -174,19 +179,28 @@ pub fn revoke_child(client: &HubClient, store: &dyn TokenStore, id: &str) -> boo
 }
 
 /// Revokes the hub-window tokens an earlier run left (a crash, a forced quit), all but `keep`
-/// (the open window's). How many went.
-pub fn revoke_leftovers(client: &HubClient, store: &dyn TokenStore, keep: Option<&str>) -> usize {
+/// (the open window's). How many went, and whether that was all of them.
+pub fn revoke_leftovers(
+    client: &HubClient,
+    store: &dyn TokenStore,
+    keep: Option<&str>,
+) -> (usize, bool) {
     let Ok(Some(token)) = store.get() else {
-        return 0;
+        return (0, false);
     };
     let Ok(list) = client.children(&token) else {
-        return 0;
+        return (0, false);
     };
-    list.tokens
+    let left: Vec<_> = list
+        .tokens
         .iter()
         .filter(|t| t.name == contract::CHILD_NAME && Some(t.id.as_str()) != keep)
+        .collect();
+    let gone = left
+        .iter()
         .filter(|t| client.revoke(&token, &t.id).is_ok())
-        .count()
+        .count();
+    (gone, gone == left.len())
 }
 
 /// The script the hub window runs before the page's own, in the main frame only.
@@ -210,73 +224,10 @@ pub fn boot_script(hub: &Hub, child: &Child) -> String {
 mod tests {
     use super::*;
     use crate::store::MemoryStore;
+    use crate::testing::fake_hub;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
-    use std::sync::{Arc, Mutex};
     use std::thread;
-
-    /// One request the fake hub took: method, path, the Authorization header and the body.
-    #[derive(Debug, Clone)]
-    struct Seen {
-        method: String,
-        path: String,
-        auth: Option<String>,
-        body: String,
-    }
-
-    type Answer = Box<dyn Fn(&Seen) -> (u16, String) + Send + Sync>;
-
-    /// A hub on 127.0.0.1 answering each request with `answer`, and what it saw.
-    fn fake_hub(answer: Answer) -> (Hub, Arc<Mutex<Vec<Seen>>>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let kept = seen.clone();
-        thread::spawn(move || {
-            for stream in listener.incoming() {
-                let Ok(mut stream) = stream else { continue };
-                let mut reader = BufReader::new(stream.try_clone().unwrap());
-                let mut first = String::new();
-                if reader.read_line(&mut first).is_err() {
-                    continue;
-                }
-                let mut parts = first.split_whitespace();
-                let method = parts.next().unwrap_or("").to_string();
-                let path = parts.next().unwrap_or("").to_string();
-                let (mut len, mut auth) = (0usize, None);
-                loop {
-                    let mut line = String::new();
-                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
-                        break;
-                    }
-                    let (name, value) = line.split_once(':').unwrap_or((&line, ""));
-                    let value = value.trim().to_string();
-                    match name.to_ascii_lowercase().as_str() {
-                        "content-length" => len = value.parse().unwrap_or(0),
-                        "authorization" => auth = Some(value),
-                        _ => {}
-                    }
-                }
-                let mut body = vec![0; len];
-                let _ = reader.read_exact(&mut body);
-                let req = Seen {
-                    method,
-                    path,
-                    auth,
-                    body: String::from_utf8_lossy(&body).into(),
-                };
-                let (status, text) = answer(&req);
-                kept.lock().unwrap().push(req);
-                let _ = write!(
-                    stream,
-                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
-                    text.len()
-                );
-            }
-        });
-        let hub = Hub::parse(&format!("http://127.0.0.1:{port}")).unwrap();
-        (hub, seen)
-    }
 
     // Test values only, built from parts so no scanner takes them for real ones.
     fn device_value() -> String {
@@ -369,7 +320,7 @@ mod tests {
         let hub = Hub::parse(&format!("http://127.0.0.1:{port}")).unwrap();
         let store = MemoryStore::default();
         let e = pair(&hub, "123-456", &store).unwrap_err();
-        assert!(e.starts_with("Can't reach the hub"), "{e}");
+        assert!(e.starts_with("Can't reach your PC"), "{e}");
         assert_eq!(store.get().unwrap(), None);
     }
 
@@ -461,7 +412,7 @@ mod tests {
         assert!(!script.contains(&device_value()));
 
         revoke_child(&client, &store, "c-9");
-        assert_eq!(revoke_leftovers(&client, &store, Some("c-3")), 1);
+        assert_eq!(revoke_leftovers(&client, &store, Some("c-3")), (1, true));
 
         let seen = seen.lock().unwrap();
         assert!(seen.iter().all(|r| r.auth == bearer(&device_value())));
@@ -495,6 +446,19 @@ mod tests {
             ("DELETE", "/v1/auth/tokens/self")
         );
         assert_eq!(seen[0].auth, bearer(&device_value()));
+    }
+
+    #[test]
+    fn a_sweep_the_hub_cuts_short_is_not_taken_for_done() {
+        let (hub, _) = fake_hub(Box::new(|r| match r.method.as_str() {
+            "GET" => (502, String::new()),
+            _ => (200, String::new()),
+        }));
+        let store = MemoryStore::default();
+        let client = HubClient::new(hub);
+        assert_eq!(revoke_leftovers(&client, &store, None), (0, false));
+        store.set(&device_value()).unwrap();
+        assert_eq!(revoke_leftovers(&client, &store, None), (0, false));
     }
 
     #[test]

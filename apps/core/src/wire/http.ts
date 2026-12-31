@@ -5,6 +5,7 @@ import { serve, type ServerType, type WebSocketServerLike } from '@hono/node-ser
 import type { AddressInfo } from 'node:net'
 import { WebSocketServer } from 'ws'
 import { CapsStore } from '../ai/caps.ts'
+import { readScreensSettings, writeHomeSettings, type ScreensConfig } from '../config.ts'
 import { PairingCodes, screensThrottle } from '../auth/pairing.ts'
 import type { AiService } from '../ai/service.ts'
 import type { AlertService } from '../alerts/service.ts'
@@ -14,6 +15,8 @@ import type { DailySummary } from '../daily/summary.ts'
 import { createApp, glanceService } from '../http/app.ts'
 import { EVENTS_PROTOCOL } from '../http/routes/events.ts'
 import type { Scheduler } from '../jobs/scheduler.ts'
+import { execRunCommand } from '../ops/doctor.ts'
+import { PrivateNetwork } from '../ops/private-network.ts'
 import { scenePortals, watchScene } from '../layout/scene.ts'
 import type { PluginHost } from '../plugins/host.ts'
 import { standIns } from '../plugins/stand-ins.ts'
@@ -26,6 +29,9 @@ import type { Stores } from './storage.ts'
 
 /** Incoming event-socket messages are small subscribe/unsubscribe requests. */
 const MAX_SOCKET_MESSAGE_BYTES = 64 * 1024
+
+/** How long a closing screens listener waits for the requests it still has. */
+const SCREENS_CLOSE_MS = 1_500
 
 /** Every part the routes serve. */
 export interface HttpDeps {
@@ -49,8 +55,8 @@ export interface HttpDeps {
 export interface HttpWiring {
   /** The loopback port core listens on. */
   port: number
-  /** The screens listener's port (#75), also on loopback; null while screens are off. */
-  screensPort: number | null
+  /** The open screens listener's port (#75), also on loopback; null while there is none. */
+  readonly screensPort: number | null
   /** When this start began to serve (ms), as /v1/health and core.json say it. */
   startedAt: number
   /**
@@ -85,7 +91,71 @@ export async function wireHttp(base: CoreBase, deps: HttpDeps): Promise<HttpWiri
   }
   const now = opts.now ?? (() => new Date())
   const pairing = new PairingCodes(db, { now, scrubber: base.scrubber })
-  const screensSetting = config.screens
+  // The screens listener (#75, ADR-0019): a second server on loopback, on the port the private
+  // network passes requests to. Open from the start when config.json sets both the port and the
+  // private name; the hub's set-up opens it on a running core (#1515).
+  let screens: { setting: ScreensConfig; server: ServerType; wss: WebSocketServer } | null = null
+  // One app per private name, however many ports are tried: each listens for revoked tokens.
+  const screensApps = new Map<string, ReturnType<typeof createApp>>()
+  let stopping = false
+  const isStopping = () => stopping
+  const closeScreens = async () => {
+    const was = screens
+    screens = null
+    if (was === null) return
+    // A request that stalls half way would hold the close, and the set-up with it, for good.
+    const cut = setTimeout(() => {
+      if ('closeAllConnections' in was.server) was.server.closeAllConnections()
+    }, SCREENS_CLOSE_MS)
+    await closeServer(was.server, was.wss)
+    clearTimeout(cut)
+  }
+  const openScreens = async (setting: ScreensConfig): Promise<boolean> => {
+    if (screens?.setting.host === setting.host && screens.setting.port === setting.port) return true
+    if (isStopping()) return false
+    await closeScreens()
+    const screensApp =
+      screensApps.get(setting.host) ??
+      createApp({
+        ...appDeps,
+        glance,
+        uiKey: null,
+        screens: { host: setting.host, pairing, throttles: screensThrottle(now), now },
+      })
+    screensApps.set(setting.host, screensApp)
+    const screensWss = socketServer()
+    // A screens port that is taken costs the screens only: the hub keeps its own listener, the
+    // log says why, and RunningCore.screensPort is null.
+    try {
+      const screensServer = await listen(screensApp.fetch, setting.port, screensWss)
+      screens = { setting, server: screensServer, wss: screensWss }
+    } catch (err) {
+      const code = (err as { code?: unknown } | null)?.code
+      log.error(
+        { port: setting.port, code: typeof code === 'string' ? code : 'unknown' },
+        "the screens listener couldn't start; the hub runs without it",
+      )
+      screensWss.close()
+      return false
+    }
+    log.info({ port: setting.port }, 'screens listening')
+    // Core began to stop while the port was being bound.
+    if (isStopping()) {
+      await closeScreens()
+      return false
+    }
+    return true
+  }
+  const setup = new PrivateNetwork({
+    run: opts.runCommand ?? execRunCommand,
+    door: { current: () => screens?.setting ?? null, open: openScreens },
+    saved: () => readScreensSettings(config.home).port,
+    save: ({ host, port: screensPort }) => {
+      writeHomeSettings(config.home, { privateHost: host, screensPort })
+    },
+    mayServe: config.realHome || opts.runCommand !== undefined,
+    log,
+  })
   const appDeps = {
     log,
     tokens: stores.tokens,
@@ -123,7 +193,7 @@ export async function wireHttp(base: CoreBase, deps: HttpDeps): Promise<HttpWiri
     build: opts.build ?? BUILD,
     uiKey: config.bootstrapToken,
     ...(opts.uiDir === undefined ? {} : { uiDir: opts.uiDir }),
-    devices: { pairing, screens: screensSetting },
+    devices: { pairing, screens: () => screens?.setting ?? null, setup },
   }
   // One glance service for both listeners, so each portal update is published once.
   const glance = glanceService(appDeps)
@@ -134,8 +204,6 @@ export async function wireHttp(base: CoreBase, deps: HttpDeps): Promise<HttpWiri
     throw err
   })
   port = (server.address() as AddressInfo).port
-  // The screens listener (#75, ADR-0019): a second server on loopback, on the port the private
-  // network passes requests to. Only when config.json sets both the port and the private name.
   // A device `cli devices revoke` removed, or one that ran out, loses its sockets within seconds,
   // the screens listener on or off: the hub's own list and a device's tokens on loopback follow.
   const sync = setInterval(() => {
@@ -144,36 +212,12 @@ export async function wireHttp(base: CoreBase, deps: HttpDeps): Promise<HttpWiri
     })
   }, opts.devicesSyncMs ?? 2_000)
   sync.unref()
-  let screens: { server: ServerType; wss: WebSocketServer } | null = null
-  if (screensSetting !== null) {
-    const screensApp = createApp({
-      ...appDeps,
-      glance,
-      uiKey: null,
-      screens: { host: screensSetting.host, pairing, throttles: screensThrottle(now), now },
-    })
-    const screensWss = socketServer()
-    // A screens port that is taken costs the screens only: the hub keeps its own listener, the
-    // log says why, and RunningCore.screensPort is null.
-    const screensServer = await listen(screensApp.fetch, screensSetting.port, screensWss).catch(
-      (err: unknown) => {
-        const code = (err as { code?: unknown } | null)?.code
-        log.error(
-          { port: screensSetting.port, code: typeof code === 'string' ? code : 'unknown' },
-          "the screens listener couldn't start; the hub runs without it",
-        )
-        screensWss.close()
-        return null
-      },
-    )
-    if (screensServer !== null) {
-      screens = { server: screensServer, wss: screensWss }
-      log.info({ port: screensSetting.port }, 'screens listening')
-    }
-  }
+  if (config.screens !== null) await openScreens(config.screens)
   return {
     port,
-    screensPort: screens === null ? null : (screensSetting?.port ?? null),
+    get screensPort() {
+      return screens?.setting.port ?? null
+    },
     startedAt,
     watchScene: () =>
       watchScene({
@@ -185,8 +229,9 @@ export async function wireHttp(base: CoreBase, deps: HttpDeps): Promise<HttpWiri
         log,
       }),
     close: async () => {
+      stopping = true
       clearInterval(sync)
-      if (screens !== null) await closeServer(screens.server, screens.wss)
+      await closeScreens()
       await closeServer(server, wss)
     },
   }

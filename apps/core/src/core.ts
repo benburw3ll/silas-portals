@@ -20,6 +20,7 @@ import type { Scheduler } from './jobs/scheduler.ts'
 import { scenePortals } from './layout/scene.ts'
 import { createLogger, flushLogger, type Logger } from './log.ts'
 import type { NudgeEngine } from './nudges/engine.ts'
+import type { RunCommand } from './ops/doctor.ts'
 import { adoptLegacyHome, legacyLines, type Keyring } from './ops/legacy-home.ts'
 import { ensureDirs, resolvePaths, type Paths } from './paths.ts'
 import { AFTER_STOP_MS, type PluginHost } from './plugins/host.ts'
@@ -48,7 +49,7 @@ import { wireStorage } from './wire/storage.ts'
 export interface RunningCore {
   port: number
   /** The screens listener's port (#75), on loopback too; null while screens are off. */
-  screensPort: number | null
+  readonly screensPort: number | null
   paths: Paths
   log: Logger
   db: Db
@@ -114,6 +115,8 @@ export interface StartOptions {
   now?: () => Date
   /** How often core catches up with devices revoked from the command line (#75); 2 s. */
   devicesSyncMs?: number
+  /** Runs Tailscale's command line for Settings → Devices (#1515); tests pass a fake. */
+  runCommand?: RunCommand
   /** The built UI core serves; apps/ui/dist unless a test gives a small one. */
   uiDir?: string
 }
@@ -409,7 +412,9 @@ async function startLocked(
   }
   return {
     port,
-    screensPort: http.screensPort,
+    get screensPort() {
+      return http.screensPort
+    },
     paths,
     log,
     db,

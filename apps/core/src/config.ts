@@ -45,6 +45,8 @@ export interface Config {
   telegramClient: 'telegram' | 'fake'
   /** Dev-only variables explicitly allowed on the real home, to warn about at startup. */
   devOverrides: readonly string[]
+  /** The owner's own data home, not a dev or test one: only it sets up this machine (#1515). */
+  realHome: boolean
   /** Which stored bot token to use: the real bot, or a separate dev bot (ADR-0011). */
   telegramKey: 'live' | 'dev'
   /** How long a portal switch settles before core restarts to apply it (#201). */
@@ -398,6 +400,7 @@ export function loadConfig(
     aiKey: e.SILAS_AI_KEY,
     telegramClient: e.SILAS_TELEGRAM_CLIENT,
     devOverrides: realHome ? devOnly : [],
+    realHome,
     telegramKey: e.SILAS_TELEGRAM_KEY,
     switchSettleMs: e.SILAS_SWITCH_SETTLE_MS,
     syntheticPortals: e.SILAS_SYNTHETIC_PORTALS,

@@ -1,6 +1,7 @@
 // The hub's address: what the owner typed, made into one origin, and the one rule for what the
 // app may reach. HTTPS with certificate checks everywhere, except a loopback hub (a dev core on
 // this machine, and the tests), which may be plain HTTP.
+use crate::contract;
 use url::Url;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -16,7 +17,7 @@ impl Hub {
     pub fn parse(input: &str) -> Result<Hub, String> {
         let text = input.trim();
         if text.is_empty() {
-            return Err("Type the hub's address.".into());
+            return Err("Type the PC's address.".into());
         }
         let with_scheme = if text.contains("://") {
             text.to_string()
@@ -51,6 +52,17 @@ impl Hub {
         self.origin.origin().ascii_serialization()
     }
 
+    /// What the owner knows the hub by: its machine's name, such as `hub` for
+    /// `https://hub.example.ts.net`, or the host and port of a hub on this machine.
+    pub fn name(&self) -> String {
+        match self.origin.domain() {
+            Some(domain) if !self.is_loopback() => {
+                domain.split('.').next().unwrap_or(domain).to_string()
+            }
+            _ => self.origin()[self.origin.scheme().len() + 3..].to_string(),
+        }
+    }
+
     /// The hub's URL for a path that starts with `/`.
     pub fn at(&self, path: &str) -> String {
         format!("{}{path}", self.origin())
@@ -64,6 +76,29 @@ impl Hub {
     pub fn is_loopback(&self) -> bool {
         is_loopback(&self.origin)
     }
+}
+
+/// What the pair window was given, as a hub and a code: an address and a code, or the hub's
+/// whole pairing link (`https://hub.example.test/pair#ABCD-EFGH`) in either field.
+pub fn pairing(address: &str, code: &str) -> Result<(Hub, String), String> {
+    let (address, code) = (address.trim(), code.trim());
+    if code.contains("://") {
+        return from_link(code);
+    }
+    if code.is_empty() && address.contains('#') {
+        return from_link(address);
+    }
+    Ok((Hub::parse(address)?, code.to_string()))
+}
+
+fn from_link(link: &str) -> Result<(Hub, String), String> {
+    let hub = Hub::parse(link)?;
+    let url = Url::parse(link).map_err(|_| "That isn't a pairing link.")?;
+    let code = url.fragment().unwrap_or("").trim();
+    if url.path() != contract::PAIR_PAGE || code.is_empty() {
+        return Err("That link has no pairing code in it: make a new one on the PC.".into());
+    }
+    Ok((hub, code.to_string()))
 }
 
 fn is_loopback(url: &Url) -> bool {
@@ -107,6 +142,44 @@ mod tests {
         assert!(Hub::parse("ftp://hub.example.test").is_err());
         assert!(Hub::parse("").is_err());
         assert!(Hub::parse("https://").is_err());
+    }
+
+    #[test]
+    fn a_pasted_pairing_link_gives_the_address_and_the_code() {
+        let given = |address: &str, code: &str| {
+            pairing(address, code).map(|(hub, code)| (hub.origin(), code))
+        };
+        let pair = |origin: &str| Ok((origin.to_string(), "ABCD-EFGH".to_string()));
+        let link = " https://hub.example.test/pair#ABCD-EFGH ";
+        // The link wins over the hub the window shows, and works in the address field too.
+        assert_eq!(given("", link), pair("https://hub.example.test"));
+        assert_eq!(
+            given("https://spare.example.test", link),
+            pair("https://hub.example.test")
+        );
+        assert_eq!(given(link, ""), pair("https://hub.example.test"));
+        // Typed, as before: the rest of an address is dropped.
+        assert_eq!(
+            given("https://hub.example.test/hub.html#/settings", " ABCD-EFGH "),
+            pair("https://hub.example.test")
+        );
+
+        let refused = given("", "http://hub.example.test/pair#ABCD-EFGH").unwrap_err();
+        assert!(refused.contains("HTTPS"), "{refused}");
+        for no_code in [
+            "https://hub.example.test/pair",
+            "https://hub.example.test/hub.html#/settings",
+        ] {
+            assert!(given("", no_code).unwrap_err().contains("no pairing code"));
+        }
+    }
+
+    #[test]
+    fn a_hub_is_known_by_its_machines_name() {
+        let name = |s: &str| Hub::parse(s).unwrap().name();
+        assert_eq!(name("https://hub.example.ts.net"), "hub");
+        assert_eq!(name("127.0.0.1:4321"), "127.0.0.1:4321");
+        assert_eq!(name("localhost:4321"), "localhost:4321");
     }
 
     #[test]

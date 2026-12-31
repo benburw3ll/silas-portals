@@ -112,7 +112,8 @@ export function screensToken(
         "couldn't note a device's use",
       )
     })
-    c.set('auth', info)
+    // As the use just noted left it: whoami says the end this use moved (ADR-0100).
+    c.set('auth', registry.byId(info.id) ?? info)
     c.set('via', via)
     await next()
     return undefined

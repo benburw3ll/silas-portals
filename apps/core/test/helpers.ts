@@ -143,6 +143,7 @@ export function testConfig(home: string, overrides: Partial<Config> = {}): Confi
     // Tests never reach Telegram, and never with the real bot.
     telegramClient: 'fake',
     devOverrides: [],
+    realHome: false,
     telegramKey: 'dev',
     switchSettleMs: 3_000,
     syntheticPortals: 0,
@@ -787,7 +788,13 @@ export async function testApp(
     startedAt: Date.now(),
     devices: {
       pairing,
-      screens: opts.screens === undefined ? null : { host: opts.screens.host, port: TEST_PORT + 1 },
+      screens: () =>
+        opts.screens === undefined ? null : { host: opts.screens.host, port: TEST_PORT + 1 },
+      // No Tailscale here: the set-up itself is private-network.test.ts's.
+      setup: {
+        view: () => Promise.resolve({ step: 'install', host: null, link: null }),
+        setUp: () => Promise.resolve({ step: 'install', host: null, link: null }),
+      },
     },
   }
   const app = createApp(deps)

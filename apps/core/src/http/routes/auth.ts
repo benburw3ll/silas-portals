@@ -1,4 +1,5 @@
 import { Hono, type Context } from 'hono'
+import { getCookie } from 'hono/cookie'
 import { z } from 'zod'
 import {
   ADMIN,
@@ -11,7 +12,7 @@ import {
 import { TokenError, type TokenInfo, type TokenRegistry } from '../../auth/tokens.ts'
 import { API_VERSION } from '../../version.ts'
 import type { AuthVariables } from '../middleware/auth.ts'
-import { CLEARED_DEVICE_COOKIE } from '../middleware/screens.ts'
+import { CLEARED_DEVICE_COOKIE, DEVICE_COOKIE, deviceCookie } from '../middleware/screens.ts'
 
 const CreateToken = z.object({
   name: z.string().trim().min(1).max(64),
@@ -40,14 +41,22 @@ export const childMayHold = (device: readonly string[], scope: string): boolean 
 
 /**
  * /v1/auth: who am I; an admin creates, lists and revokes any token; a paired device (#75) mints,
- * lists and revokes its own children. A child mints nothing.
+ * lists and revokes its own children. A child mints nothing. A paired browser asks whoami as each
+ * page opens, and its cookie's end moves along with the token's there (ADR-0100).
  */
-export function authRoutes(registry: TokenRegistry): Hono<{ Variables: AuthVariables }> {
+export function authRoutes(
+  registry: TokenRegistry,
+  now: () => Date = () => new Date(),
+): Hono<{ Variables: AuthVariables }> {
   const r = new Hono<{ Variables: AuthVariables }>()
 
   r.get('/whoami', (c) => {
     const { id, name, scopes, ephemeral, kind, expiresAt } = c.get('auth')
     const device = registry.deviceOf(c.get('auth'))
+    const cookie = c.get('via') === 'cookie' ? getCookie(c, DEVICE_COOKIE) : undefined
+    if (cookie !== undefined && kind === 'device' && typeof device?.expiresAt === 'string') {
+      c.header('set-cookie', deviceCookie(cookie, device.expiresAt, now()))
+    }
     return c.json({
       id,
       name,

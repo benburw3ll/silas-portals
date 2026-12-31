@@ -23,7 +23,7 @@ impl HubError {
     /// What the owner reads for a refusal, by core's error code.
     pub fn plain(&self, hub: &Hub) -> String {
         let code = match self {
-            HubError::Unreachable(_) => return format!("Can't reach the hub at {}.", hub.origin()),
+            HubError::Unreachable(_) => return format!("Can't reach your PC at {}.", hub.origin()),
             HubError::Unreadable(_) => {
                 return "The hub's answer can't be read: update this app.".into();
             }
@@ -34,7 +34,7 @@ impl HubError {
         };
         match code {
             Some(contract::INVALID_CODE) => {
-                "That code didn't work: it is wrong, used or expired. Make a new one on the hub."
+                "That code didn't work: it is wrong, used or expired. Make a new one on the PC."
                     .into()
             }
             Some(contract::TOO_MANY_ATTEMPTS) => {
@@ -93,6 +93,11 @@ fn with_token<B>(req: RequestBuilder<B>, token: Option<&str>) -> RequestBuilder<
 
 impl HubClient {
     pub fn new(hub: Hub) -> HubClient {
+        HubClient::with_wait(hub, Duration::from_secs(10))
+    }
+
+    /// A client that waits at most `wait` for each answer.
+    pub fn with_wait(hub: Hub, wait: Duration) -> HubClient {
         // ring as rustls's provider, once for the process (Cargo.toml says why not aws-lc-rs).
         // rustls marks it deprecated only because ring has no post-quantum key exchange.
         #[allow(deprecated)]
@@ -103,7 +108,7 @@ impl HubClient {
             .max_redirects(0)
             .max_redirects_will_error(false)
             .https_only(!hub.is_loopback())
-            .timeout_global(Some(Duration::from_secs(10)))
+            .timeout_global(Some(wait))
             .user_agent(concat!("SilasPortalsScreen/", env!("CARGO_PKG_VERSION")))
             .build()
             .into();
@@ -146,6 +151,8 @@ impl HubClient {
         Err(match status {
             401 => HubError::Unauthorized(code),
             429 => HubError::RateLimited,
+            // Not the hub's own words: the private network answers for a hub that is down.
+            502..=504 if code.is_none() => HubError::Unreachable(format!("{status}")),
             _ => HubError::Refused(status, code),
         })
     }
