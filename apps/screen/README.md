@@ -4,8 +4,8 @@ A small menu-bar app that shows Silas Portals on a Mac. It is a **screen** (ADR-
 
 What it has:
 
-- **The pair window**, which asks for the hub's address and a pairing code made on the hub.
-- **The hub window**, the hub's own pages (`hub.html`), with a window token of its own that ends when the window closes.
+- **The pair window**, which finds the hub by itself on the private network and asks for one thing: a code made on the hub.
+- **The hub window**, the hub's own pages (`hub.html`), with a window token of its own that ends when the window closes. It is never blank: while the hub can't be reached, or its page doesn't come up, a page of the app's own says so, with **Try again**, and the hub's page comes back by itself.
 - **The menu-bar icon**: the hub's status (Hub: connected, Hub: unreachable, Not paired), Open hub, Pair… or Unpair this device, Open at login, Quit. No Dock icon.
 - **A hotkey**, Control+Option+H (Ctrl+Alt+H on Windows), that shows or hides the hub window.
 
@@ -21,7 +21,7 @@ It builds on macOS and on Windows (Rust from `src-tauri/rust-toolchain.toml`, as
 - `pnpm screen real-hub`: one test, ignored by `check`, that runs the app's own client and session code against a running core's screens listener: pair, whoami says `device`, mint the window's token, whoami with it says `child`, the list shows it, revoke it, and it then gets 401. It takes the hub and a fresh code from the environment and prints no token. In PowerShell: `$env:SILAS_SCREEN_TEST_HUB = 'http://127.0.0.1:<screensPort>'; $env:SILAS_SCREEN_TEST_CODE = '<code from cli devices pair>'; pnpm screen real-hub` (it runs `cargo test -- --ignored real_hub`).
 - `pnpm screen build`: a release build. On a Mac it makes `apps/screen/dist/Silas Portals.app`, signed ad hoc, and `Silas-Portals-mac.zip` beside it; on Windows it stages `SilasPortalsScreen.exe`.
 
-The routes and fields it uses on the hub are all in `src-tauri/src/contract.rs`.
+The routes and fields it uses on the hub are all in `src-tauri/src/contract.rs`. Finding the hub is `src-tauri/src/find.rs`, and what the hub window shows while the hub is away is `src-tauri/src/reach.rs`.
 
 ## Install it on the Mac
 
@@ -54,11 +54,16 @@ Then open it from Applications or Spotlight. Its icon appears in the menu bar, a
 
 ### 3. Pair it with the hub
 
-1. The Mac must be on the private network (Tailscale signed in), and the hub reachable at its private name.
-2. On the hub, make a pairing code for a new screen.
-3. In the Mac app's pair window (it opens by itself the first time, or menu-bar icon → **Pair…**), type the hub's address, such as `hub.example.test`, and the code, then press **Pair**.
+The pair window opens by itself the first time, and later from the menu-bar icon → **Pair…**. It shows one thing at a time and goes on by itself:
 
-The hub window opens. Menu-bar icon → **Open hub** or the hotkey brings it back later.
+1. **Get Tailscale**, or **Sign in to Tailscale** (the account the hub uses), when the Mac isn't on the private network yet.
+2. **Looking for your hub…**, then **Found your hub**. On the hub, open **Settings → Devices** and press **Add a Mac**; type the code it shows and press **Pair**.
+
+The hub window opens. Menu-bar icon → **Open hub** or the hotkey brings it back later. Your portals stay signed in on the hub: there is nothing to sign in to on the Mac.
+
+How it looks: the app asks Tailscale's own command on the Mac (`status --json`) which machines of your own network are online, and asks each for `/v1/health`, with no token and no code. Only one that answers as a hub is shown, and nothing is sent to it until you type a code. If it finds none, **Type the address instead** takes the hub's address, such as `hub.example.test`, and the code. The code field also takes the hub's whole pairing link.
+
+**Can't reach the hub?** The window says so and shows the address it tries. Check that the hub's PC is awake and that Tailscale is on, on both. It keeps asking, and the hub's page comes back by itself.
 
 ### 4. Open at login
 

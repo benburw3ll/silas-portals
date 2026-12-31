@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "pair",
-  "description": "The pair window, the one page the app embeds: it may ask what to show (pair_info) and hand the hub's address and the code to Rust (pair). The device token never comes back to the page. The hub window, a page the hub serves, gets no capability.",
+  "description": "The pair window, the one page of the app that may call it: it asks what to show (pair_info), has the app look for the hub (find_hub), opens Tailscale's download page or app by name (open_outside, no address from the page), and hands the hub's address and the code to Rust (pair). The device token never comes back to the page. The hub window, a page the hub serves, gets no capability, and neither does the app's own page in its place (offline).",
   "windows": ["pair"],
-  "permissions": ["allow-pair", "allow-pair-info"]
+  "permissions": ["allow-pair", "allow-pair-info", "allow-find-hub", "allow-open-outside"]
 }
