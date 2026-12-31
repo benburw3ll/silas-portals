@@ -75,7 +75,7 @@ export function AddMac({ onReady, busy }: { onReady: () => void; busy: boolean }
       <p className={styles.hint}>
         {step === null
           ? 'The Mac shows this same Silas. Everything you are signed in to stays on this PC, so there is nothing to sign in to again.'
-          : `Step ${String(step.at)} of 3. ${step.text}`}
+          : `Add a Mac, step ${String(step.at)} of 3. ${step.text}`}
       </p>
       <div className={styles.actions}>
         {step === null ? (

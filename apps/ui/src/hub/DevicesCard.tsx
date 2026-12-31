@@ -123,8 +123,11 @@ export function DevicesCard() {
         {made !== null && !paired && left !== null && (
           <div role="status" aria-label="Pairing code">
             <p>
-              Code for {made.name}: <strong className={styles.num}>{made.code}</strong> ({left}{' '}
-              left, works once)
+              Code for {made.name}:{' '}
+              <strong className={styles.num} style={{ fontSize: 20 }}>
+                {made.code}
+              </strong>{' '}
+              ({left} left, works once)
             </p>
             {made.mac && (
               <p className={styles.hint}>
@@ -145,7 +148,7 @@ export function DevicesCard() {
         )}
         {screens !== null && (
           <p className={styles.hint}>
-            Another device&rsquo;s browser can open https://{screens.host} too, once it is paired.
+            Or a browser on another device: name it here, then open the link there.
           </p>
         )}
         {screens !== null && (
