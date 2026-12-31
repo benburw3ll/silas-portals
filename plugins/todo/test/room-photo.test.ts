@@ -35,6 +35,7 @@ const MONDAY = Date.parse('2026-03-02T09:00:00.000Z')
 const DAY_MS = 86_400_000
 const REPLY = {
   space: 'desk',
+  later: '',
   summary: 'A desk with papers on it.',
   tips: ['Start with the papers on the left.'],
   tasks: [
@@ -144,7 +145,14 @@ describe("a room's photos", () => {
       'Study',
       'A desk with papers on it.',
     ])
-    expect(byId.made).toEqual(['Sort the papers', 'Wipe the desk', 'Shelve the books'])
+    // Its list's tasks, then what was put in its room since it was kept (#1512): never the other
+    // room's task.
+    expect(byId.made).toEqual([
+      'Sort the papers',
+      'Wipe the desk',
+      'Shelve the books',
+      'Dust the shelf',
+    ])
     // The room's open tasks, in the list's own order: never the other room's.
     expect([...byId.open].sort()).toEqual([
       'Dust the shelf',

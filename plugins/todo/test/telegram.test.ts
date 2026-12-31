@@ -332,6 +332,7 @@ describe("a photo with To-do's caption", () => {
         roomName: null,
         addedAt: null,
       },
+      later: '',
       error: null,
     })
     const photo: IncomingPhoto = {

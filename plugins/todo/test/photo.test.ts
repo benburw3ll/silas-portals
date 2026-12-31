@@ -17,6 +17,7 @@ const IMAGE = base64(PHOTO)
 
 const reply = {
   space: 'kitchen',
+  later: ' the counters and the floor, then a deep clean.  ',
   summary: '  A kitchen counter with dishes\nand a stack of mail. ',
   tips: [
     'Start with the sink.',
@@ -85,7 +86,14 @@ describe('todo photo advice', () => {
       aboutOwner: false,
     })
     // The prompt has it name the space and cover that space's usual jobs.
-    for (const words of ['- space:', 'scrub the sink and tap', 'sweep and mop the floor']) {
+    for (const words of [
+      '- space:',
+      'scrub the sink and tap',
+      'sweep and mop the floor',
+      // The deep clean is in the prompt too (#1512), after the usual jobs.
+      'clean inside the microwave',
+      'descale the taps and the shower head',
+    ]) {
       expect(asked[0]?.system).toContain(words)
     }
     const content = asked[0]?.messages[0]?.content
@@ -116,7 +124,7 @@ describe('todo photo advice', () => {
     expect(await suggestionById(ctx, 'missing')).toBeNull()
   })
 
-  it('sends the room the owner named, and keeps up to ten tasks of a longer reply (#1509)', async () => {
+  it('sends the room the owner named, and keeps five tasks of a longer reply (#1512)', async () => {
     const db = testDb(MIGRATIONS)
     const at = NOW.toISOString()
     await db
@@ -137,8 +145,12 @@ describe('todo photo advice', () => {
       source: 'telegram',
       roomId: 'r-1',
     })
-    expect(out.advice?.tasks.map((t) => t.n)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+    expect(out.advice?.tasks.map((t) => t.n)).toEqual([1, 2, 3, 4, 5])
     expect(out.advice?.roomName).toBe('Example Room')
+    // What comes after them: one line, shown once and never stored, its own full stop gone.
+    expect(out.advice === null ? null : out.later).toBe(
+      'the counters and the floor, then a deep clean',
+    )
     const content = asked[0]?.messages[0]?.content
     const parts = typeof content === 'string' || content === undefined ? [] : content
     const words = parts[1]?.type === 'text' ? parts[1].text : ''

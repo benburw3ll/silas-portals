@@ -6,10 +6,10 @@
 //   the line ends in a day word or "backlog".
 // - /todo backlog: the Backlog, each task with its timer length and a start button.
 // - /todo start [<id> [<minutes>] | <line>], done [<id>], skip <id>, stop [done], more [<n>],
-//   break [<n>], close, settle keep|backlog, addphoto <suggestion id> [go], photoroom <photo id>
-//   <n> <check>: the buttons' commands. They carry ids (and a room's place in the list with the
-//   end of its id, since two ids don't fit Telegram's 64 bytes); every old button's command
-//   still answers.
+//   break [<n>], close, settle keep|backlog, addphoto <suggestion id> [go], next [<photo id>
+//   [skip] | <room>], photoroom <photo id> <n> <check>: the buttons' commands. They carry ids
+//   (and a room's place in the list with the end of its id, since two ids don't fit Telegram's
+//   64 bytes); every old button's command still answers.
 // - The words "todo", "to do", "to-do" or "tasks" sent alone are claimed: they answer /todo.
 // - /todo shop: the shopping list, each line's cheapest store and price from Deals when known, a
 //   tick button per line (/todo shop got <id>) and "Look up prices" (/todo shop lookup) when some
@@ -21,6 +21,14 @@
 //   reply lists the numbered tasks first, then the tips, and says nothing is added yet: the owner
 //   works the list out with Silas (suggestions.ts). "Add these" and "Start the first one" add it
 //   as it then stands, in the photo's room. Rooms set up and none named: "Which room is this?".
+// - "Ready for next 5?" (/todo next <photo id>, ADR-0099) is under "Added N tasks", and under
+//   "Done" when the last photo task in a room is finished: the kept photo is read again (capped)
+//   with every task already made from it, and the reply is its next list, waiting like the first.
+//   The button carries the photo's id, so an old one still answers. A list that still waits is
+//   answered again, with "Skip these, next 5" to read on past it. Typed, it is claimed too:
+//   "ready for next 5", "next five from the garage photo to do list" (nextAsk). The photo is a
+//   room's newest when the words name a room, else the newest whose own summary holds the words
+//   ("the garage photo" with no room called Garage). Anything else is left to Silas.
 import {
   ActionError,
   answering,
@@ -37,14 +45,16 @@ import { dailyLine } from './daily.ts'
 import { lookUpPrices, shopPrices } from './prices.ts'
 import { getSettings } from './settings.ts'
 import { addShopItems, setBought, shoppingList } from './shopping.ts'
-import { photoToList, type PhotoOutcome } from './photo.ts'
-import { placePhoto, roomFromWords } from './room-photos.ts'
+import { nextFromPhoto, photoToList, type PhotoOutcome } from './photo.ts'
+import { captionWords, photoAbout, pickPhoto, placePhoto, roomFromWords } from './room-photos.ts'
 import {
   addTask,
   allAreas,
   allRooms,
+  openTasks,
   settleCarried,
   skipTask,
+  taskById,
   type AreaRow,
   type RoomRow,
   type SessionRow,
@@ -97,6 +107,77 @@ const NO_LIST = "I couldn't make a list of it just now. Send it again in a momen
 const NOTHING_ADDED =
   'Nothing is on your list yet. Say what to change ("drop 2", "make 3 ten minutes") or "add them".'
 const LIST_GONE = "That photo's list is gone. Send the photo again."
+const NEXT_FIVE = 'Ready for next 5?'
+const NO_PHOTO = 'No room photo is kept yet. Send me one with the caption "todo" and its room.'
+const PHOTO_GONE = 'That photo is gone. Send me a new one of the room.'
+const NEXT_FAILED = "I couldn't read the photo again just now. Try again in a moment."
+const NEXT_DONE = 'That is everything I can see in this photo. Send a new one for a fresh list.'
+
+/**
+ * A whole message that asks for the next five: an opener or none ("ok", "I'm ready for", "give
+ * me"), "next 5", "another five" or "5 more", then whatever follows (a room, "the garage photo to
+ * do list"), which nextAsk checks. Never a longer sentence: anything else is Silas's.
+ */
+const NEXT_PHRASE =
+  /^(?:(?:ok(?:ay)?|yes|yep|alright|great|done)[\s,.!]+)?(?:(?:i\s*am|i['’]?m|we\s+are|we['’]?re)\s+)?(?:(?:ready\s+for|give\s+me|send\s+me|show\s+me|get\s+me|let['’]?s\s+(?:do|have|see))\s+)?(?:(?:the|my)\s+)?(?:(?:next|another)\s+(?:5|five)|(?:5|five)\s+more)(?![\p{L}\p{N}])\s*(.*?)\s*[.!?]*$/isu
+/** Words that say nothing about which photo, beside a room or the photo: "next 5 study tasks". */
+const NEXT_NOUNS = new Set(['tasks', 'task', 'things', 'thing', 'ones', 'jobs', 'please', 'now'])
+/**
+ * The only words a bare ask may add: "next 5 please". "Next 5 tasks" with no room and no photo
+ * could as well mean the to-do list, so that one is Silas's.
+ */
+const NEXT_BARE = new Set(['ones', 'please', 'now'])
+/** Words that name the photo or its list, beside a room's name or alone with "photo". */
+const NEXT_PHOTO = new Set(['photo', 'photos', 'picture', 'pictures', 'pic', 'image'])
+const NEXT_FILLER = new Set([
+  ...NEXT_NOUNS,
+  ...NEXT_PHOTO,
+  ...['the', 'my', 'that', 'this', 'a', 'of', 'from', 'for', 'in', 'on', 'off', 'room'],
+  ...['list', 'todo', 'todos', 'to', 'do', 'clean', 'cleaning'],
+])
+
+/** The most words that may describe a photo by what it shows: "the laundry room photo". */
+const MAX_ABOUT_WORDS = 2
+
+/**
+ * Whether a whole message asks for the next five from a photo, and which: null when it asks
+ * something else. `room` is the room it names. `about` holds the words that describe a photo no
+ * room names ("the garage photo" with no room called Garage), taken only beside a word for the
+ * photo, and at most MAX_ABOUT_WORDS of them: the caller finds the photo they fit, or leaves the
+ * message. With neither it is the newest photo: the photo alone ("next 5 from the photo"), or
+ * nothing after "next 5" but NEXT_BARE. "Next 5 on my list" and "next 5 tasks" name no photo and
+ * no room: those are Silas's.
+ */
+export function nextAsk(
+  text: string,
+  rooms: readonly Pick<RoomRow, 'id' | 'name'>[],
+): { room: Pick<RoomRow, 'id' | 'name'> | null; about: string[] } | null {
+  const m = NEXT_PHRASE.exec(text.trim())
+  if (m === null) return null
+  const said = captionWords(m[1] ?? '')
+  const roomId = roomFromWords(said.join(' '), rooms)
+  const room = rooms.find((r) => r.id === roomId) ?? null
+  // The room's own words out, once; what is left must say nothing new.
+  const name = room === null ? [] : captionWords(room.name)
+  const at = room === null ? -1 : indexOfRun(said, name)
+  const rest = at < 0 ? said : [...said.slice(0, at), ...said.slice(at + name.length)]
+  const about = rest.filter((w) => !NEXT_FILLER.has(w))
+  const photo = rest.some((w) => NEXT_PHOTO.has(w))
+  if (room !== null) return about.length === 0 ? { room, about } : null
+  if (about.length > 0) {
+    return photo && about.length <= MAX_ABOUT_WORDS ? { room: null, about } : null
+  }
+  return photo || rest.every((w) => NEXT_BARE.has(w)) ? { room: null, about } : null
+}
+
+/** Where `run` starts in `all`, word for word; -1 when it doesn't. */
+function indexOfRun(all: readonly string[], run: readonly string[]): number {
+  if (run.length === 0) return -1
+  for (let i = 0; i + run.length <= all.length; i++) {
+    if (run.every((w, j) => all[i + j] === w)) return i
+  }
+  return -1
+}
 /** Room buttons per row under "Which room is this?". */
 const ROOMS_PER_ROW = 3
 
@@ -428,11 +509,114 @@ async function addPhoto(ctx: PluginContext, id: string, go: boolean): Promise<Co
         ...(done.already.length === 0 ? [] : [alreadyWords(done.already)]),
       ].join(' ')
   const first = s.tasks[0]
+  // The photo's id rides on the button, so one pressed many messages later still answers.
+  const next = s.photoId === null ? [] : [[nextButton(s.photoId)]]
   // A second press adds nothing and starts nothing: its first task may be running or done.
   if (!go || done.again || first === undefined)
-    return { text, buttons: [[{ text: 'What now?', command: '/todo' }]] }
+    return { text, buttons: [[{ text: 'What now?', command: '/todo' }], ...next] }
   const row = await startBlock(ctx, { title: first.title, source: 'photo' })
-  return { text: `${text} ${startedText(row, ctx.owner().timeZone)}`, buttons: RUNNING_BUTTONS }
+  return {
+    text: `${text} ${startedText(row, ctx.owner().timeZone)}`,
+    buttons: [...RUNNING_BUTTONS, ...next],
+  }
+}
+
+const nextButton = (photoId: string): CommandButton => ({
+  text: NEXT_FIVE,
+  command: `/todo next ${photoId}`,
+})
+
+/**
+ * The "Ready for next 5?" row under "Done" (#1512): when the task just finished came from a
+ * photo, no other photo task is open in its room, and that room has a kept photo. No row otherwise.
+ */
+async function nextRowAfter(
+  ctx: PluginContext,
+  task: Pick<TaskRow, 'source' | 'roomId'> | undefined,
+): Promise<CommandButton[][]> {
+  const roomId = task?.roomId ?? null
+  if (task?.source !== 'photo' || roomId === null) return []
+  const open = await openTasks(ctx)
+  if (open.some((t) => t.source === 'photo' && t.roomId === roomId)) return []
+  const photo = await pickPhoto(ctx, { roomId })
+  return photo === undefined ? [] : [[nextButton(photo.id)]]
+}
+
+/** A list's tasks as numbered lines: "2. Wipe the desk (5 min)". */
+const numbered = (tasks: readonly { n: number; title: string; minutes: number | null }[]) =>
+  tasks.map(
+    (t) => `${String(t.n)}. ${t.title}${t.minutes === null ? '' : ` (${String(t.minutes)} min)`}`,
+  )
+
+/** Claude's line on what comes after a list, when it gave one. */
+const laterLines = (later: string) => (later === '' ? [] : [`After these: ${later}.`])
+
+/**
+ * "/todo next [<photo id> [skip] | <room>]" (ADR-0099): the next list from a kept photo, by its
+ * id (the button), a room's newest (typed), or the newest of all. One capped call, unless that
+ * photo's newest list still waits: then that list is answered again, with a button to skip it.
+ */
+async function nextFive(ctx: PluginContext, words: readonly string[]): Promise<CommandReply> {
+  const rooms = await allRooms(ctx)
+  const first = words[0]
+  const byId = first !== undefined && ID.test(first)
+  const named = byId ? undefined : rooms.find((r) => r.id === roomFromWords(words.join(' '), rooms))
+  if (!byId && words.length > 0 && named === undefined) {
+    return { text: "That isn't one of your rooms. `/todo next` takes the newest photo." }
+  }
+  const out = await nextFromPhoto(ctx, {
+    id: byId ? first : undefined,
+    roomId: named?.id,
+    source: 'telegram',
+    skip: byId && words[1]?.toLowerCase() === 'skip',
+  })
+  if (out.kind === 'no_photo') {
+    if (byId) return { text: PHOTO_GONE }
+    return {
+      text:
+        named === undefined
+          ? NO_PHOTO
+          : `No photo of **${named.name}** is kept. Send me one with the caption "todo ${named.name}".`,
+    }
+  }
+  const room = rooms.find((r) => r.id === out.photo.roomId)
+  const lead = room === undefined ? '' : `**${room.name}** · `
+  if (out.kind === 'failed') {
+    const why = out.error instanceof ActionError ? `⚠️ ${out.error.message}` : NEXT_FAILED
+    return { text: `${lead}${why}`, buttons: [[nextButton(out.photo.id)]] }
+  }
+  if (out.kind === 'done') return { text: `${lead}${NEXT_DONE}` }
+  const { id, tasks } = out.advice
+  const one = tasks.length === 1
+  const head = out.waiting
+    ? one
+      ? 'This one is still waiting.'
+      : `These ${String(tasks.length)} are still waiting.`
+    : one
+      ? 'One more from the photo.'
+      : `Next ${String(tasks.length)} from the photo.`
+  ctx.log.info(
+    { photo: out.photo.id, tasks: tasks.length, waiting: out.waiting },
+    'next from a photo',
+  )
+  return {
+    text: [
+      `${lead}${head}`,
+      '',
+      ...numbered(tasks),
+      '',
+      NOTHING_ADDED,
+      ...laterLines(out.later),
+    ].join('\n'),
+    buttons: [
+      [{ text: `Add these ${String(tasks.length)}`, command: `/todo addphoto ${id}` }],
+      [{ text: 'Start the first one', command: `/todo addphoto ${id} go` }],
+      // Done without adding them, or not wanted: read on past them.
+      ...(out.waiting
+        ? [[{ text: 'Skip these, next 5', command: `/todo next ${out.photo.id} skip` }]]
+        : []),
+    ],
+  }
 }
 
 /**
@@ -498,17 +682,9 @@ function photoReply(out: PhotoOutcome, rooms: readonly RoomRow[]): CommandReply 
   }
   const { summary, tips, tasks } = out.advice
   const lines = [summary === '' ? head : `${head} ${summary}`]
-  if (tasks.length > 0) {
-    lines.push(
-      '',
-      ...tasks.map(
-        (t) =>
-          `${String(t.n)}. ${t.title}${t.minutes === null ? '' : ` (${String(t.minutes)} min)`}`,
-      ),
-    )
-  }
+  if (tasks.length > 0) lines.push('', ...numbered(tasks))
   if (tips.length > 0) lines.push('', ...tips.map((t) => `- ${t}`))
-  if (tasks.length > 0) lines.push('', NOTHING_ADDED)
+  if (tasks.length > 0) lines.push('', NOTHING_ADDED, ...laterLines(out.later))
   const id = out.advice.id
   const buttons: CommandButton[][] =
     tasks.length === 0
@@ -561,7 +737,8 @@ async function run(arg: string, ctx: PluginContext): Promise<CommandReply> {
     case 'done': {
       if (first === undefined || !ID.test(first)) return await stopped(ctx, 'done')
       const { task } = await finishTask(ctx, first)
-      return await nowReply(ctx, `✅ Done: **${task.title}**.`)
+      const reply = await nowReply(ctx, `✅ Done: **${task.title}**.`)
+      return { ...reply, buttons: [...(reply.buttons ?? []), ...(await nextRowAfter(ctx, task))] }
     }
     case 'skip': {
       if (first === undefined || !ID.test(first)) return await nowReply(ctx)
@@ -605,6 +782,8 @@ async function run(arg: string, ctx: PluginContext): Promise<CommandReply> {
     case 'addphoto':
       if (first === undefined) return { text: LIST_GONE }
       return await addPhoto(ctx, first, words[1]?.toLowerCase() === 'go')
+    case 'next':
+      return await nextFive(ctx, words)
     case 'photoroom':
       return await photoRoom(ctx, first, words[1], words[2])
     default:
@@ -623,6 +802,9 @@ async function stopped(ctx: PluginContext, outcome: 'done' | 'stopped'): Promise
       { text: `Break ${String(breakMinutes)} min`, command: '/todo break' },
     ],
     [{ text: 'Done for today', command: '/todo close' }],
+    ...(outcome === 'done' && ended.taskId !== null
+      ? await nextRowAfter(ctx, await taskById(ctx, ended.taskId))
+      : []),
   ]
   return { text: `${head} ${nextWords(next)}`, buttons }
 }
@@ -631,12 +813,32 @@ export const todoCommand = defineCommand({
   command: 'todo',
   description:
     'To-do: today\'s list with a timer, the Backlog (/todo backlog) and the shopping list (/todo shop). Sending "todo" alone works too.',
-  // A photo's tips take one Claude call.
+  // A photo's list takes one Claude call.
   timeoutMs: 90_000,
-  claim: (text) => (claimsText(text) ? '' : claimsShopping(text) ? 'shop' : null),
+  claim: async (text, ctx) => {
+    if (claimsText(text)) return ''
+    if (claimsShopping(text)) return 'shop'
+    // The words first, with no database: only a message shaped like the ask reads the rooms.
+    if (!NEXT_PHRASE.test(text.trim())) return null
+    const ask = nextAsk(text, await allRooms(ctx))
+    if (ask === null) return null
+    if (ask.room !== null) return `next ${ask.room.name}`
+    // No room named: To-do's only while a photo it can mean is kept, else the words are Silas's.
+    const photo = ask.about.length > 0 ? await photoAbout(ctx, ask.about) : await pickPhoto(ctx, {})
+    return photo === undefined ? null : ask.about.length > 0 ? `next ${photo.id}` : 'next'
+  },
   run: async (arg, ctx) => await answering(() => run(arg, ctx)),
   photo: {
-    claim: (photo) => photoQuestion(photo.caption),
+    claim: async (photo, ctx) => {
+      const question = photoQuestion(photo.caption)
+      if (question !== null) return question
+      // A caption that is the next-five ask ("next 5 from the study"): this photo is the room
+      // now, so it is kept and read fresh. Unclaimed, core would try the caption as a typed
+      // message, and the older kept photo would be read in this one's place.
+      const caption = photo.caption.trim()
+      if (!NEXT_PHRASE.test(caption)) return null
+      return nextAsk(caption, await allRooms(ctx)) === null ? null : ''
+    },
     run: async (question, photo, ctx) => {
       // The room from the owner's own words, never from the picture.
       const rooms = await allRooms(ctx)
