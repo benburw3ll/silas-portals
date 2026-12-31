@@ -122,7 +122,14 @@ describe('the screens listener (#75)', () => {
       }
     }
     expect(walked.length).toBeGreaterThanOrEqual(50)
-    expect(walked).toEqual(expect.arrayContaining(['POST /v1/devices/pair', 'GET /v1/ai/usage']))
+    expect(walked).toEqual(
+      expect.arrayContaining([
+        'POST /v1/devices/pair',
+        'GET /v1/devices/setup',
+        'POST /v1/devices/setup',
+        'GET /v1/ai/usage',
+      ]),
+    )
     expect(wrong).toEqual([])
   })
 
@@ -436,7 +443,7 @@ describe('the screens listener (#75)', () => {
     expect(big.status).toBe(413)
   })
 
-  it('reaches portals and the layout, never a sign-in, and ends after 90 days or 30 idle', async () => {
+  it('reaches portals and the layout, never a sign-in, and ends after 30 days idle', async () => {
     const device = (await pair('shell')).body.token ?? ''
     expect((await screens.call('GET', '/v1/layout', { token: device })).status).toBe(200)
     // The hub shell's own state stays the hub's: its hotkeys, their report and its monitors.
@@ -482,13 +489,25 @@ describe('the screens listener (#75)', () => {
       (await t.call('POST', '/v1/actions/zorbulon.signIn', { token: t.admin, body: {} })).status,
     ).toBe(200)
 
-    // Used every 20 days, it outlives 30 idle days, but not its 90.
-    for (let day = 20; day < 90; day += 20) {
+    // Used every week, it never has to be paired again (#1515); its end moves with each use.
+    const laptop = await pair('browser', 'Zorbulon laptop')
+    const cookie = cookieOf(laptop.res)
+    for (let day = 7; day <= 120; day += 7) {
       clock = new Date(Date.parse('2026-05-01T12:00:00.000Z') + day * 86_400_000)
-      expect((await screens.call('GET', '/v1/auth/whoami', { token: device })).status).toBe(200)
+      const res = await screens.call('GET', '/v1/auth/whoami', { token: device })
+      expect(res.status).toBe(200)
+      expect(await res.json()).toMatchObject({
+        expiresAt: new Date(clock.getTime() + DEVICE_LIFETIME_MS).toISOString(),
+      })
+      expect(res.headers.get('set-cookie')).toBeNull()
+      // A browser's cookie moves along: the same token, HttpOnly, for another 90 days.
+      const page = await screens.call('GET', '/v1/auth/whoami', { headers: { cookie } })
+      expect(cookieOf(page)).toBe(cookie)
+      expect(page.headers.get('set-cookie')).toMatch(/Max-Age=7776000;.*HttpOnly/)
     }
-    clock = new Date(Date.parse('2026-05-01T12:00:00.000Z') + DEVICE_LIFETIME_MS)
+    clock = new Date(clock.getTime() + DEVICE_IDLE_MS)
     expect((await screens.call('GET', '/v1/auth/whoami', { token: device })).status).toBe(401)
+    expect((await screens.call('GET', '/v1/auth/whoami', { headers: { cookie } })).status).toBe(401)
 
     const idle = (await pair('shell', 'Zorbulon spare')).body.token ?? ''
     clock = new Date(clock.getTime() + DEVICE_IDLE_MS)

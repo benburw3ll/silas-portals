@@ -1,7 +1,7 @@
 // API tokens (ADR-0005). The registry only ever holds SHA-256 hashes, looked up in a Map, so a
 // "token" like "constructor" or "__proto__" can never match an inherited property.
 // Three kinds (#75): `api`, made by an admin (and the shell's in-memory ones); `device`, a paired
-// screen's, which ends 90 days after pairing or after 30 days unused; `child`, one a device minted
+// screen's, which ends 90 days after its last use or after 30 days unused; `child`, one a device minted
 // (a window of the Mac app, #76), which ends with its device. Revoking a device revokes its
 // children, and whoever listens (the event sockets) hears it at once.
 import { createHash, randomBytes } from 'node:crypto'
@@ -16,7 +16,7 @@ const MIN_TOKEN_LENGTH = 32
 
 export type TokenKind = 'api' | 'device' | 'child'
 
-/** A device token's whole life, from pairing; it is never renewed (pair again). */
+/** How far ahead a device token's end is set: at pairing, and again with each use (ADR-0100). */
 export const DEVICE_LIFETIME_MS = 90 * 86_400_000
 /** A device unused this long stops working; each use renews it. */
 export const DEVICE_IDLE_MS = 30 * 86_400_000
@@ -173,9 +173,13 @@ export class TokenRegistry {
       const last = Date.parse(current.lastUsedAt ?? current.createdAt)
       if (current.lastUsedAt !== null && now.getTime() - last < TOUCH_EVERY_MS) continue
       const lastUsedAt = now.toISOString()
+      const expiresAt =
+        current.kind === 'device'
+          ? new Date(now.getTime() + DEVICE_LIFETIME_MS).toISOString()
+          : current.expiresAt
       const hash = this.#hashById.get(t.id)
-      if (hash !== undefined) this.#byHash.set(hash, { ...current, lastUsedAt })
-      await this.#db.orm.update(tokens).set({ lastUsedAt }).where(eq(tokens.id, t.id))
+      if (hash !== undefined) this.#byHash.set(hash, { ...current, lastUsedAt, expiresAt })
+      await this.#db.orm.update(tokens).set({ lastUsedAt, expiresAt }).where(eq(tokens.id, t.id))
     }
   }
 

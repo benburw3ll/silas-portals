@@ -24,16 +24,12 @@ import { pairLink } from '../http/routes/devices.ts'
 import { Scrubber } from '../secrets/scrubber.ts'
 import { CliError, withDatabase } from './database.ts'
 import type { Check, RunCommand } from './doctor.ts'
-
-/** The screens port `screens set` picks when none is given. */
-export const DEFAULT_SCREENS_PORT = 47100
-
-const TAILSCALE_TIMEOUT_MS = 4_000
+import { DEFAULT_SCREENS_PORT, runTailscale } from './private-network.ts'
 
 /** This machine's private name as Tailscale knows it (Self.DNSName), or null. */
 export async function tailscaleName(run: RunCommand): Promise<string | null> {
   try {
-    const res = await run('tailscale', ['status', '--json'], { timeoutMs: TAILSCALE_TIMEOUT_MS })
+    const res = await runTailscale(run, ['status', '--json'])
     if (res.code !== 0) return null
     const self = (JSON.parse(res.stdout) as { Self?: { DNSName?: unknown } }).Self
     const name = typeof self?.DNSName === 'string' ? self.DNSName.replace(/\.$/, '') : ''
@@ -49,9 +45,7 @@ export async function tailscaleName(run: RunCommand): Promise<string | null> {
  */
 export async function funnelOn(run: RunCommand): Promise<boolean | null> {
   try {
-    const res = await run('tailscale', ['serve', 'status', '--json'], {
-      timeoutMs: TAILSCALE_TIMEOUT_MS,
-    })
+    const res = await runTailscale(run, ['serve', 'status', '--json'])
     if (res.code !== 0) return null
     let status: { AllowFunnel?: Record<string, unknown> } = {}
     try {
