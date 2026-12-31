@@ -121,6 +121,7 @@ export const manifest = defineManifest({
             'todo.history',
             'todo.review',
             'todo.rooms',
+            'todo.lookAtRoomPhoto',
             'todo.add',
             'todo.addMany',
             'todo.update',
@@ -164,6 +165,7 @@ export const manifest = defineManifest({
             'todo.renameRoom',
             'todo.suggestion',
             'todo.roomPhotos',
+            'todo.lookAtRoomPhoto',
           ],
         },
         {
@@ -268,6 +270,7 @@ export const manifest = defineManifest({
             'todo.suggestionEdit',
             'todo.suggestionAdd',
             'todo.roomPhotos',
+            'todo.lookAtRoomPhoto',
           ],
         },
         {
@@ -279,6 +282,7 @@ export const manifest = defineManifest({
           readBy: [
             'todo.roomPhotos',
             'todo.roomPhoto',
+            'todo.lookAtRoomPhoto',
             'todo.placeRoomPhoto',
             'todo.removeRoomPhoto',
           ],

@@ -1,14 +1,23 @@
 // A room's photos (ADR-0057): each kept as a blob of To-do's with a row in todo_room_photos, its
 // room (or none) and the owner day, until the owner deletes it. The same bytes are one row. The
 // room comes from the owner's words (roomFromWords) or the widget's pick, never from the picture.
-// Nothing here calls Claude. Logs hold ids, counts and sizes: never a caption, a room's name or
+// lookAtPhoto hands one back for Silas to look at again (ADR-0098). Nothing here calls Claude. Logs hold ids, counts and sizes: never a caption, a room's name or
 // the bytes.
-import { ActionError, IMAGE_BLOB_TYPES, type PluginContext, uuidv7 } from '@silas/sdk'
+import {
+  ActionError,
+  IMAGE_BLOB_TYPES,
+  MAX_LOOK_PHOTO_BYTES,
+  MAX_LOOK_PHOTO_SIDE,
+  type AiImageType,
+  type PluginContext,
+  uuidv7,
+} from '@silas/sdk'
 import { and, count, desc, eq, inArray, isNotNull, isNull, max, sql, type SQL } from 'drizzle-orm'
-import type { RoomPhoto } from '../contract.ts'
+import { MAX_LOOK_TITLES, type RoomPhoto } from '../contract.ts'
 import { imageSize } from './image-size.ts'
 import { roomPhotos, suggestions } from './schema.ts'
-import { allRooms, changed, roomIdIn, type RoomRow } from './store.ts'
+import { allRooms, changed, openTasks, roomIdIn, type RoomRow } from './store.ts'
+import { storedTasks } from './suggestions.ts'
 
 export type RoomPhotoRow = typeof roomPhotos.$inferSelect
 
@@ -234,6 +243,91 @@ export async function photoBytes(
   const blob = row === undefined ? null : await ctx.blobs.get(row.blobId)
   if (blob === null) throw photoGone()
   return { type: blob.type, data: Buffer.from(blob.data).toString('base64') }
+}
+
+/** Titles once each, whatever their case, in the order they came, at most MAX_LOOK_TITLES. */
+function titles(all: readonly string[]): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const title of all) {
+    const key = title.trim().toLowerCase()
+    if (key === '' || seen.has(key)) continue
+    seen.add(key)
+    out.push(title)
+    if (out.length === MAX_LOOK_TITLES) break
+  }
+  return out
+}
+
+/**
+ * todo.lookAtRoomPhoto (ADR-0098): one kept photo for Silas to look at again, by its id, else a
+ * room's newest (a name not a room is refused), else the newest of all. With it: its room, the
+ * tasks the lists made from it hold, and the open tasks in its room, so nothing is offered
+ * twice. The bytes go out as the SDK's `lookPhoto`, which the assistant's tool loop puts in
+ * front of Claude; a picture larger than Claude takes is refused here, in words.
+ */
+export async function lookAtPhoto(
+  ctx: PluginContext,
+  input: { id?: string | undefined; room?: string | undefined },
+): Promise<{
+  photo: RoomPhoto
+  roomName: string | null
+  made: string[]
+  open: string[]
+  lookPhoto: { type: AiImageType; data: string }
+}> {
+  const rooms = await allRooms(ctx)
+  let row: RoomPhotoRow | undefined
+  if (input.id !== undefined) {
+    row = await photoById(ctx, input.id)
+    if (row === undefined) throw photoGone()
+  } else {
+    const where =
+      input.room === undefined
+        ? undefined
+        : eq(roomPhotos.roomId, roomIdIn(rooms, input.room) ?? '')
+    ;[row] = await ctx.db
+      .select()
+      .from(roomPhotos)
+      .where(where)
+      .orderBy(desc(roomPhotos.createdAt), desc(roomPhotos.id))
+      .limit(1)
+    if (row === undefined) {
+      throw new ActionError(
+        'no_photo',
+        input.room === undefined ? 'No room photo is kept yet.' : 'No photo of that room is kept.',
+        404,
+      )
+    }
+  }
+  if (row.bytes > MAX_LOOK_PHOTO_BYTES || Math.max(row.width, row.height) > MAX_LOOK_PHOTO_SIDE) {
+    throw new ActionError(
+      'photo_too_large',
+      'That photo is too large to look at again. A smaller one of the room can be sent.',
+      422,
+    )
+  }
+  const blob = await ctx.blobs.get(row.blobId)
+  if (blob === null) throw photoGone()
+  const photoId = row.id
+  const roomId = row.roomId
+  const [lists, open] = await Promise.all([
+    ctx.db
+      .select({ tasks: suggestions.tasks })
+      .from(suggestions)
+      .where(eq(suggestions.photoId, photoId))
+      .orderBy(desc(suggestions.createdAt), desc(suggestions.id)),
+    roomId === null ? Promise.resolve([]) : openTasks(ctx),
+  ])
+  ctx.log.info({ photo: photoId, bytes: blob.bytes, lists: lists.length }, 'room photo looked at')
+  return {
+    photo: (await withSummaries(ctx, [row]))[0] ?? toRoomPhoto(row, ''),
+    roomName: rooms.find((r) => r.id === roomId)?.name ?? null,
+    made: titles(lists.flatMap((l) => storedTasks(l.tasks).map((t) => t.title))),
+    open: titles(open.filter((t) => t.roomId === roomId).map((t) => t.title)),
+    // The type the bytes are, as the blob store told it: always one Claude reads.
+    lookPhoto: { type: blob.type as AiImageType, data: Buffer.from(blob.data).toString('base64') },
+  }
 }
 
 /** Each room's photo count and the day of its newest, for Room.photos and Room.lastPhotoDay. */

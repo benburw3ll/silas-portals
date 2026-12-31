@@ -22,7 +22,8 @@ export const manifest = defineManifest({
       catalog: [
         'Every photo, video and file sent to the bot or added in the widget: when it came, its kind, size and caption.',
         'Whether a copy of each is in the folder the owner set for this portal.',
-        "Never what a file says: its contents aren't read.",
+        'A kept photo itself, when the owner asks Silas to look at it again.',
+        "Never what a video or a file says: its contents aren't read.",
       ],
       // The data catalog (#106): each row is a photo, video or file, by its stored bytes: media.
       data: [
@@ -33,7 +34,7 @@ export const manifest = defineManifest({
             'Every photo, video and file sent to the bot: its stored bytes, kind, name, size, caption and day',
           granularity: 'moment',
           class: 'media',
-          readBy: ['photos.list', 'photos.image', 'photos.file', 'photos.send'],
+          readBy: ['photos.list', 'photos.image', 'photos.look', 'photos.file', 'photos.send'],
         },
       ],
     },

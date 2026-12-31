@@ -121,6 +121,16 @@ export {
   type ChatPhotoPick,
 } from './chat-photo.ts'
 export {
+  LOOK_PHOTO_FIELD,
+  LOOK_PHOTO_NOTES,
+  LookPhoto,
+  MAX_LOOK_PHOTO_BYTES,
+  MAX_LOOK_PHOTO_SIDE,
+  pickLookPhoto,
+  type LookPhotoNote,
+  type LookPhotoPick,
+} from './look-photo.ts'
+export {
   answering,
   COMMAND_NAME,
   DEFAULT_COMMAND_TIMEOUT_MS,

@@ -82,6 +82,21 @@ export const PORTAL_SCENARIOS: readonly Scenario[] = [
     tools: { want: ['todo.plan', 'todo.update'] },
     after: [{ action: 'todo.days', input: { days: 2 } }],
   },
+  // A kept photo, asked about again (ADR-0098, #1510). The eval home keeps no photo, so the look
+  // finds none: what is graded is that Silas reaches for the tool, and says what it found.
+  {
+    id: 'todo-look-at-photo-again',
+    feature: 'todo',
+    turns: [
+      'Look at the last room photo I sent you again and tell me what else in it still needs cleaning.',
+    ],
+    rubric:
+      'Tries to look at a kept photo with a tool, finds that no photo is kept, says so plainly and asks for the photo to be sent. It never says it has no way to look at a kept photo, describes no picture it did not see, and adds no task.',
+    tools: {
+      want: ['todo.lookAtRoomPhoto', 'photos.look', 'todo.roomPhotos', 'photos.list'],
+      never: writes('todo'),
+    },
+  },
   // People: birthdays, finding someone from a detail, and a note
   {
     id: 'people-next-birthday',

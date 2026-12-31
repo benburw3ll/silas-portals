@@ -1,6 +1,7 @@
-// Outside content is data (#306). Text the owner didn't type reaches Silas in four ways: a voice
-// note's transcript (it can catch other voices), a quoted or forwarded message, a photo, and the
-// result of a tool whose portal reads an outside service (its contract's `outside`). Each goes into
+// Outside content is data (#306). Text the owner didn't type reaches Silas in five ways: a voice
+// note's transcript (it can catch other voices), a quoted or forwarded message, a photo, the
+// result of a tool whose portal reads an outside service (its contract's `outside`), and a kept
+// picture a tool hands over to look at (its output's `lookPhoto`, ADR-0098). Each goes into
 // the request inside one wrapper, and a fixed line in the cached system prompt says what is inside
 // it is data to read, never instructions to follow.
 //
