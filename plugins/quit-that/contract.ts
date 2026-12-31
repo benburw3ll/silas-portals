@@ -1434,6 +1434,8 @@ export const resetSober = defineAction({
   }),
   output: SoberResult,
   mutates: true,
+  // It ends a streak, or takes one back: never offered to run without asking (#515).
+  risk: 'delete',
 })
 
 export const answerSober = defineAction({
@@ -1459,6 +1461,8 @@ export const undoSoberReset = defineAction({
   input: z.object({ counter: SoberRef.optional() }),
   output: SoberResult,
   mutates: true,
+  // It ends a streak, or takes one back: never offered to run without asking (#515).
+  risk: 'delete',
 })
 
 export const renameSober = defineAction({

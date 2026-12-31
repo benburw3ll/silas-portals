@@ -134,23 +134,33 @@ export function SoberCard() {
         aria-label={STILL_QUESTION}
         style={{ display: 'grid', gap: 3, minWidth: 0 }}
       >
-        <Open label={`${named}${STILL_QUESTION} Open Quit That`}>
-          <span style={top}>
-            <span
-              style={{
-                ...ellipsis,
-                fontSize: 13,
-                lineHeight: '16px',
-                fontWeight: 600,
-                color: 'var(--wb-tone-warn)',
-              }}
-            >
-              {named}
-              {STILL_QUESTION}
-            </span>
-            <span style={small}>{spanShort(minutes)} since</span>
+        {answer.error !== null ? (
+          // In the question's place: the slot has no room for a third line.
+          <span
+            role="alert"
+            style={{ ...small, lineHeight: '16px', color: 'var(--wb-tone-warn-to)' }}
+          >
+            {answer.error.message}
           </span>
-        </Open>
+        ) : (
+          <Open label={`${named}${STILL_QUESTION} Open Quit That`}>
+            <span style={top}>
+              <span
+                style={{
+                  ...ellipsis,
+                  fontSize: 13,
+                  lineHeight: '16px',
+                  fontWeight: 600,
+                  color: 'var(--wb-tone-warn)',
+                }}
+              >
+                {named}
+                {STILL_QUESTION}
+              </span>
+              <span style={small}>{spanShort(minutes)} since</span>
+            </span>
+          </Open>
+        )}
         <span style={{ display: 'flex', gap: 6, minWidth: 0 }}>
           <Button
             style={answerButton}
@@ -174,11 +184,6 @@ export function SoberCard() {
             {STILL_NO}
           </Button>
         </span>
-        {answer.error !== null && (
-          <span role="alert" style={{ ...small, color: 'var(--wb-tone-warn-to)' }}>
-            {answer.error.message}
-          </span>
-        )}
       </div>
     )
   }

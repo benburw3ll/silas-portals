@@ -47,7 +47,7 @@ export const SCENES: Readonly<
   'people': {"glyph":"people","glance":[{"id":"line","label":"At a glance","shape":"line"},{"id":"next","label":"Next birthday","shape":"due","empty":"Add a birthday in People"},{"id":"coming","label":"Coming up","shape":"card"}]},
   'photos': {"glyph":"frame","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
   'physique': {"glyph":"figure","glance":[{"id":"line","label":"Body trend","shape":"line"}]},
-  'quit-that': {"glyph":"chain","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
+  'quit-that': {"glyph":"chain","glance":[{"id":"sober","label":"Sober counter","shape":"card"},{"id":"line","label":"At a glance","shape":"line"}]},
   'red-light': {"glyph":"bulb","glance":[{"id":"line","label":"Red lights","shape":"line"},{"id":"next","label":"Red since","shape":"due"}]},
   'ring': {"glyph":"door","glance":[{"id":"line","label":"At a glance","shape":"line"},{"id":"still","label":"Latest still","shape":"still"}]},
   'todo': {"glyph":"hourglass","glance":[{"id":"card","label":"Overview","shape":"card"},{"id":"line","label":"At a glance","shape":"line","empty":"Add a task in To-do"},{"id":"now","label":"Now","shape":"due","empty":"Add a task in To-do"}]},

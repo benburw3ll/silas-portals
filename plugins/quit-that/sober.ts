@@ -185,7 +185,7 @@ export interface SoberStatsData {
   medianMinutes: number | null
   /** Every streak's minutes, the open one to now. */
   totalMinutes: number
-  /** The owner's days from the first start to today, both counted. */
+  /** The owner's days from the first start to today, both counted, less any still unanswered. */
   trackedDays: number
   /** Those days with no reset on them and outside every lapse. */
   soberDays: number
@@ -214,15 +214,19 @@ export type SoberDayKind = 'none' | 'sober' | 'reset' | 'lapse'
 /**
  * Each owner's day from `from` to `to`: `none` before the counter's first start (and after
  * `today`), `reset` on a day a streak ended, `lapse` on the days after it up to the next streak's
- * start, `sober` otherwise. `spans` are oldest first.
+ * start, `sober` otherwise. `spans` are oldest first. With `unanswered` (the open streak's
+ * day-after question still waits) the days after its start are `none` too: nobody has said yet
+ * what they were.
  */
 export function soberDays(
   spans: readonly SoberSpan[],
   from: string,
   to: string,
   today: string,
+  unanswered = false,
 ): { day: string; kind: SoberDayKind }[] {
   const first = spans[0]?.startDay
+  const open = unanswered ? spans.find((s) => s.endDay === null) : undefined
   const resets = new Set<string>()
   const lapses = new Set<string>()
   spans.forEach((s, i) => {
@@ -235,7 +239,7 @@ export function soberDays(
   const out: { day: string; kind: SoberDayKind }[] = []
   for (let d = from; d <= to; d = dayAfter(d)) {
     const kind: SoberDayKind =
-      first === undefined || d < first || d > today
+      first === undefined || d < first || d > today || (open !== undefined && d > open.startDay)
         ? 'none'
         : resets.has(d)
           ? 'reset'
@@ -247,15 +251,26 @@ export function soberDays(
   return out
 }
 
-/** The numbers of a counter's streaks (oldest first, the last one open) at `now`. */
-export function soberStats(spans: readonly SoberSpan[], now: Date, today: string): SoberStatsData {
+/**
+ * The numbers of a counter's streaks (oldest first, the last one open) at `now`. With
+ * `unanswered`, the days after the open streak's start count as neither tracked nor sober.
+ */
+export function soberStats(
+  spans: readonly SoberSpan[],
+  now: Date,
+  today: string,
+  unanswered = false,
+): SoberStatsData {
   const ended = spans.filter((s) => s.endedAt !== null)
   const lengths = ended.map((s) => spanMinutes(s, now))
   const open = spans.find((s) => s.endedAt === null)
   const current = open === undefined ? 0 : spanMinutes(open, now)
   const bestEnded = lengths.length === 0 ? null : Math.max(...lengths)
   const first = spans[0]?.startDay
-  const days = first === undefined ? [] : soberDays(spans, first, today, today)
+  const days =
+    first === undefined
+      ? []
+      : soberDays(spans, first, today, today, unanswered).filter((d) => d.kind !== 'none')
   const inLast = (n: number) =>
     ended.filter((s) => s.endDay !== null && daysFrom(s.endDay, today) < n && s.endDay <= today)
       .length

@@ -51,9 +51,16 @@ export type SoberBoardData = z.output<(typeof soberBoard)['output']>
 export type CounterData = SoberBoardData['counters'][number]
 type StreakData = CounterData['streaks'][number]
 
-/** The counters, read again on every change and at the owner's midnight (the question's day). */
+/**
+ * The counters, read again on every change, at the owner's midnight (the question's day) and each
+ * minute, so the words and numbers beside the ticking clock keep up with it.
+ */
 export function useSoberBoard() {
-  return useQuery(soberBoard, {}, { refreshOn: [updated], refreshOnDayTurn: true })
+  return useQuery(
+    soberBoard,
+    {},
+    { refreshOn: [updated], refreshOnDayTurn: true, refetchIntervalMs: 60_000 },
+  )
 }
 
 /** The owner's time zone for a time of day; the window's until the profile is read. */
@@ -258,7 +265,10 @@ function StartCounter({ named, onDone }: { named: boolean; onDone?: () => void }
         <WhenField label="Sober since" value={when ?? localInput(new Date())} onChange={setWhen} />
         <Button
           variant="primary"
-          disabled={start.isPending || (named && name.trim() === '')}
+          // A date cleared or half typed is no date: never "now" by accident.
+          disabled={
+            start.isPending || (named && name.trim() === '') || (when !== null && at === null)
+          }
           onClick={() => {
             start.mutate(
               {
@@ -435,7 +445,7 @@ function CounterCard({
           <div style={{ ...row, gap: 8, marginTop: 8 }}>
             <Button
               variant="primary"
-              disabled={busy}
+              disabled={busy || (when !== null && at === null)}
               onClick={() => {
                 reset.mutate(
                   { counter: c.id, ...(at === null ? {} : { at }) },
@@ -726,7 +736,7 @@ const KIND_WORD: Record<SoberDayKind, string> = {
 function Calendar({ c, today }: { c: CounterData; today: string }) {
   const from = addDays(weekStart(today), -7 * (WEEKS - 1))
   const to = addDays(from, 7 * WEEKS - 1)
-  const days = soberDays(c.streaks, from, to, today)
+  const days = soberDays(c.streaks, from, to, today, c.state !== 'sober')
   const cell = 14
   const gap = 3
   const left = 26

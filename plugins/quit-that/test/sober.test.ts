@@ -119,6 +119,15 @@ describe('the maths', () => {
       'lapse',
       'sober',
     ])
+    // While the open streak's question is unanswered, the days after its start are not known:
+    // neither sober nor tracked.
+    expect(
+      soberDays(spans, '2026-02-06', '2026-02-08', '2026-03-03', true).map((d) => d.kind),
+    ).toEqual(['reset', 'none', 'none'])
+    expect(soberStats(spans, now, '2026-03-03', true)).toMatchObject({
+      trackedDays: 37,
+      soberDays: 31,
+    })
     const byHour = Array.from({ length: 24 }, (_, h) => (h === 18 ? 4 : 0))
     expect(
       patternLines({ stats, byWeekday: resetsByWeekday(spans), byHour, currentMinutes: 24 * 1440 }),
@@ -326,7 +335,7 @@ describe('the other doors', () => {
   it('says the counter on the tile line and in the daily line', async () => {
     const { instance, call, make } = setup()
     const line = (now: Date) => instance.glance?.('line', make(now).ctx)
-    const daily = (day: string, now: Date) => instance.knows?.dailyLine?.(day, make(now).ctx)
+    const daily = (day: string, now: Date) => instance.knows?.dailyLine(day, make(now).ctx)
     // No counter: the line every portal gets.
     expect(await line(T0)).toEqual({ value: 'Nothing logged yet.', state: '', tone: 'neutral' })
     await call(startSober, { at: at(-12).toISOString() })
@@ -338,6 +347,8 @@ describe('the other doors', () => {
     expect(await daily('2026-03-03', T0)).toBe('Sober 12 days.')
     await call(resetSober, {})
     expect(await daily('2026-03-03', at(0, 5))).toBe('Sober counter reset after 12 days.')
+    // The day after, unanswered: nobody has said it was a sober day.
+    expect(String(await daily('2026-03-04', at(1)))).not.toMatch(/sober/i)
     expect(await line(at(1))).toEqual({
       value: 'Still not sober?',
       state: 'Sober: answer in Quit That',
@@ -362,6 +373,13 @@ describe('the other doors', () => {
     expect((await call(sober, {})).counters[0]?.state).toBe('sober')
     const done = await run(`reset! ${counter.id}`, T0)
     expect(done.buttons).toEqual([[{ text: '↩ Undo', command: `/sober undo ${counter.id}` }]])
+    // The old button pressed again resets nothing, so the reset can still be taken back; and on
+    // the day of a reset the list offers Undo, not the answers to a question not asked yet.
+    const again = await run(`reset! ${counter.id}`, at(0, 1))
+    expect(again.text).toBe('**Sober** is already reset.')
+    expect(again.buttons).toEqual(done.buttons)
+    expect((await run('', at(0, 2))).buttons).toEqual(done.buttons)
+    expect((await call(sober, {}, make(at(0, 3)).ctx)).counters[0]?.undoable).toBe(true)
     const asking = await run('', at(1))
     expect(asking.buttons).toEqual([
       [

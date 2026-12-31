@@ -96,7 +96,7 @@ function ends(
   list: readonly StreakRow[],
 ): { open: StreakRow; prev: StreakRow | undefined } {
   const open = list.at(-1)
-  if (open === undefined || open.endedAt !== null) {
+  if (open?.endedAt !== null) {
     // Never written: every change keeps one open streak (the table's unique index holds it).
     throw new Error(`Sober counter ${row.id} has no open streak.`)
   }
@@ -178,7 +178,7 @@ export function toCounter(
   const today = ctx.dayOf(now)
   const timeZone = ctx.owner().timeZone
   const minutes = spanMinutes(open, now)
-  const stats = soberStats(list, now, today)
+  const stats = soberStats(list, now, today, open.confirmedAt === null)
   const byWeekday = resetsByWeekday(list)
   const byHour = Array.from({ length: 24 }, () => 0)
   for (const s of list) {
@@ -197,7 +197,7 @@ export function toCounter(
     lastResetAt: prev?.endedAt ?? null,
     lastStreakMinutes: prev === undefined ? null : spanMinutes(prev, now),
     // Only the reset itself: once "still not sober" moved the start, the lapse is the owner's word.
-    undoable: open.confirmedAt === null && prev !== undefined && prev.endedAt === open.startedAt,
+    undoable: open.confirmedAt === null && prev?.endedAt === open.startedAt,
     next: {
       days: next.days,
       label: next.label,
@@ -603,7 +603,8 @@ export async function askDue(
   const { hour } = await ctx.alerts.options(soberCheck)
   if (minuteOfDay(now, ctx.owner().timeZone) < hour * 60) return
   for (const { row, c } of due) {
-    const key = `${today} ${row.id}`
+    // By the start it asks about: a reset later the same day is a question of its own.
+    const key = `${today} ${row.id} ${c.since}`
     if (memory.asked.has(key)) continue
     const status = await ctx.alerts.raise(soberCheck, row.id, {
       text: questionText(ctx, row, c),
@@ -647,8 +648,9 @@ export async function soberLine(ctx: PluginContext): Promise<LineGlance | null> 
 /**
  * What the counters add to a day's line: "Sober 12 days." on a day inside a streak, "Sober counter
  * reset after 12 days." on a day one ended; a counter's name leads its words when there are
- * several. Null with no counter, and on a day that says nothing (before the first sober date, or
- * the day a streak began).
+ * several. Null with no counter, and on a day that says nothing: before the first sober date, the
+ * day a streak began, or a day inside a streak whose day-after question is still unanswered (a
+ * stored line would keep "sober" for a day nobody confirmed).
  */
 export async function soberDayWords(day: string, ctx: PluginContext): Promise<string | null> {
   const list = await counters(ctx)
@@ -667,7 +669,9 @@ export async function soberDayWords(day: string, ctx: PluginContext): Promise<st
       const ran = whole(ended.startDay, day)
       return [`${lead}${lead === '' ? 'Sober' : 'sober'} counter reset after ${dayCount(ran)}.`]
     }
-    const inside = streaks.find((s) => s.startDay < day && (s.endDay === null || s.endDay > day))
+    const inside = streaks.find(
+      (s) => s.confirmedAt !== null && s.startDay < day && (s.endDay === null || s.endDay > day),
+    )
     if (inside === undefined) return []
     return [`${lead}${lead === '' ? 'Sober' : 'sober'} ${dayCount(whole(inside.startDay, day))}.`]
   })
@@ -691,10 +695,14 @@ function statusText(ctx: PluginContext, c: CounterOut): string {
   return `**${c.name}**: sober ${spanWords(c.minutes)}, since ${since}.\n${statsLine(c.stats)} · next: ${nextLine(c.minutes)}`
 }
 
+/** ↩ Undo under a reply, while the counter's last reset can still be taken back. */
+const undoButton = (c: CounterOut): Pick<CommandReply, 'buttons'> =>
+  c.undoable ? { buttons: [[{ text: '↩ Undo', command: `/sober undo ${c.id}` }]] } : {}
+
 /**
  * `/sober`: every counter with its clock, numbers and next milestone, with no AI. Its buttons
- * carry ids only: Reset asks once more before it resets, and a counter that is asking offers the
- * question's two answers.
+ * carry ids only: Reset asks once more before it resets, a counter that is asking offers the
+ * question's two answers, and one reset today offers Undo.
  */
 export const soberCommand = defineCommand({
   command: 'sober',
@@ -706,6 +714,13 @@ export const soberCommand = defineCommand({
         const [, verb = '', id = ''] = m
         const row = (await counters(ctx)).find((c) => c.id === id)
         if (row === undefined) return { text: "That sober counter isn't kept any more." }
+        if (verb === 'reset' || verb === 'reset!') {
+          // An old button pressed again: a reset of a reset would move its start and lose Undo.
+          const c = (await result(ctx, row, '')).counter
+          if (c.state !== 'sober') {
+            return { text: `**${row.name}** is already reset.`, ...undoButton(c) }
+          }
+        }
         if (verb === 'reset') {
           const c = (await result(ctx, row, '')).counter
           return {
@@ -720,12 +735,7 @@ export const soberCommand = defineCommand({
         }
         if (verb === 'reset!') {
           const done = await resetCounter(ctx, row)
-          return {
-            text: `**${row.name}**: ${done.message}`,
-            ...(done.counter.undoable
-              ? { buttons: [[{ text: '↩ Undo', command: `/sober undo ${row.id}` }]] }
-              : {}),
-          }
+          return { text: `**${row.name}**: ${done.message}`, ...undoButton(done.counter) }
         }
         if (verb === 'undo')
           return { text: `**${row.name}**: ${(await undoReset(ctx, row)).message}` }
@@ -737,19 +747,22 @@ export const soberCommand = defineCommand({
       }
       return {
         text: list.map((c) => statusText(ctx, c)).join('\n\n'),
-        buttons: list.map((c) =>
-          c.state === 'sober'
-            ? [
-                {
-                  text: list.length > 1 ? `Reset ${c.name}` : 'Reset',
-                  command: `/sober reset ${c.id}`,
-                },
-              ]
-            : [
+        buttons: list.flatMap((c) => {
+          const named = list.length > 1 ? ` ${c.name}` : ''
+          if (c.state === 'sober') {
+            return [[{ text: `Reset${named}`, command: `/sober reset ${c.id}` }]]
+          }
+          if (c.state === 'asking') {
+            return [
+              [
                 { text: STILL_YES, command: `/sober yes ${c.id}` },
                 { text: STILL_NO, command: `/sober no ${c.id}` },
               ],
-        ),
+            ]
+          }
+          // The day of a reset: nothing is asked yet, and the reset can still be taken back.
+          return c.undoable ? [[{ text: `↩ Undo${named}`, command: `/sober undo ${c.id}` }]] : []
+        }),
       }
     }),
 })
