@@ -51,7 +51,7 @@ jobs:
         with:
           # Its own folder per runner: several self-hosted runners share one home directory.
           dest: ${{ runner.tool_cache }}/setup-pnpm
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           cache: ${{ !vars.CI_RUNNER && 'pnpm' || '' }}
@@ -84,7 +84,7 @@ jobs:
         with:
           # Its own folder per runner: several self-hosted runners share one home directory.
           dest: ${{ runner.tool_cache }}/setup-pnpm
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           cache: ${{ !vars.CI_RUNNER && 'pnpm' || '' }}
@@ -111,7 +111,7 @@ jobs:
         with:
           # Its own folder per runner: several self-hosted runners share one home directory.
           dest: ${{ runner.tool_cache }}/setup-pnpm
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           cache: ${{ !vars.CI_RUNNER && 'pnpm' || '' }}
@@ -138,7 +138,7 @@ jobs:
         with:
           # Its own folder per runner: several self-hosted runners share one home directory.
           dest: ${{ runner.tool_cache }}/setup-pnpm
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           cache: ${{ !vars.CI_RUNNER && 'pnpm' || '' }}
@@ -230,7 +230,7 @@ jobs:
         with:
           # Its own folder per runner: several self-hosted runners share one home directory.
           dest: ${{ runner.tool_cache }}/setup-pnpm
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           cache: ${{ !vars.CI_RUNNER && 'pnpm' || '' }}
@@ -273,7 +273,7 @@ jobs:
         with:
           # Its own folder per runner: several self-hosted runners share one home directory.
           dest: ${{ runner.tool_cache }}/setup-pnpm
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: ${{ needs.changes.outputs.code != 'false' }}
         with:
           node-version-file: .node-version
@@ -390,7 +390,7 @@ jobs:
         with:
           # Its own folder per runner: several self-hosted runners share one home directory.
           dest: ${{ runner.tool_cache }}/setup-pnpm
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           cache: ${{ !vars.CI_RUNNER && 'pnpm' || '' }}
@@ -435,7 +435,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           dest: ${{ runner.tool_cache }}/setup-pnpm
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           cache: pnpm
@@ -520,7 +520,7 @@ jobs:
       - if: ${{ vars.CI_RUNNER }}
         run: cargo-deny --log-level warn --manifest-path apps/desktop/src-tauri/Cargo.toml --all-features check advisories
       - if: ${{ !vars.CI_RUNNER }}
-        uses: EmbarkStudios/cargo-deny-action@81891abc19297b21343b15ef67dc61e4aea74fda # v2.1.4
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           manifest-path: apps/desktop/src-tauri/Cargo.toml
           command: check
@@ -530,7 +530,7 @@ jobs:
       - if: ${{ !cancelled() && vars.CI_RUNNER }}
         run: cargo-deny --log-level warn --manifest-path apps/screen/src-tauri/Cargo.toml --all-features check advisories
       - if: ${{ !cancelled() && !vars.CI_RUNNER }}
-        uses: EmbarkStudios/cargo-deny-action@81891abc19297b21343b15ef67dc61e4aea74fda # v2.1.4
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           manifest-path: apps/screen/src-tauri/Cargo.toml
           command: check
