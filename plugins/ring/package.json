@@ -13,7 +13,7 @@
     "@silas/ui": "workspace:*",
     "drizzle-orm": "catalog:",
     "react": "catalog:",
-    "ring-client-api": "14.3.0",
+    "ring-client-api": "15.0.1",
     "zod": "catalog:"
   },
   "devDependencies": {
